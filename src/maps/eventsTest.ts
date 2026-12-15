@@ -74,6 +74,17 @@ export const EVENTS_TEST: MapDefinition = {
     mounds: [{ x: R + 38, z: rightZ(75), height: 14, sigmaX: 14, sigmaZ: 22 }],
   },
   boundary: { distance: 70 },
+  // the road is closed (a barrier across the whole width, 60 m before the kicker) while the bascule's leaves are raised all the way:
+  // the world event fires / releases the phase's event trigger every tick from its pure state (WorldHazards.onBasculeUp)
+  phases: [
+    {
+      id: "bridge-closed",
+      trigger: { kind: "event", id: "bascule-up" },
+      changes: [
+        { kind: "closeLane", from: BASCULE_LIP - 60, to: BASCULE_LIP - 54, lateralFrom: -TUNING.track.halfWidth, lateralTo: TUNING.track.halfWidth, prop: "barrier" },
+      ],
+    },
+  ],
   events: [
     {
       id: "train-1",
@@ -120,6 +131,7 @@ export const EVENTS_TEST: MapDefinition = {
       leafM: 12,
       opens: "alternate",
       jump: "bascule-jump",
+      closeEvent: "bascule-up",
       schedule: { periodS: 40, offsetS: 10, jitterS: 2 },
       warnS: 4,
       lethal: false,

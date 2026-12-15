@@ -40,9 +40,12 @@ import { TrackBuilder } from "./TrackBuilder";
 import { TunnelBuilder } from "./TunnelBuilder";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
-import type { Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
+import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
+import { arcOfLap, barriersWithGaps, branchLengthProblem, branchProblem, buildBranch, forkBarrierCuts, mapToLap, pairGates } from "./branches";
+import type { BranchRoute } from "./branches";
+import { RoadNet } from "./RoadNet";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
-import type { RoadHit } from "./TrackSpline";
+import type { Frame, RoadHit } from "./TrackSpline";
 
 export interface TrackOptions {
   /** Headless: skip render-only meshes (lines, kerbs, barrier/terrain visuals, water). Physics is identical. */
@@ -76,41 +79,6 @@ function* cachedBoundary(mapId: string, src: BoundarySource, distance: number): 
 
 /** The city layout is a pure function of the map too (and costs a few hundred ms): built once per map id. */
 const cityByMap = new Map<string, CityLayout>();
-
-/** Horizontal distance from (x, z) to the nearest road edge (< 0 on the road): Track.distanceToRoad without a Track. */
-function splineDistanceToRoad(sp: TrackSpline, hits: RoadHit[], hit: RoadHit, x: number, z: number): number {
-  const n = sp.roadHits(x, z, sp.maxHalfWidth + 24, hits);
-  if (n > 0) {
-    let best = Infinity;
-    for (let q = 0; q < n; q++) {
-      const h = hits[q]!;
-      best = Math.min(best, h.dist - h.hw);
-    }
-    return best;
-  }
-  const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
-  const h = sp.project(x, z, i, hit);
-  return h.dist - h.hw;
-}
-
-/** Lap distance of the road point nearest to (x, z) (by distance to the road edge, like splineDistanceToRoad). */
-function splineRoadArc(sp: TrackSpline, hits: RoadHit[], hit: RoadHit, x: number, z: number): number {
-  const n = sp.roadHits(x, z, sp.maxHalfWidth + 24, hits);
-  if (n > 0) {
-    let best = Infinity;
-    let arc = 0;
-    for (let q = 0; q < n; q++) {
-      const h = hits[q]!;
-      if (h.dist - h.hw < best) {
-        best = h.dist - h.hw;
-        arc = h.s;
-      }
-    }
-    return arc;
-  }
-  const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
-  return sp.project(x, z, i, hit).s;
-}
 
 function waypointsOf(sp: TrackSpline): Vector3[] {
   const out: Vector3[] = [];
@@ -167,6 +135,9 @@ export interface TrackPrep {
   blocked: (x: number, z: number) => number;
   solid: SolidPlacement;
   city: CityLayout | null;
+  /** Route branches (v31 WP4b; empty on an ordinary map) and the road queries over the main road and them. */
+  branches: BranchRoute[];
+  net: RoadNet;
 }
 
 /**
@@ -177,6 +148,15 @@ export interface TrackPrep {
  */
 export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "dataCache"> = {}): Sliced<TrackPrep> {
   const spline = new TrackSpline(map.controlPoints, map.halfWidth);
+  const branchSpecs = map.branches ?? [];
+  if (branchSpecs.length > 0) {
+    const bad = branchProblem(branchSpecs, spline.length);
+    if (bad) throw new Error(`map ${map.id}: ${bad}`);
+  }
+  const branches = branchSpecs.map((b, i) => buildBranch(b, i, spline, map.halfWidth));
+  const lenBad = branchLengthProblem(branches);
+  if (lenBad) throw new Error(`map ${map.id}: ${lenBad}`);
+  const net = new RoadNet(spline, branches);
   const bridges = [...(map.bridges ?? []), ...jumpTerrainRanges(map)]; // a mandatory jump's chasm is cut like a bridge
   yield 0.02;
   const heightsKey = `terrainHeights:${map.id}`;
@@ -192,7 +172,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     heights = new Float32Array(0);
   } else if (!heights) {
     heights = yield* scaled(
-      terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels),
+      terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels, branches.length > 0 ? net : undefined),
       0.02,
       0.3,
     );
@@ -200,9 +180,8 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   }
   const ground = tiled ? (x: number, z: number): number => tiled!.sample(x, z) : terrainSampler(map.terrain, heights!);
   const hits: RoadHit[] = [];
-  const hit = newHit();
-  const distanceToRoad = (x: number, z: number): number => splineDistanceToRoad(spline, hits, hit, x, z);
-  const roadArc = (x: number, z: number): number => splineRoadArc(spline, hits, hit, x, z);
+  const distanceToRoad = (x: number, z: number): number => net.distanceToRoad(x, z, hits);
+  const roadArc = (x: number, z: number): number => net.roadArc(x, z, hits);
   const areas = map.boundary.areas;
   // BoundarySpec.areas: an open rectangle is as good as road for the wall (distance to its edge, 0 inside)
   const boundaryDistance =
@@ -238,7 +217,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const boundary = yield* scaled(cachedBoundary(map.id, boundarySrc, map.boundary.distance), 0.3, 0.45);
   const cell = tiled ? tiled.nearCell : map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
   const pt: PlacementTrack = {
-    waypoints: waypointsOf(spline),
+    waypoints: branches.length > 0 ? [...waypointsOf(spline), ...branches.flatMap((b) => waypointsOf(b.spline))] : waypointsOf(spline),
     halfWidth: map.halfWidth,
     distanceToRoad,
     heightAt: ground,
@@ -269,7 +248,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     }
   }
   const blocked = (x: number, z: number): number => blockedField(boundarySrc, map.boundary.distance, x, z);
-  return { spline, heights: heights!, tiled, boundary, blocked, solid, city };
+  return { spline, heights: heights!, tiled, boundary, blocked, solid, city, branches, net };
 }
 
 export class Track implements TrackLayout {
@@ -300,6 +279,13 @@ export class Track implements TrackLayout {
   readonly shadowCasters: AbstractMesh[] = [];
   readonly visuals: TrackVisuals;
   readonly spline: TrackSpline;
+  /** v31 WP4b: the route branches, their piece-aware road queries and the branch info for the consumers (the minimap, the AI). */
+  readonly net: RoadNet;
+  readonly branchRoutes: readonly BranchRoute[];
+  readonly branches: BranchInfo[] = [];
+  private readonly branchBuilders: TrackBuilder[] = [];
+  /** Course phases (v31 WP4a): surface kinds set during the race, latest last (`piece` -1: every route). */
+  private readonly surfaceOverrides: { from: number; to: number; kind: RoadSurfaceKind; piece: number }[] = [];
   readonly terrain: Terrain;
   readonly checkpoints: Checkpoint[];
   readonly boundary: BoundaryContour[];
@@ -332,6 +318,8 @@ export class Track implements TrackLayout {
     this.halfWidth = map.halfWidth;
     const sp = pre.spline;
     this.spline = sp;
+    this.net = pre.net;
+    this.branchRoutes = pre.branches;
     this.length = sp.length;
     this.waypoints.push(...waypointsOf(sp));
     const bridges = map.bridges ?? [];
@@ -352,12 +340,18 @@ export class Track implements TrackLayout {
     });
     this.boundary = pre.boundary;
     for (const r of map.ramps ?? []) {
-      const g = rampGap(r);
+      const g = r.branch === undefined ? rampGap(r) : null; // a deck gap is a main-road feature
       if (g) this.rampGaps.push(g);
     }
     this.jumps = planJumps(map, sp);
     this.rampGaps.push(...jumpGaps(this.jumps)); // mandatory jumps: no road at all over the chasm
-    this.builder = new TrackBuilder(scene, sp, bridges, map.barriers ?? true, this.terrain, {
+    this.builder = new TrackBuilder(
+      scene,
+      sp,
+      bridges,
+      barriersWithGaps(map.barriers ?? true, sp.length, forkBarrierCuts(pre.branches)),
+      this.terrain,
+      {
       gaps: this.rampGaps,
       lite: opts.lite,
       colliders: opts.colliders,
@@ -373,8 +367,10 @@ export class Track implements TrackLayout {
       surfaces: this.surfaces,
       chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
       roadLooks: map.roadLooks,
-    });
+      },
+    );
     this.visuals = this.builder.visuals;
+    this.buildBranches(scene, map, opts);
     this.shadowCasters.push(...this.builder.shadowCasters);
     this.iceSheet = this.buildIceSheet(scene, map, opts);
     this.noScenery = tunnelExclusion(sp, this.tunnels, this.terrain.cell);
@@ -392,6 +388,7 @@ export class Track implements TrackLayout {
     this.spawnPlacement = map.spawn;
     this.spawn = this.placement(map.spawn);
     if (opts.dummies !== false) for (const d of map.dummies) this.dummySpots.push(this.placement(d));
+    const pieceOf = (id: string | undefined): number => this.pieceOfBranch(id);
     const downGradeAt = (d: number): number => {
       const f = sp.frame(d);
       return -f.ty / Math.max(1e-6, Math.hypot(f.tx, f.tz));
@@ -405,8 +402,9 @@ export class Track implements TrackLayout {
       this.pickupHeights.push(p.height ?? 0);
     }
     for (const r of map.ramps ?? []) {
-      this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral) });
-      this.rampFrames.push(rampFrameOf(r, sp.frame(r.distance)));
+      const piece = pieceOf(r.branch);
+      this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral, 0, piece) });
+      this.rampFrames.push(rampFrameOf(r, this.frameOfPiece(piece, r.distance)));
     }
     this.rampObjects = new Ramps(scene, this.rampFrames, { lite: opts.lite, colliders: opts.colliders });
     this.visuals.ramps.push(...this.rampObjects.tops);
@@ -414,6 +412,7 @@ export class Track implements TrackLayout {
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     for (const p of map.repairKits ?? []) this.repairKitSpots.push(this.placement(p).position);
     this.checkpoints = generateCheckpoints(sp, map);
+    if (this.branchRoutes.length > 0) pairGates(this.checkpoints, this.branchRoutes, TUNING.race.checkpoints.margin);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
     // a copy: the solid placement is memoised per map, and the city buildings are appended below
     this.obstacles = [...pre.solid.obstacles];
@@ -499,7 +498,53 @@ export class Track implements TrackLayout {
   }
 
   private placement(p: TrackPlacement): Spot {
-    return this.spotAt(p.distance, p.lateral, p.headingOffset ?? 0);
+    return this.spotAt(p.distance, p.lateral, p.headingOffset ?? 0, this.pieceOfBranch(p.branch));
+  }
+
+  /** Piece id of a branch id (0 = the main road for undefined). */
+  pieceOfBranch(id: string | undefined): number {
+    if (id === undefined) return 0;
+    const b = this.branchRoutes.find((r) => r.id === id);
+    if (!b) throw new Error(`map ${this.mapId}: unknown branch "${id}"`);
+    return b.piece;
+  }
+
+  /** The road frame at lap distance `d` on `piece` (the mapped distance on a branch). */
+  frameOfPiece(piece: number, d: number): Frame {
+    if (piece <= 0) return this.spline.frame(d);
+    const b = this.branchRoutes[piece - 1]!;
+    return b.spline.frame(arcOfLap(b, d));
+  }
+
+  /** Builds the road of every route branch (ribbon, kerbs, barriers, colliders) next to the main road's. */
+  private buildBranches(scene: Scene, map: MapDefinition, opts: TrackOptions): void {
+    const T = TUNING.track.branch;
+    for (const b of this.branchRoutes) {
+      const barriers = map.barriers === false ? false : [{ from: T.barrierOpenM, to: b.length - T.barrierOpenM }];
+      const bb = new TrackBuilder(scene, b.spline, [], barriers, this.terrain, {
+        lite: opts.lite,
+        colliders: opts.colliders,
+        kerbStyle: map.city ? "curb" : "rumble",
+        branch: true,
+        chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
+      });
+      this.branchBuilders.push(bb);
+      // the road material goes on every mesh in `visuals.ramps` (dressTrack); the rest joins the main lists
+      this.visuals.ramps.push(bb.visuals.road, ...bb.visuals.roadChunks);
+      this.visuals.lines.push(...bb.visuals.lines);
+      this.visuals.kerbs.push(...bb.visuals.kerbs);
+      this.visuals.barriers.push(...bb.visuals.barriers);
+      this.visuals.bridges.push(...bb.visuals.bridges);
+      this.shadowCasters.push(...bb.shadowCasters);
+      this.branches.push({
+        id: b.id,
+        piece: b.piece,
+        from: b.from,
+        to: b.to,
+        length: b.length,
+        waypoints: waypointsOf(b.spline),
+      });
+    }
   }
 
   /**
@@ -521,6 +566,7 @@ export class Track implements TrackLayout {
   }
 
   nearest(position: Vector3, hint?: number): NearestResult {
+    if (this.branchRoutes.length > 0) return this.nearestRouted(position, hint);
     const sp = this.spline;
     const K = sp.count;
     const { i } = sp.nearestFrame3D(
@@ -542,13 +588,108 @@ export class Track implements TrackLayout {
     };
   }
 
-  halfWidthAt(index: number): number {
+  /** `nearest` on a map with branches: the main road and every branch near the point compete by 3D distance; the winner's
+   *  result carries the mapped lap distance (`index`, `progress`) and its `piece`. */
+  private nearestRouted(position: Vector3, hint?: number): NearestResult {
+    const sp = this.spline;
+    const K = sp.count;
+    const m = sp.nearestFrame3D(
+      position.x,
+      position.y,
+      position.z,
+      hint === undefined ? undefined : hint * WAYPOINT_STEP,
+    );
+    let bestD2 = m.d2;
+    let bestI = m.i;
+    let bestB: BranchRoute | null = null;
+    const reach = TUNING.track.branch.nearM;
+    for (const b of this.branchRoutes) {
+      if (!this.net.near(b, position.x, position.z, reach)) continue;
+      const r = b.spline.nearestFrame3D(position.x, position.y, position.z);
+      if (r.d2 < bestD2) {
+        bestD2 = r.d2;
+        bestI = r.i;
+        bestB = b;
+      }
+    }
+    const nwp = this.waypoints.length;
+    if (!bestB) {
+      const hit = sp.project(position.x, position.z, bestI, this.hit);
+      let f = hit.i + hit.t;
+      if (f >= K) f -= K;
+      return {
+        index: Math.round(f / WAYPOINT_STEP) % nwp,
+        distance: hit.dist,
+        lateral: hit.lateral,
+        progress: f / K,
+        heading: Math.atan2(hit.dirX, hit.dirZ),
+        height: hit.y,
+        piece: 0,
+      };
+    }
+    const hit = bestB.spline.project(position.x, position.z, bestI, this.hit);
+    const lap = mapToLap(bestB, hit.s);
+    return {
+      index: Math.round(lap / (sp.ds * WAYPOINT_STEP)) % nwp,
+      distance: hit.dist,
+      lateral: hit.lateral,
+      progress: lap / this.length,
+      heading: Math.atan2(hit.dirX, hit.dirZ),
+      height: hit.y,
+      piece: bestB.piece,
+    };
+  }
+
+  /** `nearest` on one route piece only (the main road, or a branch): the AI's route views (src/track/routeViews.ts) steer by it. */
+  nearestOnPiece(position: Vector3, piece: number, hint?: number): NearestResult {
+    const sp = this.spline;
+    const nwp = this.waypoints.length;
+    if (piece <= 0) {
+      const { i } = sp.nearestFrame3D(
+        position.x,
+        position.y,
+        position.z,
+        hint === undefined ? undefined : hint * WAYPOINT_STEP,
+      );
+      const hit = sp.project(position.x, position.z, i, this.hit);
+      let f = hit.i + hit.t;
+      if (f >= sp.count) f -= sp.count;
+      return {
+        index: Math.round(f / WAYPOINT_STEP) % nwp,
+        distance: hit.dist,
+        lateral: hit.lateral,
+        progress: f / sp.count,
+        heading: Math.atan2(hit.dirX, hit.dirZ),
+        height: hit.y,
+        piece: 0,
+      };
+    }
+    const b = this.branchRoutes[piece - 1]!;
+    const { i } = b.spline.nearestFrame3D(position.x, position.y, position.z);
+    const hit = b.spline.project(position.x, position.z, i, this.hit);
+    const lap = mapToLap(b, hit.s);
+    return {
+      index: Math.round(lap / (sp.ds * WAYPOINT_STEP)) % nwp,
+      distance: hit.dist,
+      lateral: hit.lateral,
+      progress: lap / this.length,
+      heading: Math.atan2(hit.dirX, hit.dirZ),
+      height: hit.y,
+      piece: b.piece,
+    };
+  }
+
+  halfWidthAt(index: number, piece = 0): number {
+    if (piece > 0) {
+      const b = this.branchRoutes[piece - 1]!;
+      return b.spline.frame(arcOfLap(b, index * this.spline.ds * WAYPOINT_STEP)).hw;
+    }
     return this.spline.hw[this.spline.wrap(index * WAYPOINT_STEP)]!;
   }
 
   heightAt(x: number, z: number, nearY?: number): number {
-    const sp = this.spline;
-    const n = sp.roadHits(x, z, sp.maxHalfWidth, this.hits);
+    const net = this.net;
+    const n = net.roadHits(x, z, net.maxHalfWidth, this.hits);
     let best = this.terrain.terrainHeight(x, z);
     if (this.iceSheet !== null) {
       // the lake's ice sheet (flat at the water level, berms beside the ice lane); the shore terrain is the higher surface outside the outline
@@ -558,7 +699,7 @@ export class Track implements TrackLayout {
     for (let q = 0; q < n; q++) {
       const h = this.hits[q]!;
       if (Math.abs(h.lateral) > h.hw) continue;
-      if (this.inGap(h.s, h.lateral)) continue;
+      if (h.piece === 0 && this.inGap(h.s, h.lateral)) continue;
       const y = roadSurfaceHeight(h, h.lateral);
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
@@ -584,15 +725,32 @@ export class Track implements TrackLayout {
 
   /** (x, z) is on the ploughed ice lane (within the half-width of a road frame whose lap distance is in an "ice" surface range). */
   onIceLane(x: number, z: number): boolean {
-    if (this.surfaces.length === 0) return false;
-    const sp = this.spline;
-    const n = sp.roadHits(x, z, sp.maxHalfWidth, this.hits);
+    if (this.surfaces.length === 0 && this.surfaceOverrides.length === 0) return false;
+    const net = this.net;
+    const n = net.roadHits(x, z, net.maxHalfWidth, this.hits);
     for (let q = 0; q < n; q++) {
       const h = this.hits[q]!;
       if (Math.abs(h.lateral) > h.hw) continue;
-      if (surfaceAtDistance(this.surfaces, h.s, this.length) === "ice") return true;
+      if (this.surfaceAt(h.lap, h.piece) === "ice") return true;
     }
     return false;
+  }
+
+  /** The kind a course phase has set on the road under (x, z), or null where no override covers it (a wheel then keeps the
+   *  surface its ray hit). One cheap test while no phase changed a surface. */
+  phaseSurfaceAt(x: number, z: number): RoadSurfaceKind | null {
+    const o = this.surfaceOverrides;
+    if (o.length === 0) return null;
+    const n = this.net.roadHits(x, z, this.net.maxHalfWidth, this.hits);
+    for (let q = 0; q < n; q++) {
+      const h = this.hits[q]!;
+      if (Math.abs(h.lateral) > h.hw) continue;
+      for (let i = o.length - 1; i >= 0; i--) {
+        const r = o[i]!;
+        if ((r.piece === h.piece || r.piece === -1) && h.lap >= r.from && h.lap <= r.to) return r.kind;
+      }
+    }
+    return null;
   }
 
   /** True when the road point (lap distance s, lateral) lies in a drawbridge deck gap (no deck: heightAt skips it). */
@@ -602,11 +760,11 @@ export class Track implements TrackLayout {
   }
 
   distanceToRoad(x: number, z: number): number {
-    return splineDistanceToRoad(this.spline, this.hits, this.hit, x, z);
+    return this.net.distanceToRoad(x, z, this.hits);
   }
 
-  spotAt(distance: number, lateral: number, headingOffset = 0): Spot {
-    const f = this.spline.frame(distance);
+  spotAt(distance: number, lateral: number, headingOffset = 0, piece = 0): Spot {
+    const f = this.frameOfPiece(piece, distance);
     return {
       position: new Vector3(f.x + f.rx * lateral, f.y + f.ry * lateral, f.z + f.rz * lateral),
       heading: f.heading + headingOffset,
@@ -622,6 +780,8 @@ export class Track implements TrackLayout {
     this.iceSheetObjects?.dispose();
     this.iceSheetObjects = null;
     this.tunnelBuilder?.dispose();
+    for (const b of this.branchBuilders) b.dispose();
+    this.branchBuilders.length = 0;
     this.builder.dispose();
     this.terrain.dispose();
   }
@@ -654,8 +814,34 @@ export class Track implements TrackLayout {
     return grid;
   }
 
-  surfaceAt(distance: number): RoadSurfaceKind {
+  /** The surface at a lap distance: the latest course-phase override that covers it (`piece`: on that route; -1 = every route),
+   *  else the map's `surfaces` range, else asphalt. */
+  surfaceAt(distance: number, piece = 0): RoadSurfaceKind {
+    const o = this.surfaceOverrides;
+    for (let i = o.length - 1; i >= 0; i--) {
+      const r = o[i]!;
+      if ((r.piece === piece || r.piece === -1) && distance >= r.from && distance <= r.to) return r.kind;
+    }
     return surfaceAtDistance(this.surfaces, distance, this.length);
+  }
+
+  /** v31 WP4a: a course phase changes the surface of a lap range (on `piece`, or -1 for every route). The kind is the logical
+   *  one (`surfaceAt`); the road colliders and the road look are built once (a wet / puddle look and grip are the rain
+   *  package's, which reads `surfaceAt`). Idempotent per (range, piece): a later call for the same range replaces it. */
+  setSurfaceOverride(from: number, to: number, kind: RoadSurfaceKind, piece = -1): void {
+    const o = this.surfaceOverrides;
+    for (const r of o) {
+      if (r.from === from && r.to === to && r.piece === piece) {
+        r.kind = kind;
+        return;
+      }
+    }
+    o.push({ from, to, kind, piece });
+  }
+
+  /** Forgets every surface override (a race restart). */
+  clearSurfaceOverrides(): void {
+    this.surfaceOverrides.length = 0;
   }
 
   inTunnel(distance: number): number {

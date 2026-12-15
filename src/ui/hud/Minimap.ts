@@ -51,6 +51,8 @@ interface Pt {
 interface Geom {
   boundary: Path2D | null;
   road: Path2D;
+  /** v31 WP4b: route branches (open polylines), drawn like the road. */
+  branches: Path2D[];
   bridges: Path2D[];
   tunnels: Path2D[];
   outer: number;
@@ -146,6 +148,13 @@ export class Minimap extends Rectangle {
       minZ = Math.min(minZ, p.z);
       maxZ = Math.max(maxZ, p.z);
     }
+    for (const b of opts.branches ?? [])
+      for (const p of b) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z);
+        maxZ = Math.max(maxZ, p.z);
+      }
     if (!Number.isFinite(minX)) {
       minX = maxX = minZ = maxZ = 0;
     }
@@ -235,6 +244,16 @@ export class Minimap extends Rectangle {
       road = closed(0, n);
       road.closePath();
     }
+    const branches: Path2D[] = [];
+    for (const b of opts.branches ?? []) {
+      const path = new Path2D();
+      b.forEach((q, i) => {
+        const m = map(q.x, q.z);
+        if (i === 0) path.moveTo(m.x, m.y);
+        else path.lineTo(m.x, m.y);
+      });
+      branches.push(path);
+    }
     const step = Math.max(opts.waypointStep, 1e-3);
     const bridges: Path2D[] = [];
     for (const b of opts.bridges) {
@@ -275,6 +294,7 @@ export class Minimap extends Rectangle {
     return {
       boundary,
       road,
+      branches,
       bridges,
       tunnels,
       outer,
@@ -462,6 +482,14 @@ export class Minimap extends Rectangle {
     context.strokeStyle = "#b9c3d1";
     context.lineWidth = g.inner;
     context.stroke(g.road);
+    for (const b of g.branches) {
+      context.strokeStyle = "rgba(10,14,22,0.95)";
+      context.lineWidth = g.outer;
+      context.stroke(b);
+      context.strokeStyle = "#b9c3d1";
+      context.lineWidth = g.inner;
+      context.stroke(b);
+    }
 
     // bridges: redrawn last with an extra dark outline so the crossing reads as over/under
     for (const b of g.bridges) {

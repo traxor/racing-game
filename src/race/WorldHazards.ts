@@ -108,7 +108,10 @@ export class WorldHazards {
   /** Scratch for `forced` lookups. */
   /** Set by the session: switches a conditional mandatory jump (`BasculeEventSpec.jump`): on while the bascule's leaves are not up. */
   onBasculeJump: ((id: string, on: boolean) => void) | null = null;
+  /** Set by the session: a bascule with `closeEvent` is raised all the way (`up` true) or not. Called on every change. */
+  onBasculeUp: ((closeEvent: string, up: boolean) => void) | null = null;
   private readonly basculeJumpOn: (boolean | undefined)[] = [];
+  private readonly basculeUpOn: (boolean | undefined)[] = [];
   private readonly basc: BasculeState = { angle: 0, state: "down", opening: "half", u: -1 };
   private readonly forcedFn =(i: number): number | null => this.forcedStart[i] ?? null;
 
@@ -225,16 +228,7 @@ export class WorldHazards {
       const re = this.events[e]!;
       const poses = this.poses[e]!;
       const on = evalBodies(re, this.worldSeed, t, this.forcedStart[e] ?? null, poses);
-      if (re.kind === "bascule" && this.onBasculeJump) {
-        const id = (re.spec as BasculeEventSpec).jump;
-        if (id) {
-          const open = basculeAt(re, this.worldSeed, t, this.forcedStart[e] ?? null, this.basc).state !== "up";
-          if (this.basculeJumpOn[e] !== open) {
-            this.basculeJumpOn[e] = open;
-            this.onBasculeJump(id, open);
-          }
-        }
-      }
+      if (re.kind === "bascule") this.basculeSyncOne(e, re, t);
       for (let i = 0; i < bodies.length; i++) {
         if (!on) this.park(bodies[i]!);
         else {
@@ -244,6 +238,36 @@ export class WorldHazards {
       }
     }
     if (this.rocks) this.placeRocks(tick);
+  }
+
+  /** The bascule's switches (its conditional jump, its road-closing phase) from its pure state at `t`; called on every change only. */
+  private basculeSyncOne(e: number, re: ResolvedEvent, t: number): void {
+    const spec = re.spec as BasculeEventSpec;
+    if (!spec.jump && !spec.closeEvent) return;
+    const state = basculeAt(re, this.worldSeed, t, this.forcedStart[e] ?? null, this.basc).state;
+    if (spec.jump && this.onBasculeJump) {
+      const open = state !== "up";
+      if (this.basculeJumpOn[e] !== open) {
+        this.basculeJumpOn[e] = open;
+        this.onBasculeJump(spec.jump, open);
+      }
+    }
+    if (spec.closeEvent && this.onBasculeUp) {
+      const up = state === "up";
+      if (this.basculeUpOn[e] !== up) {
+        this.basculeUpOn[e] = up;
+        this.onBasculeUp(spec.closeEvent, up);
+      }
+    }
+  }
+
+  /** Brings the bascule switches up to date for `tick` (a replica's display path, where `prePhysics` does not run). */
+  basculeSync(tick: number): void {
+    const t = tick * DT();
+    for (let e = 0; e < this.events.length; e++) {
+      const re = this.events[e]!;
+      if (re.kind === "bascule") this.basculeSyncOne(e, re, t);
+    }
   }
 
   private placeRocks(tick: number): void {

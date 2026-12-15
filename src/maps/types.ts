@@ -24,6 +24,9 @@ export interface TrackPlacement {
   headingOffset?: number;
   /** Height above the road surface, metres (air boxes over a ramp's flight path). Default 0. */
   height?: number;
+  /** v31 WP4b: the id of a `MapDefinition.branches` entry. `distance` is then the MAIN lap distance (inside the
+   *  branch's [from, to]) and the spot lies at the same fraction of the branch. Default: the main road. */
+  branch?: string;
 }
 
 /** A marked post (MapDefinition.posts): `distance` / `lateral` as a TrackPlacement, optional collider size in metres. */
@@ -42,6 +45,8 @@ export interface ItemRow {
   spacing?: number;
   /** Lateral offset of the row's centre, + = right. Default 0. */
   lateral?: number;
+  /** v31 WP4b: the row lies on this branch (`distance` is the mapped main lap distance). Default: the main road. */
+  branch?: string;
 }
 
 /** A jump ramp on the road, aligned with the road frame at `distance` (docs/PLAN-v3-maps.md, WP3). */
@@ -66,6 +71,8 @@ export interface RampSpec {
    *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
    *  water below. Default 0 (no gap). */
   gap?: number;
+  /** v31 WP4b: the ramp stands on this branch (`distance` is the mapped main lap distance). Default: the main road. */
+  branch?: string;
 }
 
 /**
@@ -617,6 +624,9 @@ export interface BasculeEventSpec extends WorldEventBase {
   /** Id of a `conditional` mandatory jump (`MapDefinition.jumps`) that is on while the leaves are not raised all the way (down or
    *  half-open) and off while they are up (a closed road): switched every tick from the event's pure state (`WorldHazards.onBasculeJump`). */
   jump?: string;
+  /** Id of a course-phase event trigger (`MapDefinition.phases`, `{ kind: "event", id }`): fired while the leaves are raised all the way
+   *  (the road is closed) and released when they come down (`PhaseRuntime.fire` / `release`, every tick from the event's pure state). */
+  closeEvent?: string;
 }
 
 /**
@@ -665,6 +675,66 @@ export interface RockfallZoneSpec {
   restS?: number;
   /** Seconds of rumble before the first boulder leaves the cliff (default `TUNING.world.rockfall.rumbleS`). */
   rumbleS?: number;
+}
+
+/**
+ * A route branch (v31 WP4b, docs/PLAN-v31-maps.md "Changing course"): a second road between two lap distances of the main
+ * road. It forks off the main road at lap distance `from` and rejoins it at `to`; both ends take the main road's
+ * position, height, width and bank, and its direction (so the junctions blend). The branch is real road: ribbon, kerbs,
+ * colliders, terrain flattening, scenery clearance and the drivable area all follow it. A car's lap distance on the
+ * branch is `from + (arc / branch length) * (to - from)`, so positions, gaps and standings stay comparable between the
+ * routes. The main road between `from` and `to` is the other route. At most 3 branches per map, none nested, and their
+ * ranges must not overlap.
+ */
+export interface RouteBranchSpec {
+  /** Short id ("A", "B"): placements refer to it (`TrackPlacement.branch`), phases close it. */
+  id: string;
+  /** Main lap distance of the fork and of the merge (`from < to`, no wrap past the line, both inside the lap). */
+  from: number;
+  to: number;
+  /** Interior control points of the branch, in driving order (at least 2). The ends are the main road at `from` / `to`. */
+  points: ControlPoint[];
+  /** Half-width of the interior (default: the map's). The ends blend to the main road's width. */
+  halfWidth?: number;
+  /** Metres of the main road's tangent kept at each end before the branch bends away (default 30). */
+  junction?: number;
+}
+
+/** What starts a course phase (v31 WP4a). */
+export type PhaseTrigger =
+  /** The race leader starts lap `lap` (1 = at the start; 2 = the first crossing of the line). */
+  | { kind: "lap"; lap: number }
+  /** Race time `t` seconds (after GO). */
+  | { kind: "time"; t: number }
+  /** An external event: another system calls `coursePhases.fire(id)` (a world event, a trigger). */
+  | { kind: "event"; id: string };
+
+/** One change a course phase makes when it starts. */
+export type PhaseChange =
+  /** Close a lateral span of an arc range: a static blockade of cones / barriers / debris (built hidden, switched on). */
+  | {
+      kind: "closeLane";
+      /** Lap distance range on the road (`branch`: on that branch, mapped distance). */
+      from: number;
+      to: number;
+      /** Lateral span closed, metres from the centreline (+ = right). */
+      lateralFrom: number;
+      lateralTo: number;
+      branch?: string;
+      prop?: "cones" | "barrier" | "debris";
+    }
+  /** Re-open the lane an earlier phase closed (`ref` = that phase's id). */
+  | { kind: "openLane"; ref: string }
+  /** Change the surface kind of an arc range (generic over RoadSurfaceKind: asphalt, ice, wet, puddle ...). */
+  | { kind: "surface"; from: number; to: number; surface: RoadSurfaceKind; branch?: string }
+  /** Close / open a branch for the race (a closed branch is blocked and never chosen by a bot). */
+  | { kind: "branch"; branch: string; closed: boolean };
+
+/** A course phase (v31 WP4a, docs/PLAN-v31-maps.md "Changing course"): a trigger and the changes it makes. */
+export interface CoursePhaseSpec {
+  id: string;
+  trigger: PhaseTrigger;
+  changes: PhaseChange[];
 }
 export type MapScale = "sprint" | "circuit" | "grand";
 
@@ -729,6 +799,10 @@ export interface MapDefinition {
   roadLooks?: RoadLookRange[];
   /** Road tunnels. */
   tunnels?: TunnelSpec[];
+  /** v31 WP4b: alternative roads between two lap distances (at most 3, not nested). */
+  branches?: RouteBranchSpec[];
+  /** v31 WP4a: course changes during the race (lanes closed, surfaces changed, branches closed). */
+  phases?: CoursePhaseSpec[];
   /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */
   tutorialZones?: TutorialZone[];
   theme: EnvironmentTheme;

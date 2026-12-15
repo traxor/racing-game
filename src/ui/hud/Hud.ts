@@ -183,6 +183,8 @@ export interface HudOptions {
   tunnels?: readonly { from: number; to: number }[];
   /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
   waypointStep: number;
+  /** Route branches (v31 WP4b): each branch's centreline polyline, drawn beside the main road. */
+  branches?: readonly (readonly Vector3[])[];
   /** A grand-scale map (maps/scale.ts): the radar is the default and zooms by speed; sector and gap readout. */
   grand?: boolean;
   roadHalfWidth: number;

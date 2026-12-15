@@ -15,6 +15,8 @@ import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
 import { worldSpeedCap } from "./worldHazards";
+import { RouteChooser } from "./routes";
+import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
 
@@ -33,6 +35,7 @@ export class BotDriver {
   private readonly humanModel: HumanModel;
   private readonly tactics: Tactics;
   private readonly recovery = new Recovery();
+  private readonly routes: RouteChooser;
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
@@ -56,6 +59,7 @@ export class BotDriver {
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);
+    this.routes = new RouteChooser(this.seedFor(), this.spec);
     this.tactics = new Tactics(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind = new Combat(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
@@ -63,6 +67,11 @@ export class BotDriver {
 
   private seedFor(): number {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  /** The route piece this bot is driving (0 = the main road; debug / scenarios). */
+  get routePiece(): number {
+    return this.routes.piece;
   }
 
   /** The resolved spec of this bot's car (the plain class, or the assisted one). */
@@ -92,6 +101,7 @@ export class BotDriver {
     this.humanModel.reset(this.rng, this.skillValue);
     this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
     this.recovery.reset();
+    this.routes.reset();
     this.combatMind.reset(this.skillValue, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
     this.tactics.itemOffset = 0;
@@ -119,6 +129,12 @@ export class BotDriver {
    */
   input(car: Car, track: TrackLayout, traffic: Traffic | null = null, race: BotRaceView | null = null): InputState {
     const dt = TUNING.sim.fixedDt;
+    if (hasBranches(track)) {
+      const n = track.nearest(car.position);
+      const hp = car.health / car.spec.damage.maxHealth;
+      this.routes.view(track, n.progress * track.length, n.piece ?? 0, this.aLatBase, race?.closedPieces, hp < 0.5);
+      track = routeView(track, this.routes.piece, race?.closures, race?.closureKey);
+    } else if (race?.closures && race.closures.length > 0) track = routeView(track, 0, race.closures, race.closureKey);
     const rec = this.recovery;
     if (rec.begin(car)) {
       resetControlMemory(this.mem);

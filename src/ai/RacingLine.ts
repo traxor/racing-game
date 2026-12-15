@@ -415,6 +415,19 @@ export function* computeRacingLineGen(track: TrackLayout): Sliced<RacingLine> {
       }
     }
   }
+  // Closed lane spans of a course phase (a route view built for one, track/routeViews.ts): a wall at the span's edge on the
+  // side with more room plus the clearance, in full along the span and opening like a dummy's cap beyond it.
+  for (const c of track.laneClosures ?? []) {
+    const reachM = (2 * (track.halfWidth + 4)) / cfg.dummyOpen;
+    for (let d = c.from - reachM; d <= c.to + reachM + 1e-9; d += h) {
+      const i = wpIndex(track, d);
+      const open = cfg.dummyOpen * Math.max(0, c.from - d, d - c.to);
+      const rightRoom = lim[i]! - c.lateralTo;
+      const leftRoom = c.lateralFrom + lim[i]!;
+      if (rightRoom >= leftRoom) lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, c.lateralTo + TUNING.phases.lineClearM - open));
+      else hi[i] = Math.max(lo[i]!, Math.min(hi[i]!, c.lateralFrom - TUNING.phases.lineClearM + open));
+    }
+  }
   const near = (i: number, c: Corner): boolean => {
     // is waypoint i within the corner, or `margin` waypoints of it?
     const m = Math.ceil((cfg.turnInMetres * 2) / h);

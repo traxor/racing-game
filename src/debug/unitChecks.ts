@@ -1,6 +1,7 @@
 // Pure-logic unit suites, part of `npm run sim` (names start with "unit: ", so `npm run sim -- unit` runs only these).
 // DOM-free, deterministic and fast; replaces the old scripts/probes/{app,menu-logic,solid-hash}.ts probes.
 // Protocol validation, scenario format and interpolation suites live in unitChecksProtocol.ts.
+import { branchSuites } from "./unitChecksBranches";
 import { Scene } from "@babylonjs/core/scene";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { DEFAULT_SETTINGS } from "../app/AppState";
@@ -799,6 +800,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
+    "branch-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "rain-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" }, // the city-test layout (v31 WP5)
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
@@ -1042,6 +1044,7 @@ export function unitSuites(): UnitSuite[] {
     ...setupSuites(),
     ...activitySuites(),
     ...resetConfirmSuites(),
+    ...branchSuites(),
     ...idleWarningSuites(),
     ...hostLoadSuites(),
     ...scoreboardSuites(),

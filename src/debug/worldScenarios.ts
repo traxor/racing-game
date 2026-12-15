@@ -213,6 +213,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
 
   await run(EVENTS_SCENARIO_NAMES[9]!, 1, 22, (r, s) => {
     let mismatch = 0;
+    let phaseMismatch = 0;
     let up = 0;
     let down = 0;
     let moved = 0;
@@ -223,6 +224,9 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
       const on = s.debug.jumps().find((j) => j.id === "bascule-jump")?.enabled ?? false;
       // the switch is set before a tick's physics step: it may trail the state read after the step by one tick
       if (on !== (state !== "up") && on !== (prev !== "up")) mismatch++;
+      const closed = s.debug.coursePhases().active.includes("bridge-closed");
+      // the road-closing phase follows the leaves the same way (set before a tick's physics step: one tick of lag at most)
+      if (closed !== (state === "up") && closed !== (prev === "up")) phaseMismatch++;
       prev = state;
       if (state === "up") up++;
       else if (state === "down") down++;
@@ -230,6 +234,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     }
     log(`  down ${down} half ${moved} up ${up} ticks, ${mismatch} mismatches`);
     r.ok("the jump always follows the leaves", mismatch === 0, String(mismatch), "0");
+    r.ok("the road-closing course phase follows the leaves (closed while up, open again after)", phaseMismatch === 0, String(phaseMismatch), "0");
     r.ok("the leaves were down and rose at least once", down > 0 && up + moved > 0, `${down} / ${up + moved}`, "> 0");
   });
 
@@ -279,6 +284,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
       const wh = session.worldHazards!;
       const L = session.track.length;
       const spots = wh.events.filter((e) => e.kind === "train" || e.kind === "aircraft").map((e) => e.crossings[0]!.distance);
+      const busy = new Set<number>();
       const was = session.cars.map(() => false);
       const lastS = session.cars.map(() => 0);
       let passes = 0;
@@ -294,6 +300,13 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
         session.debug.advance(DT);
         const snap = session.debug.snapshot();
         if (snap.phase === "finished") break;
+        // the crossings whose event is warning or running now: a bot that sees the warning slows down for them
+        busy.clear();
+        for (const e of session.debug.worldEvents()) {
+          if (e.phase !== "warn" && e.phase !== "active") continue;
+          const re = wh.events.find((x) => x.id === e.id);
+          if (re && (re.kind === "train" || re.kind === "aircraft")) busy.add(re.crossings[0]!.distance);
+        }
         for (let i = 0; i < session.racers.length; i++) {
           const car = session.cars[i]!;
           const s = session.track.nearest(car.position).progress * L;
@@ -302,7 +315,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
             const a = lastS[i]!;
             const crossed = (a < d && s >= d && s - a < 50) || (a > L - 50 && s < 50 && d < 50);
             if (crossed && snap.phase === "racing") passes++;
-            if (car.speedKmh < 3 && snap.phase === "racing" && d - s > 0 && d - s < 40) stops++;
+            if (car.speedKmh < 60 && snap.phase === "racing" && d - s > 0 && d - s < 90 && busy.has(d)) stops++;
           }
           lastS[i] = s;
           if (car.wrecked && !was[i]) {
@@ -327,7 +340,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     log(`  expert: ${e.passes} passes, ${e.wrecks} wrecks, ${e.stops} stopped ticks`);
     rec.ok("the bots raced past the crossings (30+ passes)", e.passes >= 30, String(e.passes), ">= 30");
     rec.ok("at most 1 wreck per 20 crossings", e.wrecks * 20 <= Math.max(20, e.passes), `${e.wrecks} / ${e.passes}`, "<= 1 per 20");
-    rec.ok("they stopped for a window at least once (they see the warning)", e.stops > 0, String(e.stops), "> 0");
+    rec.ok("they slowed for a warned crossing at least once (they see the warning)", e.stops > 0, String(e.stops), "> 0");
     results.push({ name: EVENTS_SCENARIO_NAMES[7]!, ok: rec.checks.every((c) => c.ok), checks: rec.checks });
   }
   if (want(EVENTS_SCENARIO_NAMES[8]!)) {

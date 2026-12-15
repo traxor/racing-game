@@ -56,6 +56,10 @@ export interface RoadHit {
   dirZ: number;
   /** Centreline height gradient along the road (dy per metre of horizontal travel). */
   slope: number;
+  /** Route piece of the road (0 = the main road, 1.. = a branch; set by RoadNet, a plain spline always writes 0). */
+  piece: number;
+  /** Lap distance of the projection: `s` on the main road, the mapped distance on a branch (track/branches.ts). */
+  lap: number;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -73,9 +77,12 @@ export function roadSurfaceHeight(hit: Pick<RoadHit, "y" | "bank" | "cosPitch">,
 }
 
 export class TrackSpline {
-  /** Lap length, metres. */
+  /** Lap length, metres (an open spline: its arc length). */
   readonly length: number;
-  /** Number of frames (a multiple of WAYPOINT_STEP). Frame 0 = start line = control point 0. */
+  /** false: an open spline (a route branch, docs/PLAN-v31-maps.md WP4b): frames 0..count-1 run from its start to its end,
+   *  nothing wraps. Default true: the closed lap. */
+  readonly closed: boolean;
+  /** Number of frames (closed: a multiple of WAYPOINT_STEP; open: that plus one, the end frame). Frame 0 = start line = control point 0. */
   readonly count: number;
   /** Frame spacing, metres (about 1). */
   readonly ds: number;
@@ -106,9 +113,14 @@ export class TrackSpline {
   private readonly gh: number;
   private readonly cells: Int32Array[];
 
-  constructor(points: readonly ControlPoint[], defaultHalfWidth: number) {
+  /**
+   * `open`: the list is the centreline of an open road including a phantom point at each end (the first and the last point
+   * only steer the end tangents; the road runs from points[1] to points[n-2]).
+   */
+  constructor(points: readonly ControlPoint[], defaultHalfWidth: number, open = false) {
     const n = points.length;
     if (n < 4) throw new Error("TrackSpline needs at least 4 control points");
+    this.closed = !open;
     // 5 channels: x, y, z, halfWidth, bank
     const P = points.map((p) => [p.x, p.y, p.z, p.halfWidth ?? defaultHalfWidth, p.bank ?? 0]);
     const out = [0, 0, 0, 0, 0];
@@ -137,7 +149,9 @@ export class TrackSpline {
     const cum: number[] = [];
     let total = 0;
     let prev: number[] | null = null;
-    for (let seg = 0; seg < n; seg++) {
+    const segFirst = open ? 1 : 0;
+    const segEnd = open ? n - 2 : n; // exclusive
+    for (let seg = segFirst; seg < segEnd; seg++) {
       const a = P[seg]!;
       const b = P[(seg + 1) % n]!;
       const chord = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!);
@@ -150,14 +164,16 @@ export class TrackSpline {
         cum.push(total);
       }
     }
-    evalAt(0, 0, out);
+    if (open) evalAt(n - 3, 1, out);
+    else evalAt(0, 0, out);
     total += Math.hypot(out[0]! - prev![0]!, out[1]! - prev![1]!, out[2]! - prev![2]!);
-    segT.push(n);
+    segT.push(open ? n - 2 : n);
     cum.push(total);
 
     this.length = total;
-    this.count = Math.max(WAYPOINT_STEP * 4, WAYPOINT_STEP * Math.round(total / WAYPOINT_STEP));
-    this.ds = total / this.count;
+    const segCount = Math.max(WAYPOINT_STEP * 4, WAYPOINT_STEP * Math.round(total / WAYPOINT_STEP));
+    this.ds = total / segCount;
+    this.count = open ? segCount + 1 : segCount;
     const K = this.count;
     const f64 = (): Float64Array => new Float64Array(K);
     this.px = f64();
@@ -186,7 +202,7 @@ export class TrackSpline {
       const c1 = cum[j + 1]!;
       const f = c1 > c0 ? (s - c0) / (c1 - c0) : 0;
       const st = segT[j]! + (segT[j + 1]! - segT[j]!) * f;
-      const seg = Math.min(n - 1, Math.floor(st));
+      const seg = Math.min(open ? n - 3 : n - 1, Math.floor(st));
       evalAt(seg, st - seg, out);
       this.px[k] = out[0]!;
       this.py[k] = out[1]!;
@@ -197,8 +213,8 @@ export class TrackSpline {
     // frames
     let maxHw = 0;
     for (let k = 0; k < K; k++) {
-      const a = (k + 1) % K;
-      const b = (k - 1 + K) % K;
+      const a = open ? Math.min(k + 1, K - 1) : (k + 1) % K;
+      const b = open ? Math.max(k - 1, 0) : (k - 1 + K) % K;
       let tx = this.px[a]! - this.px[b]!;
       let ty = this.py[a]! - this.py[b]!;
       let tz = this.pz[a]! - this.pz[b]!;
@@ -231,8 +247,10 @@ export class TrackSpline {
     this.maxHalfWidth = maxHw;
     const W = 3;
     for (let k = 0; k < K; k++) {
-      const dh = wrapAngle(this.heading[(k + W) % K]! - this.heading[(k - W + K) % K]!);
-      this.curvature[k] = dh / (2 * W * this.ds);
+      const ka = open ? Math.min(k + W, K - 1) : (k + W) % K;
+      const kb = open ? Math.max(k - W, 0) : (k - W + K) % K;
+      const dh = wrapAngle(this.heading[ka]! - this.heading[kb]!);
+      this.curvature[k] = dh / ((open ? ka - kb : 2 * W) * this.ds);
     }
 
     // spatial grid
@@ -259,20 +277,31 @@ export class TrackSpline {
     this.cells = lists.map((l) => Int32Array.from(l));
   }
 
-  /** Wraps any frame index into 0..count-1. */
+  /** Wraps any frame index into 0..count-1 (an open spline clamps instead). */
   wrap(i: number): number {
     const K = this.count;
+    if (!this.closed) return i < 0 ? 0 : i >= K ? K - 1 : i;
     return ((i % K) + K) % K;
   }
 
-  /** Interpolated frame at arc length s (any real; wrapped). */
+  /** Interpolated frame at arc length s (any real; wrapped; an open spline clamps to its ends). */
   frame(s: number): Frame {
     const K = this.count;
     let u = s / this.ds;
-    u = ((u % K) + K) % K;
-    const i = Math.floor(u);
-    const t = u - i;
-    const j = (i + 1) % K;
+    let i: number;
+    let t: number;
+    let j: number;
+    if (this.closed) {
+      u = ((u % K) + K) % K;
+      i = Math.floor(u);
+      t = u - i;
+      j = (i + 1) % K;
+    } else {
+      u = u < 0 ? 0 : u > K - 1 ? K - 1 : u;
+      i = Math.min(Math.floor(u), K - 2);
+      t = u - i;
+      j = i + 1;
+    }
     const mix = (a: Float64Array): number => a[i]! + (a[j]! - a[i]!) * t;
     const norm = (x: number, y: number, z: number): [number, number, number] => {
       const l = Math.hypot(x, y, z) || 1;
@@ -379,12 +408,13 @@ export class TrackSpline {
   /** Projects (x, z) onto the polyline around frame i (segments i-1..i and i..i+1). */
   project(x: number, z: number, i: number, out: RoadHit): RoadHit {
     const K = this.count;
+    const closed = this.closed;
     let bestJ = i;
     let bestT = 0;
     let bestD2 = Infinity;
     for (let seg = 0; seg < 2; seg++) {
-      const j = this.wrap(i - 1 + seg);
-      const k = (j + 1) % K;
+      const j = closed ? this.wrap(i - 1 + seg) : Math.min(Math.max(i - 1 + seg, 0), K - 2);
+      const k = closed ? (j + 1) % K : j + 1;
       const ax = this.px[j]!;
       const az = this.pz[j]!;
       const bx = this.px[k]! - ax;
@@ -402,7 +432,7 @@ export class TrackSpline {
       }
     }
     const j = bestJ;
-    const k = (j + 1) % K;
+    const k = closed ? (j + 1) % K : j + 1;
     const t = bestT;
     const ax = this.px[j]!;
     const az = this.pz[j]!;
@@ -426,6 +456,8 @@ export class TrackSpline {
     out.slope = dy / len;
     out.cosPitch = 1 / Math.sqrt(1 + out.slope * out.slope);
     out.s = (j + t) * this.ds;
+    out.piece = 0;
+    out.lap = out.s;
     out.dirX = dirX;
     out.dirZ = dirZ;
     return out;
@@ -469,7 +501,7 @@ export class TrackSpline {
     for (let q = 1; q < m; q++) if (sorted[q]! - sorted[q - 1]! > 3) runs.push(q);
     runs.push(m);
     const nRuns = runs.length - 1;
-    const wrapMerged = nRuns > 1 && sorted[0]! + K - sorted[m - 1]! <= 3;
+    const wrapMerged = this.closed && nRuns > 1 && sorted[0]! + K - sorted[m - 1]! <= 3;
     const bestOf = (from: number, to: number): { i: number; d: number } => {
       let bi = -1;
       let bd = Infinity;
@@ -511,5 +543,20 @@ export class TrackSpline {
 }
 
 export function newHit(): RoadHit {
-  return { i: 0, t: 0, dist: 0, lateral: 0, y: 0, hw: 0, bank: 0, cosPitch: 1, s: 0, dirX: 0, dirZ: 1, slope: 0 };
+  return {
+    i: 0,
+    t: 0,
+    dist: 0,
+    lateral: 0,
+    y: 0,
+    hw: 0,
+    bank: 0,
+    cosPitch: 1,
+    s: 0,
+    dirX: 0,
+    dirZ: 1,
+    slope: 0,
+    piece: 0,
+    lap: 0,
+  };
 }

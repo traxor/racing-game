@@ -321,15 +321,37 @@ export class RaceManager {
     for (let j = 0; j < N; j++) {
       const idx = (start + j) % N;
       const g = gates[idx]!;
-      const near = g.halfSpan + NEAR_MARGIN;
-      const dx = cur.x - g.x;
-      const dz = cur.z - g.z;
-      if (dx * dx + dz * dz > near * near) continue;
-      if (gateCrossing(prev, cur, g, win) !== 1) continue;
+      if (!this.crossedForward(prev, cur, g, win)) continue;
       if (idx === s.next) this.passGate(s, idx);
       else if (this.isAhead(s, idx)) s.missed = true;
       // else: a gate already passed this lap (respawned on it, spun round next to it): ignored
     }
+  }
+
+  /** Did the car cross gate `g` forward this tick, on the gate itself or on any of its twins on the route branches (v31 WP4b)? */
+  private crossedForward(
+    prev: { x: number; y: number; z: number },
+    cur: { x: number; y: number; z: number },
+    g: Checkpoint,
+    win: number,
+  ): boolean {
+    if (this.crossedOne(prev, cur, g, win)) return true;
+    const alts = g.alts;
+    if (alts !== undefined) for (let a = 0; a < alts.length; a++) if (this.crossedOne(prev, cur, alts[a]!, win)) return true;
+    return false;
+  }
+
+  private crossedOne(
+    prev: { x: number; y: number; z: number },
+    cur: { x: number; y: number; z: number },
+    g: Checkpoint,
+    win: number,
+  ): boolean {
+    const near = g.halfSpan + NEAR_MARGIN;
+    const dx = cur.x - g.x;
+    const dz = cur.z - g.z;
+    if (dx * dx + dz * dz > near * near) return false;
+    return gateCrossing(prev, cur, g, win) === 1;
   }
 
   /** A gate the car has not reached yet this lap, i.e. one that skipping `next` would get it to. */

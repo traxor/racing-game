@@ -9,7 +9,11 @@ export function expandItemRows(rows: readonly ItemRow[], defaultSpacing: number)
     const n = Math.max(1, Math.floor(r.count));
     const gap = r.spacing ?? defaultSpacing;
     const c = r.lateral ?? 0;
-    for (let k = 0; k < n; k++) out.push({ distance: r.distance, lateral: c + (k - (n - 1) / 2) * gap });
+    for (let k = 0; k < n; k++) {
+      const p: TrackPlacement = { distance: r.distance, lateral: c + (k - (n - 1) / 2) * gap };
+      if (r.branch !== undefined) p.branch = r.branch;
+      out.push(p);
+    }
   }
   return out;
 }
@@ -24,6 +28,9 @@ export function allPickupPlacements(
 ): TrackPlacement[] {
   const air = (map.ramps ?? [])
     .filter((r) => r.airBox)
-    .map((r) => airBoxPlacement(r, { downGrade: downGradeAt?.(r.distance) ?? 0 }));
+    .map((r) => {
+      const p = airBoxPlacement(r, { downGrade: downGradeAt?.(r.distance) ?? 0 });
+      return r.branch !== undefined ? { ...p, branch: r.branch } : p;
+    });
   return [...map.pickups, ...expandItemRows(map.itemRows ?? [], defaultSpacing), ...air];
 }

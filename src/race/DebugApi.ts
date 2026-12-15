@@ -94,6 +94,8 @@ export interface DebugHost {
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
   forceEvent(id: string): boolean;
   worldEvents(): WorldEventDebug[];
+  coursePhases(): ReturnType<DebugApi["coursePhases"]>;
+  firePhase(id: string): string[];
   jumps(): JumpState[];
   setJumpEnabled(id: string, on: boolean): boolean;
   forceZones(): { id: string; level: number; strength: number; look: string }[];
@@ -264,6 +266,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectateState: () => host.spectateState(),
     forceEvent: (id) => host.forceEvent(id),
     worldEvents: () => host.worldEvents(),
+    coursePhases: () => host.coursePhases(),
+    firePhase: (id) => host.firePhase(id),
     jumps: () => host.jumps(),
     setJumpEnabled: (id, on) => host.setJumpEnabled(id, on),
     forceZones: () => host.forceZones(),

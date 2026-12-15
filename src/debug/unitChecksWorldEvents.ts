@@ -17,6 +17,7 @@ import {
   scheduleProblem,
 } from "../race/worldEventMath";
 import type { CycleInfo, ResolveContext } from "../race/worldEventMath";
+import { CoursePhases } from "../race/CoursePhases";
 import { raceCueList } from "../audio/sfx/raceCues";
 import { isNetRock } from "../net/protocol";
 import type { UnitSuite } from "./unitChecks";
@@ -227,12 +228,26 @@ function cues(r: UnitRecorder): void {
   r.ok("a map with them does", world.includes("trainHorn") && world.includes("crossingBell") && world.includes("jetPass") && world.includes("rockRumble") && world.includes("rockThud") && world.includes("rockShatter"));
 }
 
+function phaseRelease(r: UnitRecorder): void {
+  const cp = new CoursePhases(
+    [{ id: "closed", trigger: { kind: "event", id: "up" }, changes: [{ kind: "closeLane", from: 10, to: 20, lateralFrom: -5, lateralTo: 5 }] }],
+    () => 0,
+  );
+  r.eq("fire starts the phase", cp.fire("up"), ["closed"]);
+  r.eq("the lane is closed", cp.effects().closures.length, 1);
+  r.eq("release ends it", cp.release("up"), ["closed"]);
+  r.eq("the lane is open again", cp.effects().closures.length, 0);
+  r.eq("release is idempotent", cp.release("up"), []);
+  r.eq("it can close again", cp.fire("up"), ["closed"]);
+}
+
 export function worldEventSuites(): UnitSuite[] {
   return [
     { name: "unit: world events schedule (periodicity, jitter bounds, seeds)", run: schedule },
     { name: "unit: world events crossings (phases, windows, forced start)", run: crossings },
     { name: "unit: world events crane (one container, two slots)", run: crane },
     { name: "unit: rockfall plans (arcs, landing range, trigger, net list)", run: rocks },
+    { name: "unit: course phase release (a repeating event closes and opens the road)", run: phaseRelease },
     { name: "unit: hazard warning pick", run: warnings },
     { name: "unit: world hazard audio cues are per map", run: cues },
   ];
