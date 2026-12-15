@@ -88,6 +88,8 @@ export class RaycastVehicle {
   knockGrip = 1;
   /** The road's wetness 0..1 (rain, v31 WP5; Car sets it each tick from the session's weather). */
   wetness = 0;
+  /** A course phase's surface under the car this tick (null: none); replaces a road wheel's surface in `classify`. */
+  phaseSurface: "asphalt" | "ice" | "wet" | "puddle" | null = null;
   /** Mean oily level of the four wheels, 0..1, and whether a wheel is in a slick now (Car sets them each tick; TUNING.weapons.oil). */
   oilLevel = 0;
   oilInSlick = false;
@@ -377,7 +379,8 @@ export class RaycastVehicle {
   }
 
   private classify(w: WheelState, body: PhysicsBody | undefined, x: number, z: number): void {
-    const surface = surfaceOfHit(body, x, z);
+    let surface = surfaceOfHit(body, x, z);
+    if (this.phaseSurface !== null && surface !== "offroad") surface = this.phaseSurface;
     w.surface = surface;
     w.wet = wheelWetness(surface, this.wetness);
     w.offRoad = surface === "offroad";

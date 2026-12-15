@@ -103,3 +103,20 @@ export class FrameLimiter {
     this.elapsed = 0;
   }
 }
+
+const RAIN_RANK = { off: 0, low: 1, medium: 2, high: 3 } as const;
+
+/** A grand map on a phone caps the rain at the profile's quality (`low`: light streaks, light spray) and drops the lens
+ *  droplets; "off" stays off. Applied to the race's GraphicsConfig wherever it is taken (build and live changes). */
+export function grandPhoneRain<G extends { rain: keyof typeof RAIN_RANK; rainLens: boolean }>(
+  graphics: G,
+  profile: GrandPhoneProfile | null,
+): G {
+  if (!profile) return graphics;
+  if (RAIN_RANK[graphics.rain] <= RAIN_RANK[profile.rain] && !graphics.rainLens) return graphics;
+  return {
+    ...graphics,
+    rain: RAIN_RANK[graphics.rain] > RAIN_RANK[profile.rain] ? profile.rain : graphics.rain,
+    rainLens: false,
+  };
+}

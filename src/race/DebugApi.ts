@@ -91,6 +91,8 @@ export interface DebugHost {
   /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
   setRain(intensity: number | null): number;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  coursePhases(): ReturnType<DebugApi["coursePhases"]>;
+  firePhase(id: string): string[];
   jumps(): JumpState[];
   setJumpEnabled(id: string, on: boolean): boolean;
   forceZones(): { id: string; level: number; strength: number; look: string }[];
@@ -259,6 +261,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectateCycle: (dir) => host.spectateCycle(dir),
     setRain: (intensity) => host.setRain(intensity),
     spectateState: () => host.spectateState(),
+    coursePhases: () => host.coursePhases(),
+    firePhase: (id) => host.firePhase(id),
     jumps: () => host.jumps(),
     setJumpEnabled: (id, on) => host.setJumpEnabled(id, on),
     forceZones: () => host.forceZones(),

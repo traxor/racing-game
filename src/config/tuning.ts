@@ -60,6 +60,15 @@ export const TUNING = {
       cuttingLength: 40, // m before and after each portal where the mountain eases back to the ordinary terrain
       cameraMargin: 0.5, // m: the chase camera stays this far inside the walls and below the arch
     },
+    // Route branches (MapDefinition.branches, v31 WP4b, src/track/branches.ts).
+    branch: {
+      junctionM: 12, // m of the main road's tangent kept at the fork and before the merge (the branch is the main road's width and heading there)
+      lift: 0.012, // m: the branch road ribbon rides this far above a coincident main road (no z-fighting at the junction)
+      nearM: 40, // m: a branch is only searched for a point within this distance of its bounding box
+      barrierOpenM: 45, // m: no road-edge barrier on the main road this far past a fork / before a merge, and none on the branch's first / last stretch (the mouth stays open)
+      barrierBackM: 10, // m: the main road's barrier gap starts this far before a fork and ends this far after a merge
+      minLenRatio: 0.55, // a branch shorter than this share of the main road it replaces (or longer than 1 / this) is a map bug (unit check)
+    },
   },
 
   car: {
@@ -1131,6 +1140,13 @@ export const TUNING = {
     // Skidpad lateral acceleration per class (m/s^2), from the measurement table in `carClasses` below. A `cars:`
     // check will verify these against a fresh measurement (step 2).
     classGrip: { striker: 22.7, bulwark: 21.8, wasp: 22.9, lance: 19.9 },
+    // Route choice at a fork (src/ai/routes.ts, v31 WP4b): the bot weighs the estimated time of each route.
+    route: {
+      decideM: 220, // m before a fork at which a bot picks its route
+      prefJitterS: 4, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
+      hurtS: 4, // s a route with a repair kit is worth to a bot below half health
+      mouthM: 40, // m past a fork / before a merge (x2): the roads overlap there (nearest road is a toss-up), so the route chosen stands
+    },
     // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.
     line: {
       margin: 1.6, // m kept between the line and the road edge (Bulwark half width 1.0 plus room)
@@ -2013,6 +2029,14 @@ export const TUNING = {
   },
 
   // Wreck respawn on the road and spawn protection (docs/PLAN-v28-respawn.md). Sim data: track/roadAnchor.ts.
+  // Course phases (MapDefinition.phases, v31 WP4a, src/race/CoursePhases.ts).
+  phases: {
+    blockadeHeight: 1.1, // m: the blockade collider (cones / barriers / debris) stands this high
+    blockadeDepth: 2.2, // m: its extent along the road
+    clearM: 1.0, // m the bots keep from a closed lane's edge
+    lineClearM: 1.8, // m the racing line keeps from a closed lane's edge (a car's half width plus a gap)
+  },
+
   respawn: {
     edgeMarginM: 1.5, // m kept from the road edge: an anchor needs this much road beside it, a respawn is clamped inside it
     backM: 8, // m a respawn is moved back along the road from the anchor (out of the blast / fire that wrecked it)

@@ -197,6 +197,9 @@ export interface RacerSpec {
   autopilotSpeedKmh?: number;
   /** autopilot only: cornering limit (m/s^2) of its speed profile. Default TUNING.autopilot.lateralAccel. */
   autopilotLateralAccel?: number;
+  /** autopilot only, maps with route branches (v31 WP4b): the route it drives: a branch id, or "main" for the main road
+   *  through every branch's range. Default: the nearest road (the main road unless it starts on a branch). */
+  autopilotRoute?: string;
   /** Car class (vehicle/CarClass.ts). Default striker. */
   carClass?: CarClassId;
   /** ai only: the bot's difficulty. Default "medium". */
@@ -444,6 +447,10 @@ export interface DebugApi {
   setRain(intensity: number | null): number;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Course phases (v31 WP4a): the map's phase ids, the ones that started (in order), the closed branches and the closed lane spans. */
+  coursePhases(): { phases: string[]; active: string[]; closedBranches: string[]; closures: { ref: string; from: number; to: number; piece: number }[] };
+  /** Debug (v31 WP4a): starts the phases an event id triggers (or the phase of that id). Returns the phase ids started. */
+  firePhase(id: string): string[];
   /** Mandatory jumps (v31, race/Jumps.ts): id, enabled, lip / gap / run-up metres, design speeds, falls, assist ticks. */
   jumps(): {
     id: string;
