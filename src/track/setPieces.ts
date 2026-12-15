@@ -5,12 +5,24 @@ import type { MapDefinition, SceneryClearSpec, SetPieceSpec } from "../maps/type
 import type { SolidObstacle } from "./TrackLayout";
 
 /** The solid obstacles of a map's set pieces. `ground` gives the terrain height under a point (the piece's base). */
-export function setPieceObstacles(specs: readonly SetPieceSpec[] | undefined, ground: (x: number, z: number) => number): SolidObstacle[] {
+export function setPieceObstacles(
+  specs: readonly SetPieceSpec[] | undefined,
+  ground: (x: number, z: number) => number,
+): SolidObstacle[] {
   const out: SolidObstacle[] = [];
   for (const p of specs ?? []) {
     if (p.kind === "box" && p.solid) {
       const g = p.abs ? (p.y ?? 0) : ground(p.x, p.z) + (p.y ?? 0);
-      out.push({ kind: "building", x: p.x, y: g, z: p.z, radius: p.w / 2, halfAlong: p.d / 2, heading: p.heading ?? 0, height: p.h });
+      out.push({
+        kind: "building",
+        x: p.x,
+        y: g,
+        z: p.z,
+        radius: p.w / 2,
+        halfAlong: p.d / 2,
+        heading: p.heading ?? 0,
+        height: p.h,
+      });
     } else if (p.kind === "cylinder" && p.solid) {
       const g = p.abs ? (p.y ?? 0) : ground(p.x, p.z) + (p.y ?? 0);
       out.push({ kind: "rock", x: p.x, y: g, z: p.z, radius: Math.max(p.r, p.rTop ?? 0), height: p.h });
@@ -34,7 +46,11 @@ function footprint(p: SetPieceSpec): { x: number; z: number; r: number } | null 
     case "cylinder":
       return { x: p.x, z: p.z, r: Math.max(p.r, p.rTop ?? 0) + 2 };
     case "beam":
-      return { x: (p.from[0] + p.to[0]) / 2, z: (p.from[2] + p.to[2]) / 2, r: Math.hypot(p.to[0] - p.from[0], p.to[2] - p.from[2]) / 2 + p.w + 2 };
+      return {
+        x: (p.from[0] + p.to[0]) / 2,
+        z: (p.from[2] + p.to[2]) / 2,
+        r: Math.hypot(p.to[0] - p.from[0], p.to[2] - p.from[2]) / 2 + p.w + 2,
+      };
     default:
       return null;
   }
@@ -51,7 +67,9 @@ function segDist(x: number, z: number, ax: number, az: number, bx: number, bz: n
 
 /** (x, z) where nothing may grow: within `halfWidth` of a clear corridor, or inside a set piece's footprint. Undefined when the
  *  map has neither. Bucketed on a coarse grid so the per-candidate cost stays a handful of segment tests. */
-export function setPieceExclusion(map: Pick<MapDefinition, "setPieces" | "sceneryClear">): ((x: number, z: number) => boolean) | undefined {
+export function setPieceExclusion(
+  map: Pick<MapDefinition, "setPieces" | "sceneryClear">,
+): ((x: number, z: number) => boolean) | undefined {
   const corridors: SceneryClearSpec[] = map.sceneryClear ?? [];
   const circles: { x: number; z: number; r: number }[] = [];
   for (const p of map.setPieces ?? []) {
@@ -78,7 +96,14 @@ export function setPieceExclusion(map: Pick<MapDefinition, "setPieces" | "scener
     for (let i = 0; i + 1 < c.line.length; i++) {
       const [ax, az] = c.line[i]!;
       const [bx, bz] = c.line[i + 1]!;
-      add([ax, az, bx, bz, c.halfWidth], Math.min(ax, bx), Math.max(ax, bx), Math.min(az, bz), Math.max(az, bz), c.halfWidth);
+      add(
+        [ax, az, bx, bz, c.halfWidth],
+        Math.min(ax, bx),
+        Math.max(ax, bx),
+        Math.min(az, bz),
+        Math.max(az, bz),
+        c.halfWidth,
+      );
     }
   for (const c of circles) add([c.x, c.z, c.x, c.z, c.r], c.x, c.x, c.z, c.z, c.r);
   return (x, z) => {

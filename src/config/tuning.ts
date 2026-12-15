@@ -2469,6 +2469,7 @@ export const TUNING = {
     "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
     "thames-reach": { medium: [0, 0, 105, 328, 1213000, 93], high: [0, 0, 126, 368, 1213000, 95] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
+    "iron-gorge": { medium: [5460, 146, 0, 0, 243000, 504], high: [9320, 191, 0, 0, 243000, 782] }, // v31: measured x 1.05
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };

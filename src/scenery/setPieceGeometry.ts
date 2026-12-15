@@ -64,7 +64,16 @@ function rot(x: number, z: number, heading: number, u: number, v: number): [numb
   return [x + cs * u + sn * v, z - sn * u + cs * v];
 }
 
-export function addBox(s: Soup, x: number, y0: number, z: number, w: number, h: number, d: number, heading: number): void {
+export function addBox(
+  s: Soup,
+  x: number,
+  y0: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  heading: number,
+): void {
   const k: [number, number][] = [
     [-w / 2, -d / 2],
     [w / 2, -d / 2],
@@ -82,7 +91,16 @@ export function addBox(s: Soup, x: number, y0: number, z: number, w: number, h: 
   hexahedron(s, [bottom[0]!, bottom[3]!, bottom[2]!, bottom[1]!, top[0]!, top[3]!, top[2]!, top[1]!]);
 }
 
-export function addGable(s: Soup, x: number, y0: number, z: number, w: number, d: number, h: number, heading: number): void {
+export function addGable(
+  s: Soup,
+  x: number,
+  y0: number,
+  z: number,
+  w: number,
+  d: number,
+  h: number,
+  heading: number,
+): void {
   const w3 = (u: number, v: number, y: number): P3 => {
     const [px, pz] = rot(x, z, heading, u, v);
     return [px, y, pz];
@@ -100,7 +118,16 @@ export function addGable(s: Soup, x: number, y0: number, z: number, w: number, d
   s.face([a, b, c, e].reverse() as P3[]); // eaves underside
 }
 
-export function addCylinder(s: Soup, x: number, y0: number, z: number, r: number, rTop: number, h: number, sides: number): void {
+export function addCylinder(
+  s: Soup,
+  x: number,
+  y0: number,
+  z: number,
+  r: number,
+  rTop: number,
+  h: number,
+  sides: number,
+): void {
   const ring = (rr: number, y: number): P3[] =>
     Array.from({ length: sides }, (_, i) => {
       const a = (i / sides) * Math.PI * 2;
@@ -152,9 +179,16 @@ export function addBeam(s: Soup, a: P3, b: P3, w: number): void {
   const top = [corner(b, -1, -1), corner(b, 1, -1), corner(b, 1, 1), corner(b, -1, 1)];
   // orient the faces outward whatever the handedness of (f, side, up)
   const c = [...bottom, ...top];
-  const flip = f[0] * (side[1] * up[2] - side[2] * up[1]) + f[1] * (side[2] * up[0] - side[0] * up[2]) + f[2] * (side[0] * up[1] - side[1] * up[0]) < 0;
+  const flip =
+    f[0] * (side[1] * up[2] - side[2] * up[1]) +
+      f[1] * (side[2] * up[0] - side[0] * up[2]) +
+      f[2] * (side[0] * up[1] - side[1] * up[0]) <
+    0;
   const order = flip ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 3, 2, 1, 4, 7, 6, 5];
-  hexahedron(s, order.map((i) => c[i]!));
+  hexahedron(
+    s,
+    order.map((i) => c[i]!),
+  );
 }
 
 /** Points along a polyline about every `step` metres (a corner is kept): [x, z, tangent x, tangent z]. */
@@ -177,7 +211,13 @@ export function resample(line: readonly [number, number][], step: number): [numb
   return out;
 }
 
-export function addStrip(s: Soup, line: readonly [number, number][], width: number, lift: number, ground: (x: number, z: number) => number): void {
+export function addStrip(
+  s: Soup,
+  line: readonly [number, number][],
+  width: number,
+  lift: number,
+  ground: (x: number, z: number) => number,
+): void {
   const pts = resample(line, 4);
   const hw = width / 2;
   let prevL: P3 | null = null;
@@ -224,7 +264,8 @@ export function buildSetPieceSoups(
     if (!s) soups.set(m, (s = new Soup()));
     return s;
   };
-  const base = (p: { x: number; z: number; y?: number; abs?: boolean }): number => (p.abs ? (p.y ?? 0) : ground(p.x, p.z) + (p.y ?? 0));
+  const base = (p: { x: number; z: number; y?: number; abs?: boolean }): number =>
+    p.abs ? (p.y ?? 0) : ground(p.x, p.z) + (p.y ?? 0);
   for (const p of specs) {
     switch (p.kind) {
       case "box":

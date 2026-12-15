@@ -27,8 +27,12 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
     const n = s.track.nearest({ x: p.pos[0], y: p.pos[1], z: p.pos[2] } as never);
     const dist = n.progress * s.track.length;
     if (dist >= Number(from) && dist <= Number(to) && snap.raceTime >= next) {
-      next = snap.raceTime + 0.5;
-      console.log(`t ${snap.raceTime.toFixed(1)} d ${dist.toFixed(0)} lat ${n.lateral.toFixed(1)} v ${p.speedKmh.toFixed(0)} y ${p.pos[1].toFixed(1)} up ${p.up?.[1]?.toFixed?.(2) ?? ""} wr ${p.wrecked}`);
+      next = snap.raceTime + 0.1;
+      console.log(`t ${snap.raceTime.toFixed(2)} d ${dist.toFixed(0)} lat ${n.lateral.toFixed(1)} v ${p.speedKmh.toFixed(0)} y ${p.pos[1].toFixed(2)} upY ${p.upY.toFixed(2)} wg ${p.wheelsGrounded} hp ${p.health.toFixed(0)} wr ${p.wrecked}`);
+    }
+    if (dist > 3840 && dist < 3880 && p.speedKmh < 60 && next > 0 && i % 60 === 0) {
+      const near = s.track.obstacles.map((o) => ({ o, d: Math.hypot(o.x - p.pos[0], o.z - p.pos[2]) })).sort((a, b) => a.d - b.d).slice(0, 3);
+      console.log(`  pos ${p.pos.map((q: number) => q.toFixed(1)).join(",")} ` + near.map((q) => `${q.o.kind}@${q.o.x.toFixed(0)},${q.o.z.toFixed(0)} r${q.o.radius} d${q.d.toFixed(1)}`).join(" | "));
     }
     if (snap.phase === "finished") break;
   }

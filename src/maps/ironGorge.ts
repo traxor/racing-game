@@ -16,7 +16,7 @@
 // docs/PLAN-v31-maps.md section 1) and scenery.
 import { buildRoad, roadLength, roadPoseAt } from "./roadDsl";
 import type { BankSection, RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
-import type { ItemRow, MapDefinition, RampSpec, TrackPlacement } from "./types";
+import type { ItemRow, MapDefinition, RampSpec, SetPieceSpec, TrackPlacement } from "./types";
 
 const NAMED: [string, RoadSegment][] = [
   // east leg (heading 90): the town straight, then the valley road along the river
@@ -255,6 +255,13 @@ const GORGE = ((): { x: number; z: number } => {
   return { x: p.x, z: p.z };
 })();
 const CLIFFS = beside(segStart("sb1"), 240);
+/** A point 55 m past the end of the rail line, in its direction: the centre of the rock the line enters. */
+const RAIL_END: [number, number] = ((): [number, number] => {
+  const a = RAIL_LINE[RAIL_LINE.length - 6]!;
+  const b = RAIL_LINE[RAIL_LINE.length - 1]!;
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return [b[0] + ((b[0] - a[0]) / l) * 55, b[1] + ((b[1] - a[1]) / l) * 55];
+})();
 /** The road surface height at DSL arc length s (linear between the elevation keys: close enough for a cliff edge). */
 const roadY = (at_: number): number => {
   const keys = spec.elevation ?? [];
@@ -275,7 +282,8 @@ function cliffLine(from: number, to: number, edge = 12, rise = 16): { x: number;
     const s = from + ((to - from) * i) / n;
     const l = beside(s, 1);
     const r = beside(s, -1);
-    const side = Math.hypot(l[0] - CLIFFS[0], l[1] - CLIFFS[1]) < Math.hypot(r[0] - CLIFFS[0], r[1] - CLIFFS[1]) ? 1 : -1;
+    const side =
+      Math.hypot(l[0] - CLIFFS[0], l[1] - CLIFFS[1]) < Math.hypot(r[0] - CLIFFS[0], r[1] - CLIFFS[1]) ? 1 : -1;
     const [x, z] = beside(s, side * (spec.halfWidth! + edge));
     pts.push({ x, z, y: roadY(s) + rise });
   }
@@ -285,6 +293,231 @@ function cliffLine(from: number, to: number, edge = 12, rise = 16): { x: number;
 const ROCK1 = [segStart("w1") + 10, segStart("w1") + 80] as const;
 const ROCK2 = [segStart("sbMid"), segEnd("sbMid")] as const;
 const SUMMIT_AT = beside(SUMMIT + 90, 15);
+
+// ---------------------------------------------------------------------------------------------------- set pieces
+// Everything below is data for scenery/SetPieces.ts (drawn) and track/setPieces.ts (the solid ones are obstacles).
+
+/** The part of a line within `r` metres of (x, z): the stretch of rail that crosses the road. */
+const near = (line: readonly [number, number][], x: number, z: number, r: number): [number, number][] =>
+  line.filter(([a, b]) => Math.hypot(a - x, b - z) < r);
+function setPieces(): SetPieceSpec[] {
+  const out: SetPieceSpec[] = [];
+  // the railway: a gravel bed, two steel rails and wooden ties per track, planked where it crosses the road
+  for (const line of [RAIL_LINE, RAIL_LINE_2]) {
+    out.push({ kind: "strip", line, width: 4.4, lift: 0.1, mat: "gravel" });
+    out.push({ kind: "ties", line, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.1, mat: "darkWood" });
+    for (const side of [-0.72, 0.72])
+      out.push({ kind: "strip", line: parallelLine(line, side), width: 0.14, lift: 0.28, mat: "steel" });
+  }
+  for (const c of [CROSS1, CROSS2, CROSS3]) {
+    const [cx, cz] = beside(c, 0);
+    for (const line of [RAIL_LINE, RAIL_LINE_2]) {
+      const part = near(line, cx, cz, 15);
+      if (part.length > 1) out.push({ kind: "strip", line: part, width: 4.6, lift: 0.2, mat: "wood" });
+    }
+  }
+  // the town along the start straight: houses (a box, a gable roof on it) on the north side, a few on the south, a water tower
+  const houses: [number, number, number, number][] = [
+    [45, -30, 9, 7],
+    [80, -34, 8, 8],
+    [118, -30, 10, 7],
+    [155, -35, 8, 9],
+    [195, -31, 9, 7],
+    [232, -34, 8, 8],
+    [70, 30, 8, 7],
+    [140, 33, 9, 8],
+    [212, 30, 8, 7],
+  ];
+  houses.forEach(([s, lat, w, d], i) => {
+    const [x, z] = beside(s, lat);
+    const heading = pose(s).heading;
+    const wall = i % 3 === 0 ? "wood" : "plaster";
+    out.push({ kind: "box", x, z, w, h: 4.2, d, heading, mat: wall, solid: true });
+    out.push({
+      kind: "gable",
+      x,
+      z,
+      y: 4.2,
+      w: w + 0.8,
+      d: d + 0.8,
+      h: 2.4,
+      heading,
+      mat: i % 2 === 0 ? "roofRed" : "roofTin",
+    });
+  });
+  {
+    // the water tower: a standpipe (solid), four legs, a wooden tank and a tin cone roof
+    const [x, z] = beside(125, -62);
+    out.push({ kind: "cylinder", x, z, r: 0.9, h: 11, mat: "steel", solid: true });
+    for (const [dx, dz] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ] as const)
+      out.push({
+        kind: "beam",
+        from: [x + dx * 3.4, roadY(125) - 2, z + dz * 3.4],
+        to: [x + dx * 2.2, roadY(125) + 11, z + dz * 2.2],
+        w: 0.35,
+        mat: "darkWood",
+      });
+    out.push({ kind: "cylinder", x, z, y: 11, r: 3.3, h: 4.4, mat: "wood", sides: 18 });
+    out.push({ kind: "cylinder", x, z, y: 15.4, r: 3.7, rTop: 0.05, h: 2.3, mat: "roofTin", sides: 18 });
+  }
+  {
+    // the station at the head of the line: a platform and a building beside the first stretch of track
+    const a = RAIL_LINE[2]!;
+    const b = RAIL_LINE[10]!;
+    const heading = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    const mx = (a[0] + b[0]) / 2;
+    const mz = (a[1] + b[1]) / 2;
+    const left = (u: number): [number, number] => [mx - Math.cos(heading) * u, mz + Math.sin(heading) * u];
+    const [px, pz] = left(-6);
+    out.push({ kind: "box", x: px, z: pz, w: 4.5, h: 0.9, d: 56, heading, mat: "concrete" });
+    const [bx, bz] = left(-14);
+    out.push({ kind: "box", x: bx, z: bz, w: 7, h: 4.4, d: 18, heading, mat: "plaster", solid: true });
+    out.push({ kind: "gable", x: bx, z: bz, y: 4.4, w: 8, d: 19, h: 2.4, heading, mat: "roofRed" });
+    const [cx2, cz2] = left(-5.5);
+    out.push({ kind: "box", x: cx2, z: cz2, y: 0.9, w: 6.5, h: 0.3, d: 40, heading, mat: "roofTin" }); // the platform canopy
+    for (const t of [-18, -6, 6, 18]) {
+      const sx = cx2 + Math.sin(heading) * t;
+      const sz = cz2 + Math.cos(heading) * t;
+      out.push({ kind: "cylinder", x: sx, z: sz, y: 0.9, r: 0.15, h: 3.4, mat: "steel", sides: 8 });
+    }
+  }
+  // the quarry on the cliff side of the hairpin straight: a crusher tower, a shed, a conveyor and stockpiles
+  {
+    const mid = segStart("sbMid") + 35;
+    const sideSign =
+      Math.hypot(beside(mid, 1)[0] - CLIFFS[0], beside(mid, 1)[1] - CLIFFS[1]) <
+      Math.hypot(beside(mid, -1)[0] - CLIFFS[0], beside(mid, -1)[1] - CLIFFS[1])
+        ? 1
+        : -1;
+    const heading = pose(mid).heading;
+    const [tx, tz] = beside(mid, sideSign * 24);
+    out.push({ kind: "box", x: tx, z: tz, w: 8, h: 10, d: 8, heading, mat: "rust", solid: true });
+    out.push({ kind: "cylinder", x: tx, z: tz, y: 10, r: 3.8, rTop: 1.2, h: 3, mat: "steel", sides: 12 });
+    const [sx, sz] = beside(mid - 22, sideSign * 24);
+    out.push({ kind: "box", x: sx, z: sz, w: 10, h: 4.4, d: 7, heading, mat: "roofTin", solid: true });
+    const [px, pz] = beside(mid + 22, sideSign * 26);
+    out.push({ kind: "cylinder", x: px, z: pz, r: 7, rTop: 0.6, h: 4.2, mat: "stone", solid: true, sides: 12 });
+    out.push({ kind: "beam", from: [tx, roadY(mid) + 9, tz], to: [px, roadY(mid) + 4.4, pz], w: 0.9, mat: "steel" });
+  }
+  // the trestle: a timber viaduct of the old mine railway beside the descent (bents every 14 m, deck beams and rails on top)
+  {
+    const from = segStart("s1") + 10;
+    const to = segEnd("s6");
+    const lat = -34;
+    const n = Math.floor((to - from) / 14);
+    let prev: [number, number, number] | null = null;
+    for (let i = 0; i <= n; i++) {
+      const s = from + i * 14;
+      const [x, z] = beside(s, lat);
+      const deck = roadY(s) + 9;
+      const p = pose(s);
+      const ux = Math.cos(p.heading); // across the trestle (toward the road's right)
+      const uz = -Math.sin(p.heading);
+      for (const k of [-1.7, 1.7])
+        out.push({
+          kind: "beam",
+          from: [x + ux * k, deck - 14, z + uz * k],
+          to: [x + ux * k, deck, z + uz * k],
+          w: 0.8,
+          mat: "darkWood",
+          solid: true,
+        });
+      out.push({
+        kind: "beam",
+        from: [x - ux * 1.7, deck - 8, z - uz * 1.7],
+        to: [x + ux * 1.7, deck - 1, z + uz * 1.7],
+        w: 0.3,
+        mat: "wood",
+      });
+      out.push({
+        kind: "beam",
+        from: [x + ux * 1.7, deck - 8, z + uz * 1.7],
+        to: [x - ux * 1.7, deck - 1, z - uz * 1.7],
+        w: 0.3,
+        mat: "wood",
+      });
+      out.push({
+        kind: "beam",
+        from: [x - ux * 2.2, deck, z - uz * 2.2],
+        to: [x + ux * 2.2, deck, z + uz * 2.2],
+        w: 0.7,
+        mat: "darkWood",
+      });
+      const top: [number, number, number] = [x, deck + 0.4, z];
+      if (prev) {
+        out.push({ kind: "beam", from: prev, to: top, w: 1.1, mat: "darkWood" });
+        for (const k of [-0.72, 0.72])
+          out.push({
+            kind: "beam",
+            from: [prev[0] + ux * k, prev[1] + 0.7, prev[2] + uz * k],
+            to: [top[0] + ux * k, top[1] + 0.7, top[2] + uz * k],
+            w: 0.16,
+            mat: "steel",
+          });
+      }
+      prev = top;
+    }
+  }
+  // the broken bridge: rusty girders hanging from both lips of the gap, two piers standing in the gorge
+  {
+    const deck = roadY(JUMP_LIP);
+    for (const l of [-6, -2, 2, 6]) {
+      const [ax, az] = beside(JUMP_LIP + 0.3, l);
+      const [bx, bz] = beside(JUMP_LIP + 6 + Math.abs(l) * 0.3, l);
+      out.push({ kind: "beam", from: [ax, deck - 0.6, az], to: [bx, deck - 5, bz], w: 0.5, mat: "rust" });
+      const [cx, cz] = beside(JUMP_LIP + JUMP_GAP - 0.3, l);
+      const [dx, dz] = beside(JUMP_LIP + JUMP_GAP - 5 - Math.abs(l) * 0.2, l);
+      out.push({ kind: "beam", from: [cx, deck - 0.6, cz], to: [dx, deck - 6.5, dz], w: 0.5, mat: "rust" });
+    }
+    for (const side of [-1, 1]) {
+      const [x, z] = beside(JUMP_LIP + JUMP_GAP / 2, side * 11);
+      out.push({
+        kind: "box",
+        x,
+        z,
+        y: 1,
+        abs: true,
+        w: 3.4,
+        h: deck - 7,
+        d: 5,
+        heading: pose(JUMP_LIP).heading,
+        mat: "concrete",
+      });
+    }
+    const [sx, sz] = beside(JUMP_LIP + JUMP_GAP / 2 + 2, 1.5);
+    out.push({
+      kind: "box",
+      x: sx,
+      z: sz,
+      y: 2.5,
+      abs: true,
+      w: 10,
+      h: 0.9,
+      d: 13,
+      heading: pose(JUMP_LIP).heading + 0.5,
+      mat: "concrete",
+    }); // a fallen span in the river
+  }
+  // the portal where the line enters the rock
+  {
+    const e = RAIL_LINE.length;
+    const a = RAIL_LINE[e - 6]!;
+    const b = RAIL_LINE[e - 1]!;
+    const heading = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    const side = (u: number): [number, number] => [b[0] + Math.cos(heading) * u, b[1] - Math.sin(heading) * u];
+    for (const u of [-3.6, 3.6]) {
+      const [x, z] = side(u);
+      out.push({ kind: "box", x, z, w: 1.8, h: 6.4, d: 3.2, heading, mat: "stone" });
+    }
+    out.push({ kind: "box", x: b[0], z: b[1], y: 6.4, w: 9.2, h: 1.5, d: 3.2, heading, mat: "stone" });
+  }
+  return out;
+}
 
 export const IRON_GORGE: MapDefinition = {
   id: "iron-gorge",
@@ -321,12 +554,18 @@ export const IRON_GORGE: MapDefinition = {
       distance: lap(JUMP_LIP),
       lateral: 0,
       width: 12,
-      length: 10,
-      height: 1.6,
+      length: 11,
+      height: 1.3,
       kind: "kicker",
     } satisfies RampSpec,
   ],
   jumps: [{ id: "bridge", kicker: 0, gap: JUMP_GAP }],
+  // the town, station, trestle, bridge stubs and rails (scenery/SetPieces.ts); trees keep 9 m clear of the line
+  setPieces: setPieces(),
+  sceneryClear: [
+    { line: RAIL_LINE, halfWidth: 9 },
+    { line: RAIL_LINE_2, halfWidth: 9 },
+  ],
   // guard rails along the drop side of the ledge and the descent
   barriers: [
     { from: lap(LEDGE_FROM), to: lap(SUMMIT - 20) },
@@ -430,6 +669,7 @@ export const IRON_GORGE: MapDefinition = {
       { x: CLIFFS[0], z: CLIFFS[1], height: 60, sigmaX: 220, sigmaZ: 150 }, // the cliffs over the quarry ledge
       { x: SUMMIT_AT[0], z: SUMMIT_AT[1], height: 50, sigmaX: 120, sigmaZ: 90 }, // the summit the tunnel goes through
       { x: GORGE.x, z: GORGE.z, height: -34, sigmaX: 20, sigmaZ: 90 }, // the gorge under the collapsed bridge
+      { x: RAIL_END[0], z: RAIL_END[1], height: 46, sigmaX: 42, sigmaZ: 42 }, // the rock the railway tunnels into
       { x: -300, z: 770, height: 70, sigmaX: 260, sigmaZ: 90 }, // backdrop ridges beyond the boundary
       { x: 740, z: 700, height: 60, sigmaX: 140, sigmaZ: 140 },
       { x: 20, z: -770, height: 40, sigmaX: 320, sigmaZ: 80 },
@@ -466,5 +706,66 @@ export const IRON_GORGE: MapDefinition = {
     { kind: "bush", density: 5, minRoadDistance: 4, maxRoadDistance: 90, scale: [0.7, 1.3] },
     { kind: "rock", density: 5, minRoadDistance: 4, maxRoadDistance: 140, scale: [0.7, 3.0], maxSlope: Math.PI / 2.4 },
     { kind: "deadTree", density: 0.8, minRoadDistance: 8, maxRoadDistance: 120, scale: [0.8, 1.4] },
+    // Rules above are the solid / original set (their indices seed the placement): add new layers below only.
+    // Scrub and dry grass on the red-rock floor, thinning out away from the road.
+    {
+      kind: "scrub",
+      density: 1800,
+      minRoadDistance: 2.5,
+      maxRoadDistance: 70,
+      scale: [0.8, 1.5],
+      slopeRange: [0, 0.4],
+      cluster: { scale: 20, threshold: 0.35 },
+      roadFalloff: [
+        [0, 1],
+        [25, 0.6],
+        [70, 0.2],
+      ],
+    },
+    {
+      kind: "grass",
+      density: 2400,
+      minRoadDistance: 2,
+      maxRoadDistance: 26,
+      scale: [0.7, 1.1],
+      slopeRange: [0, 0.3],
+      cluster: { scale: 12, threshold: 0.4 },
+      roadFalloff: [
+        [0, 1],
+        [12, 0.8],
+        [26, 0.2],
+      ],
+    },
+    {
+      kind: "pebbles",
+      density: 70,
+      minRoadDistance: 2.5,
+      maxRoadDistance: 90,
+      scale: [0.1, 0.3],
+      slopeRange: [0, 0.4],
+      cluster: { scale: 10, threshold: 0.45 },
+    },
+    // Birches along the river (the low ground).
+    {
+      kind: "birch",
+      density: 6,
+      minRoadDistance: 10,
+      maxRoadDistance: 130,
+      scale: [0.9, 1.5],
+      heightRange: [4.6, 13],
+      slopeRange: [0, 0.3],
+      cluster: { scale: 40, threshold: 0.5 },
+      solid: false,
+    },
+    // Beyond the boundary (40 m): boulders and decorative conifers up the slopes. Never solid.
+    {
+      kind: "conifer",
+      density: 14,
+      minRoadDistance: 44,
+      maxRoadDistance: 260,
+      scale: [1.1, 2.1],
+      slopeRange: [0, 0.9],
+      solid: false,
+    },
   ],
 };

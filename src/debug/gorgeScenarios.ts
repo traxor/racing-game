@@ -15,7 +15,9 @@ const DT = TUNING.sim.fixedDt;
 const MAP = "iron-gorge";
 
 export const GORGE_SCENARIO_NAMES: string[] = [
-  ...CAR_CLASSES.flatMap((c) => ["full health", "engine 50%"].map((k) => `gorge: ${c} ${k} clears the broken bridge from a standing start`)),
+  ...CAR_CLASSES.flatMap((c) =>
+    ["full health", "engine 50%"].map((k) => `gorge: ${c} ${k} clears the broken bridge from a standing start`),
+  ),
   "gorge: a car that falls into the gorge is wrecked and respawns before the run-up",
   "gorge: the lap-2 quarry blast closes the cliff-side lane for the rest of the race",
   "gorge: a train wrecks a car on each of the three level crossings, a waiting car is untouched",
@@ -74,7 +76,12 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       rngSeed: seed,
       racers: racers.map((r, i) =>
         r.control === "ai"
-          ? { name: `B${i}`, control: "ai" as const, carClass: r.cls, ai: { difficulty: r.difficulty ?? ("expert" as const) } }
+          ? {
+              name: `B${i}`,
+              control: "ai" as const,
+              carClass: r.cls,
+              ai: { difficulty: r.difficulty ?? ("expert" as const) },
+            }
           : { name: `R${i}`, control: "external" as const, carClass: r.cls },
       ),
     });
@@ -107,7 +114,7 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
   const push = (name: string, r: Rec, error?: string): void => {
     results.push({ name, ok: !error && r.checks.length > 0 && r.checks.every((c) => c.ok), checks: r.checks, error });
   };
-  const guard = async (name: string, fn: (r: Rec) => Promise<void>): Promise<void> => {
+  const guard = async (name: string, fn: (r: Rec) => Promise<void> | void): Promise<void> => {
     if (!want(name)) return;
     const r = new Rec();
     let error: string | undefined;
@@ -128,7 +135,7 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       for (const [ci, cls] of CAR_CLASSES.entries()) {
         for (const cond of ["full health", "engine 50%"]) {
           const name = `gorge: ${cls} ${cond} clears the broken bridge from a standing start`;
-          await guard(name, async (r) => {
+          await guard(name, (r) => {
             start(session);
             park(session, ci);
             put(session, ci, plan.lip - 150, 0, 0);
@@ -150,7 +157,9 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
               wasAir = inAir;
               if (wrecked || a > plan.landingTo - plan.lip + 15) break;
             }
-            log(`  ${cls} ${cond}: lip ${(lip * 3.6).toFixed(1)} km/h (vDesign ${(plan.vDesign * 3.6).toFixed(1)}), landed ${landed.toFixed(1)} m`);
+            log(
+              `  ${cls} ${cond}: lip ${(lip * 3.6).toFixed(1)} km/h (vDesign ${(plan.vDesign * 3.6).toFixed(1)}), landed ${landed.toFixed(1)} m`,
+            );
             r.ok("not wrecked (no fall)", !wrecked);
             r.range("lip speed / vReq", lip / plan.vReq, 1.0, 2.5);
             r.range("landed past the gap", landed, plan.gap, plan.landingTo - plan.lip);
@@ -158,7 +167,7 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
         }
       }
 
-      await guard(GORGE_SCENARIO_NAMES[8]!, async (r) => {
+      await guard(GORGE_SCENARIO_NAMES[8]!, (r) => {
         start(session);
         park(session, 0);
         // a car dropped over the chasm (a car that left the road over the gap) falls, is wrecked and comes back before the run-up
@@ -196,8 +205,18 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       let t = 0;
       for (; t < 220 && !d.coursePhases().active.includes("quarryBlast"); t += DT) d.advance(DT);
       log(`  the quarry blast started after ${t.toFixed(0)} s`);
-      r.ok("the quarry blast starts when the leader begins lap 2", d.coursePhases().active.includes("quarryBlast"), d.coursePhases().active.join(","), "quarryBlast");
-      r.ok("one closure is listed", d.coursePhases().closures.length === 1, String(d.coursePhases().closures.length), "1");
+      r.ok(
+        "the quarry blast starts when the leader begins lap 2",
+        d.coursePhases().active.includes("quarryBlast"),
+        d.coursePhases().active.join(","),
+        "quarryBlast",
+      );
+      r.ok(
+        "one closure is listed",
+        d.coursePhases().closures.length === 1,
+        String(d.coursePhases().closures.length),
+        "1",
+      );
       // a car in the closed (cliff-side, +) lane is stopped by the rock; a car in the open lane gets through
       put(session, 0, session.track.length / 2 + 300, 0, 0);
       put(session, 1, ch.from - 90, 5, 20);
@@ -209,9 +228,21 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       }
       const d1 = distOf(session, 1);
       const d2 = distOf(session, 2);
-      log(`  closed-lane car at ${d1.toFixed(0)}, open-lane car at ${d2.toFixed(0)} (closure from ${ch.from.toFixed(0)})`);
-      r.ok("the closed-lane car did not pass the rock", d1 < ch.from + 15, d1.toFixed(0), `< ${(ch.from + 15).toFixed(0)}`);
-      r.ok("the open-lane car passed the start of the closure", d2 > ch.from + 20, d2.toFixed(0), `> ${(ch.from + 20).toFixed(0)}`);
+      log(
+        `  closed-lane car at ${d1.toFixed(0)}, open-lane car at ${d2.toFixed(0)} (closure from ${ch.from.toFixed(0)})`,
+      );
+      r.ok(
+        "the closed-lane car did not pass the rock",
+        d1 < ch.from + 15,
+        d1.toFixed(0),
+        `< ${(ch.from + 15).toFixed(0)}`,
+      );
+      r.ok(
+        "the open-lane car passed the start of the closure",
+        d2 > ch.from + 20,
+        d2.toFixed(0),
+        `> ${(ch.from + 20).toFixed(0)}`,
+      );
     } finally {
       session.dispose();
     }
@@ -262,15 +293,33 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
           const dd = n.progress * session.track.length;
           if (dd >= z.road.from - 8 && dd <= z.road.to + 8) inside++;
         }
-        r.ok(`${z.id}: every boulder lands on its stretch of road`, inside === f.boulders.length, `${inside}/${f.boulders.length}`, "all");
+        r.ok(
+          `${z.id}: every boulder lands on its stretch of road`,
+          inside === f.boulders.length,
+          `${inside}/${f.boulders.length}`,
+          "all",
+        );
       }
       // a blast at the cliff starts a fall that is credited to the shooter (zone 0 is blast triggered; let the retrigger time pass)
       for (let i = 0; i < (TUNING.world.rockfall.retriggerS + 60) / DT; i++) session.debug.advance(DT);
       const z0 = wh.zones[0]!;
       const n0 = wh.rocks!.falls.length;
       const c = z0.spec.cliff[Math.floor(z0.spec.cliff.length / 2)]!;
-      session.worldBlast(session.track.spotAt(0, 0).position.clone().set(c.x, c.y - 2, c.z), 3.5, 45, 0);
-      r.ok("a blast at the cliff starts a fall", wh.rocks!.falls.length > n0, `${n0} -> ${wh.rocks!.falls.length}`, "more falls");
+      session.worldBlast(
+        session.track
+          .spotAt(0, 0)
+          .position.clone()
+          .set(c.x, c.y - 2, c.z),
+        3.5,
+        45,
+        0,
+      );
+      r.ok(
+        "a blast at the cliff starts a fall",
+        wh.rocks!.falls.length > n0,
+        `${n0} -> ${wh.rocks!.falls.length}`,
+        "more falls",
+      );
     } finally {
       session.dispose();
     }
@@ -280,7 +329,11 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
   await guard(GORGE_SCENARIO_NAMES[12]!, async (r) => {
     const laps = 4;
     const session = await create(
-      (["striker", "bulwark", "wasp", "lance"] as const).map((cls) => ({ cls, control: "ai" as const, difficulty: "expert" as const })),
+      (["striker", "bulwark", "wasp", "lance"] as const).map((cls) => ({
+        cls,
+        control: "ai" as const,
+        difficulty: "expert" as const,
+      })),
       laps,
       31,
     );
@@ -333,11 +386,18 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
         }
       }
       const botLaps = session.racers.length * (laps - 1);
-      log(`  bot laps flagged: ${flagged.size} of ~${botLaps} (laps 0..${laps - 1} counted), crossing passes ${passes}, train wrecks ${wrecks}`);
+      log(
+        `  bot laps flagged: ${flagged.size} of ~${botLaps} (laps 0..${laps - 1} counted), crossing passes ${passes}, train wrecks ${wrecks}`,
+      );
       r.ok("the bots drove the crossings (36+ passes)", passes >= 36, String(passes), ">= 36");
       const share = flagged.size / (session.racers.length * laps);
       r.range("share of bot laps that meet a warned or occupied crossing", share, 0.3, 0.8);
-      r.ok("at most 1 train wreck per 20 crossings", wrecks * 20 <= Math.max(20, passes), `${wrecks} / ${passes}`, "<= 1 per 20");
+      r.ok(
+        "at most 1 train wreck per 20 crossings",
+        wrecks * 20 <= Math.max(20, passes),
+        `${wrecks} / ${passes}`,
+        "<= 1 per 20",
+      );
     } finally {
       session.dispose();
     }
@@ -352,7 +412,13 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
         const out: string[] = [];
         for (let i = 0; i < 90 / DT; i++) {
           session.debug.advance(DT);
-          if (i % 120 === 0) out.push(session.debug.worldEvents().map((e) => `${e.id}:${e.phase}:${e.u.toFixed(2)}`).join(","));
+          if (i % 120 === 0)
+            out.push(
+              session.debug
+                .worldEvents()
+                .map((e) => `${e.id}:${e.phase}:${e.u.toFixed(2)}`)
+                .join(","),
+            );
         }
         return out.join("|");
       } finally {
