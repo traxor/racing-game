@@ -56,11 +56,12 @@ async function withSession(
   laps: number,
   fn: Run,
   rec = new Rec(),
+  mapId = MAP,
 ): Promise<{ rec: Rec; error?: string }> {
   let error: string | undefined;
   const session = await RaceSession.create({
     engine: ctx.engine,
-    map: getMap(MAP)!,
+    map: getMap(mapId)!,
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -205,6 +206,75 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
   );
   if (error) rec.ok("branch pack: ran without error", false, error, "no error");
 }
+
+/**
+ * The 8-bot pack race on the grand city map five-boroughs (one lap: both forks, the construction jump, the freight trains): everybody
+ * finishes, no wrong-way or missed-gate warning anywhere, nobody is left wrecked, and the jump's falls stay rare.
+ */
+export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">, verbose = false): Promise<void> {
+  const racers: RacerSpec[] = PACK.map((difficulty, i) => ({
+    name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
+    control: "ai" as const,
+    carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+    ai: { difficulty },
+  }));
+  const { error } = await withSession(
+    ctx,
+    racers,
+    1,
+    (_r, session) => {
+      const n = racers.length;
+      const used = new Set<number>();
+      let wrongTicks = 0;
+      let missedTicks = 0;
+      let t = 0;
+      const limit = 900;
+      for (; t < limit; t += DT) {
+        session.debug.advance(DT);
+        for (let i = 0; i < n; i++) {
+          const p = midPiece(session, i);
+          if (p > 0) used.add(p);
+        }
+        if (Math.round(t / DT) % 6 === 0) {
+          const st = session.captureNet().raceStates;
+          for (let i = 0; i < n; i++) {
+            if (st[i]!.wrongWay) {
+              wrongTicks++;
+              if (verbose) {
+                const nn = session.track.nearest(session.racers[i]!.position);
+                const rs = session.debug.snapshot().racers[i]!;
+                console.log(`  wrong way: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)} v ${(rs.speedKmh).toFixed(0)} hp ${rs.health.toFixed(0)} wrecked ${rs.wrecked}`);
+              }
+            }
+            if (st[i]!.missed) missedTicks++;
+          }
+        }
+        if (session.debug.snapshot().racers.every((r) => r.finished)) break;
+      }
+      const snap = session.debug.snapshot();
+      const falls = session.debug.jumps().reduce((a, j) => a + j.falls, 0);
+      if (verbose)
+        console.log(
+          `  city pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((r) => r.finished).length}, pieces used ${[...used].join(",")}, wrong ${wrongTicks}, missed ${missedTicks}, jump falls ${falls}`,
+        );
+      rec.ok(
+        "city pack: every bot finishes the lap",
+        snap.racers.every((r) => r.finished),
+        `${snap.racers.filter((r) => r.finished).length} of ${n}`,
+        `${n}`,
+      );
+      // a car knocked round in pack traffic turns back (a slow wrong-way second or two); a bot driving a branch backward would run for tens of seconds
+      rec.range("city pack: wrong-way samples (0.1 s each)", wrongTicks, 0, 30, 0);
+      rec.range("city pack: missed-gate samples", missedTicks, 0, 0, 0);
+      rec.range("city pack: failed jumps (of 8 bots)", falls, 0, 1, 0);
+      rec.ok("city pack: a branch road is used by someone", used.size > 0, [...used].join(","));
+    },
+    new Rec(),
+    "five-boroughs",
+  );
+  if (error) rec.ok("city pack: no error", false, error.split("\n")[0]!);
+}
+
 
 export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());

@@ -135,7 +135,7 @@ function radiusAt(i: number): number {
     c = PTS[(i + 1) % M]!;
   const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
   const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
-  return deg < 12 ? 220 : deg < 30 ? 90 : deg < 60 ? 45 : 22;
+  return deg < 12 ? 220 : deg < 30 ? 90 : deg < 60 ? 45 : 26;
 }
 
 const FILLET = filletPolyline(
@@ -410,7 +410,7 @@ export const NYC_BRANCH_IDS = BRANCHES.map((b) => b.id);
 
 /** Lip of the kicker: past the straight chord fdr4 -> fdr5 start, so the run-up (220 m) and the landing lie on the chord. */
 const JUMP_LIP_S = arcAfter("fdr4", 280);
-const JUMP_GAP = 26;
+const JUMP_GAP = 32;
 const JUMP_RUN_UP = 220;
 const RAMPS: RampSpec[] = [
   { distance: lap(JUMP_LIP_S), lateral: 0, width: 2 * 8 - 2, length: 10, height: 1.6, kind: "kicker" },
@@ -617,7 +617,7 @@ export const FIVE_BOROUGHS: MapDefinition = {
   },
   terrain: {
     size: NYC_HALF * 2,
-    resolution: 1201,
+    resolution: 761,
     hillAmplitude: 0,
     hillWavelength: 100,
     flatMargin: 0,

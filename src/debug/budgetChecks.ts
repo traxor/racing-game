@@ -10,6 +10,7 @@ import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
 import { NYC_LANDMARKS } from "../maps/nycLandmarks";
 import { THAMES_REACH } from "../maps/thamesReach";
+import { FIVE_BOROUGHS } from "../maps/fiveBoroughs";
 import { TEST_OVAL } from "../maps/testOval";
 import { LONG_TEST } from "../maps/longTest";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
@@ -268,5 +269,5 @@ function helperSuite(): UnitSuite {
 }
 
 export function budgetSuites(): UnitSuite[] {
-  return [helperSuite(), ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, TRAINING_GROUNDS, LONG_TEST].map(mapSuite)];
+  return [helperSuite(), ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, FIVE_BOROUGHS, TRAINING_GROUNDS, LONG_TEST].map(mapSuite)];
 }
