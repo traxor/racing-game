@@ -35,6 +35,45 @@ export interface PostSpec extends TrackPlacement {
   height?: number;
 }
 
+/** Surface looks of a set piece (scenery/SetPieces.ts: one merged mesh and one PBR material per look). */
+export type SetPieceMaterial =
+  | "wood"
+  | "darkWood"
+  | "stone"
+  | "plaster"
+  | "roofRed"
+  | "roofTin"
+  | "steel"
+  | "rust"
+  | "concrete"
+  | "gravel"
+  | "paint";
+
+/**
+ * A hand-placed prop of a map (`MapDefinition.setPieces`: a mining town, a trestle, a station, the stubs of a broken bridge ...), in
+ * world metres. Boxes and cylinders may be `solid` (a static collider cars hit, seen by the bots); everything else is only drawn.
+ * `y` is the height of the base above the ground at the piece's centre (default 0) unless `abs` is set (then world height).
+ * Heading follows the cars' convention (0 = +Z, positive turns to +X).
+ */
+export type SetPieceSpec =
+  | { kind: "box"; x: number; z: number; y?: number; abs?: boolean; w: number; h: number; d: number; heading?: number; mat: SetPieceMaterial; solid?: boolean }
+  /** A prism roof: ridge along the depth, `w` x `d` footprint, `h` high. */
+  | { kind: "gable"; x: number; z: number; y?: number; abs?: boolean; w: number; d: number; h: number; heading?: number; mat: SetPieceMaterial }
+  /** A vertical cylinder, or a cone frustum when `rTop` differs from `r`. */
+  | { kind: "cylinder"; x: number; z: number; y?: number; abs?: boolean; r: number; rTop?: number; h: number; mat: SetPieceMaterial; solid?: boolean; sides?: number }
+  /** A square-section beam between two world points. */
+  | { kind: "beam"; from: [number, number, number]; to: [number, number, number]; w: number; mat: SetPieceMaterial; solid?: boolean }
+  /** A flat ribbon along a polyline on the ground (`lift` metres above it): a rail bed, a platform, a plank crossing. */
+  | { kind: "strip"; line: [number, number][]; width: number; lift?: number; mat: SetPieceMaterial }
+  /** Cross ties along a polyline (`every` metres), each `len` x `w` x `h`. */
+  | { kind: "ties"; line: [number, number][]; every: number; len: number; w: number; h: number; lift?: number; mat: SetPieceMaterial };
+
+/** A corridor scenery keeps out of (a railway line, a station yard): `halfWidth` metres either side of the polyline. */
+export interface SceneryClearSpec {
+  line: [number, number][];
+  halfWidth: number;
+}
+
 /** A row of item boxes across the road. Track expands it into `pickupSpots`, boxes left to right. */
 export interface ItemRow {
   /** Arc distance from the start line, metres. */
@@ -71,6 +110,9 @@ export interface RampSpec {
    *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
    *  water below. Default 0 (no gap). */
   gap?: number;
+  /** v31: a kicker that exists only while its mandatory jump is enabled (a bascule's half-raised state): its collider and look
+   *  are off and the road is flush while the jump is off (`Track.setRampActive`, switched with the jump). Default false. */
+  whileJump?: boolean;
   /** v31 WP4b: the ramp stands on this branch (`distance` is the mapped main lap distance). Default: the main road. */
   branch?: string;
 }
@@ -145,6 +187,12 @@ export interface CitySpec {
   /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
    *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
   reach?: number;
+  /** Seeded grid lots are never built over water (terrain below the water level at the centre or a corner): a river or a harbour
+   *  stays open beside a bridge. Default false (the older maps keep their placement). */
+  lotsDry?: boolean;
+  /** Rows of street trees along arc ranges (lap distances): one tree every `spacing` metres (default 14) on the `side` of the road
+   *  (+1 right, -1 left), on the pavement. Only the London palette draws them (an Embankment's planes). */
+  treeRows?: { from: number; to: number; side: 1 | -1; spacing?: number }[];
   /** Side-street stubs (asphalt rectangles with a traffic light at each unbacked grid street mouth along the boundary).
    *  Default true; false for a map whose streets are not the grid (Stockholm): the boundary blockades are all railings,
    *  and no traffic lights. */
@@ -293,7 +341,8 @@ export type LandmarkKind =
   | "cenotaph"
   | "walkieTalkie"
   | "cheesegrater"
-  | "btTower";
+  | "btTower"
+  | "brickViaduct";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale
@@ -468,6 +517,15 @@ export interface NightTheme {
   lampColor: [number, number, number];
   /** Share of building windows lit, 0..1. */
   windowLitShare: number;
+  /** Dusk turning to night: the lit look (windows, neon, signals, lamp lenses) fades in over the race clock. Absent = full night. */
+  blend?: NightBlend;
+}
+
+/** `NightTheme.blend`: the night level starts at `start` (0..1), and rises to 1 between race seconds `fromS` and `toS`. */
+export interface NightBlend {
+  start: number;
+  fromS: number;
+  toS: number;
 }
 
 /** Solid kinds (colliders inside the boundary): conifer, broadleaf, deadTree, rock >= SOLID_ROCK_MIN_SCALE.
@@ -555,6 +613,8 @@ export interface TerrainSpec {
    *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
    *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
   land?: { polygons: [number, number][][]; bedDepth: number };
+  /** false: the water draws no planar reflection (a murky river in rain; saves a pass and its warm-up). Default true. */
+  waterMirror?: boolean;
   /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
   frozen?: FrozenLakeSpec;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
@@ -957,6 +1017,10 @@ export interface MapDefinition {
   events?: WorldEventSpec[];
   /** Rockfall zones: race/Rockfall.ts (v31). */
   rockfall?: RockfallZoneSpec[];
+  /** Hand-placed props (town, station, trestle ...): scenery/SetPieces.ts draws them, track/setPieces.ts makes the solid ones obstacles. */
+  setPieces?: SetPieceSpec[];
+  /** Corridors that trees, rocks and plants keep out of (the railway); the footprints of set pieces are always kept clear. */
+  sceneryClear?: SceneryClearSpec[];
   /** Marked posts: solid painted poles at a place on the road frame (lateral may lie off the road). They are obstacles
    *  (the Grapple's anchor search can hook them) with a bright look; the tutorial's anchor hairpin has one. */
   posts?: PostSpec[];

@@ -54,6 +54,7 @@ import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { isGrand, mapScale, sectorCount, sectorFractions } from "../maps/scale";
+import { nightLevelAt } from "../effects/nightBlend";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
 import { sharedResetConfirm } from "../input/resetConfirm";
@@ -867,6 +868,8 @@ export class RaceSession implements GameContext {
   private gates: CheckpointGates | null = null;
   private post: PostProcessing | null = null;
   private scenery: Scenery | null = null;
+  /** The night level last given to the scenery (a night map with `NightTheme.blend`; -1 = none yet). */
+  private nightLevelApplied = -1;
   private carProbe: CarReflectionProbe | null = null;
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
@@ -1046,7 +1049,12 @@ export class RaceSession implements GameContext {
     if (!this.headless)
       this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     this.jumps = new Jumps(track.jumps);
-    if (this.worldHazards) this.worldHazards.onBasculeJump = (id, on) => this.jumps.setEnabled(id, on);
+    if (this.worldHazards)
+      this.worldHazards.onBasculeJump = (id, on) => {
+        this.jumps.setEnabled(id, on);
+        const plan = this.jumps.plans.find((p) => p.id === id);
+        if (plan) track.setRampActive(plan.rampIndex, on); // a `whileJump` kicker rides the jump
+      };
     if (this.worldHazards)
       this.worldHazards.onBasculeUp = (id, up) => {
         if (up) this.phaseRt?.fire(id);
@@ -6312,6 +6320,14 @@ export class RaceSession implements GameContext {
 
     if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
+    const nightBlend = this.map.theme?.night?.blend;
+    if (nightBlend && this.scenery) {
+      const level = Math.round(nightLevelAt(this.clock.raceTime, nightBlend) * 64) / 64;
+      if (level !== this.nightLevelApplied) {
+        this.nightLevelApplied = level;
+        this.scenery.setNight(level);
+      }
+    }
     if (!this.cameraSnapped && !this.replica) {
       // first frame of a session: sit behind the car right away instead of easing in from wherever the
       // camera was constructed (it can be far off before the first physics step has run)

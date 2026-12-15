@@ -10,9 +10,13 @@ import {
   THAMES_SCALE,
 } from "../maps/thamesReachData";
 import { halfWidthAt, roadPoseAt } from "../maps/roadDsl";
+import { MAPS } from "../maps";
 import { buildModel, modelBounds, modelOptions } from "../scenery/LandmarkModels";
 import { LANDMARK_NOMINAL, landmarkBoxes } from "../track/landmarks";
 import type { LandmarkSpec } from "../maps/types";
+import { TUNING } from "../config/tuning";
+import { TrackSpline } from "../track/TrackSpline";
+import { branchLengthProblem, branchProblem, buildBranch } from "../track/branches";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -51,7 +55,7 @@ function route(r: UnitRecorder): void {
   r.ok("rain with puddles and three puddle ranges", !!THAMES_REACH.theme.weather?.rain?.puddles && (THAMES_REACH.surfaces?.length ?? 0) === 3);
   r.eq("four strip cuts", THAMES_CUTS.length, 4);
   for (const c of THAMES_CUTS) r.range(`cut ${c.name}: width (m)`, c.width, 100, 400);
-  r.ok("map is a dev map (not in the menu list yet)", THAMES_REACH.id === "thames-reach");
+  r.ok("the map is registered in the menu list", MAPS.some((m) => m.id === THAMES_REACH.id));
 }
 
 function landmarks(r: UnitRecorder): void {
@@ -117,10 +121,35 @@ function clearOfRoad(r: UnitRecorder): void {
   r.ok(`no landmark collider on the road (smallest gap ${worst.toFixed(2)} m at s ${at.toFixed(0)}, ${worstKind})`, worst >= 0.4);
 }
 
+/** Branch B (Blackfriars): valid, inside the length ratio limits, every corner at least the map's minimum radius, with rewards. */
+function branchB(r: UnitRecorder): void {
+  const specs = THAMES_REACH.branches ?? [];
+  r.eq("one branch, B", specs.map((b) => b.id), ["B"]);
+  r.eq("the branch spec is valid", branchProblem(specs, THAMES_LENGTH), null);
+  const spline = new TrackSpline(THAMES_REACH.controlPoints, THAMES_REACH.halfWidth);
+  const built = specs.map((b, i) => buildBranch(b, i, spline, THAMES_REACH.halfWidth));
+  r.eq("the built branch is inside the length ratio limits", branchLengthProblem(built), null);
+  const b = built[0]!;
+  r.range("branch B length / span", b.length / b.span, TUNING.track.branch.minLenRatio, 1 / TUNING.track.branch.minLenRatio);
+  let minR = Infinity;
+  let prev = b.spline.frame(0).heading;
+  for (let d = 4; d <= b.length; d += 4) {
+    let dh = b.spline.frame(d).heading - prev;
+    prev = b.spline.frame(d).heading;
+    while (dh > Math.PI) dh -= 2 * Math.PI;
+    while (dh < -Math.PI) dh += 2 * Math.PI;
+    if (Math.abs(dh) > 1e-6) minR = Math.min(minR, 4 / Math.abs(dh));
+  }
+  r.ok(`branch B: tightest corner radius ${minR.toFixed(0)} m >= ${THAMES_MIN_RADIUS} m (junctions included)`, minR >= THAMES_MIN_RADIUS);
+  r.ok("branch B has at least 3 item rows", (THAMES_REACH.itemRows ?? []).filter((x) => x.branch === "B").length >= 3);
+  r.ok("branch B has a repair kit", (THAMES_REACH.repairKits ?? []).some((x) => x.branch === "B"));
+}
+
 export function thamesSuites(): UnitSuite[] {
   return [
     { name: "unit: thames reach route and cuts", run: route },
     { name: "unit: thames reach landmarks (proportions)", run: landmarks },
     { name: "unit: thames reach landmark colliders clear of the road", run: clearOfRoad },
+    { name: "unit: thames reach branch B", run: branchB },
   ];
 }

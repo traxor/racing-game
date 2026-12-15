@@ -25,12 +25,13 @@ const BOX = `${bb[0]},${bb[1]},${bb[2]},${bb[3]}`;
 const ROAD_RE =
   "^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|pedestrian|primary_link|secondary_link|tertiary_link|motorway_link|trunk_link)$";
 
+/** A config may narrow the road classes of its graph (`roadRe`): New York leaves out service roads (alleys, garages). */
 function phase1() {
   const names = cfg.landmarkNames.map((n) => n.replace(/[.*+?^${}()|[\]\\"]/g, "\\$&")).join("|");
   return [
     {
       file: "roads.json",
-      query: `[out:json][timeout:240];way["highway"~"${ROAD_RE}"](${BOX});out geom;`,
+      query: `[out:json][timeout:240];way["highway"~"${cfg.roadRe ?? ROAD_RE}"](${BOX});out geom;`,
     },
     {
       file: "water.json",

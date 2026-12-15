@@ -1,7 +1,7 @@
 // AI bot scenarios ("ai: ..."): a lone bot from a standing start over three laps, per class x map for the expert and per
 // difficulty (3 seeds) for the Striker. Checks pace against the limit autopilot's clean lap (carScenarios), clean driving and that
 // nothing caps the speed. Headless only (npm run sim, filter "ai"). Deterministic: fixed ticks, seeded bot, no clock.
-import { branchPackScenario } from "./branchScenarios";
+import { branchPackScenario, cityPackScenario } from "./branchScenarios";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { racingLine } from "../ai/RacingLine";
@@ -11,6 +11,7 @@ import { predictedLapTime, speedProfile } from "../ai/SpeedProfile";
 import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { MapDefinition } from "../maps/types";
 import { RaceSession } from "../race/RaceSession";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { HornetSwarm } from "../weapons/HornetSwarm";
@@ -44,6 +45,15 @@ import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, grandMapOf, runGrandLap 
 
 const DT = TUNING.sim.fixedDt;
 
+/** The map as the driving measurements (pace, clean laps, pack races) see it: the world's lethal events (trains, falling rock)
+ *  are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
+ *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Only Iron Gorge is stripped: the other event maps (bascule, aircraft) are part of their driving. */
+function drivingMap(id: string): MapDefinition {
+  const map = getMap(id)!;
+  if (id !== "iron-gorge" || (!map.events && !map.rockfall)) return map;
+  return { ...map, events: undefined, rockfall: undefined };
+}
+
 const MAPS = [
   "test-oval",
   "pinewood-ridge",
@@ -53,6 +63,7 @@ const MAPS = [
   "frostline-pass",
   "stockholm",
   "container-port",
+  "iron-gorge",
   "thames-reach",
   "meridian-international",
 ] as const;
@@ -77,7 +88,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 65.9,
     stockholm: 79.1,
     "container-port": 43.8,
-    "thames-reach": 180.6,
+    "iron-gorge": 116.85,
+    "thames-reach": 179.15,
     "meridian-international": 129.1,
   },
   bulwark: {
@@ -89,7 +101,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 68.2,
     stockholm: 81.45,
     "container-port": 44.4,
-    "thames-reach": 186.5,
+    "iron-gorge": 120.75,
+    "thames-reach": 185,
     "meridian-international": 133.6,
   },
   wasp: {
@@ -101,7 +114,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 67.9,
     stockholm: 78.15,
     "container-port": 43.4,
-    "thames-reach": 178.8,
+    "iron-gorge": 118.4,
+    "thames-reach": 177.3,
     "meridian-international": 131.2,
   },
   lance: {
@@ -113,7 +127,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 64.9,
     stockholm: 81.95,
     "container-port": 45.3,
-    "thames-reach": 187.35,
+    "iron-gorge": 118.95,
+    "thames-reach": 186,
     "meridian-international": 129.1,
   },
 };
@@ -308,7 +323,7 @@ async function runBot(
 ): Promise<Run> {
   const session = await RaceSession.create({
     engine: ctx.engine,
-    map: getMap(map)!,
+    map: drivingMap(map),
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -468,7 +483,7 @@ async function packSession(
 ): Promise<RaceSession> {
   return RaceSession.create({
     engine: ctx.engine,
-    map: getMap(map)!,
+    map: drivingMap(map),
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -1102,6 +1117,7 @@ class Rec {
 
 export const AI_SCENARIO_NAMES = [
   "ai: pack race on the branch map (8 bots, branches, no wrong way)",
+  "ai: pack race on five-boroughs (8 bots, one lap, branches, jump, freight)",
   "ai: pace (expert, every class and map)",
   "ai: pace by difficulty (striker)",
   "ai: difficulty order and bands (striker)",
@@ -2026,6 +2042,9 @@ export async function runAiScenarios(
   };
   await guard("ai: pack race on the branch map (8 bots, branches, no wrong way)", async (rec) => {
     await branchPackScenario(ctx, rec, verbose);
+  });
+  await guard("ai: pack race on five-boroughs (8 bots, one lap, branches, jump, freight)", async (rec) => {
+    await cityPackScenario(ctx, rec, verbose);
   });
   await guard("ai: pack race (8 bots, every map)", async (rec) => {
     for (const map of MAPS) {

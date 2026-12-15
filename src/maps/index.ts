@@ -4,6 +4,7 @@ import { CANAL_QUARTER, CANAL_QUARTER_ROAD_SPEC } from "./canalQuarter";
 import { CITY_TEST } from "./cityTest";
 import { CONTAINER_PORT, CONTAINER_PORT_ROAD_SPEC } from "./containerPort";
 import { CITY_TEST_NIGHT } from "./cityTestNight";
+import { IRON_GORGE, IRON_GORGE_ROAD_SPEC } from "./ironGorge";
 import { EVENTS_TEST } from "./eventsTest";
 import { NYC_LANDMARKS } from "./nycLandmarks";
 import { JUMP_TEST } from "./jumpTest";
@@ -12,6 +13,7 @@ import { LONG_TEST } from "./longTest";
 import { LONG_HAUL } from "./longHaul";
 import { LONG_HAUL_ROAD_SPEC } from "./longHaulRoute";
 import { MERIDIAN, MERIDIAN_ROAD_SPEC } from "./meridianInternational";
+import { FIVE_BOROUGHS, NYC_ROAD_SPEC } from "./fiveBoroughs";
 import { FROSTLINE_PASS, FROSTLINE_ROAD_SPEC } from "./frostlinePass";
 import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
@@ -31,8 +33,11 @@ export const MAPS: readonly MapDefinition[] = [
   FROSTLINE_PASS,
   STOCKHOLM,
   CONTAINER_PORT,
+  IRON_GORGE,
   LONG_HAUL,
   MERIDIAN,
+  THAMES_REACH,
+  FIVE_BOROUGHS,
 ];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
@@ -46,23 +51,14 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
   [THAMES_REACH.id]: THAMES_ROAD_SPEC,
   [CONTAINER_PORT.id]: CONTAINER_PORT_ROAD_SPEC,
+  [IRON_GORGE.id]: IRON_GORGE_ROAD_SPEC,
   [LONG_HAUL.id]: LONG_HAUL_ROAD_SPEC,
   [MERIDIAN.id]: MERIDIAN_ROAD_SPEC,
+  [FIVE_BOROUGHS.id]: NYC_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [
-  TEST_OVAL,
-  CITY_TEST,
-  CITY_TEST_NIGHT,
-  NYC_LANDMARKS,
-  JUMP_TEST,
-  RAIN_TEST,
-  LONG_TEST,
-  THAMES_REACH,
-  EVENTS_TEST,
-  BRANCH_TEST,
-];
+export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, EVENTS_TEST, BRANCH_TEST];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];

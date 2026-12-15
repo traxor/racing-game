@@ -300,6 +300,7 @@ export async function dressTrack(
         graphics,
         scene.activeCamera,
         !!map.terrain.frozen,
+        map.terrain.waterMirror === false,
       );
     } catch (e) {
       console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);

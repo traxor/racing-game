@@ -1608,6 +1608,7 @@ export const TUNING = {
       openRate: 0.08, // m of lateral room the line regains per metre along the road beyond that (a smooth lane change)
       lineMinSpeed: 0.8, // x designSpeed: a ramp the line goes over is taken at least this fast (clears the landing zone) ...
       lineMaxSpeed: 1.2, // ... and at most this fast (the landing zones are sized for 1.3x)
+      jumpMaxFactor: 1.0, // x vDesign: a mandatory jump's floor speed is raised to the free profile up to this (a light class lands hard above ~1.1)
       takeChance: [0.35, 0.85], // chance (seeded hash per bot and approach) that a bot wanting an item takes an air box ramp, at aggression 0 and 1 ...
       takeOtherMounts: 0.5, // ... times this when the roof mount is full (only a shield or rear mount is empty)
       decideM: 200, // m before the lip at which the bot decides about the ramp, plus the run the lateral move takes at the line speed
@@ -2483,9 +2484,11 @@ export const TUNING = {
     "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
+    "five-boroughs": { medium: [0, 0, 112, 463, 1213000, 141], high: [0, 0, 143, 580, 1213000, 141] }, // v31: measured x 1.05 with the strip cuts (terrain: the 761 grid over 7.4 km)
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
+    "thames-reach": { medium: [0, 0, 172, 1190, 1213000, 106], high: [0, 0, 205, 1390, 1213000, 114] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
     "meridian-international": { medium: [1820, 7, 0, 0, 525000, 16], high: [4600, 8, 0, 0, 525000, 16] }, // v31 airport: measured x 1.05 (the airport meshes are 14 draws + 3 tunnel shells, outside this model)
-    "thames-reach": { medium: [0, 0, 105, 328, 1213000, 93], high: [0, 0, 126, 368, 1213000, 95] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
+    "iron-gorge": { medium: [5460, 146, 0, 0, 243000, 504], high: [9320, 191, 0, 0, 243000, 782] }, // v31: measured x 1.05
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,

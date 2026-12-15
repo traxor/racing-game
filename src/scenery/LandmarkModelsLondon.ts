@@ -1152,3 +1152,28 @@ export function btTower(m: M): void {
     8,
   );
 }
+
+/** A stretch of the Tooley Street railway viaduct (the Victorian brick arches under the London Bridge lines): 60 m of wall 11 m
+ *  high and 11 m deep with six blind arches, a cream string course and a brick parapet. Frame: along u, the street front -v. */
+export function brickViaduct(m: M): void {
+  const hu = 30;
+  const hv = 5.5;
+  m.box("brick", 0, 0, 0, 9, hu, hv);
+  m.box("cream", 0, -hv - 0.1, 8.7, 9.3, hu + 0.2, 0.3); // the string course
+  m.box("brick", 0, 0, 9.3, 10.4, hu + 0.2, hv + 0.2); // the parapet
+  const n = 6;
+  const pitch = (2 * hu) / n;
+  const w = pitch * 0.34; // half width of an opening
+  const spring = 4.6;
+  for (let k = 0; k < n; k++) {
+    const u = -hu + pitch * (k + 0.5);
+    m.box("tin", u, -hv - 0.06, 0, spring, w, 0.1);
+    const ring: V3[] = [];
+    for (let a = 0; a <= 8; a++) {
+      const t = (a / 8) * Math.PI;
+      ring.push([u + w * Math.cos(t), spring + w * 0.9 * Math.sin(t), -hv - 0.16]);
+    }
+    m.face("tin", ring.reverse(), [u, spring, 0]);
+    m.box("cream", u, -hv - 0.1, 0, spring + w * 0.9 + 0.5, w + 0.35, 0.05); // the stone surround, behind the dark opening
+  }
+}

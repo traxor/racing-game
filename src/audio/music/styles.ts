@@ -14,8 +14,11 @@ export type TrackId =
   | "frostline-pass"
   | "stockholm"
   | "container-port"
+  | "iron-gorge"
   | "long-haul"
   | "meridian-international"
+  | "thames-reach"
+  | "five-boroughs"
   | "menu";
 export const RACE_TRACKS: TrackId[] = [
   "test-oval",
@@ -26,8 +29,11 @@ export const RACE_TRACKS: TrackId[] = [
   "frostline-pass",
   "stockholm",
   "container-port",
+  "iron-gorge",
   "long-haul",
   "meridian-international",
+  "thames-reach",
+  "five-boroughs",
 ];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
@@ -260,6 +266,55 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       reverbDamp: 0.6,
       duck: { bass: 0.6, pad: 0.55, power: 0.2 },
       mix: { power: 1.0, pad: 0.9, perc: 1.4, master: 0.85 },
+    }),
+  },
+  // Iron Gorge: late-afternoon mountain rail, A dorian, 136 bpm, a chugging rock shuffle, a low square bass and a
+  // sliding lead over wide, rusty pads.
+  "iron-gorge": {
+    id: "iron-gorge",
+    kind: "race",
+    bpm: 136,
+    tonic: 9,
+    mode: "dorian",
+    seed: 6203,
+    progressions: [
+      [0, 6, 0, 3],
+      [0, 3, 6, 4],
+      [5, 6, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0,
+    bass: "rolling",
+    arp: "gated",
+    power: "gallop",
+    padRhythm: "long",
+    leadCells: [c5, c4, c1],
+    leadGlide: true,
+    leadLow: 64,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 140,
+      kickDecay: 0.32,
+      snareTone: 190,
+      snareDecay: 0.22,
+      bassWave: "square",
+      bassCutoff: 620,
+      bassDrive: 3,
+      leadWave: "square",
+      leadCutoff: 2700,
+      leadVibrato: 14,
+      leadDetune: 8,
+      powerDrive: 8,
+      powerCutoff: 3000,
+      padClosed: 520,
+      padOpen: 3200,
+      arpCutoff: 1700,
+      reverbSeconds: 2.9,
+      reverbDamp: 0.55,
+      duck: { bass: 0.6, pad: 0.55, power: 0.25 },
+      mix: { power: 0.95, pad: 1.0, perc: 1.3, master: 0.85 },
     }),
   },
   // Canal Quarter: golden hour city funk, F dorian, 126 bpm, swung 16ths, slap-ish bass, offbeat stabs.
@@ -617,6 +672,108 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { pad: 1.1, arp: 1.2, power: 0.6, master: 0.9 },
     }),
   },
+  // Thames Reach: rain-slick London garage, E minor, 134 bpm, a shuffled broken kit, deep sub bass, gated chord
+  // stabs and a dark detuned lead under wet, short reverbs.
+  "thames-reach": {
+    id: "thames-reach",
+    kind: "race",
+    bpm: 134,
+    tonic: 4,
+    mode: "minor",
+    seed: 6121,
+    progressions: [
+      [0, 5, 6, 4],
+      [0, 3, 5, 6],
+      [5, 4, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "funk",
+    swing: 0.12,
+    bass: "sub",
+    arp: "gated",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c2, c4, c6],
+    leadGlide: true,
+    leadLow: 64,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 55,
+      kickDecay: 0.3,
+      kickDrive: 2.0,
+      snareTone: 210,
+      snareDecay: 0.2,
+      hatCut: 8200,
+      bassCutoff: 520,
+      bassDrive: 2.4,
+      padDetune: 12,
+      padClosed: 800,
+      padOpen: 4200,
+      arpCutoff: 2400,
+      arpDecay: 0.12,
+      leadCutoff: 3400,
+      leadVibrato: 5,
+      leadDetune: 11,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.42,
+      reverbSeconds: 2.2,
+      reverbDamp: 0.45,
+      duck: { bass: 0.6, pad: 0.6, arp: 0.4 },
+      mix: { pad: 1.15, arp: 1.0, power: 0.6, lead: 1.1, master: 0.92 },
+    }),
+  },
+  // Five Boroughs: late-afternoon New York, B-flat mixolydian, 120 bpm, a rock backbeat with a funk bass line, a bouncing
+  // arpeggio and a brassy square lead over eighth-note chords: dusk turning into a night drive.
+  "five-boroughs": {
+    id: "five-boroughs",
+    kind: "race",
+    bpm: 120,
+    tonic: 10,
+    mode: "mixolydian",
+    seed: 7741,
+    progressions: [
+      [0, 6, 3, 4],
+      [0, 3, 0, 4],
+      [3, 4, 0, 5],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0.12,
+    bass: "funk",
+    arp: "bounce",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c2, c5, c4],
+    leadGlide: false,
+    leadLow: 62,
+    leadHigh: 86,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 48,
+      kickDecay: 0.27,
+      snareTone: 200,
+      bassCutoff: 680,
+      bassDrive: 2.6,
+      arpWave: "square",
+      arpCutoff: 2800,
+      arpDecay: 0.13,
+      leadWave: "square",
+      leadCutoff: 3600,
+      leadVibrato: 6,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.35,
+      padClosed: 800,
+      padOpen: 4800,
+      hatCut: 8200,
+      reverbSeconds: 2.4,
+      reverbDamp: 0.4,
+      duck: { bass: 0.6, pad: 0.55, arp: 0.4 },
+      mix: { power: 0.9, hats: 1.05, pad: 1.1, bass: 1.05, master: 0.9 },
+    }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu",
@@ -706,6 +863,8 @@ export function trackIdForMap(mapId: string): TrackId {
       return "pinewood-ridge";
     case "sunset-canyon":
       return "sunset-canyon";
+    case "iron-gorge":
+      return "iron-gorge";
     case "canal-quarter":
     case "city-test":
     case "rain-test":
@@ -713,6 +872,8 @@ export function trackIdForMap(mapId: string): TrackId {
     case "skyline-loop":
     case "city-test-night":
       return "skyline-loop";
+    case "five-boroughs":
+      return "five-boroughs";
     case "frostline-pass":
       return "frostline-pass";
     case "stockholm":
@@ -724,6 +885,8 @@ export function trackIdForMap(mapId: string): TrackId {
       return "long-haul";
     case "meridian-international":
       return "meridian-international";
+    case "thames-reach":
+      return "thames-reach";
     default:
       return "test-oval";
   }

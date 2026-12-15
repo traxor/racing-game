@@ -14,7 +14,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   for (const cls of ["striker", "bulwark", "wasp", "lance"]) {
     const s = await RaceSession.create({
       engine: new NullEngine(),
-      map: getMap(map)!,
+      map: { ...getMap(map)!, events: undefined, rockfall: undefined },
       graphics: HEADLESS_GRAPHICS,
       headless: true,
       wasmBinary,

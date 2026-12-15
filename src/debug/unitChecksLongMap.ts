@@ -45,9 +45,9 @@ function scaleChecks(r: UnitRecorder): void {
   r.eq("scale: a named scale wins over the length", mapScale({ ...PINEWOOD_RIDGE, scale: "grand" }), "grand");
   for (const m of MAPS.filter((x) => x.id !== LONG_HAUL.id)) {
     r.eq(
-      `scale: ${m.id} (${(controlPolylineLength(m.controlPoints) / 1000).toFixed(1)} km) is not a grand map`,
+      `scale: ${m.id} (${(controlPolylineLength(m.controlPoints) / 1000).toFixed(1)} km) is ${m.scale === "grand" ? "named" : "not"} a grand map`,
       isGrand(m),
-      false,
+      m.scale === "grand",
     );
     r.eq(
       `scale: ${m.id} shows no sector times (unchanged HUD)`,

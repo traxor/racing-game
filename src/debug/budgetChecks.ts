@@ -9,7 +9,6 @@ import type { PerfBudgetMetric } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
 import { NYC_LANDMARKS } from "../maps/nycLandmarks";
-import { THAMES_REACH } from "../maps/thamesReach";
 import { TEST_OVAL } from "../maps/testOval";
 import { LONG_TEST } from "../maps/longTest";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
@@ -275,6 +274,6 @@ function helperSuite(): UnitSuite {
 export function budgetSuites(): UnitSuite[] {
   return [
     helperSuite(),
-    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
+    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
   ];
 }
