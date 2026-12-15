@@ -2408,7 +2408,10 @@ export const TUNING = {
       cullDistance: 3000,
     },
     /** Per-km budget of a grand map: scenery instances placed over the whole lap per km (measured x 1.05), medium / high. */
-    perKm: { "long-test": { medium: 10340, high: 13950 } } as Record<string, { medium: number; high: number }>,
+    perKm: { "long-test": { medium: 10340, high: 13950 }, "long-haul": { medium: 6000, high: 10720 } } as Record<
+      string,
+      { medium: number; high: number }
+    >,
     /** The road, lines and curbs are built in pieces of about this many metres (frustum culling) on tiled maps. */
     roadChunkM: 250,
     scenery: {
@@ -2470,6 +2473,7 @@ export const TUNING = {
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
     "thames-reach": { medium: [0, 0, 105, 328, 1213000, 93], high: [0, 0, 126, 368, 1213000, 95] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
+    "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };
 

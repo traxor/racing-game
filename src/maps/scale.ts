@@ -36,10 +36,18 @@ export function scaleDefaults(scale: MapScale): ScaleDefaults {
 }
 
 /** Sectors per lap of a map (0 = the HUD shows no sector times). */
-export function sectorCount(map: Pick<MapDefinition, "scale" | "controlPoints">): number {
+export function sectorCount(map: Pick<MapDefinition, "scale" | "controlPoints"> & { sectorBounds?: number[] }): number {
+  if (map.sectorBounds && map.sectorBounds.length > 0) return map.sectorBounds.length + 1;
   return scaleDefaults(mapScale(map)).sectors;
 }
 
 export function isGrand(map: Pick<MapDefinition, "scale" | "controlPoints">): boolean {
   return mapScale(map) === "grand";
+}
+
+/** The lap fractions where sectors 2..n start, ascending: the map's `sectorBounds` (lap distances, region starts) over the lap
+ *  length, or null for equal sectors. */
+export function sectorFractions(map: Pick<MapDefinition, "sectorBounds">, lapLength: number): number[] | null {
+  const b = map.sectorBounds;
+  return b && b.length > 0 ? b.map((d) => d / lapLength) : null;
 }

@@ -9,7 +9,7 @@ import { racingLine } from "../ai/RacingLine";
 import { speedProfile } from "../ai/SpeedProfile";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
-import { sectorCount } from "../maps/scale";
+import { sectorCount, sectorFractions } from "../maps/scale";
 import { RaceSession } from "../race/RaceSession";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -22,7 +22,7 @@ interface Ctx {
   wasmBinary: ArrayBuffer;
 }
 
-export const GRAND_MAP = "long-test";
+export const GRAND_MAPS: readonly string[] = ["long-test", "long-haul"];
 
 export interface GrandLap {
   cls: CarClassId;
@@ -46,8 +46,8 @@ export function predictedRange(line: { n: number; length: number }, prof: Float6
   return t;
 }
 
-export async function runGrandLap(ctx: Ctx, cls: CarClassId): Promise<GrandLap> {
-  const map = getMap(GRAND_MAP)!;
+export async function runGrandLap(ctx: Ctx, cls: CarClassId, mapId: string): Promise<GrandLap> {
+  const map = getMap(mapId)!;
   const wall = performance.now();
   const session = await RaceSession.create({
     engine: ctx.engine,
@@ -67,9 +67,11 @@ export async function runGrandLap(ctx: Ctx, cls: CarClassId): Promise<GrandLap> 
     const line = racingLine(track);
     const prof = speedProfile(line, bot.spec, bot.aLatBase, bot.skill.highSpeedFear);
     const sectorsN = sectorCount(map);
-    const per = line.n / sectorsN;
+    // sector edges as lap fractions: equal parts, or the map's own region bounds
+    const custom = sectorFractions(map, track.length);
+    const edge = (k: number): number => (k <= 0 ? 0 : k >= sectorsN ? 1 : custom ? custom[k - 1]! : k / sectorsN);
     const predicted: number[] = [];
-    for (let k = 0; k < sectorsN; k++) predicted.push(predictedRange(line, prof, Math.round(k * per), Math.round((k + 1) * per)));
+    for (let k = 0; k < sectorsN; k++) predicted.push(predictedRange(line, prof, Math.round(edge(k) * line.n), Math.round(edge(k + 1) * line.n)));
     const predictedLap = predicted.reduce((a, b) => a + b, 0);
     const cap = predictedLap * 2.5;
     const sectors: number[] = [];
@@ -85,7 +87,7 @@ export async function runGrandLap(ctx: Ctx, cls: CarClassId): Promise<GrandLap> 
       ticks++;
       const nr = track.nearest(session.racers[0]!.position, bot.control.lineIndex);
       // sector boundary crossed (progress is 0..1 of the lap; the first sector starts from standing)
-      if (next < sectorsN && nr.progress >= next / sectorsN && nr.progress < 0.9) {
+      if (next < sectorsN && nr.progress >= edge(next) && nr.progress < 0.9) {
         sectors.push(s.raceTime - sectorStart);
         sectorStart = s.raceTime;
         next++;
@@ -145,5 +147,8 @@ export function grandLapChecks(r: GrandLap): Check[] {
 }
 
 /** The scenario names, one per class (each its own section of a parallel sim). */
-export const GRAND_LAP_NAMES: readonly string[] = CAR_CLASSES.map((c) => `ai: grand lap per sector (${c}, ${GRAND_MAP})`);
+export const GRAND_LAP_NAMES: readonly string[] = GRAND_MAPS.flatMap((m) =>
+  CAR_CLASSES.map((c) => `ai: grand lap per sector (${c}, ${m})`),
+);
 export const grandClassOf = (name: string): CarClassId | null => CAR_CLASSES.find((c) => name.includes(`(${c},`)) ?? null;
+export const grandMapOf = (name: string): string => GRAND_MAPS.find((m) => name.endsWith(`, ${m})`)) ?? GRAND_MAPS[0]!;

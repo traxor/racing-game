@@ -42,6 +42,11 @@ export class RoadNet {
     return this.branches.length > 0;
   }
 
+  /** Distance from (x, z) to the branch's bounding box (0 inside). */
+  private boxDistance(b: BranchRoute, x: number, z: number): number {
+    return Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
+  }
+
   /** Is (x, z) within `reach` of the branch's bounding box? */
   near(b: BranchRoute, x: number, z: number, reach: number): boolean {
     return x >= b.minX - reach && x <= b.maxX + reach && z >= b.minZ - reach && z <= b.maxZ + reach;
@@ -92,7 +97,10 @@ export class RoadNet {
     }
     // far from every road: the nearest centreline point of each piece
     let best = Infinity;
-    for (const sp of this.splines) {
+    for (let k = 0; k < this.splines.length; k++) {
+      const sp = this.splines[k]!;
+      // a branch whose bounding box is already farther than the best edge found cannot be nearer: skip its global search
+      if (k > 0 && this.boxDistance(this.branches[k - 1]!, x, z) - sp.maxHalfWidth >= best) continue;
       const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
       const h = sp.project(x, z, i, this.one);
       best = Math.min(best, h.dist - h.hw);
@@ -119,6 +127,7 @@ export class RoadNet {
     let arc = 0;
     for (const b of [null, ...this.branches]) {
       const sp = b ? b.spline : this.main;
+      if (b && this.boxDistance(b, x, z) - sp.maxHalfWidth >= best) continue;
       const { i } = sp.nearestFrame3D(x, 0, z, undefined, 0, true);
       const h = sp.project(x, z, i, this.one);
       if (h.dist - h.hw < best) {

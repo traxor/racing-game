@@ -219,6 +219,32 @@ function falloffAt(curve: readonly [number, number][], d: number): number {
   return curve[curve.length - 1]![1];
 }
 
+/** (x, z) lies in one of the world rectangles [minX, minZ, maxX, maxZ]. */
+export function inAnyRect(rects: readonly [number, number, number, number][], x: number, z: number): boolean {
+  for (const r of rects) if (x >= r[0] && x < r[2] && z >= r[1] && z < r[3]) return true;
+  return false;
+}
+
+/** The box [x0, z0, x1, z1] overlaps one of the world rectangles. */
+function rectsTouch(
+  rects: readonly [number, number, number, number][],
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+): boolean {
+  for (const r of rects) if (x1 > r[0] && x0 < r[2] && z1 > r[1] && z0 < r[3]) return true;
+  return false;
+}
+
+/** (x, z) is within `rows.width` metres of a row line: rows run perpendicular to the axis at `angle` (radians from +X),
+ *  `rows.spacing` metres apart (SceneryRule.rows, vineyards). */
+export function onRows(rows: { spacing: number; width: number; angle: number }, x: number, z: number): boolean {
+  const u = x * Math.cos(rows.angle) + z * Math.sin(rows.angle);
+  const m = ((u % rows.spacing) + rows.spacing) % rows.spacing;
+  return Math.min(m, rows.spacing - m) <= rows.width / 2;
+}
+
 /** True inside a paved rectangle of the terrain (asphalt: no plants there), with a margin in metres. */
 function onPaved(map: MapDefinition, x: number, z: number, margin: number): boolean {
   const rects = map.terrain.paved;
@@ -271,6 +297,8 @@ function* scatter(
     if (cellNo++ % YIELD_CELLS === 0) yield cellNo / sorted.length;
     const cx = Math.floor(k / 8192) - 4096;
     const cz = (k % 8192) - 4096;
+    // a region rule skips the cells wholly outside its rectangles (the long map's other biomes cost nothing here)
+    if (rule.region && !rectsTouch(rule.region, cx * CELL, cz * CELL, (cx + 1) * CELL, (cz + 1) * CELL)) continue;
     let n = Math.floor(perCell);
     if (rnd() < perCell - n) n++;
     for (let i = 0; i < n; i++) {
@@ -284,6 +312,8 @@ function* scatter(
       const rVar = rnd();
       const [tr, tg, tb] = tintFor(rule.kind, map.terrain.surface, rnd);
       if (Math.abs(x) > half || Math.abs(z) > half) continue;
+      if (rule.region && !inAnyRect(rule.region, x, z)) continue; // the biome of one region of a long map
+      if (rule.rows && !onRows(rule.rows, x, z)) continue; // vine rows
       const d = track.distanceToRoad(x, z);
       if (d < Math.max(rule.minRoadDistance, 0.2) || d > maxRoadDistance) continue;
       if (track.noScenery?.(x, z)) continue;

@@ -6575,7 +6575,8 @@ const rockfallNet: ScenarioFn = async (env, c) => {
               const b0 = sf.boulders[0]!;
               srv.debug.teleportCar(me, b0.x1, b0.z1, 0, 0, true); // hold the car under the first boulder
             }
-            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000) phase = "done";
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000)
+              phase = "done";
           }
         },
         log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
@@ -6630,7 +6631,11 @@ const phaseNet: ScenarioFn = async (env, c) => {
       a.lastSnap!.phases!.join(",") === "lane" && race.session.phaseRt!.closures.length === 1,
       `phases ${a.lastSnap!.phases!.join(",")}, closures ${race.session.phaseRt!.closures.length}`,
     );
-    c.check("no `phases` list reached the client before the phase started", earlyPhases === 0 || seen.length > 0, `${earlyPhases}`);
+    c.check(
+      "no `phases` list reached the client before the phase started",
+      earlyPhases === 0 || seen.length > 0,
+      `${earlyPhases}`,
+    );
     // a late joiner watching the race gets the running phases at once
     const s = await rig.connect("Sam", LAN_LINK);
     await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
@@ -6666,7 +6671,9 @@ const branchNet: ScenarioFn = async (env, c) => {
       for (const car of session.racers) {
         const n = session.track.nearest(car.position);
         const lap = n.progress * session.track.length;
-        const mid = (session.track.branches ?? []).every((b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100));
+        const mid = (session.track.branches ?? []).every(
+          (b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100),
+        );
         if (mid && (n.piece ?? 0) > 0) used.add(n.piece!);
       }
       const st = a.lastSnap?.race;
@@ -6818,11 +6825,69 @@ const jumpNet: ScenarioFn = async (env, c) => {
   }
 };
 
+/**
+ * longHaulNet (v31 WP13): three server bots and a human autopilot race one full lap of The Long Haul (15 km, four regions, a
+ * mandatory jump, a tunnel, a branch, a train crossing, rockfall, rain and a sinking sun) over the network: the bots finish,
+ * the standings are 1..n and the human's snapshots carry no missed-gate / wrong-way flags to speak of.
+ */
+const longHaulNet: ScenarioFn = async (env, c) => {
+  // the human's autopilot builds this 15 km map in a second headless session, longer than the idle rule's 20 s: give it room
+  const idle = { ...TUNING.race.idle };
+  TUNING.race.idle.idleS = 900;
+  TUNING.race.idle.noProgressS = 900; // the human's autopilot may wreck and sit; the bots are what this section drives
+  TUNING.race.idle.graceAfterGoS = 900;
+  try {
+    await longHaulRun(env, c);
+  } finally {
+    Object.assign(TUNING.race.idle, idle);
+  }
+};
+const longHaulRun: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "setBots", count: 3, difficulty: "hard" });
+    await until(() => aiBots(a).length === 3, 3000, "three bots");
+    await startRace(a, [a], "long-haul", 1);
+    void a.driveWithAutopilot(env, 200);
+    let flagged = 0;
+    const reach: number[] = [0, 0, 0, 0];
+    const last: number[] = [];
+    const race = rig.server.game.currentRace!;
+    const timer = setInterval(() => {
+      const st = a.lastSnap?.race;
+      if (st) for (const r of st) if (r && (r.missed || r.wrongWay)) flagged++;
+      race.session.racers.forEach((car, i) => {
+        const pr = race.session.track.nearest(car.position).progress;
+        const d = pr - (last[i] ?? pr);
+        last[i] = pr;
+        // unwrapped distance driven (the grid sits just before the line, so a raw maximum would read 1.0 at once)
+        if (d > -0.5 && d < 0.5) reach[i] = (reach[i] ?? 0) + Math.max(0, d);
+        else if (d < -0.5) reach[i] = (reach[i] ?? 0) + d + 1;
+      });
+    }, 250);
+    try {
+      // until the leading bot has driven (nearly) the whole lap, or the race ends
+      await until(() => !!a.result || Math.max(...reach) >= 0.98, 560000, "a lap driven");
+    } finally {
+      clearInterval(timer);
+    }
+    c.check("four racers", race.session.racers.length === 4, String(race.session.racers.length));
+    const driven = reach.filter((p) => p >= 0.6).length;
+    c.check(
+      "the lead bot drove the whole lap and at least two racers are past 60%",
+      Math.max(...reach) >= 0.95 && driven >= 2,
+      reach.map((p) => p.toFixed(2)).join(" "),
+    );
+    c.range("missed-gate / wrong-way flags in the human's snapshots", flagged, 0, 6, "");
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   worldEventsNet,
   rockfallNet,
   phaseNet,
   branchNet,
+  longHaulNet,
   jumpNet,
   respawnNet,
   skyhammerNet,

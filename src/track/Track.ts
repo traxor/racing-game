@@ -166,7 +166,14 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     // tiled terrain: the tiles' heights stand in for the single grid
     tiled = (opts.dataCache?.get(heightsKey) as TiledHeights | undefined) ?? null;
     if (!tiled) {
-      tiled = yield* scaled(tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+      tiled = yield* scaled(
+        tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id), {
+          tunnels: map.tunnels,
+          net: branches.length > 0 ? net : undefined,
+        }),
+        0.02,
+        0.3,
+      );
       opts.dataCache?.set(heightsKey, tiled);
     }
     heights = new Float32Array(0);
@@ -374,7 +381,7 @@ export class Track implements TrackLayout {
     this.shadowCasters.push(...this.builder.shadowCasters);
     this.iceSheet = this.buildIceSheet(scene, map, opts);
     this.noScenery = tunnelExclusion(sp, this.tunnels, this.terrain.cell);
-    const capGround = tunnelGround(map.terrain, pre.heights);
+    const capGround = pre.tiled ? pre.tiled.uncarved : tunnelGround(map.terrain, pre.heights);
     if (this.tunnels.length > 0 && capGround) {
       this.tunnelBuilder = new TunnelBuilder(scene, sp, this.tunnels, this.terrain, capGround, {
         lite: opts.lite,

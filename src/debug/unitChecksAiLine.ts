@@ -26,7 +26,7 @@ import { rampPlan, wpIndex } from "../ai/Ramps";
 import { rampZones } from "../ai/SpeedProfile";
 import type { RampPose } from "../track/TrackLayout";
 import { initPhysics } from "../core/Physics";
-import { MAPS } from "../maps";
+import { getMap, MAPS } from "../maps";
 import { TEST_OVAL } from "../maps/testOval";
 import { Track } from "../track/Track";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
@@ -417,7 +417,9 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
     r.ok(`${mapId} ${cls}: never above the corner limit sqrt(aLat / |kappa|)`, cornerOk);
     r.range(`${mapId} ${cls}: top of the profile vs the model's top speed (m/s)`, top, 0, model.topSpeed + 1e-9);
     const t = predictedLapTime(line, prof);
-    const ref = REFERENCE_LAP[mapId]![cls];
+    // a grand map has no autopilot reference lap: its pace is checked per sector by `ai: grand lap per sector`
+    const ref = REFERENCE_LAP[mapId]?.[cls];
+    if (ref === undefined) continue;
     r.range(
       `${mapId} ${cls}: predicted lap ${t.toFixed(2)} s vs limit autopilot ${ref.toFixed(2)} s (ratio)`,
       t / ref,
@@ -435,7 +437,8 @@ export function aiLineSuites(): UnitSuite[] {
         await withTracks(ctx, (id, track) => {
           lineChecks(r, id, track);
           apexChecks(r, id, track, lineWithoutDummies(track));
-          rampChecks(r, id, track);
+          // a mandatory jump (gap in the deck) is taken head on, not passed beside: it has its own checks (jumps:)
+          if (!getMap(id)?.jumps?.length) rampChecks(r, id, track);
         });
       },
     },
@@ -484,7 +487,10 @@ export function aiLineSuites(): UnitSuite[] {
               r.ok(`${id} ${cls}: table zone at waypoint ${e.s} is a candidate zone`, zi >= 0);
               if (zi >= 0) {
                 const deg = (a.zones[zi]!.turning * 180) / Math.PI;
-                r.ok(`${id} ${cls} ${e.s}: the zone still turns ${e.t} deg (now ${deg.toFixed(1)})`, Math.abs(deg - e.t) <= 1);
+                r.ok(
+                  `${id} ${cls} ${e.s}: the zone still turns ${e.t} deg (now ${deg.toFixed(1)})`,
+                  Math.abs(deg - e.t) <= 1,
+                );
               }
               r.ok(`${id} ${cls} ${e.s}: listed once`, !seen.has(e.s));
               seen.add(e.s);
@@ -493,7 +499,14 @@ export function aiLineSuites(): UnitSuite[] {
                 const p = decodeParams(arr);
                 r.ok(
                   `${id} ${cls} ${e.s}: parameters are sane`,
-                  arr.length === PARAM_FIELDS.length && p.gain >= 1 && p.gain <= 3 && p.steer > 0 && p.steer <= 1 && p.releaseK > 0 && p.leadM >= 0 && p.leadM + p.leadS * 60 <= TUNING.ai.drift.leadM - 3,
+                  arr.length === PARAM_FIELDS.length &&
+                    p.gain >= 1 &&
+                    p.gain <= 3 &&
+                    p.steer > 0 &&
+                    p.steer <= 1 &&
+                    p.releaseK > 0 &&
+                    p.leadM >= 0 &&
+                    p.leadM + p.leadS * 60 <= TUNING.ai.drift.leadM - 3,
                 );
               }
             }
@@ -509,7 +522,10 @@ export function aiLineSuites(): UnitSuite[] {
                 if (cls === "striker") {
                   const p0 = speedProfile(line, spec0, aLat, 0.3);
                   const p1 = speedProfile(line, spec0, aLat, 0.3, undefined, zs.budget);
-                  r.ok(`${id}: a bot without entries gets the drift-off speed profile, bit for bit`, p0.every((x, i) => x === p1[i]));
+                  r.ok(
+                    `${id}: a bot without entries gets the drift-off speed profile, bit for bit`,
+                    p0.every((x, i) => x === p1[i]),
+                  );
                 }
               }
             }
@@ -526,8 +542,14 @@ export function aiLineSuites(): UnitSuite[] {
             }
             r.eq(`${id}: the budget is 1 outside the zone`, outside, 0);
             r.eq(`${id}: the budget inside the zone is its gain`, inside, 0);
-            r.ok(`${id}: equal parameters share one cache level`, a.makeZoneSet(params).budget!.level === zs.budget!.level);
-            r.ok(`${id}: gain 1 is no budget at all`, a.makeZoneSet(a.zones.map(() => ({ ...DEFAULT_PARAMS, gain: 1 }))).budget === undefined);
+            r.ok(
+              `${id}: equal parameters share one cache level`,
+              a.makeZoneSet(params).budget!.level === zs.budget!.level,
+            );
+            r.ok(
+              `${id}: gain 1 is no budget at all`,
+              a.makeZoneSet(a.zones.map(() => ({ ...DEFAULT_PARAMS, gain: 1 }))).budget === undefined,
+            );
           }
         });
         r.ok("skyline-loop has its square corners as zones", (counts["skyline-loop"] ?? 0) >= 4);
