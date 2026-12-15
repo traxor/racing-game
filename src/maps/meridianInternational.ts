@@ -13,7 +13,16 @@
 import { buildRoad, filletPolyline, nearestArc, roadLength } from "./roadDsl";
 import type { RoadSpec } from "./roadDsl";
 import { MERIDIAN_AIRPORT } from "./meridianAirport";
-import type { ArcRange, ForceZoneSpec, ItemRow, MapDefinition, SceneryRule, TrackPlacement, TunnelSpec } from "./types";
+import type {
+  AircraftEventSpec,
+  ArcRange,
+  ForceZoneSpec,
+  ItemRow,
+  MapDefinition,
+  SceneryRule,
+  TrackPlacement,
+  TunnelSpec,
+} from "./types";
 
 /** Corner points [x, z, fillet radius] in driving order. */
 const ROUTE: [number, number, number][] = [
@@ -122,11 +131,11 @@ const FORCE_ZONES: ForceZoneSpec[] = [
     duty: { period: 24, offset: 6, onFraction: 0.35, gust: true },
     look: "jet",
   }),
-  // engine run-up bay on the cargo apron: a blast across the road (the bay is to the left of the road)
+  // engine run-up bay on the remote apron: the aircraft's tail faces the service road, the blast crosses it to the right
   zone({
     id: "runup1",
-    x: 1130,
-    zz: -250,
+    x: -340,
+    zz: -385,
     lateral: 0,
     y: 2.2,
     shape: "box",
@@ -150,6 +159,105 @@ const FORCE_ZONES: ForceZoneSpec[] = [
     duty: { period: 36, offset: 20, onFraction: 0.3, gust: true },
     look: "jet",
   }),
+];
+
+// ------------------------------------------------------------------ aircraft (world events)
+
+/** The landing pass: an airliner flies low (never touching down) along the closed runway; the wake rolls with it. */
+const LANDING = { x0: -1500, x1: 1450, y0: 40, y1: 16, v0: 62, v1: 54, periodS: 130, offsetS: 52 } as const;
+
+/** Seconds after the cycle start at which the landing aircraft is over world x (constant acceleration in time). */
+const landingTimeAt = (x: number): number => {
+  const L = LANDING.x1 - LANDING.x0;
+  const s = x - LANDING.x0;
+  const total = (2 * L) / (LANDING.v0 + LANDING.v1);
+  const a = (LANDING.v1 - LANDING.v0) / total;
+  if (Math.abs(a) < 1e-9) return s / LANDING.v0;
+  return (-LANDING.v0 + Math.sqrt(LANDING.v0 * LANDING.v0 + 2 * a * s)) / a;
+};
+
+/** Wake turbulence: boxes along the runway straight, each on for a moment as the landing aircraft passes over it. */
+const WAKE_ON_S = 3.4;
+const WAKE_ZONES: ForceZoneSpec[] = [];
+for (let x = -1000; x <= 1000; x += 125) {
+  WAKE_ZONES.push(
+    zone({
+      id: `wake${WAKE_ZONES.length}`,
+      x,
+      zz: 0,
+      lateral: 0,
+      y: 2.4,
+      shape: "box",
+      size: [55, 20, 4],
+      direction: [0, 1, 0.15],
+      strength: 3200,
+      duty: {
+        period: LANDING.periodS,
+        offset: LANDING.offsetS + landingTimeAt(x) - WAKE_ON_S * 0.35,
+        onFraction: WAKE_ON_S / LANDING.periodS,
+        gust: true,
+      },
+      look: "wind",
+    }),
+  );
+}
+
+const taxi = (id: string, x: number, offsetS: number, periodS: number): AircraftEventSpec => ({
+  id,
+  kind: "aircraft",
+  mode: "taxi",
+  // from the apron side across the service road to the remote apron: slow, huge and lethal
+  path: [
+    { x, z: -80 },
+    { x, z: -520 },
+  ],
+  // the span is kept inside the zone a waiting bot keeps clear of (TUNING.world.ai holdM + zoneHalfM = 24 m): a wing tip
+  // 30 m out would hit a car that stopped at the bar
+  spanM: 38,
+  schedule: { periodS, offsetS, jitterS: 3 },
+  warnS: 6,
+  lethal: true,
+  crossings: [lapAt(x, x === -240 ? -385 : -330)],
+});
+
+const EVENTS: AircraftEventSpec[] = [
+  // two aircraft per crossing, 125 s apart (one every lap on average), each on a 300 s cycle: the windows sit between the
+  // bots' arrivals of laps 1, 2 and 3 (about 15 / 140 / 260 s at the first crossing, 25 / 150 / 275 s at the second)
+  taxi("taxi-x1a", -240, 43, 300),
+  taxi("taxi-x1b", -240, 168, 300),
+  taxi("taxi-x2a", -700, 59, 300),
+  taxi("taxi-x2b", -700, 184, 300),
+  {
+    // one take-off per lap on the active parallel runway: a spectacle 300 m off the road, with the audio
+    id: "takeoff-1",
+    kind: "aircraft",
+    mode: "takeoff",
+    path: [
+      { x: -1100, z: 300 },
+      { x: 500, z: 300 },
+      { x: 1000, z: 300, y: 10 },
+      { x: 1500, z: 300, y: 75 },
+    ],
+    speedMs: { start: 6, end: 78 },
+    schedule: { periodS: 130, offsetS: 12, jitterS: 4 },
+    warnS: 0,
+    lethal: false,
+    crossings: [],
+  },
+  {
+    id: "landing-1",
+    kind: "aircraft",
+    mode: "landing",
+    path: [
+      { x: LANDING.x0, z: 0, y: LANDING.y0 },
+      { x: LANDING.x1, z: 0, y: LANDING.y1 },
+    ],
+    speedMs: { start: LANDING.v0, end: LANDING.v1 },
+    schedule: { periodS: LANDING.periodS, offsetS: LANDING.offsetS, jitterS: 0 },
+    warnS: 0,
+    lethal: false,
+    crossings: [],
+  },
 ];
 
 // ------------------------------------------------------------------ scenery
@@ -180,7 +288,7 @@ export const MERIDIAN: MapDefinition = {
   halfWidth: 9,
   controlPoints: buildRoad(MERIDIAN_ROAD_SPEC),
   spawn: { distance: LENGTH - 5, lateral: 0 },
-  dummies: [at(-300, 0, 4), at(500, 0, -5), at(700, -330, 4)],
+  dummies: [at(-1250, -250, 4), at(-1250, -60, -4), at(1060, -250, 4)],
   pickups: [],
   itemRows: [
     row(150, -330, 4), // the gate road
@@ -198,8 +306,9 @@ export const MERIDIAN: MapDefinition = {
     row(600, -390, 4), // after the hangar
   ],
   boostPads: [at(-1190, -40), at(1020, -330), at(500, -330), at(-1080, -330)],
-  repairKits: [at(-420, 0, -10), at(240, -385, 5)],
-  forceZones: FORCE_ZONES,
+  repairKits: [at(-620, 0, -10), at(240, -385, 5)],
+  forceZones: [...FORCE_ZONES, ...WAKE_ZONES],
+  events: EVENTS,
   tunnels: TUNNELS,
   airport: MERIDIAN_AIRPORT,
   boundary: { distance: 40 },

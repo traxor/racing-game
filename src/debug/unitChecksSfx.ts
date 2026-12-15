@@ -470,6 +470,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["thames-reach", "cityDay"],
       ["events-test", "test"],
       ["branch-test", "test"],
+      ["meridian-international", "cityDay"],
       ["training-grounds", "test"],
     ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)),
   );

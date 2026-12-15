@@ -75,6 +75,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "long-test": "forest",
   stockholm: "cityDay",
   "thames-reach": "cityDay",
+  "meridian-international": "cityDay", // an airfield: wind, distant jets and the apron hum
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

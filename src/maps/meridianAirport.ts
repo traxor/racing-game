@@ -9,13 +9,16 @@ const GATE_Z = -229;
 
 const AIRCRAFT: AirportAircraft[] = [
   ...GATES.map((x, i): AirportAircraft => ({ x, z: GATE_Z, heading: Math.PI, livery: i % 3 })),
-  // two more on the remote apron west of the first crossing (the aircraft that taxi across the road start here)
-  { x: -420, z: -500, heading: 0, livery: 1 },
+  // the remote apron west of the first crossing (the aircraft that taxi across the road start from here)
+  { x: -340, z: -500, heading: Math.PI, livery: 1 }, // a run-up bay: its tail faces the service road (the jet blast zone "runup1")
   { x: -560, z: -520, heading: 0.1, livery: 2 },
+  // an airliner at the second run-up bay, its tail towards the road (zone "runup2"), and one holding short of the closed runway
+  { x: -600, z: -270, heading: 0, livery: 0 },
+  { x: -1060, z: 88, heading: 0, livery: 1 }, // holding at the threshold (zone "threshold")
 ];
 
 const BUILDINGS: AirportBuilding[] = [
-  { kind: "terminal", x: 400, z: -435, heading: 0, halfWidth: 300, halfDepth: 89, height: 20, seed: 1 },
+  { kind: "terminal", x: 320, z: -435, heading: 0, halfWidth: 205, halfDepth: 89, height: 20, seed: 1 },
   { kind: "pier", x: 290, z: -283, heading: 0, halfWidth: 215, halfDepth: 13, height: 11, seed: 2 },
   // the concourse link over the road (the covered section is the arcade; this is the part north of it, to the pier)
   { kind: "pier", x: 231, z: -306, heading: 0, halfWidth: 31, halfDepth: 10, height: 8.5, seed: 3 },
@@ -37,7 +40,7 @@ const BUILDINGS: AirportBuilding[] = [
 
 const CONTAINERS: AirportContainers[] = [
   // the container canyon: an island inside the runway-end turn and blocks beside the two legs
-  { x: 1125, z: -76, heading: Math.PI / 2, cols: 13, rows: 28, tiers: 3, seed: 21 },
+  { x: 1106, z: -84, heading: Math.PI / 2, cols: 7, rows: 22, tiers: 3, seed: 21 },
   { x: 1128, z: -232, heading: Math.PI / 2, cols: 12, rows: 52, tiers: 4, seed: 22 },
   { x: 1004, z: -232, heading: Math.PI / 2, cols: 8, rows: 48, tiers: 3, seed: 23 },
   { x: 1255, z: -70, heading: Math.PI / 2, cols: 12, rows: 28, tiers: 2, seed: 24 },
