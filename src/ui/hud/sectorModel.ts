@@ -25,12 +25,19 @@ export class SectorTimer {
   constructor(
     readonly count: number,
     storedBests?: readonly number[],
+    /** Lap fractions where sectors 2..count start (ascending; a map's regions). Omitted: equal sectors. */
+    private readonly bounds?: readonly number[],
   ) {
     this.bests = Array.from({ length: count }, (_, i) => storedBests?.[i] ?? Infinity);
   }
 
   /** The sector a lap fraction (0..1) lies in, 0-based. */
   sectorOf(fraction: number): number {
+    if (this.bounds) {
+      let k = 0;
+      while (k < this.bounds.length && fraction >= this.bounds[k]!) k++;
+      return Math.min(this.count - 1, k);
+    }
     return Math.min(this.count - 1, Math.max(0, Math.floor(fraction * this.count)));
   }
 

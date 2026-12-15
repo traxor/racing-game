@@ -9,9 +9,11 @@
 // grid): wallRise, land masks, frozen lakes, channels, tunnels.
 import type { Sliced } from "../core/slicing";
 import { TUNING } from "../config/tuning";
-import type { TerrainSpec, TerrainTilesSpec } from "../maps/types";
+import type { TerrainSpec, TerrainTilesSpec, TunnelSpec } from "../maps/types";
 import { moundHeight, sampleTerrainHeights, TERRAIN_BELOW_ROAD, terrainNoise } from "./Terrain";
 import type { BridgeRange } from "./Terrain";
+import type { RoadNet } from "./RoadNet";
+import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
 
@@ -80,6 +82,9 @@ export class TiledHeights {
   constructor(
     readonly layout: TileLayout,
     tiles: Tile[],
+    /** A map with tunnels: the ground without the road pull and the tunnel trench (hills + trend + mounds), which the tunnel cap
+     *  copies (`tunnelGround` of the single grid). Null otherwise. */
+    readonly uncarved: ((x: number, z: number) => number) | null = null,
   ) {
     this.tiles = tiles;
     this.half = layout.size / 2;
@@ -120,17 +125,19 @@ const smoothstep = (t: number): number => {
 };
 
 /** Marks the tiles within `layout.corridor` metres of the road centre line (a square test per spline frame). */
-export function nearTiles(layout: TileLayout, spline: TrackSpline): Uint8Array {
+export function nearTiles(layout: TileLayout, splines: TrackSpline | readonly TrackSpline[]): Uint8Array {
   const near = new Uint8Array(layout.count * layout.count);
   const half = layout.size / 2;
-  const r = layout.corridor + spline.maxHalfWidth;
   const clamp = (v: number): number => (v < 0 ? 0 : v >= layout.count ? layout.count - 1 : v);
-  for (let k = 0; k < spline.count; k++) {
-    const x0 = clamp(Math.floor((spline.px[k]! - r + half) / layout.tileSize));
-    const x1 = clamp(Math.floor((spline.px[k]! + r + half) / layout.tileSize));
-    const z0 = clamp(Math.floor((spline.pz[k]! - r + half) / layout.tileSize));
-    const z1 = clamp(Math.floor((spline.pz[k]! + r + half) / layout.tileSize));
-    for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) near[tz * layout.count + tx] = 1;
+  for (const spline of Array.isArray(splines) ? (splines as readonly TrackSpline[]) : [splines as TrackSpline]) {
+    const r = layout.corridor + spline.maxHalfWidth;
+    for (let k = 0; k < spline.count; k++) {
+      const x0 = clamp(Math.floor((spline.px[k]! - r + half) / layout.tileSize));
+      const x1 = clamp(Math.floor((spline.px[k]! + r + half) / layout.tileSize));
+      const z0 = clamp(Math.floor((spline.pz[k]! - r + half) / layout.tileSize));
+      const z1 = clamp(Math.floor((spline.pz[k]! + r + half) / layout.tileSize));
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) near[tz * layout.count + tx] = 1;
+    }
   }
   return near;
 }
@@ -139,7 +146,7 @@ export function nearTiles(layout: TileLayout, spline: TrackSpline): Uint8Array {
  *  spline instead of looped per cell: the same sums in the same order, so the numbers are identical. */
 function trendGrid(
   spec: TerrainSpec,
-  spline: TrackSpline,
+  splines: readonly TrackSpline[],
   base: number,
 ): { n: number; cell: number; data: Float32Array } {
   const T = TUNING.track.build;
@@ -155,27 +162,28 @@ function trendGrid(
   const eps = 0.05 * ((sigma * 2.5) / step);
   const sw = new Float64Array(n * n);
   const swy = new Float64Array(n * n);
-  for (let k = 0; k < spline.count; k += step) {
-    const px = spline.px[k]!;
-    const pz = spline.pz[k]!;
-    const gx0 = Math.max(0, Math.floor((px - cut + half) / cell));
-    const gx1 = Math.min(n - 1, Math.ceil((px + cut + half) / cell));
-    const gz0 = Math.max(0, Math.floor((pz - cut + half) / cell));
-    const gz1 = Math.min(n - 1, Math.ceil((pz + cut + half) / cell));
-    for (let gz = gz0; gz <= gz1; gz++) {
-      const z = -half + gz * cell;
-      for (let gx = gx0; gx <= gx1; gx++) {
-        const x = -half + gx * cell;
-        const dx = px - x;
-        const dz = pz - z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 > cut * cut) continue;
-        const w = Math.exp(-d2 * inv);
-        sw[gz * n + gx]! += w;
-        swy[gz * n + gx]! += w * (spline.py[k]! - base);
+  for (const spline of splines)
+    for (let k = 0; k < spline.count; k += step) {
+      const px = spline.px[k]!;
+      const pz = spline.pz[k]!;
+      const gx0 = Math.max(0, Math.floor((px - cut + half) / cell));
+      const gx1 = Math.min(n - 1, Math.ceil((px + cut + half) / cell));
+      const gz0 = Math.max(0, Math.floor((pz - cut + half) / cell));
+      const gz1 = Math.min(n - 1, Math.ceil((pz + cut + half) / cell));
+      for (let gz = gz0; gz <= gz1; gz++) {
+        const z = -half + gz * cell;
+        for (let gx = gx0; gx <= gx1; gx++) {
+          const x = -half + gx * cell;
+          const dx = px - x;
+          const dz = pz - z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 > cut * cut) continue;
+          const w = Math.exp(-d2 * inv);
+          sw[gz * n + gx]! += w;
+          swy[gz * n + gx]! += w * (spline.py[k]! - base);
+        }
       }
     }
-  }
   for (let i = 0; i < n * n; i++) data[i] = (T.trendStrength * swy[i]!) / (sw[i]! + eps);
   return { n, cell, data };
 }
@@ -189,7 +197,16 @@ export function* tiledHeightsGen(
   spline: TrackSpline,
   bridges: readonly BridgeRange[],
   seed: number,
+  /** Tunnels (the trench along the road and the uncarved ground for the cap) and route branches (their roads pull the
+   *  terrain like the main road). Both optional: a map with neither gets the same heights as before. */
+  opts: { tunnels?: readonly TunnelSpec[]; net?: RoadNet } = {},
 ): Sliced<TiledHeights> {
+  const tunnels = opts.tunnels ?? [];
+  const net = opts.net;
+  const roads: { roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number; readonly maxHalfWidth: number } =
+    net ?? spline;
+  const roadSplines = net ? net.splines : [spline];
+  const tunnelDimsList = tunnels.map(tunnelDims);
   const layout = tileLayout(spec);
   const half = layout.size / 2;
   const T = TUNING.track.build;
@@ -198,11 +215,11 @@ export function* tiledHeightsGen(
   const wavelength = Math.max(1, spec.hillWavelength);
   const flat = spec.flatMargin;
   const blend = Math.max(0.01, spec.blendWidth);
-  const reach = spline.maxHalfWidth + flat + blend;
+  const reach = roads.maxHalfWidth + flat + blend;
   const mounds = spec.mounds ?? [];
   const bridgeFloor = spec.bridgeFloor ?? -Infinity;
   const fbm = terrainNoise(seed);
-  const trend = trendGrid(spec, spline, base);
+  const trend = trendGrid(spec, roadSplines, base);
   yield 0.1;
   const trendAt = (x: number, z: number): number => {
     let gx = (x + half) / trend.cell;
@@ -229,7 +246,8 @@ export function* tiledHeightsGen(
     let h = base;
     if (amp > 0) h += amp * fbm(x / wavelength, z / wavelength) + trendAt(x, z);
     h += moundHeight(mounds, x, z);
-    const n = spline.roadHits(x, z, reach, hits);
+    const uncarved = h;
+    const n = roads.roadHits(x, z, reach, hits);
     if (n === 0) return h;
     let wSum = 0;
     let wTarget = 0;
@@ -243,9 +261,9 @@ export function* tiledHeightsGen(
       const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
       const surface = roadSurfaceHeight(hit, lat);
       const target = surface - TERRAIN_BELOW_ROAD;
-      const br = bridgeAt(hit.s);
+      const br = bridgeAt(hit.lap);
       if (br) {
-        const e = Math.min(hit.s - br.from, br.to - hit.s);
+        const e = Math.min(hit.lap - br.from, br.to - hit.lap);
         const ramp = smoothstep(e / T.bridgeRamp);
         carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
         b *= 1 - ramp;
@@ -257,10 +275,37 @@ export function* tiledHeightsGen(
     }
     if (wSum > 0) h += (wTarget / wSum - h) * wMax;
     for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+    if (tunnels.length > 0) {
+      // tunnel trench (as terrainHeightsGen): the pass deepest in a tunnel zone decides; inside its corridor the ground is the
+      // road surface, rising within one cell to the uncarved ground
+      let zw = 0;
+      let zq = -1;
+      let zi = 0;
+      for (let q = 0; q < n; q++) {
+        const zone = tunnelZone(tunnels, hits[q]!.lap, spline.length);
+        if (zone.w > zw) {
+          zw = zone.w;
+          zq = q;
+          zi = zone.index;
+        }
+      }
+      if (zq >= 0) {
+        const hit = hits[zq]!;
+        const lat = Math.abs(hit.lateral);
+        const road = roadSurfaceHeight(hit, Math.max(-hit.hw, Math.min(hit.hw, hit.lateral))) - TERRAIN_BELOW_ROAD;
+        const k = smoothstep((lat - corridorHalfWidth(hit.hw, tunnelDimsList[zi]!)) / layout.lods[0]!);
+        h += (road + (uncarved - road) * k - h) * zw;
+      }
+    }
     return h;
   };
+  const groundOf = (x: number, z: number): number => {
+    let h = base;
+    if (amp > 0) h += amp * fbm(x / wavelength, z / wavelength) + trendAt(x, z);
+    return h + moundHeight(mounds, x, z);
+  };
 
-  const near = nearTiles(layout, spline);
+  const near = nearTiles(layout, roadSplines);
   const farCell = layout.lods[layout.lods.length - 1]!;
   const tiles: Tile[] = [];
   for (let tz = 0; tz < layout.count; tz++) {
@@ -279,7 +324,7 @@ export function* tiledHeightsGen(
       tiles.push({ tx, tz, x0, z0, cell, n, near: isNear, heights });
     }
   }
-  return new TiledHeights(layout, tiles);
+  return new TiledHeights(layout, tiles, tunnels.length > 0 ? groundOf : null);
 }
 
 // ---------------------------------------------------------------------------------------------------- mesh data

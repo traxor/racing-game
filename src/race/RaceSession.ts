@@ -52,7 +52,7 @@ import { classifyFrame, downsampleRgba } from "../effects/frameSanity";
 import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
-import { isGrand, mapScale, sectorCount } from "../maps/scale";
+import { isGrand, mapScale, sectorCount, sectorFractions } from "../maps/scale";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
 import { sharedResetConfirm } from "../input/resetConfirm";
@@ -65,6 +65,7 @@ import type { Scenery } from "../scenery/Scenery";
 import { waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
 import type { RainWorld } from "../effects/RainWorld";
+import { sunAt } from "../effects/timeOfDay";
 import { rainIntensity, roadWetness } from "../effects/rainMath";
 import type { SmokeVeil } from "../effects/SmokeVeil";
 import { Track } from "../track/Track";
@@ -1564,6 +1565,14 @@ export class RaceSession implements GameContext {
         this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track, this.chase.camera);
       });
     }
+  }
+
+  /** The time-of-day sweep (`theme.sunSweep`): the sun light for the race time now and the rain. Only the light moves. */
+  private updateSunSweep(): void {
+    const tick = this.iceTickNow();
+    const t = tick * TUNING.sim.fixedDt - TUNING.race.countdownSeconds;
+    const s = sunAt(this.map.theme, t, this.rainNow(tick));
+    if (s) this.env?.setSun(s.direction, s.color, s.intensity);
   }
 
   /** Rain intensity 0..1 at sim tick `tick` (the map's curve over the race time, or the debug override). */
@@ -3538,7 +3547,7 @@ export class RaceSession implements GameContext {
     if (!isGrand(this.map)) return "";
     const rm = this.raceManager;
     const clock = this.clock;
-    if (!this.sectorTimer) this.sectorTimer = new SectorTimer(sectorCount(this.map));
+    if (!this.sectorTimer) this.sectorTimer = new SectorTimer(sectorCount(this.map), undefined, sectorFractions(this.map, this.track.length) ?? undefined);
     const p = rm.progress(view);
     const lap = rm.lap(view);
     this.sectorTimer.update(lap, p - Math.floor(p), clock.raceTime);
@@ -6109,6 +6118,7 @@ export class RaceSession implements GameContext {
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
     if (this.rainWorld && this.chase)
       this.rainWorld.update(dt, this.chase.camera, view ?? null, this.rainNow(this.iceTickNow()));
+    if (this.env && this.map.theme?.sunSweep) this.updateSunSweep();
     if (this.smokeVeil)
       this.smokeVeil.update(dt, view ? this.cars.indexOf(view) : -2, this.lookBackHeld && !this.spectating);
     if (this.tunnelLights) this.updateTunnel(dt, view);

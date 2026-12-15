@@ -153,6 +153,37 @@ const WGSL_TERRAIN = `
 }
 `;
 
+// Altitude blend of the forest ground (TERRAIN_ALT, TerrainSpec.altBlend, The Long Haul): snow above the snow line (patchy at its
+// edge, thin on steep slopes) and a warm grade in the low valley. trackAlt = (snowFrom, snowTo, valleyBelow, 0) in metres.
+const GLSL_ALT = `
+#ifdef TERRAIN_ALT
+{
+  float aMacro = tFbm(vPositionW.xz*0.0105 + 31.7);
+  float aPatch = tFbm(vPositionW.xz*0.021 + 12.9);
+  float aY = vPositionW.y + (aMacro - 0.5) * 30.0 + (aPatch - 0.5) * 16.0;
+  float aSteep = 1.0 - smoothstep(0.55, 0.85, clamp(normalW.y, 0.0, 1.0));
+  float aSnow = smoothstep(trackAlt.x, trackAlt.y, aY) * (1.0 - 0.6 * aSteep);
+  surfaceAlbedo = mix(surfaceAlbedo, vec3(0.80, 0.83, 0.88) * (0.88 + 0.2 * aPatch), aSnow);
+  float aVal = 1.0 - smoothstep(trackAlt.z * 0.45, trackAlt.z, vPositionW.y);
+  surfaceAlbedo *= mix(vec3(1.0), vec3(1.1, 1.02, 0.82), aVal * 0.8);
+}
+#endif
+`;
+const WGSL_ALT = `
+#ifdef TERRAIN_ALT
+{
+  let aMacro = tFbm(fragmentInputs.vPositionW.xz*0.0105 + 31.7);
+  let aPatch = tFbm(fragmentInputs.vPositionW.xz*0.021 + 12.9);
+  let aY = fragmentInputs.vPositionW.y + (aMacro - 0.5) * 30.0 + (aPatch - 0.5) * 16.0;
+  let aSteep = 1.0 - smoothstep(0.55, 0.85, clamp(normalW.y, 0.0, 1.0));
+  let aSnow = smoothstep(uniforms.trackAlt.x, uniforms.trackAlt.y, aY) * (1.0 - 0.6 * aSteep);
+  surfaceAlbedo = mix(surfaceAlbedo, vec3f(0.80, 0.83, 0.88) * (0.88 + 0.2 * aPatch), aSnow);
+  let aVal = 1.0 - smoothstep(uniforms.trackAlt.z * 0.45, uniforms.trackAlt.z, fragmentInputs.vPositionW.y);
+  surfaceAlbedo = surfaceAlbedo * mix(vec3f(1.0), vec3f(1.1, 1.02, 0.82), aVal * 0.8);
+}
+#endif
+`;
+
 // "city" surface (TERRAIN_SURFACE 3): paving slabs (layer A) with large patches of worn concrete (layer B) and a gentle
 // large-scale brightness variation; no slope/rock/grass logic. Same samplers as the other terrain surfaces.
 const GLSL_CITY = `
@@ -496,6 +527,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   private wetOn = false;
   private puddles: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
   private tunnel = false;
+  private alt: [number, number, number] | null = null;
   /** The material this plugin belongs to. */
   readonly owner: Material;
   private ice: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
@@ -518,6 +550,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       TRACK_SHEET: false,
       TRACK_HOLES: false,
       TERRAIN_SURFACE: 0,
+      TERRAIN_ALT: false,
     });
     this.owner = material;
     this._enable(true);
@@ -556,14 +589,21 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   }
 
   /** Day map with tunnels: sample the hub's tunnel light map (see the header). Call before the material first renders. */
-  attachTunnel(hub: NightLightHub): void {
+  attachTunnel(hub: NightLightHub, wet = false): void {
     this.hub = hub;
     this.tunnel = true;
+    this.wetOn = wet; // a rain map with tunnels (The Long Haul): the wet look and the tunnel light share the hub's slot
     this.markAllDefinesAsDirty();
   }
 
   setRoad(a: TerrainLayerTextures): void {
     this.layers = { a, b: a };
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Terrain mode: the altitude blend (`TerrainSpec.altBlend`): snow between `snowFrom` and `snowTo`, a warm valley below `valleyBelow`. */
+  setAltBlend(blend: { snowFrom: number; snowTo: number; valleyBelow: number } | undefined): void {
+    this.alt = blend ? [blend.snowFrom, blend.snowTo, blend.valleyBelow] : null;
     this.markAllDefinesAsDirty();
   }
 
@@ -591,12 +631,12 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     d.TRACK_SHEET = this.mode === "sheet";
     d.TRACK_HOLES = this.wantsHoles();
     d.TERRAIN_SURFACE = this.surface;
+    d.TERRAIN_ALT = this.mode === "terrain" && this.alt !== null;
     d.TRACK_LAMPS = this.hub !== null && !this.tunnel;
     d.TRACK_TUNNEL = this.hub !== null && this.tunnel;
     d.TRACK_TUNNEL_TERRAIN = this.hub !== null && this.tunnel && this.mode === "terrain";
     d.TRACK_WET =
       this.hub !== null &&
-      !this.tunnel &&
       this.wetOn &&
       (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
     d.TRACK_PUDDLES = d.TRACK_WET === true && this.mode === "road" && this.puddles !== null;
@@ -619,11 +659,15 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       );
       fragment += `#ifdef TRACK_ICE\nuniform vec4 trackIce[${MAX_ICE_SEGMENTS * 2}];\nuniform vec4 trackIceB;\n#endif\n`;
     }
+    if (this.mode === "terrain" && this.alt) {
+      ubo.push({ name: "trackAlt", size: 4, type: "vec4" });
+      fragment += "#ifdef TERRAIN_ALT\nuniform vec4 trackAlt;\n#endif\n";
+    }
     if (this.wantsHoles()) {
       ubo.push({ name: "trackHoles", size: 4, type: "vec4", arraySize: HOLES_SLOTS * 2 });
       fragment += `#ifdef TRACK_HOLES\nuniform vec4 trackHoles[${HOLES_SLOTS * 2}];\n#endif\n`;
     }
-    if (this.hub && this.wetOn && !this.tunnel) {
+    if (this.hub && this.wetOn) {
       ubo.push({ name: "trackRain", size: 4, type: "vec4" });
       fragment += "#ifdef TRACK_WET\nuniform vec4 trackRain;\n#endif\n";
       if (this.mode === "road" && this.puddles) {
@@ -710,7 +754,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
         this.wetOn ? Math.max(hub.level, hub.rain) : 0,
         0,
       );
-      if (this.wetOn && !this.tunnel) {
+      if (this.wetOn) {
         uniformBuffer.updateFloat4("trackRain", hub.rain, hub.puddle, hub.rainTime % 1000, 0);
         if (this.mode === "road" && this.puddles) {
           uniformBuffer.updateFloatArray("trackPud", this.puddles.data);
@@ -725,6 +769,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     if (this.wantsHoles())
       uniformBuffer.updateFloatArray("trackHoles", boundIceHoleUniforms(this._material.getScene()));
     if (this.mode === "variation" || this.mode === "lit" || this.mode === "sheet" || !this.layers) return;
+    if (this.mode === "terrain" && this.alt) uniformBuffer.updateFloat4("trackAlt", this.alt[0], this.alt[1], this.alt[2], 0);
     if (this.mode === "road" && this.chevrons) uniformBuffer.updateFloatArray("trackChev", this.chevrons);
     if (this.mode === "road" && this.ice) {
       uniformBuffer.updateFloatArray("trackIce", this.ice.data);
@@ -793,7 +838,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       : SAMPLERS.map((n) => `uniform sampler2D ${n};`).join("\n");
     return night({
       defs: `#ifdef TRACK_TERRAIN\n${samplerDecl}\n${noise}\n${CONSTS(lang)}\n#endif`,
-      alpha: `#ifdef TRACK_TERRAIN\n#if TERRAIN_SURFACE == 3\n${wgsl ? WGSL_CITY : GLSL_CITY}${wetA}\n#else\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}\n#endif\n#endif`,
+      alpha: `#ifdef TRACK_TERRAIN\n#if TERRAIN_SURFACE == 3\n${wgsl ? WGSL_CITY : GLSL_CITY}${wetA}\n#else\n${wgsl ? WGSL_TERRAIN : GLSL_TERRAIN}${this.alt ? (wgsl ? WGSL_ALT : GLSL_ALT) : ""}\n#endif\n#endif`,
     });
   }
 }

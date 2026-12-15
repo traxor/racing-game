@@ -380,6 +380,11 @@ export interface EnvironmentTheme {
   weather?: WeatherSpec;
   /** Sun look (effects/SunGlare.ts), scales on the TUNING.graphics.sun defaults (1 = as tuned): the disc and the glare. */
   sun?: { disc?: number; glare?: number };
+  /** The sun sinks over the race (docs/PLAN-v31-maps.md section 13; effects/timeOfDay.ts, a pure function of the race time):
+   *  the sun light lowers by `sinkDeg` degrees of elevation over `overS` seconds and shifts to the `warm` colour, its
+   *  intensity easing to `dim` x as the day goes and by up to `rainDim` x the rain intensity. Only the directional light and
+   *  its shadows move: the sky image and the sun disc are baked and stay. */
+  sunSweep?: { sinkDeg: number; overS: number; warm: [number, number, number]; dim: number; rainDim: number };
 }
 
 export interface NightTheme {
@@ -435,6 +440,11 @@ export interface SceneryRule {
   roadFalloff?: [number, number][];
   /** false: never a collider, even for a solid kind (decorative trees/rocks beyond the boundary). */
   solid?: boolean;
+  /** Only place inside one of these world rectangles (a biome of one region of a long map). Default: everywhere. */
+  region?: WorldRect[];
+  /** Only place in straight rows (vineyards): a point is kept when its position across the rows (an axis at `angle` radians
+   *  to +X), modulo `spacing` metres, is within `width` metres of a row line. */
+  rows?: { spacing: number; width: number; angle: number };
 }
 
 export interface TerrainSpec {
@@ -484,6 +494,9 @@ export interface TerrainSpec {
    *  tiles: hills, mounds, the road pull, bridges. Not yet (they need one global grid): `wallRise`, `land`, `frozen`,
    *  `channels`, water, tunnels, `paved`; `resolution` is unused. */
   tiles?: TerrainTilesSpec;
+  /** Altitude blend of the ground (The Long Haul): forest ground turns to snow between `snowFrom` and `snowTo` metres above the
+   *  sea, and the ground below `valleyBelow` m takes the warm valley grade. Opt-in: a map without it renders as before. */
+  altBlend?: { snowFrom: number; snowTo: number; valleyBelow: number };
 }
 
 /** TerrainSpec.tiles. Each LOD spacing must divide `tileSize` and be a multiple of the one before. */
@@ -650,6 +663,9 @@ export interface MapDefinition {
   phases?: CoursePhaseSpec[];
   /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */
   tutorialZones?: TutorialZone[];
+  /** Grand maps: lap distances where sectors 2..n start (ascending), so the HUD sectors follow the regions instead of equal
+   *  fractions (`maps/scale.ts` `sectorStarts`). Omitted: equal sectors. */
+  sectorBounds?: number[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];
