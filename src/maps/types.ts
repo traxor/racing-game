@@ -484,6 +484,8 @@ export interface TerrainSpec {
    *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
    *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
   land?: { polygons: [number, number][][]; bedDepth: number };
+  /** false: the water draws no planar reflection (a murky river in rain; saves a pass and its warm-up). Default true. */
+  waterMirror?: boolean;
   /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
   frozen?: FrozenLakeSpec;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and

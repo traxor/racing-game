@@ -1358,7 +1358,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   if (city.palette === "london") {
     const rngO = stage(12);
     yield 0.96;
-    const kinds: (CityPropKind | null)[] = ["bus", "blackCab", "blackCab", "phoneBox", "pillarBox", "belisha", "dolphinLamp", "dolphinLamp", null];
+    const kinds: (CityPropKind | null)[] = ["bus", "blackCab", "blackCab", "phoneBox", "pillarBox", "belisha", "dolphinLamp", "dolphinLamp", "parkTree", "parkTree", "parkTree", null];
     for (let s = 26; s < q.length; s += 20) {
       if (s % 256 < 20) yield undefined;
       const side = rngO() < 0.5 ? 1 : -1;

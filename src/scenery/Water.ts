@@ -605,6 +605,8 @@ export function createWater(
   camera: Camera | null,
   /** Under a frozen lake's ice (seen only through holes): no mirror, a near-black body, little sky reflection. */
   underIce = false,
+  /** No planar reflection (TerrainSpec.waterMirror false): a murky, rain-pocked river that mirrors nothing (saves a scene pass and its warm-up). */
+  noMirror = false,
 ): Water {
   const engine = scene.getEngine();
   const anisotropy = graphics.preset === "low" ? 4 : 8;
@@ -638,7 +640,7 @@ export function createWater(
   // ---- planar reflection (waterQuality high)
   let mirror: MirrorTexture | null = null;
   let mirrorWanted: (() => boolean) | null = null;
-  if (graphics.waterQuality === "high" && !underIce) {
+  if (graphics.waterQuality === "high" && !underIce && !noMirror) {
     try {
       const type = engine.getCaps().textureHalfFloatRender
         ? Constants.TEXTURETYPE_HALF_FLOAT

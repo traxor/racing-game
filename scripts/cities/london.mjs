@@ -170,6 +170,7 @@ export default {
       ],
     ],
     probes: [[51.5009, -0.1230]],
+    extendToEdge: true,
   },
   /** Raw OSM names of the landmarks to fetch (the build picks the biggest building-like element of each name). */
   landmarkNames: [

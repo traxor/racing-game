@@ -574,6 +574,26 @@ export async function buildAll(cfg, dir, root, cmd, args) {
       for (let cx = Math.max(0, c0x); cx <= Math.min(W - 1, c1x); cx++)
         if (pointInPoly(g, (cx + 0.5) * cfg.cell - half, (cy + 0.5) * cfg.cell - half)) w2[cy * W + cx] = 1;
   }
+  if (cfg.water.extendToEdge) {
+    // the fetch box ends the river inside the terrain square: run its two ends out to the west and east edges (width of the last
+    // 12 cells) so the land splits into a north and a south bank instead of one land with a lake-shaped hole
+    let x0 = W,
+      x1 = -1;
+    for (let i = 0; i < W * H; i++) if (w2[i]) {
+      const x = i % W;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+    }
+    for (const [from, to, dir] of [[x0, 0, -1], [x1, W - 1, 1]]) {
+      let ya = H,
+        yb = -1;
+      for (let y = 0; y < H; y++) for (let x = Math.min(from, from + dir * 11); x <= Math.max(from, from + dir * 11); x++) if (w2[y * W + x]) {
+        if (y < ya) ya = y;
+        if (y > yb) yb = y;
+      }
+      for (let y = ya; y <= yb; y++) for (let x = Math.min(from, to); x <= Math.max(from, to); x++) w2[y * W + x] = 1;
+    }
+  }
   let wcount = 0;
   for (let i = 0; i < W * H; i++) wcount += w2[i];
   console.log(`water: ${((wcount / (W * H)) * 100).toFixed(1)}% of the terrain square`);
