@@ -37,7 +37,9 @@ export class Soup {
       this.positions.push(p[0], p[1], p[2]);
       this.normals.push(nx, ny, nz);
     }
-    for (let i = 1; i + 1 < pts.length; i++) this.indices.push(base, base + i, base + i + 1);
+    // Babylon's front face is the one whose normal is (p1 - p2) x (p3 - p2), the opposite of the right-handed
+    // (p2 - p1) x (p3 - p1) the callers wind for: so each fan triangle is pushed reversed (else every face is inside out)
+    for (let i = 1; i + 1 < pts.length; i++) this.indices.push(base, base + i + 1, base + i);
   }
 
   get triangles(): number {
@@ -105,6 +107,8 @@ export function addGable(
     const [px, pz] = rot(x, z, heading, u, v);
     return [px, y, pz];
   };
+  // a gable usually sits on a box whose top is at y0: lift the eaves 2 cm so the two are not one plane (z-fighting)
+  y0 += 0.02;
   const a = w3(-w / 2, -d / 2, y0);
   const b = w3(w / 2, -d / 2, y0);
   const c = w3(w / 2, d / 2, y0);
@@ -230,7 +234,11 @@ export function addStrip(
     const rz = z + tx * hw;
     const L: P3 = [lx, ground(lx, lz) + lift, lz];
     const R: P3 = [rx, ground(rx, rz) + lift, rz];
-    if (prevL && prevR) s.face([prevL, prevR, R, L], [0, 1, 0]);
+    if (prevL && prevR) {
+      // wind the quad so it faces up whichever way the line runs (a strip wound downward is culled from above: invisible)
+      const up = (prevR[2] - prevL[2]) * (R[0] - prevL[0]) - (prevR[0] - prevL[0]) * (R[2] - prevL[2]);
+      s.face(up >= 0 ? [prevL, prevR, R, L] : [L, R, prevR, prevL], [0, 1, 0]);
+    }
     prevL = L;
     prevR = R;
   }

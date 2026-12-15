@@ -225,6 +225,9 @@ export async function dressTrack(
   // ---------------------------------------------------------------- terrain
   if (list(visuals.terrain).length) {
     const m = pbr("terrainMat", surface.fallback, 0.92);
+    // pushed back a few depth units: within the road's flat margin the terrain is only ~6 cm under the road and kerbs (and
+    // between its grid points it can come closer), so far away the two would z-fight; render only, the physics is unchanged
+    m.zOffsetUnits = 4;
     const a = set(surface.a);
     const b = set(surface.b);
     const ta = [tex(a.d), tex(a.n), tex(a.a)];

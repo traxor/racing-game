@@ -499,7 +499,9 @@ export class TunnelBuilder {
     const wallCol: V3 = [0.78, 0.8, 0.82];
     const lintel: V3 =
       d.look === "hangar" ? [0.22, 0.22, 0.25] : d.look === "terminal" ? [0.2, 0.28, 0.36] : [0.3, 0.38, 0.5];
-    const lintelTop = d.height + 1.4;
+    // the lintel band stops at the roof edge: above edgeTop it would poke through the roof and its wall face would fold back
+    // over it in the same plane (z-fighting)
+    const lintelTop = Math.min(d.height + 1.4, edgeTop);
     for (const [i, sign] of [
       [i0, -1],
       [i1, 1],
@@ -522,7 +524,7 @@ export class TunnelBuilder {
         const p = arch[k]!;
         const q = arch[k + 1]!;
         face(p.l, q.l, p.lift, lintelTop, q.lift, lintelTop, lintel);
-        face(p.l, q.l, lintelTop, edgeTop, lintelTop, edgeTop, wallCol);
+        if (edgeTop - lintelTop > 0.01) face(p.l, q.l, lintelTop, edgeTop, lintelTop, edgeTop, wallCol);
       }
     }
     const mesh = this.keep(g.build("buildingShell", this.scene));

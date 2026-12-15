@@ -303,17 +303,19 @@ const near = (line: readonly [number, number][], x: number, z: number, r: number
 function setPieces(): SetPieceSpec[] {
   const out: SetPieceSpec[] = [];
   // the railway: a gravel bed, two steel rails and wooden ties per track, planked where it crosses the road
+  // heights over the ground: gravel 0.1, tie tops 0.21 (sunk into the gravel), planks 0.28, rails 0.35; the ties are flat
+  // but the rails follow the ground, so the rails clear the tie tops by enough for a side slope (no z-fighting)
   for (const line of [RAIL_LINE, RAIL_LINE_2]) {
     out.push({ kind: "strip", line, width: 4.4, lift: 0.1, mat: "gravel" });
-    out.push({ kind: "ties", line, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.1, mat: "darkWood" });
+    out.push({ kind: "ties", line, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.05, mat: "darkWood" });
     for (const side of [-0.72, 0.72])
-      out.push({ kind: "strip", line: parallelLine(line, side), width: 0.14, lift: 0.28, mat: "steel" });
+      out.push({ kind: "strip", line: parallelLine(line, side), width: 0.14, lift: 0.35, mat: "steel" });
   }
   for (const c of [CROSS1, CROSS2, CROSS3]) {
     const [cx, cz] = beside(c, 0);
     for (const line of [RAIL_LINE, RAIL_LINE_2]) {
       const part = near(line, cx, cz, 15);
-      if (part.length > 1) out.push({ kind: "strip", line: part, width: 4.6, lift: 0.2, mat: "wood" });
+      if (part.length > 1) out.push({ kind: "strip", line: part, width: 4.6, lift: 0.28, mat: "wood" });
     }
   }
   // the town along the start straight: houses (a box, a gable roof on it) on the north side, a few on the south, a water tower

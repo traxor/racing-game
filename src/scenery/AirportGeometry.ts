@@ -102,7 +102,8 @@ function terminal(s: Soup, b: AirportBuilding): void {
   }
   // the wing towers: a slightly taller block at each end of the north face with the airport's lit-up name band
   for (const side of [-1, 1]) {
-    const [tx, tz] = at(side * (b.halfWidth - 25), b.halfDepth - 12);
+    // set 0.1 m proud of the north and end faces, so the tower's faces and the terminal walls are not one plane
+    const [tx, tz] = at(side * (b.halfWidth - 24.9), b.halfDepth - 11.9);
     s.box(tx, tz, 0, h + 5, 25, 12, b.heading, C.white, true);
     s.box(tx, tz, h - 1, h + 5, 25.2, 12.2, b.heading, C.glass, false);
   }
@@ -424,7 +425,7 @@ export function groundEquipment(spec: AirportSpec): Soup {
     for (let k = 1; k <= 2; k++) {
       const [cx, cz] = spot(9.5, 10 - k * 3.6);
       s.box(cx, cz, 0.35, 1.0, 0.9, 1.6, a.heading, cart, true);
-      s.box(cx, cz, 1.0, 2.0, 0.85, 1.5, a.heading, [0.3, 0.45, 0.62], true);
+      s.box(cx, cz, 1.0, 2.0, 0.85, 1.44, a.heading, [0.3, 0.45, 0.62], true); // inset: clear of the airliner's faces
     }
     // a fuel truck under the wing on every other stand, a stair truck at the rear door on the others
     if (i % 2 === 0) {

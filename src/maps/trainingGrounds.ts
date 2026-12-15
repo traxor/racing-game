@@ -464,9 +464,9 @@ function setPieces(): SetPieceSpec[] {
   const out: SetPieceSpec[] = [];
   // the railway: a gravel bed, two steel rails and ties, planked where it crosses the road
   out.push({ kind: "strip", line: RAIL_LINE, width: 4.4, lift: 0.1, mat: "gravel" });
-  out.push({ kind: "ties", line: RAIL_LINE, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.1, mat: "darkWood" });
+  out.push({ kind: "ties", line: RAIL_LINE, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.05, mat: "darkWood" });
   for (const side of [-0.72, 0.72])
-    out.push({ kind: "strip", line: railSide(side), width: 0.14, lift: 0.28, mat: "steel" });
+    out.push({ kind: "strip", line: railSide(side), width: 0.14, lift: 0.35, mat: "steel" });
   out.push({
     kind: "strip",
     line: [
@@ -474,7 +474,7 @@ function setPieces(): SetPieceSpec[] {
       [CROSS_POINT.x + 9, CROSS_POINT.z],
     ],
     width: 4.6,
-    lift: 0.2,
+    lift: 0.28, // over the tie tops (0.21), under the rails (0.35): no shared plane
     mat: "wood",
   });
   // the bluff: a solid block of stone, its road side 8 m from the road edge

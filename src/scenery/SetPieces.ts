@@ -21,7 +21,7 @@ const LOOKS: Record<SetPieceMaterial, { color: [number, number, number]; rough: 
   steel: { color: [0.32, 0.34, 0.37], rough: 0.45, metal: 0.8 },
   rust: { color: [0.42, 0.2, 0.1], rough: 0.7, metal: 0.4 },
   concrete: { color: [0.55, 0.54, 0.51], rough: 0.92, metal: 0 },
-  gravel: { color: [0.36, 0.33, 0.3], rough: 1, metal: 0 },
+  gravel: { color: [0.24, 0.22, 0.2], rough: 1, metal: 0 }, // ballast: darker than the ground, so the bed reads
   paint: { color: [0.75, 0.62, 0.15], rough: 0.6, metal: 0 },
 };
 

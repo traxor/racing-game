@@ -21,7 +21,8 @@ const BUILDINGS: AirportBuilding[] = [
   { kind: "terminal", x: 320, z: -435, heading: 0, halfWidth: 205, halfDepth: 89, height: 20, seed: 1 },
   { kind: "pier", x: 290, z: -283, heading: 0, halfWidth: 215, halfDepth: 13, height: 11, seed: 2 },
   // the concourse link over the road (the covered section is the arcade; this is the part north of it, to the pier)
-  { kind: "pier", x: 231, z: -306, heading: 0, halfWidth: 31, halfDepth: 10, height: 8.5, seed: 3 },
+  // its north face sits 0.5 m inside the long pier, not flush with it (flush faces z-fight)
+  { kind: "pier", x: 231, z: -305.75, heading: 0, halfWidth: 31, halfDepth: 10.25, height: 8.5, seed: 3 },
   { kind: "tower", x: -60, z: -110, heading: 0, halfWidth: 7, halfDepth: 7, height: 62, seed: 4 },
   // the hangars: the road passes through the first (the covered section); halls south of the road
   { kind: "hangar", x: 745, z: -445, heading: 0, halfWidth: 66, halfDepth: 38, height: 15, seed: 5 },

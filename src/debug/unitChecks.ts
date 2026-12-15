@@ -817,7 +817,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "container-port": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "74f37b85" }, // v31: the container yard (bays as building obstacles)
     "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "63dfbcf5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
-    "meridian-international": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "7f64e092" }, // airport solids (buildings, aircraft, containers)
+    "meridian-international": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "2419b6ef" }, // airport solids (buildings, aircraft, containers)
     "five-boroughs": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "be1840c7" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs newyork build)
   };
 
