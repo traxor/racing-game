@@ -289,7 +289,7 @@ const TB_GAP = 26;
 // the towers stand at the middle of the water crossing that holds the named bridge's far end (the OSM way ends on the south bank)
 const TB_CROSS = BRIDGES.find((b) => b.from <= TB_ARC.to && b.to >= TB_ARC.to)!;
 const TB_LIP = Math.round((TB_CROSS.from + TB_CROSS.to) / 2 - TB_GAP / 2);
-const TB_RAMPS: RampSpec[] = [{ distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker" }];
+const TB_RAMPS: RampSpec[] = [{ distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker", whileJump: true }];
 const TB_EVENTS: WorldEventSpec[] = [
   {
     id: "tower-bridge",

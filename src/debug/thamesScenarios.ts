@@ -22,7 +22,7 @@ interface Ctx {
 }
 
 export const THAMES_SCENARIO_NAMES = [
-  "thames: the bridge cycles between down and half raised and never closes, the jump stays on",
+  "thames: the bridge cycles between down and half raised and never closes, the jump (and its kicker) is on only while half raised",
   "thames: a car at speed clears the half-raised leaves (the mandatory jump)",
   "thames: the tide starts on lap 2 and floods the lowest Embankment section",
   "thames: autopilot laps on the main road (A) and on branch B (Blackfriars), gates counted",
@@ -91,17 +91,21 @@ export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = fa
     let down = 0;
     let half = 0;
     let onCount = 0;
+    let wrong = 0;
     for (let t = 0; t < 160; t += DT) {
       s.debug.advance(DT);
       const st = state(s);
       const on = s.debug.jumps().find((j) => j.id === "tb-jump")?.enabled ?? false;
       if (on) onCount++;
+      if (on !== (st === "half")) wrong++;
       if (st === "up") up++;
       else if (st === "down") down++;
       else half++;
     }
     log(`  down ${down} half ${half} up ${up} ticks`);
-    r.ok("the jump is enabled on every tick (down or half raised)", onCount > 0, String(onCount), "> 0");
+    r.ok("the jump was enabled at some point", onCount > 0, String(onCount), "> 0");
+    // the switch follows the state a tick late at each of the (at most 8) transitions
+    r.ok("the jump (and its kicker) is on exactly while the leaves are half raised", wrong <= 8, String(wrong), "<= 8");
     r.ok("the bridge was down and half raised in 160 s", down > 0 && half > 0, `${down} / ${half}`, "> 0");
     r.ok("the leaves never went all the way up", up === 0, String(up), "0");
     r.ok("no closure phase on this map", !s.debug.coursePhases().active.includes("bridge-closed"));

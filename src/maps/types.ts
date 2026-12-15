@@ -71,6 +71,9 @@ export interface RampSpec {
    *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
    *  water below. Default 0 (no gap). */
   gap?: number;
+  /** v31: a kicker that exists only while its mandatory jump is enabled (a bascule's half-raised state): its collider and look
+   *  are off and the road is flush while the jump is off (`Track.setRampActive`, switched with the jump). Default false. */
+  whileJump?: boolean;
   /** v31 WP4b: the ramp stands on this branch (`distance` is the mapped main lap distance). Default: the main road. */
   branch?: string;
 }

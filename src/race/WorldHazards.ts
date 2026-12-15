@@ -246,7 +246,8 @@ export class WorldHazards {
     if (!spec.jump && !spec.closeEvent) return;
     const state = basculeAt(re, this.worldSeed, t, this.forcedStart[e] ?? null, this.basc).state;
     if (spec.jump && this.onBasculeJump) {
-      const open = state !== "up";
+      // a bridge that only ever half-opens has its jump (and its `whileJump` kicker) on while the leaves are raised, off while down
+      const open = spec.opens === "half" ? state === "half" : state !== "up";
       if (this.basculeJumpOn[e] !== open) {
         this.basculeJumpOn[e] = open;
         this.onBasculeJump(spec.jump, open);
