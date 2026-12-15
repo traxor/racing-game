@@ -24,6 +24,8 @@ export interface ReplicaSource {
   readonly myIndex: number;
   readonly mapId: string;
   readonly laps: number;
+  /** v31: the world seed of the race's world events / rockfalls (`raceStart.worldSeed`); undefined from an older server (no events shown). */
+  readonly worldSeed?: number;
   /** Estimated server tick right now, fractional (clock-synced from pongs/snapshots, advances with wall time). */
   serverTick(): number;
   /** Snapshots received for the current race, ascending by tick, oldest dropped after ~2 s. Each snapshot is delivered

@@ -1,7 +1,7 @@
 // unit: Thames Reach (src/maps/thamesReach.ts, generated src/maps/thamesReachData.ts by scripts/city-osm.mjs london build): the
 // lap closes with sound fillets and a lap length in range, the strip cuts are as configured, every landmark is fitted to
 // its real proportions (footprint x 0.85, height x 0.85 within 15%) and no landmark collider stands on the road.
-import { THAMES_LENGTH, THAMES_REACH, THAMES_ROAD_SPEC, THAMES_FILLET_WARNINGS } from "../maps/thamesReach";
+import { THAMES_LENGTH, THAMES_MIN_RADIUS, THAMES_REACH, THAMES_ROAD_SPEC, THAMES_FILLET_WARNINGS } from "../maps/thamesReach";
 import {
   THAMES_CUTS,
   THAMES_HEIGHT_SCALE,
@@ -25,7 +25,30 @@ function route(r: UnitRecorder): void {
   r.eq("fillets: no radius had to shrink below the legs", THAMES_FILLET_WARNINGS.length <= 80, true);
   let minR = Infinity;
   for (const seg of THAMES_ROAD_SPEC.segments) if ("turn" in seg) minR = Math.min(minR, seg.radius);
-  r.range("fillets: tightest corner radius (m)", minR, 2, 400);
+  r.range("fillets: tightest corner radius (m)", minR, THAMES_MIN_RADIUS - 0.05, 400);
+  // the lap never crosses itself: centreline samples from different parts of the lap keep a road width apart
+  const pts: [number, number, number][] = [];
+  for (let d = 0; d < THAMES_LENGTH; d += 6) {
+    const q = roadPoseAt(THAMES_ROAD_SPEC, d);
+    pts.push([q.x, q.z, d]);
+  }
+  let near = Infinity;
+  let nearAt = "";
+  for (let i = 0; i < pts.length; i++)
+    for (let j = i + 1; j < pts.length; j++) {
+      const a = pts[i]!;
+      const b = pts[j]!;
+      const apart = Math.min(b[2] - a[2], THAMES_LENGTH - (b[2] - a[2]));
+      if (apart < 90) continue;
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (d < near) {
+        near = d;
+        nearAt = `s ${a[2]} / ${b[2]}`;
+      }
+    }
+  r.ok(`the lap does not cross or touch itself (closest approach ${near.toFixed(1)} m at ${nearAt})`, near >= 18);
+  r.eq("the Underpass is a tunnel with concrete portals", THAMES_REACH.tunnels?.[0]?.portal, "concrete");
+  r.ok("rain with puddles and three puddle ranges", !!THAMES_REACH.theme.weather?.rain?.puddles && (THAMES_REACH.surfaces?.length ?? 0) === 3);
   r.eq("four strip cuts", THAMES_CUTS.length, 4);
   for (const c of THAMES_CUTS) r.range(`cut ${c.name}: width (m)`, c.width, 100, 400);
   r.ok("map is a dev map (not in the menu list yet)", THAMES_REACH.id === "thames-reach");
@@ -72,8 +95,9 @@ function boxDistance(
 
 function clearOfRoad(r: UnitRecorder): void {
   const specs = THAMES_REACH.city?.landmarks ?? [];
-  r.range("landmark specs on the map", specs.length, 8, 20);
-  const boxes = specs.flatMap((s) => landmarkBoxes(s));
+  r.range("landmark specs on the map", specs.length, 8, 40);
+  const boxes = specs.flatMap((s) => landmarkBoxes(s).map((b) => ({ ...b, kind: s.kind })));
+  let worstKind = "";
   const width = THAMES_ROAD_SPEC.halfWidth ?? 7.5;
   const widths = THAMES_ROAD_SPEC.widths ?? [];
   let worst = Infinity;
@@ -86,10 +110,11 @@ function clearOfRoad(r: UnitRecorder): void {
       if (gap < worst) {
         worst = gap;
         at = s;
+        worstKind = b.kind;
       }
     }
   }
-  r.ok(`no landmark collider on the road (smallest gap ${worst.toFixed(2)} m at s ${at.toFixed(0)})`, worst >= 0.4);
+  r.ok(`no landmark collider on the road (smallest gap ${worst.toFixed(2)} m at s ${at.toFixed(0)}, ${worstKind})`, worst >= 0.4);
 }
 
 export function thamesSuites(): UnitSuite[] {

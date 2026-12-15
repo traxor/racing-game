@@ -61,6 +61,8 @@ import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
 import { respawnSuites } from "./unitChecksRespawn";
 import { worldSuites } from "./unitChecksWorld";
+import { worldEventSuites } from "./unitChecksWorldEvents";
+import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
 import { aiSkySuites } from "./unitChecksAiSky";
@@ -795,6 +797,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "jump-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "pinewood-ridge": { n: 562, obstacles: "f38e88c9", instances: "a1e34a61", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
+    "events-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" }, // v31: the test oval with world hazards
     "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
@@ -807,7 +810,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "five-boroughs": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "69d02ff9" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs newyork build)
-    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "369e5638" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
+    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "6287b5b5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
   };
 
 function fnv(s: string): string {
@@ -1107,6 +1110,8 @@ export function unitSuites(): UnitSuite[] {
     ...iceHoleSuites(),
     ...respawnSuites(),
     ...worldSuites(),
+    ...worldEventSuites(),
+    ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),
     ...aiSkySuites(),
