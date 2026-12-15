@@ -21,31 +21,31 @@ import type { ItemRow, MapDefinition, RampSpec, SetPieceSpec, TrackPlacement } f
 const NAMED: [string, RoadSegment][] = [
   // east leg (heading 90): the town straight, then the valley road along the river
   ["town", { straight: 300 }],
-  ["e1", { turn: -25, radius: 80 }],
+  ["e1", { turn: -25, radius: 100 }],
   ["e2", { straight: 40 }],
-  ["e3", { turn: 25, radius: 80 }],
-  ["cross1", { straight: 310 }], // level crossing 1
-  ["e5", { turn: 35, radius: 90 }],
+  ["e3", { turn: 25, radius: 100 }],
+  ["cross1", { straight: 291.768 }], // level crossing 1
+  ["e5", { turn: 35, radius: 110 }],
   ["e6", { straight: 290 }],
-  ["e7", { turn: -35, radius: 90 }],
+  ["e7", { turn: -35, radius: 110 }],
   ["e8", { straight: 160 }],
   ["seCorner", { turn: -90, radius: 90 }],
   // north leg (heading 0)
   ["cross2", { straight: 200 }], // level crossing 2
-  ["n1", { turn: -30, radius: 85 }],
+  ["n1", { turn: -30, radius: 105 }],
   ["n2", { straight: 40 }],
-  ["n3", { turn: 30, radius: 85 }],
-  ["n4", { straight: 164.1 }],
-  ["n5", { turn: 25, radius: 95 }],
+  ["n3", { turn: 30, radius: 105 }],
+  ["n4", { straight: 136.04 }],
+  ["n5", { turn: 25, radius: 115 }],
   ["n6", { straight: 220 }],
-  ["n7", { turn: -25, radius: 95 }],
+  ["n7", { turn: -25, radius: 115 }],
   ["n8", { straight: 100 }],
   ["neCorner", { turn: -90, radius: 85 }],
   // west leg (heading -90): crossing 3, the quarry ledge, the summit tunnel, the jump straight
   ["cross3", { straight: 390 }], // level crossing 3
-  ["w1", { turn: -30, radius: 90 }],
+  ["w1", { turn: -30, radius: 110 }],
   ["w2", { straight: 70 }],
-  ["w3", { turn: 30, radius: 90 }],
+  ["w3", { turn: 30, radius: 110 }],
   ["w4", { straight: 130 }],
   ["sb1", { turn: -160, radius: 40 }], // quarry switchback 1 (left)
   ["sbMid", { straight: 70 }],
@@ -91,7 +91,7 @@ export const TUNNEL_FROM = SUMMIT + 30;
 export const TUNNEL_TO = SUMMIT + 150;
 /** The lip of the mandatory jump, 300 m on from the tunnel's exit (run-up >= 200 m), and the gap. */
 export const JUMP_LIP = SUMMIT + 450;
-export const JUMP_GAP = 28;
+export const JUMP_GAP = 25;
 
 /** Train speeds, m/s: the freight is long and slow, the passenger short and fast. */
 const FREIGHT_SPEED = 25;
@@ -143,8 +143,8 @@ export const IRON_GORGE_ROAD_SPEC: RoadSpec = {
     [SUMMIT + 90, 45],
     [TUNNEL_TO, 44],
     [SUMMIT + 300, 38.5],
-    [SUMMIT + 360, 36.5],
-    [SUMMIT + 560, 36.5],
+    [SUMMIT + 360, 37.2],
+    [SUMMIT + 560, 36.2],
     [segStart("nwCorner"), 36.5],
     [segStart("s1"), 36],
     [segStart("trestle"), 24],
@@ -555,7 +555,7 @@ export const IRON_GORGE: MapDefinition = {
       lateral: 0,
       width: 12,
       length: 11,
-      height: 1.3,
+      height: 1.4,
       kind: "kicker",
     } satisfies RampSpec,
   ],

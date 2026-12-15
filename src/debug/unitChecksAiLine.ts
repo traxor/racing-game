@@ -122,11 +122,15 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   const plan = rampPlan(track);
   r.eq(`${mapId}: one plan entry per ramp`, plan.ramps.length, track.ramps.length);
   if (plan.ramps.length === 0) return;
+  // a mandatory jump's kicker spans the road by design (the jump: and gorge: scenarios check it, the road has no room beside it): only the other ramps are measured here
+  const jumpRamps = new Set((track.jumps ?? []).map((j) => j.rampIndex));
+  const free = plan.ramps.filter((rp) => !jumpRamps.has(rp.index));
+  if (free.length === 0) return;
   const line = racingLine(track);
   const n = line.n;
   const h = track.length / n;
   const grid = hazardGrid(track);
-  for (const rp of plan.ramps) {
+  for (const rp of free) {
     const name = `${mapId}: ${rp.spec.kind} at ${rp.lip.toFixed(0)} m (lateral ${rp.spec.lateral}, ${rp.spec.width} m wide)`;
     r.ok(`${name}: the line passes beside it (road room)`, rp.side !== 0, String(rp.side), "+-1");
     let clear = Infinity;
@@ -170,7 +174,7 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   }
   // a full-width kicker on the first ramp's spot: the line goes over it (side 0) on its centre line, straight over the
   // landing zone, and the profile is flat over the ramp zone at >= lineMinSpeed x design
-  const base = plan.ramps[0]!;
+  const base = free[0]!;
   const full: RampPose = {
     spec: {
       distance: base.spec.distance,
@@ -180,7 +184,7 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
       height: 1.2,
       kind: "kicker",
     },
-    lip: track.ramps[0]!.lip,
+    lip: track.ramps[base.index]!.lip,
   };
   const fake = Object.create(track, { ramps: { value: [full] }, dummySpots: { value: [] } }) as Track;
   const fp = rampPlan(fake);
