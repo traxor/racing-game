@@ -511,7 +511,12 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style, stockholm, b.seed, newyork, london) === "brick" ? g.brick : g.plaster, b, !low, newyork);
+    buildBuilding(
+      facadeOf(b.style, stockholm, b.seed, newyork, london) === "brick" ? g.brick : g.plaster,
+      b,
+      !low,
+      newyork,
+    );
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
@@ -1126,6 +1131,12 @@ export async function buildCity(
           const g0 = ground(x0 + out[0] * 1.5, z0 + out[2] * 1.5);
           const g1 = ground(x1 + out[0] * 1.5, z1 + out[2] * 1.5);
           if (g0 < waterLevel && g1 < waterLevel) continue; // no land behind it (a sliver polygon)
+          // no water in front of it: the terrain keeps a quayside sidewalk of land along every road edge (QUAY_SETBACK),
+          // so where the raw coastline runs under or along the road the wall stood on the asphalt as a white zigzag
+          const w0 = ground(x0 - out[0] * 1.5, z0 - out[2] * 1.5);
+          const w1 = ground(x1 - out[0] * 1.5, z1 - out[2] * 1.5);
+          if (w0 >= waterLevel && w1 >= waterLevel) continue;
+          if (track.distanceToRoad((x0 + x1) / 2, (z0 + z1) / 2) < 0.5) continue;
           const id = chunkId((x0 + x1) / 2, (z0 + z1) / 2);
           chunkSet.add(id);
           let q = quay.get(id);

@@ -47,7 +47,13 @@ export type SetPieceMaterial =
   | "rust"
   | "concrete"
   | "gravel"
-  | "paint";
+  | "paint"
+  /** The inside of a tunnel mouth, darker with depth: stone in less and less light (shade1 to shade4), then near black. */
+  | "shade1"
+  | "shade2"
+  | "shade3"
+  | "shade4"
+  | "soot";
 
 /**
  * A hand-placed prop of a map (`MapDefinition.setPieces`: a mining town, a trestle, a station, the stubs of a broken bridge ...), in
@@ -56,17 +62,68 @@ export type SetPieceMaterial =
  * Heading follows the cars' convention (0 = +Z, positive turns to +X).
  */
 export type SetPieceSpec =
-  | { kind: "box"; x: number; z: number; y?: number; abs?: boolean; w: number; h: number; d: number; heading?: number; mat: SetPieceMaterial; solid?: boolean }
+  | {
+      kind: "box";
+      x: number;
+      z: number;
+      y?: number;
+      abs?: boolean;
+      w: number;
+      h: number;
+      d: number;
+      heading?: number;
+      mat: SetPieceMaterial;
+      solid?: boolean;
+    }
   /** A prism roof: ridge along the depth, `w` x `d` footprint, `h` high. */
-  | { kind: "gable"; x: number; z: number; y?: number; abs?: boolean; w: number; d: number; h: number; heading?: number; mat: SetPieceMaterial }
+  | {
+      kind: "gable";
+      x: number;
+      z: number;
+      y?: number;
+      abs?: boolean;
+      w: number;
+      d: number;
+      h: number;
+      heading?: number;
+      mat: SetPieceMaterial;
+    }
   /** A vertical cylinder, or a cone frustum when `rTop` differs from `r`. */
-  | { kind: "cylinder"; x: number; z: number; y?: number; abs?: boolean; r: number; rTop?: number; h: number; mat: SetPieceMaterial; solid?: boolean; sides?: number }
+  | {
+      kind: "cylinder";
+      x: number;
+      z: number;
+      y?: number;
+      abs?: boolean;
+      r: number;
+      rTop?: number;
+      h: number;
+      mat: SetPieceMaterial;
+      solid?: boolean;
+      sides?: number;
+    }
   /** A square-section beam between two world points. */
-  | { kind: "beam"; from: [number, number, number]; to: [number, number, number]; w: number; mat: SetPieceMaterial; solid?: boolean }
+  | {
+      kind: "beam";
+      from: [number, number, number];
+      to: [number, number, number];
+      w: number;
+      mat: SetPieceMaterial;
+      solid?: boolean;
+    }
   /** A flat ribbon along a polyline on the ground (`lift` metres above it): a rail bed, a platform, a plank crossing. */
   | { kind: "strip"; line: [number, number][]; width: number; lift?: number; mat: SetPieceMaterial }
   /** Cross ties along a polyline (`every` metres), each `len` x `w` x `h`. */
-  | { kind: "ties"; line: [number, number][]; every: number; len: number; w: number; h: number; lift?: number; mat: SetPieceMaterial };
+  | {
+      kind: "ties";
+      line: [number, number][];
+      every: number;
+      len: number;
+      w: number;
+      h: number;
+      lift?: number;
+      mat: SetPieceMaterial;
+    };
 
 /** A corridor scenery keeps out of (a railway line, a station yard): `halfWidth` metres either side of the polyline. */
 export interface SceneryClearSpec {
@@ -577,6 +634,14 @@ export interface SceneryRule {
   rows?: { spacing: number; width: number; angle: number };
 }
 
+/** A cutting: see `TerrainSpec.cuts`. */
+export interface TerrainCut {
+  points: [number, number][];
+  floor: number;
+  halfWidth: number;
+  slope: number;
+}
+
 export interface TerrainSpec {
   /** Square terrain side, metres, centred on the origin. */
   size: number;
@@ -609,6 +674,10 @@ export interface TerrainSpec {
   bridgeFloor?: number;
   /** Smooth hills added to the noise (a mountain over a tunnel). */
   mounds?: TerrainMound[];
+  /** Cuttings (a railway at a level grade through a bank): along each polyline the ground is lowered to `floor` within
+   *  `halfWidth`, rising `slope` metres per metre beyond it (the cutting's sides). Lowers only, never fills. Not on tiled
+   *  terrain (`tiles`). */
+  cuts?: TerrainCut[];
   /** Land and water from real coastlines (Stockholm): everything inside the terrain square outside these polygons is
    *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
    *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
@@ -743,6 +812,13 @@ export interface AircraftEventSpec extends WorldEventBase {
   lengthM?: number;
   /** Wing span, metres. Default `TUNING.world.aircraft.spanM`. */
   spanM?: number;
+  /**
+   * A landing that touches down ON the route and rolls along it (Meridian's closed runway): the lap range the path runs
+   * along, in the direction of travel. The airliner then overtakes the cars from behind: the HUD warns a car on the range
+   * (`AIRCRAFT 3s`), bots move to a lane clear of the fuselage and engines (`ai/worldHazards.ts` `worldLaneTarget`).
+   * `crossings` should be empty (a crossing makes bots stop and wait).
+   */
+  rollout?: ArcRange;
 }
 
 /**

@@ -14,6 +14,12 @@ import { buildSetPieceSoups } from "./setPieceGeometry";
 const LOOKS: Record<SetPieceMaterial, { color: [number, number, number]; rough: number; metal: number }> = {
   wood: { color: [0.46, 0.31, 0.19], rough: 0.9, metal: 0 },
   darkWood: { color: [0.2, 0.14, 0.1], rough: 0.92, metal: 0 },
+  // a tunnel mouth's inside: the stone below in less and less daylight (a stepped fade into the dark)
+  shade1: { color: [0.25, 0.225, 0.2], rough: 1, metal: 0 },
+  shade2: { color: [0.13, 0.117, 0.104], rough: 1, metal: 0 },
+  shade3: { color: [0.065, 0.059, 0.052], rough: 1, metal: 0 },
+  shade4: { color: [0.032, 0.029, 0.026], rough: 1, metal: 0 },
+  soot: { color: [0.012, 0.011, 0.01], rough: 1, metal: 0 },
   stone: { color: [0.5, 0.45, 0.4], rough: 0.95, metal: 0 },
   plaster: { color: [0.72, 0.62, 0.5], rough: 0.9, metal: 0 },
   roofRed: { color: [0.45, 0.16, 0.1], rough: 0.85, metal: 0 },

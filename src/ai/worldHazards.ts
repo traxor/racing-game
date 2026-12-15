@@ -4,8 +4,8 @@
 // The margin grows with the bot's reaction time; a seeded roll per (event, cycle) with the skill's mistake rate makes it ignore
 // the warning (easy bots do, experts almost never). Pure; the cap feeds `Tactics.itemSpeedCap`.
 import { TUNING } from "../config/tuning";
-import { basculeOpening, crossingState, hash01, newCrossingState } from "../race/worldEventMath";
-import type { ResolvedEvent } from "../race/worldEventMath";
+import { basculeOpening, crossingState, hash01, newCrossingState, rolloutAt } from "../race/worldEventMath";
+import type { ResolvedEvent, RolloutPos } from "../race/worldEventMath";
 
 /** What a bot may know of the world's events this tick (scratch, owned by the session; `carS` is refilled per bot). */
 export interface WorldAwareness {
@@ -32,7 +32,13 @@ function ahead(s: number, d: number, length: number): number {
  * The speed (m/s) this bot must not exceed so it is not on a hazardous crossing while it is occupied; Infinity = no limit.
  * `reactionMs` / `mistakeRate` are the bot's skill, `botSeed` its seed (the mistake rolls are per bot, event and cycle).
  */
-export function worldSpeedCap(w: WorldAwareness, speed: number, reactionMs: number, mistakeRate: number, botSeed: number): number {
+export function worldSpeedCap(
+  w: WorldAwareness,
+  speed: number,
+  reactionMs: number,
+  mistakeRate: number,
+  botSeed: number,
+): number {
   const A = TUNING.world.ai;
   let cap = Infinity;
   const v = Math.max(speed, 3);
@@ -71,4 +77,58 @@ export function worldSpeedCap(w: WorldAwareness, speed: number, reactionMs: numb
     }
   }
   return cap;
+}
+
+// ------------------------------------------------------------------ rollout aircraft (a landing along the road)
+
+const RP: RolloutPos = { lapS: 0, speed: 0, agl: 0, on: false, x: 0, z: 0 };
+/** Seconds ahead a bot sees a rollout aircraft coming (closing on it, or it closing on the bot). */
+const ROLLOUT_LOOK_S = 5;
+
+/**
+ * A lethal rollout aircraft (AircraftEventSpec.rollout) about to share the road with this bot: it is behind and faster, ahead and
+ * slower, or alongside, within ROLLOUT_LOOK_S. Returns the aircraft's position (scratch, valid until the next call) or null.
+ */
+export function rolloutThreat(w: WorldAwareness, speed: number): RolloutPos | null {
+  for (const re of w.events) {
+    const r = re.rollout;
+    if (!r || !re.lethal) continue;
+    if (!rolloutAt(re, w.seed, w.t, w.forced(re.index), w.lapLength, RP) || !RP.on || RP.agl > 2) continue;
+    let onRange = (((w.carS - r.from) % w.lapLength) + w.lapLength) % w.lapLength;
+    if (onRange > w.lapLength / 2) onRange -= w.lapLength;
+    if (onRange < -80 || onRange > r.length + 20) continue;
+    let gap = (((w.carS - RP.lapS) % w.lapLength) + w.lapLength) % w.lapLength; // > 0: the aircraft is behind the bot
+    if (gap > w.lapLength / 2) gap -= w.lapLength;
+    const near = re.acLen / 2 + 10;
+    if (Math.abs(gap) <= near) return RP;
+    const closing = gap > 0 ? RP.speed - speed : speed - RP.speed;
+    if (closing > 0.5 && (Math.abs(gap) - near) / closing <= ROLLOUT_LOOK_S) return RP;
+  }
+  return null;
+}
+
+/**
+ * The lateral (m from the road centre, + = right) a bot should hold beside a rollout aircraft whose centre line is at `planeLat`:
+ * between the fuselage and an engine, or outside the engines, whichever is nearest `carLat` and inside the road (`halfWidth`).
+ * Null when no lane fits (the bot keeps its line).
+ */
+export function rolloutLane(planeLat: number, carLat: number, halfWidth: number, carHalfWidth: number): number | null {
+  const A = TUNING.world.aircraft;
+  const pad = 1.0 + carHalfWidth;
+  const fuselage = A.fuselageRadiusM;
+  const engIn = A.engine.lateralM - A.engine.radiusM;
+  const engOut = A.engine.lateralM + A.engine.radiusM;
+  const lim = halfWidth - carHalfWidth - 0.3;
+  let best: number | null = null;
+  for (const side of [1, -1]) {
+    const lanes: number[] = [];
+    if (engIn - fuselage >= 2 * pad) lanes.push((fuselage + engIn) / 2);
+    lanes.push(engOut + pad);
+    for (const l of lanes) {
+      const c = planeLat + side * l;
+      if (Math.abs(c) > lim) continue;
+      if (best === null || Math.abs(c - carLat) < Math.abs(best - carLat)) best = c;
+    }
+  }
+  return best;
 }

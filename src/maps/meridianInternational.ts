@@ -9,7 +9,8 @@
 //   - past the gate row (the jet-bridge arcade) and under the terminal's departure deck, back to the start line.
 //
 // The straights favour the Lance, the corners and the covered sections the agile Wasp (balance: spread <= 5%). The parallel
-// runway (z = 300) is active: an aircraft takes off on it every lap, and a landing one passes over the closed runway.
+// runway (z = 300) is active: an aircraft takes off on it every lap, and a landing one touches down on the closed runway
+// and rolls along it, overtaking the cars (its fuselage and engines wreck a car).
 import { buildRoad, filletPolyline, nearestArc, roadLength } from "./roadDsl";
 import type { RoadSpec } from "./roadDsl";
 import { MERIDIAN_AIRPORT } from "./meridianAirport";
@@ -163,23 +164,46 @@ const FORCE_ZONES: ForceZoneSpec[] = [
 
 // ------------------------------------------------------------------ aircraft (world events)
 
-/** The landing pass: an airliner flies low (never touching down) along the closed runway; the wake rolls with it. */
-const LANDING = { x0: -1500, x1: 1450, y0: 40, y1: 16, v0: 62, v1: 54, periodS: 130, offsetS: 52 } as const;
+/**
+ * The landing: an airliner comes in fast over the west threshold, touches down on the closed runway (the road) and rolls east
+ * along it braking, overtaking the cars from behind, then turns off north onto a taxiway. Its fuselage and engines wreck a
+ * car (the wings pass over the roofs): the HUD warns (`AIRCRAFT 3s`) and bots move to a lane beside it (between the fuselage
+ * and an engine, or outside the engines). Constant deceleration in time from `v0` to `v1` over the whole path.
+ */
+const LANDING_PATH: { x: number; z: number; y?: number }[] = [
+  { x: -2200, z: 0, y: 48 }, // ~2 degree glide path
+  { x: -1050, z: 0, y: 4 }, // the flare
+  { x: -900, z: 0, y: 0 }, // touchdown
+  { x: 600, z: 0, y: 0 },
+  // the turn-off: north onto a taxiway, clear of the road at about x = 760
+  { x: 680, z: 6, y: 0 },
+  { x: 740, z: 24, y: 0 },
+  { x: 790, z: 55, y: 0 },
+  { x: 820, z: 95, y: 0 },
+  { x: 835, z: 150, y: 0 },
+  { x: 840, z: 260, y: 0 },
+];
+const LANDING = { v0: 120, v1: 12, periodS: 130, offsetS: 30 } as const;
+/** Lap range the landing rolls along (wheels on the road: touchdown to the turn-off). */
+const LANDING_ROLLOUT_FROM: [number, number] = [-1100, 0];
+const LANDING_ROLLOUT_TO: [number, number] = [740, 0];
 
-/** Seconds after the cycle start at which the landing aircraft is over world x (constant acceleration in time). */
+const LANDING_LEN = LANDING_PATH.slice(1).reduce(
+  (sum, p, i) => sum + Math.hypot(p.x - LANDING_PATH[i]!.x, p.z - LANDING_PATH[i]!.z),
+  0,
+);
+const LANDING_ACC = (LANDING.v1 * LANDING.v1 - LANDING.v0 * LANDING.v0) / (2 * LANDING_LEN);
+
+/** Seconds after the cycle start at which the landing aircraft is at world x on the runway (x <= 600). */
 const landingTimeAt = (x: number): number => {
-  const L = LANDING.x1 - LANDING.x0;
-  const s = x - LANDING.x0;
-  const total = (2 * L) / (LANDING.v0 + LANDING.v1);
-  const a = (LANDING.v1 - LANDING.v0) / total;
-  if (Math.abs(a) < 1e-9) return s / LANDING.v0;
-  return (-LANDING.v0 + Math.sqrt(LANDING.v0 * LANDING.v0 + 2 * a * s)) / a;
+  const s = x - LANDING_PATH[0]!.x;
+  return (-LANDING.v0 + Math.sqrt(Math.max(0, LANDING.v0 * LANDING.v0 + 2 * LANDING_ACC * s))) / LANDING_ACC;
 };
 
-/** Wake turbulence: boxes along the runway straight, each on for a moment as the landing aircraft passes over it. */
+/** Jet wash: boxes along the runway, each on for a moment just behind the landing aircraft as it rolls past. */
 const WAKE_ON_S = 3.4;
 const WAKE_ZONES: ForceZoneSpec[] = [];
-for (let x = -1000; x <= 1000; x += 125) {
+for (let x = -875; x <= 500; x += 125) {
   WAKE_ZONES.push(
     zone({
       id: `wake${WAKE_ZONES.length}`,
@@ -193,7 +217,7 @@ for (let x = -1000; x <= 1000; x += 125) {
       strength: 2700,
       duty: {
         period: LANDING.periodS,
-        offset: LANDING.offsetS + landingTimeAt(x) - WAKE_ON_S * 0.35,
+        offset: LANDING.offsetS + landingTimeAt(x) + 0.6,
         onFraction: WAKE_ON_S / LANDING.periodS,
         gust: true,
       },
@@ -248,15 +272,13 @@ const EVENTS: AircraftEventSpec[] = [
     id: "landing-1",
     kind: "aircraft",
     mode: "landing",
-    path: [
-      { x: LANDING.x0, z: 0, y: LANDING.y0 },
-      { x: LANDING.x1, z: 0, y: LANDING.y1 },
-    ],
+    path: LANDING_PATH,
     speedMs: { start: LANDING.v0, end: LANDING.v1 },
     schedule: { periodS: LANDING.periodS, offsetS: LANDING.offsetS, jitterS: 0 },
     warnS: 0,
-    lethal: false,
+    lethal: true,
     crossings: [],
+    rollout: span(...LANDING_ROLLOUT_FROM, ...LANDING_ROLLOUT_TO),
   },
 ];
 
@@ -276,6 +298,16 @@ const SCENERY: SceneryRule[] = [
     ],
   },
 ];
+
+/** Checkpoint gates (lap order from the start on the terminal forecourt, heading west). */
+const CHECKPOINTS: number[] = [
+  lapAt(-300, -385), // the first chicane's dip (the remote apron road), between its two crossings' approaches
+  lapAt(-1025, -275), // the second chicane's dip
+  lapAt(-1250, -160), // the west perimeter road
+  lapAt(0, 0), // mid runway
+  lapAt(1120, -130), // the cargo apron S
+  lapAt(745, -390), // inside the hangar
+].sort((a, b) => a - b);
 
 export const MERIDIAN: MapDefinition = {
   id: "meridian-international",
@@ -311,6 +343,11 @@ export const MERIDIAN: MapDefinition = {
   events: EVENTS,
   tunnels: TUNNELS,
   airport: MERIDIAN_AIRPORT,
+  // an open airfield: no concrete barriers along the road (the apron, the grass and the taxiways are drivable up to the
+  // boundary). The gates sit where that open ground would make a cut pay: the middle of each chicane's dip (a straight line
+  // past it stays inside the boundary), inside the hangar (else round it on the apron), and spread for respawn progress.
+  barriers: false,
+  checkpoints: CHECKPOINTS,
   boundary: { distance: 40 },
   theme: {
     sunDirection: [-0.5837, -0.7466, 0.3191],

@@ -81,8 +81,10 @@ export class Scoreboard {
 
   private renderOverview(): void {
     const frame = this.overview_?.() ?? null;
+    // `display`, not the `hidden` attribute: the canvas's inline `display: block` would override `hidden`, and the board (App
+    // scoped, kept across races) then still showed the last grand map's overview on a map without one
     if (!frame || !this.root) {
-      if (this.overview) this.overview.hidden = true;
+      if (this.overview) this.overview.style.display = "none";
       return;
     }
     if (!this.overview) {
@@ -97,7 +99,7 @@ export class Scoreboard {
       this.root.querySelector(".scoreboard-panel")?.appendChild(cv);
       this.overview = cv;
     }
-    this.overview.hidden = false;
+    this.overview.style.display = "block";
     const c = this.overview.getContext("2d");
     if (c) drawOverview(c, this.overview.width, frame);
   }

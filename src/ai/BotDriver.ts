@@ -14,7 +14,7 @@ import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
-import { worldSpeedCap } from "./worldHazards";
+import { rolloutLane, rolloutThreat, worldSpeedCap } from "./worldHazards";
 import { RouteChooser } from "./routes";
 import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
@@ -197,8 +197,24 @@ export class BotDriver {
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       if (race?.world) {
         race.world.carPiece = this.physPiece !== 0 ? this.physPiece : this.routes.piece; // the road it stands on wins: a bot shoved into the other lane
-        const wcap = worldSpeedCap(race.world, car.forwardSpeed, this.skillValue.reactionMs, this.skillValue.mistakeRate, this.seedFor());
+        const wcap = worldSpeedCap(
+          race.world,
+          car.forwardSpeed,
+          this.skillValue.reactionMs,
+          this.skillValue.mistakeRate,
+          this.seedFor(),
+        );
         this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, wcap);
+        // a landing rolling along the road (Meridian): a lane beside its fuselage, clear of the engines, before it arrives
+        const plane = rolloutThreat(race.world, car.forwardSpeed);
+        if (plane) {
+          const nr = track.nearest(car.position);
+          const rx = Math.cos(nr.heading);
+          const rz = -Math.sin(nr.heading);
+          const planeLat = nr.lateral + (plane.x - car.position.x) * rx + (plane.z - car.position.z) * rz;
+          const lane = rolloutLane(planeLat, nr.lateral, track.halfWidthAt(nr.index), car.spec.width / 2);
+          if (lane !== null) this.tactics.itemOffset = lane - this.mem.lineOffset;
+        }
       }
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       this.combatMind.passing = this.tactics.overtaking;

@@ -270,6 +270,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
             const f = spline.frame(d);
             return { x: f.x, y: f.y, z: f.z, heading: f.heading, halfWidth: f.hw };
           },
+          noProps: tunnelExclusion(spline, map.tunnels ?? [], cell),
         }),
         0.8,
         1,

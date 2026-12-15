@@ -171,6 +171,9 @@ export interface CityQueries {
   length: number;
   /** Road frame at an arc distance from the start line (wraps): centreline point, driving heading, half-width. */
   frameAt(distance: number): { x: number; y: number; z: number; heading: number; halfWidth: number };
+  /** Where no street furniture or side-street asphalt may stand: the tunnel corridors (Track.noScenery's tunnel part),
+   *  else the street above the tunnel (trees, lamps, benches, stubs) showed inside the tube. */
+  noProps?: (x: number, z: number) => boolean;
 }
 
 // ------------------------------------------------------------------ box geometry (shared with the AI hazards)
@@ -1384,7 +1387,20 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   if (city.palette === "london") {
     const rngO = stage(12);
     yield 0.96;
-    const kinds: (CityPropKind | null)[] = ["bus", "blackCab", "blackCab", "phoneBox", "pillarBox", "belisha", "dolphinLamp", "dolphinLamp", "parkTree", "parkTree", "parkTree", null];
+    const kinds: (CityPropKind | null)[] = [
+      "bus",
+      "blackCab",
+      "blackCab",
+      "phoneBox",
+      "pillarBox",
+      "belisha",
+      "dolphinLamp",
+      "dolphinLamp",
+      "parkTree",
+      "parkTree",
+      "parkTree",
+      null,
+    ];
     for (let s = 26; s < q.length; s += 20) {
       if (s % 256 < 20) yield undefined;
       const side = rngO() < 0.5 ? 1 : -1;
@@ -1420,5 +1436,15 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     layout.props = layout.props.filter((p) =>
       layout.fountains.every((f) => Math.hypot(p.x - f.x, p.z - f.z) > f.radius + 1),
     );
+  const noProps = q.noProps;
+  if (noProps) {
+    layout.props = layout.props.filter((p) => !noProps(p.x, p.z));
+    // a side street of the grid above ends at the tube wall: none of its asphalt inside (both ends and the middle)
+    layout.streets = layout.streets.filter((st) => {
+      const ax = Math.sin(st.heading) * st.halfLength;
+      const az = Math.cos(st.heading) * st.halfLength;
+      return !noProps(st.x, st.z) && !noProps(st.x + ax, st.z + az) && !noProps(st.x - ax, st.z - az);
+    });
+  }
   return layout;
 }

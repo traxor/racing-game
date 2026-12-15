@@ -35,9 +35,6 @@ export const MAP_SIZE_LABEL: Readonly<Record<MapScale, string>> = {
   grand: "Grand",
 };
 
-/** Sort key: Sprint, Circuit, Grand. */
-export const MAP_SIZE_RANK: Readonly<Record<MapScale, number>> = { sprint: 0, circuit: 1, grand: 2 };
-
 /** Mean lap speed used for the approximate lap time, m/s (the measured clean laps run 33 to 42 m/s over the maps). */
 export const CARD_MEAN_SPEED_MS = 37;
 

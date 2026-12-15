@@ -4,8 +4,8 @@
 import { TUNING } from "../config/tuning";
 import type { RockfallSim, RockZone } from "./Rockfall";
 import { zoneWarning } from "./Rockfall";
-import { crossingState, newCrossingState } from "./worldEventMath";
-import type { ResolvedEvent } from "./worldEventMath";
+import { crossingState, newCrossingState, rolloutAt } from "./worldEventMath";
+import type { ResolvedEvent, RolloutPos } from "./worldEventMath";
 
 export type WarnKind = "train" | "aircraft" | "bascule" | "crane" | "rockfall";
 
@@ -39,6 +39,10 @@ export function aheadOf(s: number, d: number, length: number): number {
 }
 
 const CS = newCrossingState();
+const RP: RolloutPos = { lapS: 0, speed: 0, agl: 0, on: false, x: 0, z: 0 };
+
+/** A rollout aircraft (AircraftEventSpec.rollout) is warned about this many seconds before it reaches the car from behind. */
+const ROLLOUT_WARN_S = 6;
 
 /**
  * The warning to show for a view car at lap distance `carS` (null: none). Events: crossings in `warn` (seconds to the window) or
@@ -62,6 +66,19 @@ export function pickWarning(
     if (pick.best === null || Math.abs(w.distM) < Math.abs(pick.best.distM)) pick.best = w;
   };
   for (const re of res) {
+    const r = re.rollout;
+    if (r && re.lethal && rolloutAt(re, seed, t, forced(re.index), lapLength, RP) && RP.on) {
+      // a landing rolling along the road behind (or beside) a car on the range: `AIRCRAFT 3s` until it is there
+      const onRange = aheadOf(r.from, carS, lapLength);
+      if (onRange >= -60 && onRange <= r.length) {
+        const gap = aheadOf(RP.lapS, carS, lapLength); // > 0: the aircraft is behind the car
+        const reach = re.acLen / 2 + 6;
+        if (gap > -reach) {
+          const seconds = gap <= reach ? 0 : (gap - reach) / Math.max(1, RP.speed);
+          if (seconds <= ROLLOUT_WARN_S) consider({ kind: "aircraft", seconds, distM: 0, id: re.id });
+        }
+      }
+    }
     for (let ci = 0; ci < re.crossings.length; ci++) {
       const c = re.crossings[ci]!;
       if (!c.hazardous) continue;
@@ -83,7 +100,12 @@ export function pickWarning(
       const a = aheadOf(carS, z.roadFrom, lapLength);
       const b = aheadOf(carS, z.roadTo, lapLength);
       const inside = a <= 0 && b >= 0;
-      consider({ kind: "rockfall", seconds: zw.phase === "rumble" ? zw.toFallS : 0, distM: inside ? 0 : Math.min(Math.abs(a), Math.abs(b)) * (a > 0 ? 1 : -1), id: z.id });
+      consider({
+        kind: "rockfall",
+        seconds: zw.phase === "rumble" ? zw.toFallS : 0,
+        distM: inside ? 0 : Math.min(Math.abs(a), Math.abs(b)) * (a > 0 ? 1 : -1),
+        id: z.id,
+      });
     }
   }
   return pick.best;

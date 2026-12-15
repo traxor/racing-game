@@ -5,6 +5,7 @@ import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import { RAIL_PORTAL_MOUTHS, RAIL_THROAT } from "../maps/ironGorge";
 import { newCrossingState, crossingState } from "../race/worldEventMath";
 import { RaceSession } from "../race/RaceSession";
 import { CAR_CLASSES } from "../vehicle/CarClass";
@@ -24,6 +25,7 @@ export const GORGE_SCENARIO_NAMES: string[] = [
   "gorge: rockfall lands on the ledge road and a blast at the cliff triggers a fall",
   "gorge: expert bots meet trains on about half their laps and survive the crossings",
   "gorge: the same seed gives the same trains",
+  "gorge: a car driven into a railway tunnel stops at the end of the lit mouth",
 ];
 
 class Rec {
@@ -445,6 +447,37 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
     const c = await trace(6);
     r.ok("the same seed gives the same trains", a === b);
     r.ok("another seed changes the jitter", a !== c);
+  });
+
+  // the portals' side walls and the dark wall at the end of the throat are solid: a car can roll into the lit mouth, never into
+  // the dark (or onto the rising ground and the trains inside the hill)
+  await guard(GORGE_SCENARIO_NAMES[14]!, async (r) => {
+    const session = await create([{ cls: "striker" }]);
+    try {
+      start(session);
+      const d = session.debug;
+      RAIL_PORTAL_MOUTHS.forEach((m, pi) => {
+        const fx = Math.sin(m.heading);
+        const fz = Math.cos(m.heading);
+        d.teleportCar(0, m.x - fx * 30, m.z - fz * 30, m.heading, 25, true); // 90 km/h, 30 m out
+        let deepest = -Infinity;
+        for (let i = 0; i < 4 / DT; i++) {
+          d.setRacerInput(0, { throttle: 1, steer: 0 });
+          d.advance(DT);
+          const p = d.snapshot().racers[0]!.pos;
+          deepest = Math.max(deepest, (p[0] - m.x) * fx + (p[2] - m.z) * fz);
+        }
+        log(`portal ${pi}: deepest ${deepest.toFixed(2)} m`);
+        r.range(
+          `portal ${pi}: the car gets into the mouth but stops before the dark (m in)`,
+          deepest,
+          RAIL_THROAT - 5,
+          RAIL_THROAT,
+        );
+      });
+    } finally {
+      session.dispose();
+    }
   });
 
   return results;

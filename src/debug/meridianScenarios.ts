@@ -1,6 +1,6 @@
 // Meridian International scenarios ("meridian:" in npm run sim, docs/PLAN-v31-maps.md map 10): the taxiing airliners at the two
-// crossings, the take-off and the low landing pass beside / over the closed runway, and the jet blast and wake turbulence force
-// zones. Headless and deterministic: external racers driven through the debug API. The maths are in `unit: meridian ...`.
+// crossings, the take-off beside the closed runway and the landing that rolls along it (lethal fuselage and engines, a lane
+// beside the fuselage), and the jet blast and wake turbulence force zones. Headless and deterministic: external racers driven through the debug API. The maths are in `unit: meridian ...`.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
@@ -17,10 +17,12 @@ const LANE = 4; // m: one lane (a quarter of the 16 m runway road)
 export const MERIDIAN_SCENARIO_NAMES: string[] = [
   "meridian: a car on the first taxi crossing is wrecked by the airliner",
   "meridian: a car waiting at the stop bar is untouched by the airliner",
-  "meridian: a car parked on the runway survives the take-off and the low landing pass",
+  "meridian: the landing airliner wrecks cars on its centre line and under an engine, not one in the lane beside the fuselage",
+  "meridian: a bot overtaken by the landing airliner on the runway moves beside it and survives",
   ...CAR_CLASSES.map((c) => `meridian: ${c} crossing the threshold jet blast at 100 km/h drifts at most one lane`),
   ...CAR_CLASSES.map((c) => `meridian: ${c} crossing the landing wake at 100 km/h drifts at most one lane`),
   "meridian: the wake rolls with the landing aircraft (zones fire in order along the runway)",
+  "meridian: cutting the first chicane straight across the open apron misses its gate",
 ];
 
 class Rec {
@@ -125,22 +127,72 @@ export async function runMeridianScenarios(ctx: Ctx, filter?: string, verbose = 
   });
 
   await guard(MERIDIAN_SCENARIO_NAMES[2]!, async (r) => {
-    const s = await create(["bulwark"]);
+    // parked on the runway at x = 0 (the right side of the road is south, -z): the centre line, the lane between the fuselage
+    // and the right engine, under the right engine
+    const s = await create(["bulwark", "bulwark", "bulwark"]);
     try {
       start(s);
       const mid = lapAt(0, 0);
-      put(s, 0, mid, 4);
-      const hp0 = s.cars[0]!.health;
+      const A = TUNING.world.aircraft;
+      const lane = (A.fuselageRadiusM + A.engine.lateralM - A.engine.radiusM) / 2;
+      const lats = [0, lane, A.engine.lateralM];
+      lats.forEach((lat, i) => put(s, i, mid + 30 * i, lat));
       s.debug.forceEvent("takeoff-1");
       s.debug.forceEvent("landing-1");
-      for (let t = 0; t < 70; t += DT) s.debug.advance(DT);
+      const wrecked = [false, false, false];
+      for (let t = 0; t < 45; t += DT) {
+        s.debug.advance(DT);
+        s.cars.forEach((c, i) => {
+          if (c.wrecked) wrecked[i] = true;
+          // keep the survivors parked where they were put (a respawn moves a wrecked car elsewhere)
+          if (!wrecked[i]) s.debug.setRacerInput(i, { throttle: 0, brake: 1, steer: 0 });
+        });
+      }
       const rows = s.debug.worldEvents();
       r.ok(
         "the take-off and the landing events exist",
         rows.some((e) => e.id === "takeoff-1") && rows.some((e) => e.id === "landing-1"),
       );
-      r.ok("the car on the runway was not wrecked", !s.cars[0]!.wrecked);
-      r.range("... and kept its health", s.cars[0]!.health, hp0 - 0.01, 1000);
+      r.ok("the car on the centre line was wrecked by the fuselage", wrecked[0]!);
+      r.ok(`the car ${lane.toFixed(1)} m beside the centre line (under the wing) was not wrecked`, !wrecked[1]!);
+      r.ok("the car under the engine was wrecked", wrecked[2]!);
+    } finally {
+      s.dispose();
+    }
+  });
+
+  await guard(MERIDIAN_SCENARIO_NAMES[3]!, async (r) => {
+    const s = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap(MAP)!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      rngSeed: 31,
+      racers: [{ name: "bot", control: "ai", carClass: "striker", ai: { difficulty: "medium" } }],
+    });
+    try {
+      start(s);
+      // the airliner reaches x = -1000 about 11 s after its start: the bot is put there 8 s in at 30 m/s, so it is overtaken
+      s.debug.forceEvent("landing-1");
+      for (let t = 0; t < 8; t += DT) s.debug.advance(DT);
+      put(s, 0, lapAt(-1000, 0), 0, 30);
+      let wrecked = false;
+      let maxLat = 0;
+      let passed = false;
+      for (let t = 0; t < 30; t += DT) {
+        s.debug.advance(DT);
+        const c = s.cars[0]!;
+        if (c.wrecked) wrecked = true;
+        const ev = s.debug.worldEvents().find((e) => e.id === "landing-1");
+        if (ev && ev.u > 30) passed = true;
+        if (c.position.x < 600) maxLat = Math.max(maxLat, Math.abs(s.track.nearest(c.position).lateral));
+      }
+      log(`  bot max lateral on the runway ${maxLat.toFixed(1)} m, wrecked ${wrecked}`);
+      r.ok("the airliner ran past the bot", passed);
+      r.ok("the bot was not wrecked", !wrecked);
+      r.range("the bot moved off the centre line (max lateral, m)", maxLat, 4, 16);
     } finally {
       s.dispose();
     }
@@ -231,6 +283,49 @@ export async function runMeridianScenarios(ctx: Ctx, filter?: string, verbose = 
       s.dispose();
     }
   });
+  // ---- no barriers: the open apron is drivable, but a straight line past the first chicane's dip misses its gate
+  await guard("meridian: cutting the first chicane straight across the open apron misses its gate", (r) => {
+    return create(["striker"]).then((s) => {
+      try {
+        start(s);
+        const Z = -343;
+        s.debug.teleportCar(0, 70, Z, -Math.PI / 2, 25);
+        let maxDz = 0;
+        let x = 70;
+        for (let t = 0; t < 40 && x > -520; t += DT) {
+          const c = s.cars[0]!;
+          x = c.position.x;
+          const dz = c.position.z - Z;
+          maxDz = Math.max(maxDz, Math.abs(dz));
+          const steer = Math.max(-1, Math.min(1, -dz * 0.15 - c.velocity.z * 0.08));
+          s.debug.setRacerInput(0, { throttle: c.forwardSpeed < 30 ? 1 : 0.3, steer });
+          s.debug.advance(DT);
+        }
+        log(`  chicane cut: reached x ${x.toFixed(0)}, max |dz| ${maxDz.toFixed(1)} m`);
+        r.ok("the car drove past the chicane off the road (inside the boundary)", x <= -520, x.toFixed(0), "<= -520");
+        r.range("... on a straight line (max deviation, m)", maxDz, 0, 6);
+        const next = s.debug.snapshot().racers[0]!.nextCheckpoint;
+        const gate = s.track.checkpoints.findIndex((g) => Math.abs(g.distance - lapAt(-300, -385)) < 1);
+        r.ok(
+          "the chicane gate is still the next one (the cut earned no progress)",
+          next === gate,
+          String(next),
+          String(gate),
+        );
+        // back on the road and on through the following gate (the second chicane's dip): flagged as missed
+        const sp = s.track.spotAt(lapAt(-1025, -275) - 40, 0);
+        s.debug.teleportCar(0, sp.position.x, sp.position.z, sp.heading, 20, true);
+        for (let t = 0; t < 4; t += DT) {
+          s.debug.setRacerInput(0, { throttle: 0.5, steer: 0 });
+          s.debug.advance(DT);
+        }
+        r.ok("passing the following gate reports the skipped one missed", s.debug.snapshot().missedCheckpoint);
+      } finally {
+        s.dispose();
+      }
+    });
+  });
+
   return results;
 
   function park(s: RaceSession): void {

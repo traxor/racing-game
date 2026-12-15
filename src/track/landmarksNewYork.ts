@@ -154,6 +154,34 @@ export const MANHATTAN = {
   halfLength: 334,
 };
 
+/**
+ * The anchorages at the ends of the two bridges (`scenery/landmarks/newYorkBridges.ts` draws them): the cables run down
+ * into a pier each side of the roadway, `cableV` past the deck's end, `pierHalfV` long either way, `pierTopRise` above the
+ * deck; a masonry block under the roadway runs `length` past the end. The piers are solid (they stand at the road edge).
+ */
+export const ANCHORAGE = { length: 42, cableV: 26, pierHalfV: 9, pierTopRise: 6 };
+/** Signed lateral extents [u0, u1] of each bridge's two anchorage piers. The Brooklyn road runs through the +u tower arch
+ *  (u ~ 8.3, up to 8.9 m half width at the ends): its +u pier stands beyond it, and the cables end in a gate beam over
+ *  the road between the piers. */
+export const BROOKLYN_PIERS: readonly [number, number][] = [
+  [-16, -11.3],
+  [18.6, 22.6],
+];
+export const MANHATTAN_PIERS: readonly [number, number][] = [
+  [-22.7, -17.1],
+  [17.1, 22.7],
+];
+
+/** The two anchorage piers each end (solid from the ground to their top). */
+function pierSolids(halfLength: number, piers: readonly [number, number][], top: number): NominalBox[] {
+  const out: NominalBox[] = [];
+  for (const sv of [-1, 1]) {
+    const vc = sv * (halfLength + ANCHORAGE.cableV);
+    for (const [u0, u1] of piers) out.push(B(u0, u1, vc - ANCHORAGE.pierHalfV, vc + ANCHORAGE.pierHalfV, top));
+  }
+  return out;
+}
+
 const B = (u0: number, u1: number, v0: number, v1: number, h: number, rot?: number): NominalBox =>
   rot === undefined ? { u0, u1, v0, v1, h } : { u0, u1, v0, v1, h, rot };
 
@@ -183,6 +211,7 @@ function brooklynSolids(): NominalBox[] {
     out.push(B(-t.towerHu, -a1, v0, v1, t.towerH));
     out.push(B(-a0, a0, v0, v1, t.towerH)); // the central pier
   }
+  out.push(...pierSolids(t.halfLength, BROOKLYN_PIERS, t.deckY + t.promenadeRise + 3)); // up to the gate beam
   return out;
 }
 
@@ -194,6 +223,7 @@ function manhattanSolids(): NominalBox[] {
       out.push(
         B(su * t.legU - t.legHu, su * t.legU + t.legHu, sv * t.towerV - t.legHv, sv * t.towerV + t.legHv, t.towerH),
       );
+  out.push(...pierSolids(t.halfLength, MANHATTAN_PIERS, t.deckY + ANCHORAGE.pierTopRise));
   return out;
 }
 

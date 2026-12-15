@@ -667,7 +667,9 @@ export const TUNING = {
       spanM: 60,
       fuselageRadiusM: 3.1, // m: the fuselage is a box of this half width / height
       wheelToCentreM: 3.6, // m from the wheels' contact to the fuselage centre line
-      wingY: [-1.0, 1.4], // wing box: centre height relative to the fuselage centre line, half thickness
+      wingY: [-1.4, 0.3], // wing box: centre height relative to the fuselage centre line, half thickness (the model's low wing: its
+      // underside ~1.9 m above the ground, over a car's roof; the box only pushes, `engine` is what hits)
+      engine: { lateralM: 11, forwardM: -0.85, y: -2.3, radiusM: 1.15, lengthM: 8.3 }, // nacelle boxes (lethal like the fuselage)
       wingChordM: 10, // m: the wing box's length along the fuselage
       overheadClearM: 8, // m: wheels higher than this above the road = a flight overhead (not a hazard, no warning)
       taxiMs: 12,
@@ -2351,11 +2353,11 @@ export const TUNING = {
     botSpeedStep: 0.04, // browser ?racers=N: each further bot targets this fraction less autopilot speed
     // Checkpoint gates (src/race/Checkpoints.ts)
     checkpoints: {
-      // A handful of gates per lap besides the start/finish line: round(length / metresPerGate), clamped to
-      // [minGates, maxGates]. Evenly spread, each snapped to the sharpest corner nearby (corner cuts).
+      // Gates per lap besides the start/finish line: round(length / metresPerGate), clamped to [minGates, maxGates]
+      // (a circuit gets a handful, a grand map one every ~700 m). Evenly spread, each snapped to the sharpest corner nearby (corner cuts).
       metresPerGate: 700,
       minGates: 3,
-      maxGates: 5,
+      maxGates: 30, // was 5: a long lap (Five Boroughs 16.7 km) then had ~2.8 km between gates, and Reset goes to the last one
       apexSnap: 0.3, // a gate may move up to this fraction of the even spacing toward a corner apex
       apexCurvature: 1 / 90, // 1/m, only corners tighter than this attract a gate
       margin: 8, // m beyond the road edge on each side

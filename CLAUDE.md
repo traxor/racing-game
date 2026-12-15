@@ -43,8 +43,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   - **Maps:** **Container Port** (~1.6 km, ~55 s, 6 laps: container canyons as two-lane branches, gantry cranes that drop a
     container across a lane, straddle carriers, a figure eight over a container bridge with a half-width kicker);
     **Iron Gorge** (~4.6 km, ~1:57: three level crossings, quarry rockfall and a lap-2 blast that closes a lane, a rock tunnel and a
-    mandatory jump over the collapsed bridge); **Meridian International** (airport, 5.4 km, ~2:11: taxiway crossings with
-    airliners, jet blast and wake zones, the closed runway straight, hangar and terminal sections); **Thames Reach** (London in the
+    mandatory jump over the collapsed bridge; the railway runs level through crossing 3 in cuttings (`TerrainSpec.cuts`) and two
+    tunnels whose lit mouths end in a solid dark wall); **Meridian International** (airport, 5.4 km, ~2:11: taxiway crossings with
+    airliners, a lethal landing that rolls out along the runway straight (`AircraftEventSpec.rollout`, bots move beside it), jet
+    blast and wake zones, open run-off without barriers (`barriers: false`) and hand-placed gates, hangar and terminal sections); **Thames Reach** (London in the
     rain from OSM at 0.85 scale with four strip cuts, ~3:02, 2 laps: Westminster, Trafalgar, the Embankment, Tower Bridge as a
     bascule with a half-raised mandatory jump, Blackfriars branch B, Tooley Street viaducts; 12+ landmark models,
     `scenery/LandmarkModelsLondon.ts`); **Five Boroughs** (Manhattan and DUMBO at dusk from OSM at 0.9 scale, six strip cuts,
@@ -58,7 +60,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
     model counts 3 hits per minute, so long laps weigh like short ones), netsim per map (`worldEventsNet`, `branchNet`,
     `ironGorgeNet`, `longHaulNet`, `container-port-race`, ...). Dev maps `events-test`, `jump-test`, `rain-test`, `branch-test`,
     `long-test`, `nyc-landmarks`.
-  - **WP14:** menu map cards show size (Sprint / Circuit / Grand), lap time and hazard icons, and the track rail sorts by size
+  - **WP14:** menu map cards show size (Sprint / Circuit / Grand), lap time and hazard icons, and the track rail lists them in a fixed mixed order of sizes and settings (`maps/index.ts` `MAPS`, dev maps last)
     (`ui/menu/mapCard.ts`, `hazardIcons.ts`); tutorial chapter 7 "World hazards" on Training Grounds (a timed level crossing, a
     puddle, a 28 m mandatory jump, a rockfall; `TUTORIAL_VERSION` 4, objective `reach`); `PROTOCOL_VERSION` 13 (the v31 wire
     additions). Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep

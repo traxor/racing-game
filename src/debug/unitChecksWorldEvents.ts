@@ -18,6 +18,7 @@ import {
 } from "../race/worldEventMath";
 import type { CycleInfo, ResolveContext } from "../race/worldEventMath";
 import { CoursePhases } from "../race/CoursePhases";
+import { cutCeiling } from "../track/Terrain";
 import { raceCueList } from "../audio/sfx/raceCues";
 import { isNetRock } from "../net/protocol";
 import type { UnitSuite } from "./unitChecks";
@@ -77,8 +78,14 @@ const zoneCtx = { locate: (d: number, l: number) => ctx.locate(d, l), halfWidthA
 
 function schedule(r: UnitRecorder): void {
   const seed = deriveWorldSeed(12345);
-  r.ok("the world seed is a function of the rng seed", deriveWorldSeed(12345) === seed && deriveWorldSeed(12346) !== seed);
-  r.ok("hash32 is deterministic and spreads", hash32(1, 2, 3) === hash32(1, 2, 3) && hash32(1, 2, 3) !== hash32(1, 2, 4));
+  r.ok(
+    "the world seed is a function of the rng seed",
+    deriveWorldSeed(12345) === seed && deriveWorldSeed(12346) !== seed,
+  );
+  r.ok(
+    "hash32 is deterministic and spreads",
+    hash32(1, 2, 3) === hash32(1, 2, 3) && hash32(1, 2, 3) !== hash32(1, 2, 4),
+  );
   const exact = sched(30, 8, 0);
   r.near("no jitter: cycle n starts at offset + n x period", cycleStartS(exact, seed, 7, 5), 8 + 150);
   const j = sched(30, 8, 1.5);
@@ -140,7 +147,16 @@ function crane(r: UnitRecorder): void {
   r.ok("the crane resolves", !!cr && cr.kind === "crane");
   if (!cr) return;
   r.eq("the crane's schedule is sound", scheduleProblem(cr), null);
-  const out = { x: 0, y: 0, z: 0, yaw: 0, phase: "rest" as "rest" | "lift" | "travel" | "drop", slot: 0 as 0 | 1, clearM: 0, n: -1 };
+  const out = {
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    phase: "rest" as "rest" | "lift" | "travel" | "drop",
+    slot: 0 as 0 | 1,
+    clearM: 0,
+    n: -1,
+  };
   // at any time at most one slot's lane holds the container on the ground (at rest or dropping), the other is free
   let bothBlocked = false;
   const slotsSeen = new Set<number>();
@@ -152,19 +168,28 @@ function crane(r: UnitRecorder): void {
   }
   r.ok("the container rests in a slot, never between them", !bothBlocked);
   r.ok("over 200 s it uses both slots", slotsSeen.size === 2);
-  r.ok("only the slot dropped on is a hazardous crossing in a cycle", cr.crossings.filter((x) => x.hazardous).length >= 1);
+  r.ok(
+    "only the slot dropped on is a hazardous crossing in a cycle",
+    cr.crossings.filter((x) => x.hazardous).length >= 1,
+  );
 }
 
 function rocks(r: UnitRecorder): void {
   const seed = 4242;
   const z = resolveRockZone(ZONE, 0, zoneCtx);
   r.eq("the zone's schedule is sound", rockScheduleProblem(z), null);
-  r.ok("a period shorter than a whole fall is refused", rockScheduleProblem({ ...z, schedule: sched(10, 0, 0) }) !== null);
+  r.ok(
+    "a period shorter than a whole fall is refused",
+    rockScheduleProblem({ ...z, schedule: sched(10, 0, 0) }) !== null,
+  );
   const start = Math.round(cycleStartS(z.schedule!, seed, z.salt, 2) / DT);
   const a = buildFall(z, seed, start, -1, false);
   const b = buildFall(z, seed, start, -1, false);
   r.eq("a fall plan is deterministic", JSON.stringify(a.boulders), JSON.stringify(b.boulders));
-  r.ok("another start gives another plan", JSON.stringify(buildFall(z, seed, start + 600, -1, false).boulders) !== JSON.stringify(a.boulders));
+  r.ok(
+    "another start gives another plan",
+    JSON.stringify(buildFall(z, seed, start + 600, -1, false).boulders) !== JSON.stringify(a.boulders),
+  );
   r.eq("one boulder per count", a.boulders.length, z.count);
   let inRange = true;
   let timed = true;
@@ -200,7 +225,11 @@ function rocks(r: UnitRecorder): void {
   r.ok("the net list holds the triggered fall", net.length === 1 && isNetRock(net[0]));
   const replica = new RockfallSim([z], seed);
   replica.setAll(net);
-  r.eq("a replica rebuilds the same fall", JSON.stringify(replica.falls.map((x) => x.boulders)), JSON.stringify(quiet.falls.map((x) => x.boulders)));
+  r.eq(
+    "a replica rebuilds the same fall",
+    JSON.stringify(replica.falls.map((x) => x.boulders)),
+    JSON.stringify(quiet.falls.map((x) => x.boulders)),
+  );
   r.ok("isNetRock refuses junk", !isNetRock([1, 2, 3]) && !isNetRock([0, -5, 0, 0]) && !isNetRock("x"));
 }
 
@@ -212,10 +241,19 @@ function warnings(r: UnitRecorder): void {
   const st = cycleStartS(train.schedule, seed, train.salt, 1);
   const tickAt = (t: number): number => Math.round(t / DT);
   const w = pickWarning(res, null, [], seed, tickAt(st + c.winA - 3), () => null, 250, L);
-  r.ok("a train 150 m ahead and 3 s out is announced", w !== null && w.kind === "train" && w.seconds > 2 && w.seconds < 3.5);
+  r.ok(
+    "a train 150 m ahead and 3 s out is announced",
+    w !== null && w.kind === "train" && w.seconds > 2 && w.seconds < 3.5,
+  );
   r.eq("... the text", w ? warningText(w) : "", "TRAIN 3s");
-  r.ok("nothing in range is no warning", pickWarning(res, null, [], seed, tickAt(st + c.winA - 3), () => null, 700, L) === null);
-  r.ok("nothing when the crossing is idle", pickWarning(res, null, [], seed, tickAt(st + c.winA - 20), () => null, 250, L) === null);
+  r.ok(
+    "nothing in range is no warning",
+    pickWarning(res, null, [], seed, tickAt(st + c.winA - 3), () => null, 700, L) === null,
+  );
+  r.ok(
+    "nothing when the crossing is idle",
+    pickWarning(res, null, [], seed, tickAt(st + c.winA - 20), () => null, 250, L) === null,
+  );
   const on = pickWarning(res, null, [], seed, tickAt(st + (c.winA + c.winB) / 2), () => null, 390, L);
   r.ok("while it is occupied the text has no countdown", on !== null && warningText(on) === "TRAIN");
 }
@@ -224,13 +262,30 @@ function cues(r: UnitRecorder): void {
   const base = { terrain: "grassland" as const, frozen: false, iceLane: false };
   const plain = raceCueList(base);
   const world = raceCueList({ ...base, world: true });
-  r.ok("a map without world hazards does not render their cues", !plain.includes("trainHorn") && !plain.includes("rockThud"));
-  r.ok("a map with them does", world.includes("trainHorn") && world.includes("crossingBell") && world.includes("jetPass") && world.includes("rockRumble") && world.includes("rockThud") && world.includes("rockShatter"));
+  r.ok(
+    "a map without world hazards does not render their cues",
+    !plain.includes("trainHorn") && !plain.includes("rockThud"),
+  );
+  r.ok(
+    "a map with them does",
+    world.includes("trainHorn") &&
+      world.includes("crossingBell") &&
+      world.includes("jetPass") &&
+      world.includes("rockRumble") &&
+      world.includes("rockThud") &&
+      world.includes("rockShatter"),
+  );
 }
 
 function phaseRelease(r: UnitRecorder): void {
   const cp = new CoursePhases(
-    [{ id: "closed", trigger: { kind: "event", id: "up" }, changes: [{ kind: "closeLane", from: 10, to: 20, lateralFrom: -5, lateralTo: 5 }] }],
+    [
+      {
+        id: "closed",
+        trigger: { kind: "event", id: "up" },
+        changes: [{ kind: "closeLane", from: 10, to: 20, lateralFrom: -5, lateralTo: 5 }],
+      },
+    ],
     () => 0,
   );
   r.eq("fire starts the phase", cp.fire("up"), ["closed"]);
@@ -241,11 +296,33 @@ function phaseRelease(r: UnitRecorder): void {
   r.eq("it can close again", cp.fire("up"), ["closed"]);
 }
 
+/** TerrainSpec.cuts: the ground is lowered to the floor within the half-width, rising by the slope beyond it, never raised. */
+function terrainCut(r: UnitRecorder): void {
+  const cuts = [
+    {
+      points: [
+        [0, 0],
+        [100, 0],
+      ] as [number, number][],
+      floor: 5,
+      halfWidth: 6,
+      slope: 1,
+    },
+  ];
+  r.near("on the line: the floor", cutCeiling(cuts, 50, 0), 5);
+  r.near("inside the half-width: the floor", cutCeiling(cuts, 50, 5.5), 5);
+  r.near("beyond it the side rises by the slope", cutCeiling(cuts, 50, 10), 9);
+  r.near("past the end: a round end (5 m from the end point)", cutCeiling(cuts, 103, 4), 5);
+  r.near("round end side", cutCeiling(cuts, 110, 0), 9);
+  r.ok("far away: no ceiling", cutCeiling(cuts, 50, 1e4) > 1e3 && cutCeiling([], 0, 0) === Infinity);
+}
+
 export function worldEventSuites(): UnitSuite[] {
   return [
     { name: "unit: world events schedule (periodicity, jitter bounds, seeds)", run: schedule },
     { name: "unit: world events crossings (phases, windows, forced start)", run: crossings },
     { name: "unit: world events crane (one container, two slots)", run: crane },
+    { name: "unit: terrain cuttings (floor, sides, ends)", run: terrainCut },
     { name: "unit: rockfall plans (arcs, landing range, trigger, net list)", run: rocks },
     { name: "unit: course phase release (a repeating event closes and opens the road)", run: phaseRelease },
     { name: "unit: hazard warning pick", run: warnings },

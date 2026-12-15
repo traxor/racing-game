@@ -20,7 +20,11 @@ import type {
 
 /** A 32-bit integer hash of up to three integers (the seeded jitter and choices: never `Math.random`). */
 export function hash32(a: number, b = 0, c = 0): number {
-  let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul((b | 0) + 0x7f4a7c15, 0x85ebca6b) ^ Math.imul((c | 0) + 0x165667b1, 0xc2b2ae35)) >>> 0;
+  let h =
+    (Math.imul(a | 0, 0x9e3779b1) ^
+      Math.imul((b | 0) + 0x7f4a7c15, 0x85ebca6b) ^
+      Math.imul((c | 0) + 0x165667b1, 0xc2b2ae35)) >>>
+    0;
   h ^= h >>> 16;
   h = Math.imul(h, 0x7feb352d);
   h ^= h >>> 15;
@@ -54,7 +58,15 @@ export function cycleStartS(s: EventSchedule, seed: number, salt: number, n: num
  * The cycle n >= 0 whose span [start - leadS, start + durS + trailS] holds `t`, else -1. Needs
  * `periodS > leadS + durS + trailS + 2 * jitterS` for the answer to be unique (`scheduleProblem`).
  */
-export function cycleAt(s: EventSchedule, seed: number, salt: number, t: number, leadS: number, durS: number, trailS: number): number {
+export function cycleAt(
+  s: EventSchedule,
+  seed: number,
+  salt: number,
+  t: number,
+  leadS: number,
+  durS: number,
+  trailS: number,
+): number {
   const n0 = Math.floor((t - s.offsetS) / s.periodS);
   for (let n = Math.max(0, n0 - 1); n <= n0 + 1; n++) {
     const st = cycleStartS(s, seed, salt, n);
@@ -246,6 +258,8 @@ export interface ResolvedEvent {
   acLen: number;
   acSpan: number;
   mode: "taxi" | "takeoff" | "landing";
+  /** AircraftEventSpec.rollout: the lap range the path runs along, and the path length at its start (`s0`). */
+  rollout: { from: number; to: number; s0: number; length: number } | null;
   // bascule / crane
   bas: BasculeGeom | null;
   crane: CraneGeom | null;
@@ -254,7 +268,11 @@ export interface ResolvedEvent {
 /** Map access the resolver needs (from a TrackLayout: `spotAt`, `halfWidthAt`, `heightAt`). */
 export interface ResolveContext {
   /** The road frame point at `distance`, `lateral` metres right of the centre line. */
-  locate(distance: number, lateral: number, branch?: string): { x: number; y: number; z: number; heading: number; piece?: number };
+  locate(
+    distance: number,
+    lateral: number,
+    branch?: string,
+  ): { x: number; y: number; z: number; heading: number; piece?: number };
   /** The road's half width at a lap distance. */
   halfWidthAt(distance: number): number;
   /** Ground height at a point. */
@@ -301,6 +319,7 @@ export function resolveEvent(spec: WorldEventSpec, index: number, ctx: ResolveCo
     acLen: 0,
     acSpan: 0,
     mode: "taxi",
+    rollout: null,
     bas: null,
     crane: null,
   };
@@ -325,7 +344,8 @@ function pathFromSpec(spec: TrainEventSpec | AircraftEventSpec, ctx: ResolveCont
   return makePath(
     spec.path.map((p) => {
       const g = ctx.groundAt(p.x, p.z);
-      return aircraft ? { x: p.x, z: p.z, y: g + (p.y ?? 0), agl: p.y ?? 0 } : { x: p.x, z: p.z, y: p.y ?? g };
+      if (aircraft) return { x: p.x, z: p.z, y: g + (p.y ?? 0), agl: p.y ?? 0 };
+      return { x: p.x, z: p.z, y: p.y ?? g };
     }),
   );
 }
@@ -354,10 +374,12 @@ function resolveTrain(re: ResolvedEvent, spec: TrainEventSpec, ctx: ResolveConte
     re.vehicles.push({ type, len, front });
     front += len + T.couplerGapM;
   };
-  if (style === "carrier") push(3, W().carrier.lengthM); // a straddle carrier: one vehicle
+  if (style === "carrier")
+    push(3, W().carrier.lengthM); // a straddle carrier: one vehicle
   else {
     for (let i = 0; i < locos; i++) push(0, T.locoLengthM);
-    for (let i = 0; i < wagons; i++) push(style === "passenger" ? 2 : 1, style === "passenger" ? T.coachLengthM : T.freightLengthM);
+    for (let i = 0; i < wagons; i++)
+      push(style === "passenger" ? 2 : 1, style === "passenger" ? T.coachLengthM : T.freightLengthM);
   }
   re.trainLen = Math.max(0, front - T.couplerGapM);
   re.durS = (path.length + re.trainLen) / re.speed;
@@ -403,6 +425,11 @@ function resolveAircraft(re: ResolvedEvent, spec: AircraftEventSpec, ctx: Resolv
   const L = Math.max(1, path.length);
   re.acc = (sp.end * sp.end - sp.start * sp.start) / (2 * L);
   re.durS = Math.abs(re.acc) < 1e-9 ? L / sp.start : (sp.end - sp.start) / re.acc;
+  if (spec.rollout) {
+    const p0 = ctx.locate(spec.rollout.from, 0);
+    const len = Math.max(0, spec.rollout.to - spec.rollout.from); // a range that does not cross the start line
+    re.rollout = { from: spec.rollout.from, to: spec.rollout.to, s0: projectOnPath(path, p0.x, p0.z), length: len };
+  }
   spec.crossings.forEach((d, index) => {
     const p = ctx.locate(d, 0);
     const halfRoad = ctx.halfWidthAt(d);
@@ -529,7 +556,8 @@ function resolveCrane(re: ResolvedEvent, spec: CraneEventSpec, ctx: ResolveConte
 export function scheduleProblem(re: ResolvedEvent): string | null {
   const s = re.schedule;
   const need = re.durS + re.warnS + W().clearS + 2 * s.jitterS;
-  if (!(s.periodS > need)) return `${re.id}: period ${s.periodS}s must exceed duration + warning + clear + 2 x jitter = ${need.toFixed(2)}s`;
+  if (!(s.periodS > need))
+    return `${re.id}: period ${s.periodS}s must exceed duration + warning + clear + 2 x jitter = ${need.toFixed(2)}s`;
   if (s.jitterS < 0 || re.warnS < 0) return `${re.id}: negative jitter / warning`;
   return null;
 }
@@ -563,7 +591,13 @@ export function cycleOf(re: ResolvedEvent, seed: number, t: number, forced: numb
 export type EventPhase = "idle" | "warn" | "active" | "clear";
 
 /** The event-level phase at `t`: the transit state of the event as a whole. */
-export function eventPhase(re: ResolvedEvent, seed: number, t: number, forced: number | null, cy: CycleInfo): EventPhase {
+export function eventPhase(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  cy: CycleInfo,
+): EventPhase {
   cycleOf(re, seed, t, forced, cy);
   if (cy.n === -1) return "idle";
   if (cy.u < 0) return "warn";
@@ -600,7 +634,11 @@ export function crossingWindow(
   const c = re.crossings[ci];
   if (!c || !c.hazardous) return false;
   const trail = W().clearS;
-  if (forced !== null && forced + re.durS + trail >= t && (re.crane === null || craneToSlotAt(re, forced, -2) === c.slot)) {
+  if (
+    forced !== null &&
+    forced + re.durS + trail >= t &&
+    (re.crane === null || craneToSlotAt(re, forced, -2) === c.slot)
+  ) {
     out.a = forced + c.winA;
     out.b = forced + c.winB;
     out.n = -2;
@@ -642,7 +680,14 @@ export function newCrossingState(): CrossingState {
 }
 
 /** The phase of one crossing: idle, `warn` (lights: the last warnS before the window), `active`, `clear` (just after). */
-export function crossingState(re: ResolvedEvent, ci: number, seed: number, t: number, forced: number | null, out: CrossingState): CrossingState {
+export function crossingState(
+  re: ResolvedEvent,
+  ci: number,
+  seed: number,
+  t: number,
+  forced: number | null,
+  out: CrossingState,
+): CrossingState {
   if (!crossingWindow(re, ci, seed, t, forced, out.window)) {
     out.phase = "idle";
     out.toOpenS = Infinity;
@@ -681,13 +726,56 @@ export function newBodyPose(): BodyPose {
   return { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hx: 0, hy: 0, hz: 0, lethal: false, deck: false, part: 0 };
 }
 
+/** Where a rollout aircraft (AircraftEventSpec.rollout) is along the lap at race time `t`. */
+export interface RolloutPos {
+  /** Lap distance of the aircraft's centre (only meaningful on the range: `on`). */
+  lapS: number;
+  /** Ground speed, m/s. */
+  speed: number;
+  /** Wheels' height above the ground, metres. */
+  agl: number;
+  /** The aircraft is over the rollout range (its path between the range's ends). */
+  on: boolean;
+  /** World position of the aircraft's centre (horizontal). */
+  x: number;
+  z: number;
+}
+
+const ROLL_POS: PathPos = { x: 0, y: 0, z: 0, agl: 0, tx: 0, tz: 0 };
+const ROLL_CY: CycleInfo = { n: -1, startS: 0, u: 0 };
+
+/** The rollout aircraft's position at `t`; null when the event has no rollout or is not flying. Pure, allocation-free. */
+export function rolloutAt(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  lapLength: number,
+  out: RolloutPos,
+): RolloutPos | null {
+  const r = re.rollout;
+  if (!r || !re.path) return null;
+  const cy = cycleOf(re, seed, t, forced, ROLL_CY);
+  if (cy.n === -1 || cy.u < 0 || cy.u > re.durS) return null;
+  const s = arcAt(re.v0, re.acc, cy.u);
+  pathAt(re.path, s, ROLL_POS);
+  const along = s - r.s0;
+  out.lapS = (((r.from + along) % lapLength) + lapLength) % lapLength;
+  out.speed = re.v0 + re.acc * cy.u;
+  out.agl = ROLL_POS.agl;
+  out.on = along >= -re.acLen && along <= r.length + re.acLen;
+  out.x = ROLL_POS.x;
+  out.z = ROLL_POS.z;
+  return out;
+}
+
 /** The number of bodies an event keeps (constant for the event). */
 export function bodyCount(re: ResolvedEvent): number {
   switch (re.kind) {
     case "train":
       return re.vehicles.length;
     case "aircraft":
-      return 2;
+      return 4; // fuselage, wings, the two engines
     case "bascule":
       return 2;
     case "crane":
@@ -700,12 +788,15 @@ export function bodyDims(re: ResolvedEvent, i: number): { hx: number; hy: number
   const T = W();
   switch (re.kind) {
     case "train":
-      if (re.vehicles[i]!.type === 3) return { hx: T.carrier.widthM / 2, hy: T.carrier.heightM / 2, hz: re.vehicles[i]!.len / 2 };
+      if (re.vehicles[i]!.type === 3)
+        return { hx: T.carrier.widthM / 2, hy: T.carrier.heightM / 2, hz: re.vehicles[i]!.len / 2 };
       return { hx: T.train.widthM / 2, hy: T.train.heightM / 2, hz: re.vehicles[i]!.len / 2 };
     case "aircraft":
       return i === 0
         ? { hx: T.aircraft.fuselageRadiusM, hy: T.aircraft.fuselageRadiusM, hz: re.acLen / 2 }
-        : { hx: re.acSpan / 2, hy: T.aircraft.wingY[1]!, hz: T.aircraft.wingChordM / 2 };
+        : i === 1
+          ? { hx: re.acSpan / 2, hy: T.aircraft.wingY[1]!, hz: T.aircraft.wingChordM / 2 }
+          : { hx: T.aircraft.engine.radiusM, hy: T.aircraft.engine.radiusM, hz: T.aircraft.engine.lengthM / 2 };
     case "bascule":
       return { hx: re.bas!.widthM / 2, hy: re.bas!.thickM / 2, hz: re.bas!.leafM / 2 };
     case "crane":
@@ -740,7 +831,13 @@ export interface BasculeState {
 }
 
 /** The bascule's leaf angle at `t`. */
-export function basculeAt(re: ResolvedEvent, seed: number, t: number, forced: number | null, out: BasculeState): BasculeState {
+export function basculeAt(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  out: BasculeState,
+): BasculeState {
   const g = re.bas!;
   const cy = cycleOf(re, seed, t, forced, SCRATCH_CY);
   out.angle = 0;
@@ -777,7 +874,13 @@ export interface ContainerState {
   n: number;
 }
 
-export function containerAt(re: ResolvedEvent, seed: number, t: number, forced: number | null, out: ContainerState): ContainerState {
+export function containerAt(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  out: ContainerState,
+): ContainerState {
   const g = re.crane!;
   const s = re.schedule;
   let n = -1;
@@ -793,7 +896,7 @@ export function containerAt(re: ResolvedEvent, seed: number, t: number, forced: 
   }
   if (forced !== null && forced <= t && (n < 0 || forced >= startS || t - forced <= re.durS)) {
     // a debug cycle: lifts from whatever slot the schedule says holds the box now
-    const from = n < 0 ? g.start : (t - startS > re.durS ? 1 - craneFromSlot(g, n) : craneFromSlot(g, n));
+    const from = n < 0 ? g.start : t - startS > re.durS ? 1 - craneFromSlot(g, n) : craneFromSlot(g, n);
     return craneCycle(g, re.durS, t - forced, from, out, -2);
   }
   if (n < 0) return craneRest(g, g.start, out, -1);
@@ -815,7 +918,14 @@ function craneRest(g: CraneGeom, slot: number, out: ContainerState, n: number): 
   return out;
 }
 
-function craneCycle(g: CraneGeom, dur: number, u: number, from: number, out: ContainerState, n: number): ContainerState {
+function craneCycle(
+  g: CraneGeom,
+  dur: number,
+  u: number,
+  from: number,
+  out: ContainerState,
+  n: number,
+): ContainerState {
   const to = 1 - from;
   if (u >= dur) return craneRest(g, to, out, n);
   if (u < 0) return craneRest(g, from, out, n);
@@ -861,7 +971,13 @@ const BASC: BasculeState = { angle: 0, state: "down", opening: "half", u: -1 };
  * Fills `out[0 .. bodyCount)` with the bodies' poses at race time `t` (seconds). Returns false when the event has nothing in
  * the world at `t` (a train or aircraft between cycles): the bodies are then parked.
  */
-export function evalBodies(re: ResolvedEvent, seed: number, t: number, forced: number | null, out: BodyPose[]): boolean {
+export function evalBodies(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  out: BodyPose[],
+): boolean {
   const T = W();
   switch (re.kind) {
     case "train": {
@@ -925,9 +1041,29 @@ export function evalBodies(re: ResolvedEvent, seed: number, t: number, forced: n
       w.hx = re.acSpan / 2;
       w.hy = A.wingY[1]!;
       w.hz = A.wingChordM / 2;
-      w.lethal = re.lethal;
+      // the wing box is above a car's roof (cars drive under the wings, as under the model's): it only pushes
+      w.lethal = false;
       w.deck = false;
       w.part = 1;
+      // the engines hang under the wings, low enough to hit a car
+      const E = A.engine;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      for (let k = 0; k < 2; k++) {
+        const side = k === 0 ? 1 : -1;
+        const g = out[2 + k]!;
+        g.x = SCRATCH_POS.x + fwdZ * E.lateralM * side + fwdX * E.forwardM;
+        g.z = SCRATCH_POS.z - fwdX * E.lateralM * side + fwdZ * E.forwardM;
+        g.y = cyc + E.y;
+        g.yaw = yaw;
+        g.pitch = -pitchUp;
+        g.hx = E.radiusM;
+        g.hy = E.radiusM;
+        g.hz = E.lengthM / 2;
+        g.lethal = re.lethal;
+        g.deck = false;
+        g.part = 2;
+      }
       return true;
     }
     case "bascule": {
@@ -1046,14 +1182,28 @@ export interface RestingObstacle {
  * The containers at rest (static obstacles on a lane slot) at `t`; fills `out` (cleared first). A container being lifted counts
  * until it is off the ground by a metre.
  */
-export function restingObstacles(res: readonly ResolvedEvent[], seed: number, t: number, forced: (i: number) => number | null, out: RestingObstacle[]): void {
+export function restingObstacles(
+  res: readonly ResolvedEvent[],
+  seed: number,
+  t: number,
+  forced: (i: number) => number | null,
+  out: RestingObstacle[],
+): void {
   out.length = 0;
   for (const re of res) {
     if (re.kind !== "crane") continue;
     const cs = containerAt(re, seed, t, forced(re.index), CONTAINER);
     if (cs.phase === "rest" || (cs.phase === "lift" && cs.clearM < 1) || (cs.phase === "drop" && cs.clearM < 0.5)) {
       const g = re.crane!;
-      out.push({ x: cs.x, y: cs.y, z: cs.z, yaw: cs.yaw, hx: g.wid / 2, hz: g.len / 2, id: re.index * 8 + (cs.slot < 0 ? 0 : cs.slot) });
+      out.push({
+        x: cs.x,
+        y: cs.y,
+        z: cs.z,
+        yaw: cs.yaw,
+        hx: g.wid / 2,
+        hz: g.len / 2,
+        id: re.index * 8 + (cs.slot < 0 ? 0 : cs.slot),
+      });
     }
   }
 }
@@ -1062,12 +1212,20 @@ export function restingObstacles(res: readonly ResolvedEvent[], seed: number, t:
  *  -1 while it is in the air between the slots. The same test `restingObstacles` uses. */
 export function craneBlockedSlot(re: ResolvedEvent, seed: number, t: number, forced: number | null): number {
   const cs = containerAt(re, seed, t, forced, CONTAINER);
-  if (cs.phase === "rest" || (cs.phase === "lift" && cs.clearM < 1) || (cs.phase === "drop" && cs.clearM < 0.5)) return cs.slot;
+  if (cs.phase === "rest" || (cs.phase === "lift" && cs.clearM < 1) || (cs.phase === "drop" && cs.clearM < 0.5))
+    return cs.slot;
   return -1;
 }
 
 /** Is slot `slot` of crane `re` blocked at any moment of [t - padS, t + padS]? (A bot arriving at `t` with a margin.) */
-export function craneBlocksSlot(re: ResolvedEvent, seed: number, t: number, forced: number | null, slot: number, padS: number): boolean {
+export function craneBlocksSlot(
+  re: ResolvedEvent,
+  seed: number,
+  t: number,
+  forced: number | null,
+  slot: number,
+  padS: number,
+): boolean {
   return (
     craneBlockedSlot(re, seed, t, forced) === slot ||
     craneBlockedSlot(re, seed, t - padS, forced) === slot ||

@@ -21,7 +21,7 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
-import type { TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
+import type { TerrainCut, TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
@@ -158,6 +158,29 @@ export function moundHeight(mounds: readonly TerrainMound[], x: number, z: numbe
     if (e < 12) h += m.height * Math.exp(-e);
   }
   return h;
+}
+
+/** The ground's ceiling under the map's cuttings at (x, z) (TerrainSpec.cuts): Infinity away from every cutting. */
+export function cutCeiling(cuts: readonly TerrainCut[], x: number, z: number): number {
+  let cap = Infinity;
+  for (const c of cuts) {
+    const p = c.points;
+    let d2 = Infinity;
+    for (let i = 1; i < p.length; i++) {
+      const ax = p[i - 1]![0];
+      const az = p[i - 1]![1];
+      const dx = p[i]![0] - ax;
+      const dz = p[i]![1] - az;
+      const l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      const ex = x - (ax + dx * t);
+      const ez = z - (az + dz * t);
+      d2 = Math.min(d2, ex * ex + ez * ez);
+    }
+    const y = c.floor + Math.max(0, Math.sqrt(d2) - c.halfWidth) * c.slope;
+    if (y < cap) cap = y;
+  }
+  return cap;
 }
 
 /** Frozen maps: outside the lake outline the ground stays at least this far above the water level. */
@@ -299,8 +322,10 @@ export function* terrainHeightsGen(
   /** Route branches (v31 WP4b): their roads flatten and pull the terrain like the main road. */
   net?: RoadNet,
 ): Sliced<Float32Array> {
-  const roads: { roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number; readonly maxHalfWidth: number } =
-    net ?? spline;
+  const roads: {
+    roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number;
+    readonly maxHalfWidth: number;
+  } = net ?? spline;
   const roadSplines = net ? net.splines : [spline];
   const N = Math.max(2, Math.round(spec.resolution));
   const half = spec.size / 2;
@@ -315,6 +340,8 @@ export function* terrainHeightsGen(
   const flat = spec.flatMargin;
   const blend = Math.max(0.01, spec.blendWidth);
   const reach = roads.maxHalfWidth + flat + blend;
+  const capReach = roads.maxHalfWidth + cell;
+  const capHits: RoadHit[] = [];
   const wallRise = spec.wallRise ?? 0;
   const wallStart = spec.wallRiseStart ?? 0;
   const wallRamp = Math.max(8, wallRise * 1.1);
@@ -322,6 +349,7 @@ export function* terrainHeightsGen(
   const channels = spec.channels ?? [];
   const bridgeFloor = spec.bridgeFloor ?? -Infinity;
   const mounds = spec.mounds ?? [];
+  const cuts = spec.cuts ?? [];
   const frozen = spec.frozen;
   const waterLevel = spec.waterLevel ?? 0;
   // coastline polygons (Stockholm): the land factor per vertex, the water bed below
@@ -394,6 +422,7 @@ export function* terrainHeightsGen(
       let h = base;
       if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
       h += moundHeight(mounds, x, z);
+      if (cuts.length > 0) h = Math.min(h, cutCeiling(cuts, x, z));
       const uncarved = h;
       if (tunnels.length > 0) heights[N * N + iz * N + ix] = h;
 
@@ -440,6 +469,19 @@ export function* terrainHeightsGen(
       }
       if (wSum > 0) h += (wTarget / wSum - h) * wMax;
       for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+      if (capReach > reach) {
+        // coarse grid (a city map at ~7 m cells, flatMargin 0): a vertex up to one cell outside a road edge spans the
+        // road with its triangles, so it may not stand above that road's surface (it poked through the asphalt where the
+        // road dips below the ground: Thames Reach, ~20 cm). Lowers only; bridges have their own carve
+        const m = roads.roadHits(x, z, capReach, capHits);
+        for (let q = 0; q < m; q++) {
+          const hit = capHits[q]!;
+          if (Math.abs(hit.lateral) - hit.hw >= cell || bridgeAt(hit.lap)) continue;
+          const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
+          const cap = roadSurfaceHeight(hit, lat) - TERRAIN_BELOW_ROAD;
+          if (h > cap) h = cap;
+        }
+      }
       if (tunnels.length > 0) {
         // tunnel trench: the pass whose arc is deepest in a tunnel zone decides
         let zw = 0;

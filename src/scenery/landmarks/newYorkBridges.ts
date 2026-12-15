@@ -5,7 +5,7 @@
 // deckY x heightScale between the two pieces. The deck structure stays below the road surface (deckY - 0.35) and
 // outside +-deckHw except for the promenade frames, so it never fights the road mesh.
 import type { M } from "../LandmarkModels";
-import { BROOKLYN, MANHATTAN } from "../../track/landmarksNewYork";
+import { ANCHORAGE, BROOKLYN, BROOKLYN_PIERS, MANHATTAN, MANHATTAN_PIERS } from "../../track/landmarksNewYork";
 import { arcPts, extrude, pointedArch } from "./nyKit";
 import type { Mat } from "./nyKit";
 
@@ -29,16 +29,63 @@ function mainCablePts(
   mid: number,
   sideDrop: number,
   step: number,
+  /** The anchorage point the side spans run down to ([v >= halfLen, y]); default [halfLen, saddle - sideDrop]. */
+  anchor?: P2,
 ): P2[] {
-  const pts: P2[] = [[-halfLen, saddle - sideDrop]];
+  const end: P2 = anchor ?? [halfLen, saddle - sideDrop];
+  const pts: P2[] = [[-end[0], end[1]]];
   const n = Math.max(4, Math.round((2 * towerV) / step));
   for (let i = 0; i <= n; i++) {
     const v = -towerV + (2 * towerV * i) / n;
     const t = v / towerV;
     pts.push([v, saddle - (saddle - mid) * (1 - t * t)]);
   }
-  pts.push([halfLen, saddle - sideDrop]);
+  pts.push(end);
   return pts;
+}
+
+/** Anchorage dimensions: shared with the piers' colliders (track/landmarksNewYork.ts). */
+const ANCHOR_LEN = ANCHORAGE.length;
+const ANCHOR_CABLE_V = ANCHORAGE.cableV;
+
+/**
+ * The anchorage at each end of a suspension bridge: a masonry block under the roadway (from the water / ground up to just
+ * below the road surface) that the deck trusses run into, and a pier each side of the roadway, outside its edge, that
+ * the outer cables run down into. `gate`: a beam over the roadway between the piers at that height (the Brooklyn
+ * Bridge's promenade and inner cables end in it). Without it the deck and the cables ended in mid-air 40 m up.
+ */
+function anchorages(
+  m: M,
+  mat: Mat,
+  halfLength: number,
+  deckY: number,
+  piers: readonly [number, number][],
+  pierTop: number,
+  gate?: [number, number],
+): void {
+  const L = halfLength;
+  const uMin = Math.min(...piers.map((p) => p[0]));
+  const uMax = Math.max(...piers.map((p) => p[1]));
+  const uc = (uMin + uMax) / 2;
+  const hu = (uMax - uMin) / 2;
+  for (const sv of [-1, 1]) {
+    const vc = sv * (L + ANCHOR_LEN / 2 - 2);
+    const hv = ANCHOR_LEN / 2 + 2;
+    m.frustum(mat, uc, vc, 0, deckY - 0.4, hu + 2.5, hv + 2, hu + 0.5, hv, false); // battered block
+    m.box(mat, uc, vc, deckY - 1.6, deckY - 0.4, hu + 1, hv + 0.6, true); // a coping course under the road
+    const pv = sv * (L + ANCHOR_CABLE_V);
+    const phv = ANCHORAGE.pierHalfV;
+    for (const [u0, u1] of piers) {
+      const pu = (u0 + u1) / 2;
+      const phu = (u1 - u0) / 2;
+      m.box(mat, pu, pv, deckY - 0.4, pierTop, phu, phv, true);
+      m.box("cream", pu, pv, pierTop, pierTop + 0.8, phu + 0.4, phv + 0.4, true);
+    }
+    if (gate) {
+      m.box(mat, uc, pv, gate[0], gate[1], hu, phv * 0.6, true);
+      m.box("cream", uc, pv, gate[1], gate[1] + 0.6, hu + 0.3, phv * 0.6 + 0.3, true);
+    }
+  }
 }
 
 /** Height of the main cable at v (inside the main span). */
@@ -123,14 +170,19 @@ export function brooklynBridge(m: M): void {
     for (const u of t.cableU)
       for (const su of [-1, 1]) m.box("tin", su * u, sv * t.towerV, t.saddleY - 1.4, t.saddleY + 0.4, 0.8, 1.6);
   }
+  // the anchorages: the outer cables run down into a pier each side, the inner ones and the promenade into the gate beam
+  // the road runs through the +u arch: its pier stands beyond the road, so every cable ends in the gate beam over the road
+  const py = t.deckY + t.promenadeRise;
+  anchorages(m, "grey", t.halfLength, t.deckY, BROOKLYN_PIERS, py + 3, [py - 0.4, py + 3]);
   // the four main cables
   const T = t.towerV;
   const L = t.halfLength;
   for (let ci = 0; ci < t.cableU.length; ci++) {
     const mid = t.deckY + (ci === 0 ? 1.2 : 4.4);
+    const anchor: P2 = [L + ANCHOR_CABLE_V, py + 1.5];
     for (const su of [-1, 1]) {
       const u = su * t.cableU[ci]!;
-      cablePath(m, "tin", u, mainCablePts(T, L, t.saddleY, mid, 11.9, detail ? 12 : 24), 0.4, detail ? 6 : 4);
+      cablePath(m, "tin", u, mainCablePts(T, L, t.saddleY, mid, 11.9, detail ? 12 : 24, anchor), 0.4, detail ? 6 : 4);
       if (detail) suspenders(m, "tin", u, u, T, t.saddleY, mid, t.deckY, 12);
       // Roebling's stays: from the saddle down to the deck, fanning along both spans
       const stay = m.s.tin;
@@ -186,8 +238,10 @@ export function brooklynDeck(m: M): void {
   }
   // the promenade: planks on cross beams, a rail each side, frames of posts every 24 m
   const py = y + t.promenadeRise;
-  m.box("sand", 0, 0, py - 0.4, py, t.promenadeHw, L, true);
-  for (const su of [-1, 1]) m.box("steel", su * t.promenadeHw, 0, py, py + 1.1, 0.07, L, true);
+  // (it runs on past the deck's end to the anchorage's gate beam, `brooklynBridge`)
+  const PL = L + ANCHOR_CABLE_V;
+  m.box("sand", 0, 0, py - 0.4, py, t.promenadeHw, PL, true);
+  for (const su of [-1, 1]) m.box("steel", su * t.promenadeHw, 0, py, py + 1.1, 0.07, PL, true);
   for (let v = -L + 12; v < L; v += 24) {
     m.box("steel", 0, v, py - 0.7, py - 0.4, t.deckHw + 0.2, 0.3, true);
     for (const su of [-1, 1]) m.box("steel", su * t.deckHw, v, y - 0.35, py - 0.7, 0.28, 0.28, false);
@@ -257,6 +311,15 @@ function suspensionTowers(m: M, p: Suspension): void {
     const at = (k: number): [number, number, number] => [arc[k]![0], top - 14 + arc[k]![1] * (12 / inner), tv];
     for (let i = 0; i + 1 < arc.length; i++) s.tube(at(i), at(i + 1), 0.45, 0.45, 4, [1, 1, 1], false, false);
   }
+  const pu: [number, number] = [p.deckHw + 0.6, p.legU + p.cableOff + 2];
+  anchorages(
+    m,
+    p.mat,
+    p.halfLength,
+    p.deckY,
+    p === MANHATTAN_PARAMS ? MANHATTAN_PIERS : [[-pu[1], -pu[0]], pu],
+    p.deckY + ANCHORAGE.pierTopRise,
+  );
   const T = p.towerV;
   for (const su of [-1, 1]) {
     for (const co of [-1, 1]) {
@@ -266,7 +329,10 @@ function suspensionTowers(m: M, p: Suspension): void {
         m,
         p.mat === "blue" ? "steel" : "tin",
         uc,
-        mainCablePts(T, p.halfLength, p.saddleY, mid, 26, detail ? 14 : 28),
+        mainCablePts(T, p.halfLength, p.saddleY, mid, 26, detail ? 14 : 28, [
+          p.halfLength + ANCHOR_CABLE_V,
+          p.deckY + 5,
+        ]),
         0.5,
         detail ? 6 : 4,
       );

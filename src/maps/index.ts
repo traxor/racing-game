@@ -25,18 +25,20 @@ import { TRAINING_GROUNDS, TRAINING_GROUNDS_ROAD_SPEC } from "./trainingGrounds"
 import type { RoadSpec } from "./roadDsl";
 import type { MapDefinition } from "./types";
 
+/** The menu maps, in the order the track rail lists them: sizes, settings and times of day mixed (no two neighbours
+ *  alike), Pinewood Ridge (the default map) first. */
 export const MAPS: readonly MapDefinition[] = [
   PINEWOOD_RIDGE,
-  SUNSET_CANYON,
-  CANAL_QUARTER,
-  SKYLINE_LOOP,
-  FROSTLINE_PASS,
-  STOCKHOLM,
-  CONTAINER_PORT,
-  IRON_GORGE,
-  LONG_HAUL,
-  MERIDIAN,
   THAMES_REACH,
+  CONTAINER_PORT,
+  FROSTLINE_PASS,
+  MERIDIAN,
+  CANAL_QUARTER,
+  LONG_HAUL,
+  SUNSET_CANYON,
+  SKYLINE_LOOP,
+  IRON_GORGE,
+  STOCKHOLM,
   FIVE_BOROUGHS,
 ];
 

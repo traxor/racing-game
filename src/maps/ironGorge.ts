@@ -12,11 +12,20 @@
 //   - the descent beside the wooden trestle (the old mine railway), back to town.
 //
 // The railway line (RAIL_LINE, world x / z) starts at the town station, crosses the valley road three times (one crossing per
-// leg of the valley road) and ends in a rock tunnel in the cliffs north of the ledge. It is world-event data (trains,
+// leg of the valley road) and, just past the third crossing, enters a tunnel into the hill north of the road (RAIL_PORTAL). It is world-event data (trains,
 // docs/PLAN-v31-maps.md section 1) and scenery.
 import { buildRoad, roadLength, roadPoseAt } from "./roadDsl";
 import type { BankSection, RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
-import type { ItemRow, MapDefinition, PhaseChange, RampSpec, SetPieceSpec, TrackPlacement } from "./types";
+import type {
+  ItemRow,
+  MapDefinition,
+  PhaseChange,
+  RampSpec,
+  SetPieceMaterial,
+  SetPieceSpec,
+  TerrainCut,
+  TrackPlacement,
+} from "./types";
 
 const NAMED: [string, RoadSegment][] = [
   // east leg (heading 90): the town straight, then the valley road along the river
@@ -211,8 +220,8 @@ function parallelLine(pts: readonly [number, number][], off: number): [number, n
 
 /** The railway line, world (x, z) metres, in the trains' direction of travel: out of the town station (north of the town
  *  straight, inside the loop), across the valley road (crossing 1) to the south side, round the outside of the south-east
- *  corner, back across the road (crossing 2) into the loop, across the loop to the north edge (crossing 3) and into a rock
- *  tunnel in the cliffs. Used by the world events (trains) and the scenery (track bed, rails). Each crossing is near
+ *  corner, back across the road (crossing 2) into the loop, across the loop to the north edge (crossing 3) and into a
+ *  tunnel through the hill beyond it (RAIL_PORTAL). Used by the world events (trains) and the scenery (track bed, rails). Each crossing is near
  *  perpendicular to the road. */
 export const RAIL_LINE: [number, number][] = smoothLine(
   [
@@ -248,6 +257,67 @@ export const RAIL_LINE: [number, number][] = smoothLine(
 );
 /** The second track of the passenger line, 6 m beside the first (the freight uses the first). */
 export const RAIL_LINE_2: [number, number][] = parallelLine(RAIL_LINE, 6);
+
+/** Distance along a polyline to its point `k`. */
+const alongTo = (line: readonly [number, number][], k: number): number => {
+  let l = 0;
+  for (let i = 1; i <= k; i++) l += Math.hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1]);
+  return l;
+};
+/** The index of the first RAIL_LINE point at least `m` metres (signed) along the line from point `k`. */
+const railStep = (k: number, m: number): number => {
+  const at = alongTo(RAIL_LINE, k) + m;
+  let i = k;
+  if (m >= 0) while (i < RAIL_LINE.length - 1 && alongTo(RAIL_LINE, i) < at) i++;
+  else while (i > 0 && alongTo(RAIL_LINE, i) > at) i--;
+  return i;
+};
+/** The RAIL_LINE point at crossing 3. */
+const RAIL_X3 = ((): number => {
+  const [cx, cz] = beside(CROSS3, 0);
+  let k = 0;
+  const d = (i: number): number => Math.hypot(RAIL_LINE[i]![0] - cx, RAIL_LINE[i]![1] - cz);
+  for (let i = 1; i < RAIL_LINE.length; i++) if (d(i) < d(k)) k = i;
+  return k;
+})();
+/**
+ * Crossing 3 lies in the road's cut, ~14 m below the banks either side. Instead of plunging down one bank and climbing the
+ * other, the line runs level at the crossing's height (RAIL_LEVEL): a cutting from the south (from RAIL_CUT_FROM), a tunnel under
+ * the south bank (portals RAIL_SOUTH_IN and RAIL_SOUTH_OUT, the latter opening onto the road's cut), the crossing, and the
+ * tunnel into the hill north of the road (RAIL_PORTAL) to the end of the line. Indices into both rail lines (parallel). The
+ * rails, bed and tree clearance are drawn only between the portals.
+ */
+export const RAIL_CUT_FROM = railStep(RAIL_X3, -190);
+export const RAIL_SOUTH_IN = railStep(RAIL_X3, -115);
+export const RAIL_SOUTH_OUT = railStep(RAIL_X3, -30);
+export const RAIL_PORTAL = railStep(RAIL_X3, 14);
+/** The visible (open-air) parts of a rail line: to the south tunnel, and between the tunnels over the crossing. */
+const railShown = (line: readonly [number, number][]): [number, number][][] => [
+  line.slice(0, RAIL_SOUTH_IN + 1),
+  line.slice(RAIL_SOUTH_OUT, RAIL_PORTAL + 1),
+];
+/** A point in a tunnel (its path holds RAIL_LEVEL instead of following the ground over the hill). */
+const inRailTunnel = (i: number): boolean => (i > RAIL_SOUTH_IN && i < RAIL_SOUTH_OUT) || i > RAIL_PORTAL;
+/** The midline between the two tracks from `m0` metres along RAIL_LINE past point `a` to `m1` metres past point `b` (signed),
+ *  sampled every ~5 m. */
+const railMid = (a: number, m0: number, b: number, m1: number): [number, number][] => {
+  const cum = [0];
+  for (let i = 1; i < RAIL_LINE.length; i++)
+    cum.push(
+      cum[i - 1]! + Math.hypot(RAIL_LINE[i]![0] - RAIL_LINE[i - 1]![0], RAIL_LINE[i]![1] - RAIL_LINE[i - 1]![1]),
+    );
+  const mid = (s: number): [number, number] => {
+    let i = 1;
+    while (i < RAIL_LINE.length - 1 && cum[i]! < s) i++;
+    const t = Math.max(0, Math.min(1, (s - cum[i - 1]!) / (cum[i]! - cum[i - 1]! || 1)));
+    const p = (L: readonly [number, number][], c: 0 | 1): number => L[i - 1]![c] + (L[i]![c] - L[i - 1]![c]) * t;
+    return [(p(RAIL_LINE, 0) + p(RAIL_LINE_2, 0)) / 2, (p(RAIL_LINE, 1) + p(RAIL_LINE_2, 1)) / 2];
+  };
+  const s0 = cum[a]! + m0;
+  const s1 = cum[b]! + m1;
+  const n = Math.max(1, Math.ceil((s1 - s0) / 5));
+  return Array.from({ length: n + 1 }, (_, j) => mid(s0 + ((s1 - s0) * j) / n));
+};
 
 /** The gorge: the middle of the jump's gap, world x / z. */
 const GORGE = ((): { x: number; z: number } => {
@@ -289,6 +359,52 @@ function cliffLine(from: number, to: number, edge = 12, rise = 16): { x: number;
   }
   return pts;
 }
+/** The rail's level through crossing 3 and its tunnels: the road surface there, less the terrain's 6 cm under the road. */
+const RAIL_LEVEL = roadY(CROSS3) - 0.06;
+/** The two cuttings the level line runs in (the south approach, and the road's cut between the tunnels): floor at the rail
+ *  level, 1:1 sides. The floor's round end reaches CUT_IN metres into each portal. */
+const CUT_HALF = 6.5;
+/** How far into each portal the inside is drawn (the fade into the dark); the cuttings reach this far in so no hillside shows. */
+const THROAT = 8;
+/** How far into each portal a cutting's floor reaches: the throat plus one terrain cell (5 m), so no vertex of the hillside
+ *  stands inside the drawn throat (the terrain between two vertices is a straight slope). */
+const CUT_IN = THROAT + 6;
+const RAIL_CUTS: TerrainCut[] = [
+  {
+    points: railMid(RAIL_CUT_FROM, 0, RAIL_SOUTH_IN, CUT_IN - CUT_HALF),
+    floor: RAIL_LEVEL,
+    halfWidth: CUT_HALF,
+    slope: 1,
+  },
+  {
+    points: railMid(RAIL_SOUTH_OUT, CUT_HALF - CUT_IN, RAIL_PORTAL, CUT_IN - CUT_HALF),
+    floor: RAIL_LEVEL,
+    halfWidth: CUT_HALF,
+    slope: 1,
+  },
+];
+
+/** The three railway portals: a rail index and the direction into the tunnel along the line. */
+const PORTALS: [number, 1 | -1][] = [
+  [RAIL_SOUTH_IN, 1],
+  [RAIL_SOUTH_OUT, -1],
+  [RAIL_PORTAL, 1],
+];
+/** A portal's mouth: the midpoint between the tracks at its face and the heading into the tunnel. */
+function railPortal(k: number, dir: 1 | -1): { x: number; z: number; heading: number } {
+  const a = RAIL_LINE[k - 2 * dir]!;
+  const b = RAIL_LINE[k]!;
+  const b2 = RAIL_LINE_2[k]!;
+  return { x: (b[0] + b2[0]) / 2, z: (b[1] + b2[1]) / 2, heading: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+}
+/** The railway portals' mouths (the `gorge:` check that a car stops at the end of the lit throat) and that depth. */
+export const RAIL_PORTAL_MOUTHS = PORTALS.map(([k, dir]) => railPortal(k, dir));
+export { THROAT as RAIL_THROAT };
+
+/** A train's path: the ground, except in the tunnels, where it holds RAIL_LEVEL under the hill. */
+const railPath = (line: readonly [number, number][]): { x: number; z: number; y?: number }[] =>
+  line.map(([x, z], i) => (inRailTunnel(i) ? { x, z, y: RAIL_LEVEL } : { x, z }));
+
 /** The rockfall zones' road ranges (DSL arc length) on the quarry ledge. */
 const ROCK1 = [segStart("w1") + 10, segStart("w1") + 80] as const;
 const ROCK2 = [segStart("sbMid"), segEnd("sbMid")] as const;
@@ -305,7 +421,7 @@ function setPieces(): SetPieceSpec[] {
   // the railway: a gravel bed, two steel rails and wooden ties per track, planked where it crosses the road
   // heights over the ground: gravel 0.1, tie tops 0.21 (sunk into the gravel), planks 0.28, rails 0.35; the ties are flat
   // but the rails follow the ground, so the rails clear the tie tops by enough for a side slope (no z-fighting)
-  for (const line of [RAIL_LINE, RAIL_LINE_2]) {
+  for (const line of [...railShown(RAIL_LINE), ...railShown(RAIL_LINE_2)]) {
     out.push({ kind: "strip", line, width: 4.4, lift: 0.1, mat: "gravel" });
     out.push({ kind: "ties", line, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.05, mat: "darkWood" });
     for (const side of [-0.72, 0.72])
@@ -505,19 +621,46 @@ function setPieces(): SetPieceSpec[] {
       mat: "concrete",
     }); // a fallen span in the river
   }
-  // the portal where the line enters the rock
-  {
-    const e = RAIL_LINE.length;
-    const a = RAIL_LINE[e - 6]!;
-    const b = RAIL_LINE[e - 1]!;
-    const heading = Math.atan2(b[0] - a[0], b[1] - a[1]);
-    const side = (u: number): [number, number] => [b[0] + Math.cos(heading) * u, b[1] - Math.sin(heading) * u];
-    for (const u of [-3.6, 3.6]) {
-      const [x, z] = side(u);
-      out.push({ kind: "box", x, z, w: 1.8, h: 6.4, d: 3.2, heading, mat: "stone" });
-    }
-    out.push({ kind: "box", x: b[0], z: b[1], y: 6.4, w: 9.2, h: 1.5, d: 3.2, heading, mat: "stone" });
-  }
+  // the three portals: stone-lined mouths whose side walls and roof run 24 m into the rock, with a headwall where the
+  // slope covers the roof and an inside that fades into the dark over THROAT metres (the trains run into it). Heights are absolute (the rail level)
+  const portal = (k: number, dir: 1 | -1): void => {
+    const { x: cx, z: cz, heading } = railPortal(k, dir);
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    const DEPTH = CUT_IN + 10; // past the cutting's reach and its rise to the roof, so the roof covers it
+    const at = (u: number, back: number): [number, number] => [cx + fz * u + fx * back, cz - fx * u + fz * back];
+    const box = (
+      u: number,
+      back: number,
+      y: number,
+      w: number,
+      h: number,
+      d: number,
+      mat: SetPieceMaterial,
+      solid = false,
+    ): void => {
+      const [x, z] = at(u, back);
+      out.push({ kind: "box", x, z, y: RAIL_LEVEL + y, abs: true, w, h, d, heading, mat, solid });
+    };
+    for (const u of [-6.4, 6.4]) box(u, DEPTH / 2, -1, 1.8, 7.6, DEPTH, "stone", true); // the side walls
+    box(0, DEPTH / 2, 6.6, 14.6, 1.4, DEPTH, "stone"); // the roof
+    box(0, 1.2, 8, 16, 2.2, 1.8, "stone"); // the headwall
+    // the inside fades into the dark: liners over the walls, roof and floor, one step darker every 2 m, then black
+    const SHADES: SetPieceMaterial[] = ["shade1", "shade2", "shade3", "shade4"];
+    const STEP = THROAT / SHADES.length;
+    SHADES.forEach((mat, j) => {
+      const back = (j + 0.5) * STEP;
+      for (const u of [-5.47, 5.47]) box(u, back, -0.1, 0.06, 6.7, STEP, mat); // the walls
+      box(0, back, 6.54, 11, 0.06, STEP, mat); // the roof
+      box(0, back, -0.05, 10.9, 0.2, STEP, mat); // the floor
+    });
+    // the dark, and a solid wall for the cars: one can roll into the lit throat, never into the dark (the trains are posed bodies
+    // and pass through). 2 m deep so a car at full speed cannot step past it in one tick
+    box(0, THROAT + 1, -1, 11, 7.6, 2, "soot", true);
+    box(0, -0.3, 6.4, 15.2, 0.6, 0.8, "concrete"); // a band
+  };
+  for (const [k, dir] of PORTALS) portal(k, dir);
+
   return out;
 }
 
@@ -589,8 +732,8 @@ export const IRON_GORGE: MapDefinition = {
   // the town, station, trestle, bridge stubs and rails (scenery/SetPieces.ts); trees keep 9 m clear of the line
   setPieces: setPieces(),
   sceneryClear: [
-    { line: RAIL_LINE, halfWidth: 9 },
-    { line: RAIL_LINE_2, halfWidth: 9 },
+    ...railShown(RAIL_LINE).map((line) => ({ line, halfWidth: 9 })),
+    ...railShown(RAIL_LINE_2).map((line) => ({ line, halfWidth: 9 })),
   ],
   // guard rails along the drop side of the ledge and the descent
   barriers: [
@@ -612,7 +755,7 @@ export const IRON_GORGE: MapDefinition = {
     {
       id: "freight-1",
       kind: "train",
-      path: RAIL_LINE.map(([x, z]) => ({ x, z })),
+      path: railPath(RAIL_LINE),
       speedMs: FREIGHT_SPEED,
       consist: { locomotives: 2, wagons: 12, style: "freight" },
       schedule: { periodS: 150, offsetS: 14, jitterS: 3 },
@@ -623,7 +766,7 @@ export const IRON_GORGE: MapDefinition = {
     {
       id: "passenger-1",
       kind: "train",
-      path: RAIL_LINE_2.map(([x, z]) => ({ x, z })),
+      path: railPath(RAIL_LINE_2),
       speedMs: PASSENGER_SPEED,
       consist: { locomotives: 1, wagons: 4, style: "passenger" },
       schedule: { periodS: 80, offsetS: 40, jitterS: 3 },
@@ -688,11 +831,12 @@ export const IRON_GORGE: MapDefinition = {
     blendWidth: 22,
     baseHeight: 14,
     waterLevel: 4,
+    cuts: RAIL_CUTS,
     mounds: [
       { x: CLIFFS[0], z: CLIFFS[1], height: 60, sigmaX: 220, sigmaZ: 150 }, // the cliffs over the quarry ledge
       { x: SUMMIT_AT[0], z: SUMMIT_AT[1], height: 50, sigmaX: 120, sigmaZ: 90 }, // the summit the tunnel goes through
       { x: GORGE.x, z: GORGE.z, height: -34, sigmaX: 20, sigmaZ: 90 }, // the gorge under the collapsed bridge
-      { x: RAIL_END[0], z: RAIL_END[1], height: 46, sigmaX: 42, sigmaZ: 42 }, // the rock the railway tunnels into
+      { x: RAIL_END[0], z: RAIL_END[1], height: 46, sigmaX: 42, sigmaZ: 42 }, // the rock over the end of the railway tunnel
       { x: -300, z: 770, height: 70, sigmaX: 260, sigmaZ: 90 }, // backdrop ridges beyond the boundary
       { x: 740, z: 700, height: 60, sigmaX: 140, sigmaZ: 140 },
       { x: 20, z: -770, height: 40, sigmaX: 320, sigmaZ: 80 },

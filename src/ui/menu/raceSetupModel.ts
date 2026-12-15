@@ -10,7 +10,7 @@ import { sameColor } from "../../vehicle/paintSwatches";
 import type { MapDefinition } from "../../maps/types";
 import { isDevMap } from "../../maps";
 import { CAR_CLASS_INFO, formatLength, formatTime, trackLength } from "./menuLogic";
-import { MAP_SIZE_LABEL, MAP_SIZE_RANK, mapCardFacts, type MapHazard } from "./mapCard";
+import { MAP_SIZE_LABEL, mapCardFacts, type MapHazard } from "./mapCard";
 import type { MapScale } from "../../maps/types";
 
 /** offline = single player; host / guest = an online lobby waiting to race; racing = a race runs (late joiner, host waiting). */
@@ -208,10 +208,10 @@ export function buildSetupModel(input: SetupInput): SetupModel {
   const online = mode !== "offline";
   const racing = mode === "racing";
   const isHost = mode === "offline" || input.hostId === input.myId;
-  // the rail lists Sprint, Circuit, Grand (menu order inside a size), dev maps last
+  // the rail lists the maps in menu order (maps/index.ts MAPS: a mixed order of sizes and settings), dev maps last
   const sortedMaps = input.maps
     .map((m, i) => ({ m, i }))
-    .sort((a, b) => (a.m.dev ? 3 : MAP_SIZE_RANK[a.m.size]) - (b.m.dev ? 3 : MAP_SIZE_RANK[b.m.size]) || a.i - b.i)
+    .sort((a, b) => (a.m.dev ? 1 : 0) - (b.m.dev ? 1 : 0) || a.i - b.i)
     .map((e) => e.m);
   const railIds = sortedMaps.map((m) => m.id);
   const humans = online ? input.players.filter((p) => !p.bot) : [];
