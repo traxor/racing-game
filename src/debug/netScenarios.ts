@@ -6575,7 +6575,8 @@ const rockfallNet: ScenarioFn = async (env, c) => {
               const b0 = sf.boulders[0]!;
               srv.debug.teleportCar(me, b0.x1, b0.z1, 0, 0, true); // hold the car under the first boulder
             }
-            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000) phase = "done";
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000)
+              phase = "done";
           }
         },
         log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
@@ -6630,7 +6631,11 @@ const phaseNet: ScenarioFn = async (env, c) => {
       a.lastSnap!.phases!.join(",") === "lane" && race.session.phaseRt!.closures.length === 1,
       `phases ${a.lastSnap!.phases!.join(",")}, closures ${race.session.phaseRt!.closures.length}`,
     );
-    c.check("no `phases` list reached the client before the phase started", earlyPhases === 0 || seen.length > 0, `${earlyPhases}`);
+    c.check(
+      "no `phases` list reached the client before the phase started",
+      earlyPhases === 0 || seen.length > 0,
+      `${earlyPhases}`,
+    );
     // a late joiner watching the race gets the running phases at once
     const s = await rig.connect("Sam", LAN_LINK);
     await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
@@ -6666,7 +6671,9 @@ const branchNet: ScenarioFn = async (env, c) => {
       for (const car of session.racers) {
         const n = session.track.nearest(car.position);
         const lap = n.progress * session.track.length;
-        const mid = (session.track.branches ?? []).every((b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100));
+        const mid = (session.track.branches ?? []).every(
+          (b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100),
+        );
         if (mid && (n.piece ?? 0) > 0) used.add(n.piece!);
       }
       const st = a.lastSnap?.race;
@@ -6818,7 +6825,59 @@ const jumpNet: ScenarioFn = async (env, c) => {
   }
 };
 
+/**
+ * v31 `ironGorgeNet`: Iron Gorge online. The map's two trains and two rockfall zones are a function of the race's world seed and
+ * the tick, so a predicting client and the server must agree on every crossing's phase at every tick; the jump's far side and the
+ * lap-2 phase are the sim's business (`gorge:`). Here: the lobby accepts the map, the race runs, the car gets ahead, the clocks agree.
+ */
+const ironGorgeNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    const F = { seedsEqual: false, checks: 0, mismatch: 0, maxDist: 0 };
+    await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs: 60,
+      jitterMs: 6,
+      seconds: 30,
+      mapId: "iron-gorge",
+      laps: 3,
+      onFrame: (session, net) => {
+        const srv = rig.server.game.currentRace?.session;
+        const me = net.myIndex;
+        if (!srv || me < 0 || !session.worldHazards || !srv.worldHazards) return;
+        F.seedsEqual ||= net.worldSeed === srv.worldSeed && session.worldSeed === srv.worldSeed;
+        const t = srv.debug.snapshot().tick * TUNING.sim.fixedDt;
+        for (const e of srv.worldHazards.events) {
+          const ce = session.worldHazards.events.find((x) => x.id === e.id);
+          if (!ce) {
+            F.mismatch++;
+            continue;
+          }
+          for (let ci = 0; ci < e.crossings.length; ci++) {
+            const a = newCrossingState();
+            const b = newCrossingState();
+            crossingState(e, ci, srv.worldHazards.worldSeed, t, null, a);
+            crossingState(ce, ci, session.worldHazards.worldSeed, t, null, b);
+            F.checks++;
+            if (a.phase !== b.phase || Math.abs(a.toOpenS - b.toOpenS) > 1e-9) F.mismatch++;
+          }
+        }
+        F.maxDist = Math.max(F.maxDist, srv.track.nearest(srv.racers[me]!.position).progress * srv.track.length);
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    c.check("ironGorge: the client's world seed is the server's", F.seedsEqual, "");
+    c.check(
+      `ironGorge: client and server agree on every crossing phase (${F.checks} reads)`,
+      F.checks > 100 && F.mismatch === 0,
+      String(F.mismatch),
+    );
+    c.check("ironGorge: the car drove (300 m+ along the lap)", F.maxDist > 300, F.maxDist.toFixed(0));
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  ironGorgeNet,
   worldEventsNet,
   rockfallNet,
   phaseNet,

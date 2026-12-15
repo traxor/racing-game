@@ -11,6 +11,7 @@ import { predictedLapTime, speedProfile } from "../ai/SpeedProfile";
 import type { BotDifficulty } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { MapDefinition } from "../maps/types";
 import { RaceSession } from "../race/RaceSession";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { HornetSwarm } from "../weapons/HornetSwarm";
@@ -43,6 +44,15 @@ import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenar
 import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./aiLongScenarios";
 
 const DT = TUNING.sim.fixedDt;
+
+/** The map as the driving measurements (pace, clean laps, pack races) see it: the world's lethal events (trains, falling rock)
+ *  are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
+ *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Maps without such events are unchanged. */
+function drivingMap(id: string): MapDefinition {
+  const map = getMap(id)!;
+  if (!map.events && !map.rockfall) return map;
+  return { ...map, events: undefined, rockfall: undefined };
+}
 
 const MAPS = [
   "test-oval",
@@ -303,7 +313,7 @@ async function runBot(
 ): Promise<Run> {
   const session = await RaceSession.create({
     engine: ctx.engine,
-    map: getMap(map)!,
+    map: drivingMap(map),
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -463,7 +473,7 @@ async function packSession(
 ): Promise<RaceSession> {
   return RaceSession.create({
     engine: ctx.engine,
-    map: getMap(map)!,
+    map: drivingMap(map),
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,

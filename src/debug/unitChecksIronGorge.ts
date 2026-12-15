@@ -145,18 +145,28 @@ function rails(r: UnitRecorder): void {
   const map = getMap("iron-gorge")!;
   const cp = map.controlPoints;
   // the rail line stays clear of the road except at its three crossings
-  let near = 0;
-  for (const [x, z] of RAIL_LINE) {
-    let d = Infinity;
-    for (const c of cp) d = Math.min(d, Math.hypot(c.x - x, c.z - z));
-    if (d < 10) near++;
+  // (a run of consecutive rail points within 12 m of a road centre point is one touch; a hidden fourth crossing killed a bot)
+  for (const [name, line] of [
+    ["rail 1", RAIL_LINE],
+    ["rail 2", RAIL_LINE_2],
+  ] as const) {
+    let touches = 0;
+    let inside = false;
+    for (const [x, z] of line) {
+      let d = Infinity;
+      for (const c of cp) d = Math.min(d, Math.hypot(c.x - x, c.z - z));
+      const t = d < 12;
+      if (t && !inside) touches++;
+      inside = t;
+    }
+    const crossings = new Set((map.events ?? []).flatMap((e) => e.crossings.map((c) => Math.round(c)))).size;
+    r.ok(
+      `${name}: touches the road only at its ${crossings} level crossings`,
+      touches === crossings,
+      String(touches),
+      String(crossings),
+    );
   }
-  r.ok(
-    "rail line: touches the road only at its crossings (points within 10 m)",
-    near > 0 && near <= 3 * 5,
-    String(near),
-    "1..15",
-  );
 }
 
 function setPieceChecks(r: UnitRecorder): void {

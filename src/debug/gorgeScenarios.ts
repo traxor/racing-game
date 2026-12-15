@@ -340,6 +340,12 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
     try {
       const d = session.debug;
       d.reset();
+      // no pickups, no fire: the wrecks counted here come from the world (trains, rock, the gorge) and the driving
+      for (let i = 0; i < session.racers.length; i++) {
+        const bot = session.botOf(i)!;
+        bot.combatOff = true;
+        bot.combat.forceRampTake = false;
+      }
       const wh = session.worldHazards!;
       const L = session.track.length;
       const trains = wh.events.filter((e) => e.kind === "train");
@@ -349,6 +355,7 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       const was = session.cars.map(() => false);
       const lapOf = session.cars.map(() => 0);
       let wrecks = 0;
+      let anyWrecks = 0;
       let passes = 0;
       const lastS = session.cars.map(() => 0);
       let tick = 0;
@@ -379,6 +386,8 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
           }
           lastS[i] = s;
           if (car.wrecked && !was[i]) {
+            anyWrecks++;
+            log(`  wreck: bot ${i} lap ${lap} at ${s.toFixed(0)} m, t ${sec.toFixed(1)} s`);
             const n = session.track.nearest(car.position).progress * L;
             if (spots.some((d0) => Math.min(Math.abs(n - d0), L - Math.abs(n - d0)) < 25)) wrecks++;
           }
@@ -392,6 +401,12 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
       r.ok("the bots drove the crossings (36+ passes)", passes >= 36, String(passes), ">= 36");
       const share = flagged.size / (session.racers.length * laps);
       r.range("share of bot laps that meet a warned or occupied crossing", share, 0.3, 0.8);
+      // wrecks of any cause (a boulder, a train, a fall, a crash) per bot lap: the "ai: wrecks per lap" band of the map
+      const perLap = anyWrecks / (session.racers.length * laps);
+      log(
+        `  wrecks of any cause: ${anyWrecks} over ${session.racers.length * laps} bot laps = ${perLap.toFixed(3)} per lap`,
+      );
+      r.range("wrecks of any cause per bot lap", perLap, 0, 0.25);
       r.ok(
         "at most 1 train wreck per 20 crossings",
         wrecks * 20 <= Math.max(20, passes),
