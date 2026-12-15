@@ -648,8 +648,14 @@ const shifted = (l: (typeof NYC_LANDMARKS)[number], d: number): { x: number; z: 
   x: l.x + d * Math.cos(l.heading),
   z: l.z - d * Math.sin(l.heading),
 });
+const CPT_SHIFT_Z = 20;
 const LANDMARKS: LandmarkSpec[] = NYC_LANDMARKS.map((l) => {
-  const p = l.kind === "brooklynBridge" || l.kind === "brooklynDeck" ? shifted(l, BB_SHIFT) : { x: l.x, z: l.z };
+  const p =
+    l.kind === "brooklynBridge" || l.kind === "brooklynDeck"
+      ? shifted(l, BB_SHIFT)
+      : l.kind === "centralParkTower"
+        ? { x: l.x, z: l.z + CPT_SHIFT_Z } // the real site is on the lap's road (Central Park South): moved north, off the carriageway
+        : { x: l.x, z: l.z };
   return {
     kind: l.kind,
     x: p.x,
