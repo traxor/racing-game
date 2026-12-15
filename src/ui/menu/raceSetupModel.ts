@@ -10,6 +10,8 @@ import { sameColor } from "../../vehicle/paintSwatches";
 import type { MapDefinition } from "../../maps/types";
 import { isDevMap } from "../../maps";
 import { CAR_CLASS_INFO, formatLength, formatTime, trackLength } from "./menuLogic";
+import { MAP_SIZE_LABEL, MAP_SIZE_RANK, mapCardFacts, type MapHazard } from "./mapCard";
+import type { MapScale } from "../../maps/types";
 
 /** offline = single player; host / guest = an online lobby waiting to race; racing = a race runs (late joiner, host waiting). */
 export type SetupMode = "offline" | "host" | "guest" | "racing";
@@ -24,16 +26,25 @@ export interface SetupMap {
   blurb: string;
   credit?: string;
   defaultLaps: number;
+  /** Card facts (v31 WP14, mapCard.ts): size class, approximate lap ("~3:20") and hazard icons. */
+  size: MapScale;
+  lapText: string;
+  hazards: readonly MapHazard[];
 }
 
 /** A map as the rail needs it. */
 export function setupMapOf(m: MapDefinition): SetupMap {
+  const lengthM = trackLength(m.controlPoints);
+  const card = mapCardFacts(m, lengthM);
   return {
     id: m.id,
     name: m.name,
     difficulty: m.difficulty,
     dev: isDevMap(m.id),
-    lengthM: trackLength(m.controlPoints),
+    lengthM,
+    size: card.size,
+    lapText: card.lapText,
+    hazards: card.hazards,
     blurb: m.blurb,
     ...(m.credit ? { credit: m.credit } : {}),
     defaultLaps: m.defaultLaps,
@@ -93,6 +104,10 @@ export interface RailRow {
   difficulty: SetupMap["difficulty"] | null;
   dev: boolean;
   lengthText: string;
+  /** "Sprint" / "Circuit" / "Grand", the approximate lap ("~3:20") and the hazard icons (v31 WP14). */
+  sizeLabel: string;
+  lapText: string;
+  hazards: readonly MapHazard[];
   /** m:ss.mmm, or "—" when there is none. */
   bestText: string;
   blurb: string;
@@ -193,7 +208,12 @@ export function buildSetupModel(input: SetupInput): SetupModel {
   const online = mode !== "offline";
   const racing = mode === "racing";
   const isHost = mode === "offline" || input.hostId === input.myId;
-  const railIds = input.maps.map((m) => m.id);
+  // the rail lists Sprint, Circuit, Grand (menu order inside a size), dev maps last
+  const sortedMaps = input.maps
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => (a.m.dev ? 3 : MAP_SIZE_RANK[a.m.size]) - (b.m.dev ? 3 : MAP_SIZE_RANK[b.m.size]) || a.i - b.i)
+    .map((e) => e.m);
+  const railIds = sortedMaps.map((m) => m.id);
   const humans = online ? input.players.filter((p) => !p.bot) : [];
   const me = input.players.find((p) => p.id === input.myId);
 
@@ -216,7 +236,7 @@ export function buildSetupModel(input: SetupInput): SetupModel {
   const mostVotedId = top?.id ?? null;
   const selectedId = railIds.includes(input.selectedMapId) ? input.selectedMapId : (railIds[0] ?? "");
 
-  const rail: RailRow[] = input.maps.map((m) => {
+  const rail: RailRow[] = sortedMaps.map((m) => {
     const best = input.bestTimes?.[m.id];
     return {
       id: m.id,
@@ -224,6 +244,9 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       difficulty: m.dev ? null : m.difficulty,
       dev: m.dev,
       lengthText: formatLength(m.lengthM),
+      sizeLabel: MAP_SIZE_LABEL[m.size],
+      lapText: m.lapText,
+      hazards: m.hazards,
       bestText: best !== undefined && Number.isFinite(best) && best > 0 ? formatTime(best) : "—",
       blurb: m.blurb,
       credit: m.credit ?? null,

@@ -7,9 +7,10 @@ import type { ItemId } from "../types";
 /**
  * The tutorial's content version: raised when steps are added. `UserSettings.tutorialSeenVersion` below it (for a player who
  * has done the tutorial) shows the one-time main-menu "New items" card. v2: Chain shot, the front chapter (Grapple), Smoke.
- * v3 (plan v26): the Skyhammer and its defender card.
+ * v3 (plan v26): the Skyhammer and its defender card. v4 (plan v31): chapter 7, World hazards (a level crossing, a puddle, a
+ * mandatory jump, a rockfall).
  */
-export const TUTORIAL_VERSION = 3;
+export const TUTORIAL_VERSION = 4;
 /** The short "New items" run (RaceSetup.tutorialRun, the main-menu card): only the steps newer than `RaceSetup.tutorialSince`. */
 export type TutorialRun = "newItems";
 
@@ -74,13 +75,22 @@ export const TUTORIAL_ZONE_IDS = [
   "repairOut",
   "resetZone",
   "scoreZone",
+  // chapter 7: world hazards (v31): a level crossing, a puddle, a mandatory jump, a rockfall
+  "crossIn",
+  "crossOut",
+  "puddleWarn",
+  "puddleIn",
+  "jumpIn",
+  "jumpOut",
+  "rockIn",
+  "rockOut",
   // the playground (v24 round 3): a paved area with item boxes and parked cars before the finish line
   "playground",
 ] as const;
 
 export type TutorialZoneId = (typeof TUTORIAL_ZONE_IDS)[number];
 
-export type TutorialChapter = 1 | 2 | 3 | 4 | 5 | 6;
+export type TutorialChapter = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export const CHAPTER_TITLES: Record<TutorialChapter, string> = {
   1: "Driving",
@@ -89,6 +99,7 @@ export const CHAPTER_TITLES: Record<TutorialChapter, string> = {
   4: "Front items",
   5: "Rear and passive items",
   6: "Survival",
+  7: "World hazards",
 };
 
 /**
@@ -142,6 +153,9 @@ export type ObjectiveSpec =
   | { type: "boostSeconds"; seconds: number }
   /** The player drove through a repair kit (health back to full). */
   | { type: "repaired" }
+  /** v31 (world hazards): get through the hazard alive: done when the car reaches the rule's `by` zone. A wreck (a train, a boulder,
+   *  a fall into the gap) is a failed attempt like any wreck during a step: the step restarts at its checkpoint. */
+  | { type: "reach" }
   /** The player crossed the finish line (the tutorial ends). */
   | { type: "finish" };
 
@@ -623,18 +637,75 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   },
   { id: "reset", chapter: 6, kind: "freeze", at: "resetZone", gate: press("reset") },
   { id: "scoreboard", chapter: 6, kind: "hint", at: "scoreZone", spot: "scoreboard" },
+  // ------------------------------------------------------------------ chapter 7: world hazards (v31, tutorial version 4)
+  {
+    // a train on a timetable: the lights flash 6 s ahead of it. Wait behind the line, cross when the road is clear
+    id: "crossing",
+    chapter: 7,
+    since: 4,
+    kind: "freeze",
+    at: "crossIn",
+    gate: CONFIRM,
+    objective: {
+      spec: { type: "reach" },
+      by: "crossOut",
+      retry: { zone: "crossIn", back: 40, speedKmh: 60, max: 3 },
+    },
+  },
+  {
+    // standing water: above about 100 km/h the tyres float. Slow down before the puddle (checked where it starts)
+    id: "puddle",
+    chapter: 7,
+    since: 4,
+    kind: "freeze",
+    at: "puddleWarn",
+    gate: CONFIRM,
+    objective: {
+      spec: { type: "speedBelowAt", kmh: 95 },
+      by: "puddleIn",
+      retry: { zone: "puddleWarn", back: 60, speedKmh: 125, max: 3 },
+    },
+  },
+  {
+    // a gap with no road: the run-up pushes the car to the speed that clears it; keep to the middle and do not brake
+    id: "jump",
+    chapter: 7,
+    since: 4,
+    kind: "freeze",
+    at: "jumpIn",
+    gate: CONFIRM,
+    objective: {
+      spec: { type: "reach" },
+      by: "jumpOut",
+      retry: { zone: "jumpIn", back: 40, speedKmh: 70, max: 3 },
+    },
+  },
+  {
+    // boulders fall from the bluff on a timetable: the reticles on the road show where they land
+    id: "rockfall",
+    chapter: 7,
+    since: 4,
+    kind: "freeze",
+    at: "rockIn",
+    gate: CONFIRM,
+    objective: {
+      spec: { type: "reach" },
+      by: "rockOut",
+      retry: { zone: "rockIn", back: 60, speedKmh: 60, max: 3 },
+    },
+  },
   // v24 round 3: the playground. Passing this step starts "playground mode" (TutorialDirector): boxes give every item in turn,
   // no objectives / cards / retries, the Rookie drives as a target; the `finish` step ends the tutorial at the line
   {
     id: PLAYGROUND_STEP_ID,
-    chapter: 6,
+    chapter: 7,
     runFrame: true,
     kind: "freeze",
     at: "playground",
     gate: CONFIRM,
     setup: { rookie: "follow" },
   },
-  { id: "finish", chapter: 6, runFrame: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
+  { id: "finish", chapter: 7, runFrame: true, kind: "objective", at: null, objective: { spec: { type: "finish" } } },
 ];
 
 /** Tutorial timing and tolerances (kept here, not in TUNING: nothing else reads them). */

@@ -132,8 +132,8 @@ export function tutorialAppSuites(): UnitSuite[] {
           TUTORIAL_STEPS.map((s) => s.id),
         );
         r.ok(
-          "every script step done -> all six chapters ticked",
-          real.size === 6 && [...real.values()].every((m) => m === "done"),
+          "every script step done -> all seven chapters ticked",
+          real.size === 7 && [...real.values()].every((m) => m === "done"),
         );
       },
     },

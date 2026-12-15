@@ -54,6 +54,9 @@ export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:playground",
   // a slow player on the Break free step: the Rookie's line ends by itself (reeled in) several times before the first drift
   "tutorial:breakFreeSlow",
+  // v31: the world-hazards chapter: a careful student waits for the train; a heedless one is wrecked, restarts and passes anyway
+  "tutorial:hazardsCareful",
+  "tutorial:hazardsHeedless",
 ];
 
 const DT = TUNING.sim.fixedDt;
@@ -81,7 +84,9 @@ type Mode =
   /** v24 round 3: presses Reset at every moment of every `give` step (see `rrMoments`) and checks the item 1.5 s later. */
   | "resetRefill"
   /** v24 round 3: in playground mode drives a figure of 8 over the area for 60 s picking up boxes and firing at the dummies. */
-  | "playground";
+  | "playground"
+  /** v31: never waits for the train, never slows for the puddle, brakes in front of the gap, walks into the rocks. */
+  | "heedless";
 
 interface Options {
   mode?: Mode;
@@ -193,7 +198,7 @@ function press(gate: GateSpec): Partial<InputState> {
 /** Steps the "wreck" student wrecks the car in, right after it used the item. */
 const WRECK_STEPS = ["hornet", "gatling", "tailgunner", "boost", "spikes", "mine"];
 
-const SPEED_BY_CHAPTER: Record<number, number> = { 1: 80, 2: 80, 3: 65, 4: 60, 5: 90, 6: 70 };
+const SPEED_BY_CHAPTER: Record<number, number> = { 1: 80, 2: 80, 3: 65, 4: 60, 5: 90, 6: 70, 7: 75 };
 
 async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
   const map = getMap(TUTORIAL_MAP_ID)!;
@@ -505,6 +510,22 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
         if (mode === "fast" && step?.aim && !active) target = 130; // arrive at the aim card fast
         if (mode === "resetRefill" && view.phase === "waiting" && "abg".includes(rrQueue[0] ?? "-")) target = 40;
+        if (active && step?.id === "crossing") {
+          // the careful student stops 25 m before the rails while the train is warned, on the rails or just gone, and goes once the road is open
+          const ev = d.worldEvents().find((e) => e.kind === "train");
+          const toRails = zoneOf("crossOut") - 40 - sNow();
+          if (
+            mode !== "heedless" &&
+            ev &&
+            !(ev.phase === "clear" || (ev.phase === "idle" && ev.nextOpenS > 11)) &&
+            toRails < 45 &&
+            toRails > -5
+          )
+            target = 0;
+          if (mode === "heedless") target = 70;
+        }
+        if (active && step?.id === "puddle") target = mode === "heedless" ? 125 : 70;
+        if (active && step?.id === "jump") target = mode === "heedless" ? 25 : 90;
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
         if (opt.noBrake && step?.id === "brake") {
@@ -989,14 +1010,14 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     noCrash(r, log);
   });
   await run("tutorial:newItemsRunSeen2", async (r) => {
-    // a player who saw version 2 gets only the Skyhammer steps (plus the run's playground and finish)
+    // a player who saw version 2 gets the Skyhammer and World hazards steps (plus the run's playground and finish)
     const log = await play(ctx, { tutorialRun: "newItems", tutorialSince: 2 });
     if (verbose) console.log(`tutorial new items run (seen 2): ${log.completed.join(" ")} | ${log.notices.join(" ")}`);
     r.ok("the tutorial reaches finished", log.finished, String(log.finished));
     r.equal(
-      "completed exactly the Skyhammer steps and the framing",
+      "completed exactly the Skyhammer and World hazards steps and the framing",
       ids(log).join(","),
-      "skyhammer,skyDefence,playground,finish",
+      "skyhammer,skyDefence,crossing,puddle,jump,rockfall,playground,finish",
     );
     r.ok(
       "the Skyhammer step hit the Rookie (no pass-anyway)",
@@ -1182,6 +1203,41 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       (log.longest["breakFree"] ?? 0) >= 6,
       String(log.longest["breakFree"]),
     );
+  });
+  const HAZARD_STEPS = ["crossing", "puddle", "jump", "rockfall"];
+  await run("tutorial:hazardsCareful", async (r) => {
+    // v31: a student who waits for the train and slows for the puddle completes the four hazard steps on the first attempt, no notice
+    const log = await play(ctx, { stopAtStep: "playground" });
+    if (verbose)
+      console.log(`tutorial hazardsCareful: ${log.notices.join(" ")} | attempts ${JSON.stringify(log.attempts)}`);
+    for (const id of HAZARD_STEPS) {
+      r.ok(`${id}: completed`, ids(log).includes(id), ids(log).join(","));
+      r.ok(`${id}: first attempt`, (log.attempts[id] ?? 0) <= 1, String(log.attempts[id] ?? 0), "<= 1");
+    }
+    r.ok(
+      "no retry or pass-anyway notice on a hazard step",
+      !log.notices.some((n) => HAZARD_STEPS.some((id) => n.includes(`:${id}@`))),
+      log.notices.join(" ") || "none",
+      "none",
+    );
+    noCrash(r, log);
+  });
+  await run("tutorial:hazardsHeedless", async (r) => {
+    // v31: a student who never waits for the train, never slows for the puddle, brakes in front of the gap and drives into the
+    // rocks is wrecked or fails the objective: each hazard step restarts at its checkpoint, and after its allowed attempts passes
+    // anyway. The tutorial still finishes, and the hazard steps are the only ones with notices.
+    const log = await play(ctx, { mode: "heedless" });
+    if (verbose)
+      console.log(`tutorial hazardsHeedless: ${log.notices.join(" ")} | attempts ${JSON.stringify(log.attempts)}`);
+    r.ok("the tutorial reaches finished", log.finished, String(log.finished));
+    const other = log.notices.filter((n) => !HAZARD_STEPS.some((id) => n.includes(`:${id}@`)));
+    r.ok("no notice outside the hazard steps", other.length === 0, other.join(" ") || "none", "none");
+    r.ok(
+      "at least one hazard step was restarted",
+      HAZARD_STEPS.some((id) => (log.attempts[id] ?? 0) >= 2),
+      JSON.stringify(log.attempts),
+    );
+    r.ok("the run got past the last hazard step", ids(log).includes("playground"), ids(log).join(","));
   });
   await run("tutorial:resetRefill", async (r) => {
     // v24 round 3: at every moment of every `give` step (before the zone with the box item not yet picked up, before the zone

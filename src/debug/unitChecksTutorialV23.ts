@@ -199,6 +199,10 @@ function script(r: UnitRecorder): void {
     "rookie",
     "smoke",
     "smokeLookBack",
+    "crossing",
+    "puddle",
+    "jump",
+    "rockfall",
     "playground",
     "finish",
   ]);
@@ -415,7 +419,7 @@ function words(r: UnitRecorder): void {
 }
 
 function returning(r: UnitRecorder): void {
-  r.ok("version: the current tutorial version is 3 (v26: the Skyhammer)", TUTORIAL_VERSION === 3);
+  r.ok("version: the current tutorial version is 4 (v31: world hazards)", TUTORIAL_VERSION === 4);
   r.ok("new items card: a player who did the tutorial at v1 sees it", newItemsDue(true, 1));
   r.ok("new items card: ...not once the version is seen", !newItemsDue(true, TUTORIAL_VERSION));
   r.ok("new items card: a new player never sees it (they get the whole tutorial)", !newItemsDue(false, 0));
@@ -544,8 +548,8 @@ function skyhammer(r: UnitRecorder): void {
     /Skyhammer/.test(objectiveText(sky, { progress: 0, target: 1, done: false })),
   );
   r.ok(
-    "v26 words: the tutorial version is 3 and the run keeps the Skyhammer",
-    TUTORIAL_VERSION === 3 && tutorialStepsFor("newItems", 1).some((x) => x.id === "skyhammer"),
+    "v26 words: the tutorial version is 4 and the run keeps the Skyhammer",
+    TUTORIAL_VERSION === 4 && tutorialStepsFor("newItems", 1).some((x) => x.id === "skyhammer"),
   );
 }
 
@@ -568,9 +572,22 @@ function newItemsSubsets(r: UnitRecorder): void {
     "new items: a step is either new (`since`) or framing, never both",
     TUTORIAL_STEPS.every((x) => !(x.since !== undefined && x.runFrame)),
   );
-  r.eq("new items: seen 3 = nothing", ids(3), []);
+  const hazards = TUTORIAL_STEPS.filter((x) => x.since === 4).map((x) => x.id);
+  r.eq("new items: seen 3 = the four world-hazard steps and the framing", ids(3), [...hazards, ...framing]);
+  r.eq("new items: the world-hazard steps are a crossing, a puddle, a jump and a rockfall", hazards, [
+    "crossing",
+    "puddle",
+    "jump",
+    "rockfall",
+  ]);
+  r.eq("new items: seen 4 = nothing", ids(4), []);
   r.eq("new items: seen above the current = nothing", ids(9), []);
-  r.eq("new items: seen 2 = the two Skyhammer steps and the framing", ids(2), ["skyhammer", "skyDefence", ...framing]);
+  r.eq("new items: seen 2 = the two Skyhammer steps, the world hazards and the framing", ids(2), [
+    "skyhammer",
+    "skyDefence",
+    ...hazards,
+    ...framing,
+  ]);
   const s1 = ids(1);
   r.ok(
     "new items: seen 1 = the v23 steps, the Skyhammer steps and the framing, in script order",
@@ -587,7 +604,7 @@ function newItemsSubsets(r: UnitRecorder): void {
     ids(2),
   );
   r.eq("new items: the whole tutorial ignores it", tutorialStepsFor(undefined, 2).length, TUTORIAL_STEPS.length);
-  for (const seen of [0, 1, 2]) {
+  for (const seen of [0, 1, 2, 3]) {
     r.eq(`new items: seen ${seen}: scriptCheck passes on the subset`, checkScript(newItemSteps(seen), false), []);
   }
   r.ok(
@@ -599,12 +616,13 @@ function newItemsSubsets(r: UnitRecorder): void {
     Object.keys(NEW_ITEM_NAMES).map(Number).sort().join() ===
       Array.from({ length: TUTORIAL_VERSION - 1 }, (_, i) => i + 2).join(),
   );
-  r.eq("new items: card names at seen 2", newItemNames(2), "Skyhammer");
-  r.eq("new items: card names at seen 1", newItemNames(1), "Grapple, Chain shot, Smoke and Skyhammer");
+  r.eq("new items: card names at seen 3", newItemNames(3), "World hazards");
+  r.eq("new items: card names at seen 2", newItemNames(2), "Skyhammer and World hazards");
+  r.eq("new items: card names at seen 1", newItemNames(1), "Grapple, Chain shot, Smoke, Skyhammer and World hazards");
   r.eq("new items: card names at seen 0 = seen 1", newItemNames(0), newItemNames(1));
-  r.eq("new items: card names when up to date", newItemNames(3), "");
+  r.eq("new items: card names when up to date", newItemNames(4), "");
   r.eq("new items: Settings replays from the seen version", newItemsSince(2), 2);
-  r.eq("new items: Settings replays everything when up to date", newItemsSince(3), 1);
+  r.eq("new items: Settings replays everything when up to date", newItemsSince(4), 1);
   r.ok("new items: no card at the current version", !newItemsDue(true, TUTORIAL_VERSION));
 }
 
