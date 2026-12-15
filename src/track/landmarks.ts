@@ -77,6 +77,7 @@ export const LANDMARK_NOMINAL: Record<LandmarkKind, { hw: number; hd: number }> 
   walkieTalkie: { hw: 20, hd: 29 },
   cheesegrater: { hw: 16, hd: 27 },
   btTower: { hw: 13, hd: 13 },
+  brickViaduct: { hw: 30, hd: 5.5 },
 };
 
 /** Where Riksdagshuset's arch / passage gap is left clear in the nominal model when the spec has no `passage`. */
@@ -247,6 +248,7 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
   walkieTalkie: [B(-14, 14, -20, 20, 100)],
   cheesegrater: [B(-15, 15, -26, 26, 60)],
   btTower: [B(-7.5, 7.5, -7.5, 7.5, 120)],
+  brickViaduct: [B(-30, 30, -5.5, 5.5, 10.4)],
 };
 
 /** The nominal solids of a kind in LOCAL coordinates of the spec (applies the swap, the passage clip). */

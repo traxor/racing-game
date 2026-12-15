@@ -423,6 +423,36 @@ function catmullSamples(pts: readonly (readonly [number, number])[], step: numbe
   return out;
 }
 
+/** The Tooley Street railway viaduct: 60 m brick stretches on the south side of the street (towards -z), each kept clear of the road
+ *  by its depth and the street half width, and skipped where the street bends in under it. */
+const VIADUCT_HW = 30;
+const VIADUCT_HD = 5.5;
+const VIADUCTS: LandmarkSpec[] = (() => {
+  const out: LandmarkSpec[] = [];
+  for (let m = -150; m <= 330; m += 2 * VIADUCT_HW + 2) {
+    const d = lap(arcAfter("tooley2", m));
+    const q = roadPoseAt(THAMES_ROAD_SPEC, d);
+    const half = halfWidthAt(THAMES_ROAD_SPEC.halfWidth ?? 7.5, THAMES_ROAD_SPEC.widths ?? [], d, LENGTH);
+    const s = Math.sin(q.heading) > 0 ? 1 : -1; // the road's right-hand side points to -z when sin(heading) > 0
+    const off = half + 4 + VIADUCT_HD;
+    const x = q.x + s * Math.cos(q.heading) * off;
+    const z = q.z - s * Math.sin(q.heading) * off;
+    const heading = q.heading + (s * Math.PI) / 2;
+    // the street must stay clear of the stretch along its whole length (a bend would cut into the wall)
+    let clear = true;
+    for (let t = -VIADUCT_HW; t <= VIADUCT_HW && clear; t += 4) {
+      const p = roadPoseAt(THAMES_ROAD_SPEC, (d + t + LENGTH) % LENGTH);
+      const dx = p.x - x;
+      const dz = p.z - z;
+      const u = dx * Math.cos(heading) - dz * Math.sin(heading);
+      const v = dx * Math.sin(heading) + dz * Math.cos(heading);
+      if (Math.abs(u) < VIADUCT_HW + 8 && Math.abs(v) < VIADUCT_HD + half + 2) clear = false;
+    }
+    if (clear) out.push({ kind: "brickViaduct", x, z, heading, halfWidth: VIADUCT_HW, halfDepth: VIADUCT_HD, heightScale: THAMES_HEIGHT_SCALE });
+  }
+  return out;
+})();
+
 /** Buildings the (simplified, filleted) road would run through are dropped: the generator cleared them from the raw OSM route. */
 const FOOTPRINTS: CityFootprint[] = (() => {
   const samples: [number, number, number][] = [];
@@ -432,6 +462,11 @@ const FOOTPRINTS: CityFootprint[] = (() => {
   }
   // branch B's road: a Catmull-Rom curve through its control points (the road's own spline is built with the track)
   for (const [x, z] of catmullSamples(THAMES_B_POINTS, 3)) samples.push([x, z, 11]);
+  // the viaduct stretches stand where OSM buildings would otherwise overlap them
+  for (const v of VIADUCTS)
+    for (let t = -VIADUCT_HW; t <= VIADUCT_HW; t += 5) {
+      samples.push([v.x + Math.cos(v.heading) * t, v.z - Math.sin(v.heading) * t, VIADUCT_HD + 1]);
+    }
   return ALL_FOOTPRINTS.filter((f) => {
     const c = Math.cos(f.heading);
     const sn = Math.sin(f.heading);
@@ -521,7 +556,7 @@ export const THAMES_REACH: MapDefinition = {
       { rect: [380, -1900, 1900, 1900], style: "warehouse", heightRange: [12, 24] },
     ],
     footprints: FOOTPRINTS,
-    landmarks: [...LANDMARKS, ...THAMES_SKYLINE],
+    landmarks: [...LANDMARKS, ...VIADUCTS, ...THAMES_SKYLINE],
     palette: "london",
     reach: 190,
     lotsDry: true,
