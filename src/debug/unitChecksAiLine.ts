@@ -411,7 +411,9 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
       if (!(v > 0) || !Number.isFinite(v)) finite = false;
       top = Math.max(top, v);
       worstAcc = Math.max(worstAcc, q * q - (v * v + 2 * model.accel(v, slope[i]!) * ds[i]!));
-      const b = brakeAvailable(model.brake(q, slope[i]!), q, line.kappa[(i + 1) % n]!, aLat);
+      const j = (i + 1) % n;
+      const inRamp = rampZones(line).some((z) => (z.from <= z.to ? j >= z.from && j <= z.to : j >= z.from || j <= z.to));
+      const b = brakeAvailable(model.brake(q, slope[i]!), q, inRamp ? 0 : line.kappa[j]!, aLat); // a ramp zone counts as straight
       worstBrake = Math.max(worstBrake, v * v - (q * q + 2 * b * ds[i]!));
       const k = Math.abs(line.kappa[i]!);
       if (k > 1e-6 && v > Math.sqrt(aLat / k) + 1e-9) cornerOk = false;
