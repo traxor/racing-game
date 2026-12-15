@@ -460,6 +460,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["skyline-loop", "cityNight"],
       ["frostline-pass", "alpine"],
       ["stockholm", "cityDay"],
+      ["five-boroughs", "cityNight"],
       ["test-oval", "test"],
       ["city-test", "cityDay"],
       ["city-test-night", "cityNight"],
@@ -470,7 +471,6 @@ function ambienceChecks(r: UnitRecorder): void {
       ["thames-reach", "cityDay"],
       ["events-test", "test"],
       ["branch-test", "test"],
-      ["five-boroughs", "cityNight"],
       ["training-grounds", "test"],
     ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)),
   );

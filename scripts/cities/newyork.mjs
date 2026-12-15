@@ -105,11 +105,23 @@ export default {
   ignoreOneway: (t) =>
     (t.name === "Broadway" && t.highway !== "primary") || ["7th Avenue", "Jay Street", "Sands Street", "Washington Street", "Water Street", "Adams Street"].includes(t.name),
   cell: 4,
-  cutRegions: [],
+  cutRegions: [[-1500, -1150], [-1150, -800], [-800, -450], [-450, -150], [-150, 250], [250, 650], [650, 1000], [1000, 1400], [1400, 1750], [1750, 2100], [2100, 2400], [2400, 3000]],
+  cutDegrees: [10, 40],
+  cutDegStep: 1,
+  cutWidths: [900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 320, 250, 200],
+  cutShow: 3,
   maxBankJog: 45,
-  maxRouteJog: 40,
+  maxRouteJog: 38,
   /** No strip cuts: the FDR (bearing 3 to 30) and 5th Avenue (29) diverge, so a band across both kinks one of them (docs/PLAN-v31-maps.md). */
-  cuts: [],
+  cuts: [
+    { name: "chinatown", center: [40.719427, -73.993882], normalDeg: 23, width: 200 },
+    { name: "littleItaly", center: [40.722765, -73.992625], normalDeg: 26, width: 250 },
+    { name: "noho", center: [40.727356, -73.989543], normalDeg: 24, width: 200 },
+    { name: "gramercy", center: [40.730870, -73.987368], normalDeg: 29, width: 400 },
+    { name: "murrayHill", center: [40.741229, -73.981137], normalDeg: 25, width: 500 },
+    { name: "midtownEast", center: [40.746761, -73.975316], normalDeg: 30, width: 450 },
+    { name: "uptown", center: [40.754234, -73.975166], normalDeg: 22, width: 200 },
+  ],
   landmarks: [
     { kind: "empireState", tier: "hero", ref: "way/34633854", frontDeg: 119, realHeight: 443 },
     { kind: "chrysler", tier: "hero", ref: "way/42500770", frontDeg: 209, realHeight: 319 },
@@ -156,7 +168,7 @@ export default {
   tunnels: [],
   notTunnel: [],
   /** Viaducts a cut may pass through (the elevation is rebuilt by the map). */
-  cutOkBridges: ["FDR Drive"],
+  cutOkBridges: ["FDR Drive", ""],
   bridgeNames: ["Brooklyn Bridge", "Manhattan Bridge", "FDR Drive"],
   water: {
     relations: [],

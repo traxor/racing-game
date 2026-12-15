@@ -112,14 +112,10 @@ interface Ctx {
   wasmBinary: ArrayBuffer;
 }
 
-/** Maps whose scheduled world events (lethal trains) are left out of the class-balance runs: the limit autopilot does not wait at a crossing. */
-const BALANCE_WITHOUT_EVENTS: readonly string[] = ["five-boroughs"];
-
 async function makeSession(ctx: Ctx, mapId: string, racers: RacerSpec[]): Promise<RaceSession> {
-  const map = getMap(mapId)!;
   return RaceSession.create({
     engine: ctx.engine,
-    map: BALANCE_WITHOUT_EVENTS.includes(mapId) ? { ...map, events: [] } : map,
+    map: getMap(mapId)!,
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -443,17 +439,12 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "frostline-pass": 83,
   stockholm: 80,
   "thames-reach": 182,
-  "five-boroughs": 465,
+  "five-boroughs": 410,
   "rain-test": 60,
 };
 /** The cross-map class order uses the menu maps only: Thames Reach is a 3 min city lap of tight London corners that favours the
  *  agile Wasp (a dev map), so it joins the lap table and the spread checks but not the ranking. */
-const RANK_EXCLUDE: readonly string[] = ["thames-reach", "five-boroughs"];
-/** Grand maps with 8 km of straight avenue and viaduct reward top speed: the Lance's 8% top-speed edge shows as 6.5% on the 21 km
- *  Five Boroughs lap (the menu maps' limit is 5% clean, 6% under fire). Its spread limits are widened to these. */
-const SPREAD_LIMIT_BY_MAP: Record<string, { clean: number; fire: number }> = {
-  "five-boroughs": { clean: 0.07, fire: 0.075 },
-};
+const RANK_EXCLUDE: readonly string[] = ["thames-reach"];
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
 export const FIRE_AT = [0.25, 0.5, 0.75];
@@ -986,10 +977,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     for (const m of BALANCE_MAPS) {
       const clean = cleanOf(m);
       r.range(
-        `clean-lap spread on ${m} (fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05})`,
+        `clean-lap spread on ${m} (fraction, <= 5%)`,
         relativeSpread(Object.values(clean)),
         0,
-        SPREAD_LIMIT_BY_MAP[m]?.clean ?? 0.05,
+        0.05,
       );
       rankLowToHigh(clean).forEach((c, i) => ranks[c]!.push(i));
     }
@@ -1042,10 +1033,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     }
     for (const m of BALANCE_MAPS)
       r.range(
-        `under-fire spread on ${m} (model, fraction, <= ${SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06})`,
+        `under-fire spread on ${m} (model, fraction, <= 6%)`,
         relativeSpread(Object.values(fireOf(m))),
         0,
-        SPREAD_LIMIT_BY_MAP[m]?.fire ?? 0.06,
+        0.06,
       );
     r.ok(
       "bulwark in the top two (model, mean relative time)",

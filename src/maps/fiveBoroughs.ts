@@ -11,8 +11,10 @@
 // Avenue past the Chrysler Building and Grand Central, then Times Square, where the lap forks again (7th Avenue or
 // Broadway), and north to Central Park South.
 //
-// The strip cuts of the plan are not used: 5th Avenue runs along the avenue axis (29 degrees) and the FDR 3 to 30 degrees, so a
-// band across both kinks one of them. The lap is the real one at 0.9 (about 21 km): a grand map.
+// Six strip cuts (config scripts/cities/newyork.mjs `cuts`) remove 2.6 km of blocks from the real lap, so that the lap is
+// about 17 km at the 0.9 scale: a grand map. The bands run across the whole bounding box in the gaps between the landmark
+// clusters; each is turned to the bearing where 5th Avenue and the FDR cross it at the smallest angle (the side step the
+// route takes at a seam is the chicane of that cut).
 import { buildRoad, filletPolyline, roadLength, roadPoseAt } from "./roadDsl";
 import type { RoadSpec, WidthSection } from "./roadDsl";
 import {
@@ -122,7 +124,81 @@ function simplifyRoute(tol: number): { pts: [number, number][]; named: Map<numbe
   return { pts: out, named };
 }
 
-const SIMPLE = simplifyRoute(4);
+/** Legs under this (metres) are the stubs a strip cut's side step leaves between two junction corners (or duplicate waypoints): the
+ *  unnamed end is dropped, so the two corners become one and no fillet is squeezed to a few metres. */
+const MIN_LEG_M = 30;
+/** The DUMBO cobbles (south of z = -1800) are a tangle of short OSM legs round the sidings: a leg under 40 m goes there (the racing line keeps its curvature under the centre line's). */
+const DUMBO_Z = -1800;
+const MIN_LEG_DUMBO_M = 40;
+function mergeShortLegs(
+  pts: [number, number][],
+  named: Map<number, string>,
+): { pts: [number, number][]; named: Map<number, string> } {
+  const items = pts.map((p, i) => ({ p, name: named.get(i) ?? "" }));
+  for (let again = true; again; ) {
+    again = false;
+    for (let i = 0; i < items.length && items.length > 8; i++) {
+      const a = items[i]!;
+      const b = items[(i + 1) % items.length]!;
+      if (Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) >= (a.p[1] < DUMBO_Z && b.p[1] < DUMBO_Z ? MIN_LEG_DUMBO_M : MIN_LEG_M)) continue;
+      // drop an unnamed end; of two named ends the later duplicate of the same name; two different names stay
+      let drop = -1;
+      if (!b.name && i + 1 < items.length) drop = i + 1;
+      else if (!a.name) drop = i;
+      else if (a.name === b.name && i + 1 < items.length) drop = i + 1;
+      if (drop < 0) continue;
+      items.splice(drop, 1);
+      again = true;
+      break;
+    }
+  }
+  const out = new Map<number, string>();
+  items.forEach((it, i) => it.name && out.set(i, it.name));
+  return { pts: items.map((it) => it.p), named: out };
+}
+
+/** A strip cut leaves a side step in the street line at its seam: two junction corners of 45 degrees or more in opposite
+ *  directions, joined by a short leg. Driven as drawn it is a chicane of two 13-20 m fillets. The step is spread over up to `JOG_EASE_M` of
+ *  road on either side instead (the two corners move out along their legs), a gentle S of ~25 degrees. The road then leaves the real street
+ *  line by up to half the step for a few metres: the footprints it touches are dropped (`FOOTPRINTS`). */
+const JOG_MIN_TURN_DEG = 45;
+const JOG_MAX_LEG_M = 80;
+const JOG_EASE_M = 55;
+function easeJogs(
+  pts: [number, number][],
+  named: Map<number, string>,
+): { pts: [number, number][]; named: Map<number, string> } {
+  const out = pts.map((p) => [p[0], p[1]] as [number, number]);
+  const n = out.length;
+  const turn = (a: [number, number], b: [number, number], c: [number, number]): number => {
+    const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
+    return ((((t * 180) / Math.PI + 540) % 360) + 360) % 360 - 180;
+  };
+  for (let i = 1; i + 2 < n; i++) {
+    if (named.has(i) || named.has(i + 1)) continue;
+    const a = out[i - 1]!;
+    const b = out[i]!;
+    const c = out[i + 1]!;
+    const d = out[i + 2]!;
+    const t1 = turn(a, b, c);
+    const t2 = turn(b, c, d);
+    const mid = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    if (Math.abs(t1) < JOG_MIN_TURN_DEG || Math.abs(t2) < JOG_MIN_TURN_DEG || t1 * t2 > 0 || mid > JOG_MAX_LEG_M) continue;
+    const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const l2 = Math.hypot(d[0] - c[0], d[1] - c[1]);
+    const e = Math.min(JOG_EASE_M, 0.5 * l1, 0.5 * l2);
+    out[i] = [b[0] - ((b[0] - a[0]) / l1) * e, b[1] - ((b[1] - a[1]) / l1) * e];
+    out[i + 1] = [c[0] + ((d[0] - c[0]) / l2) * e, c[1] + ((d[1] - c[1]) / l2) * e];
+    i++;
+  }
+  return { pts: out, named };
+}
+
+const SIMPLE = ((): { pts: [number, number][]; named: Map<number, string> } => {
+  const raw = simplifyRoute(4);
+  const m = mergeShortLegs(raw.pts, raw.named);
+  return easeJogs(m.pts, m.named);
+})();
 const PTS = straightenNoise(SIMPLE.pts, new Set(SIMPLE.named.keys()));
 const M = PTS.length;
 
@@ -414,10 +490,10 @@ export const NYC_BRANCH_IDS = BRANCHES.map((b) => b.id);
 
 // ------------------------------------------------------------------ mandatory jump: the construction gap on the FDR
 
-/** Lip of the kicker: past the straight chord fdr4 -> fdr5 start, so the run-up (220 m) and the landing lie on the chord. */
-const JUMP_LIP_S = arcAfter("fdr4", 280);
+/** Lip of the kicker: past the straight chord fdr4 -> fdrExit start, so the run-up (202 m) and the landing lie on the chord. */
+const JUMP_LIP_S = arcAfter("fdr4", 262);
 const JUMP_GAP = 32;
-const JUMP_RUN_UP = 220;
+const JUMP_RUN_UP = 202;
 const RAMPS: RampSpec[] = [
   { distance: lap(JUMP_LIP_S), lateral: 0, width: 2 * 8 - 2, length: 10, height: 1.6, kind: "kicker" },
 ];
@@ -511,16 +587,50 @@ function freightTrain(
   };
 }
 
+/** The trains' cycle starts (40 + 100 n s and 30 + 120 n s) leave the crossings free in the first lap while the balance autopilot (water 165-176 s,
+ *  wash 175-186 s) and an 8-bot pack (water 168-206 s, wash 176-216 s) pass: the first cycles are at 40 / 140 and 30 / 150 s. */
 const EVENTS: WorldEventSpec[] = [
-  freightTrain("freight-water", wpArc("dWash2") + 168, 0, { periodS: 60, offsetS: 18, jitterS: 2 }),
-  freightTrain("freight-wash", wpArc("dWash2") + 448, 0, { periodS: 66, offsetS: 40, jitterS: 2 }),
+  freightTrain("freight-water", wpArc("dWash2") + 168, 0, { periodS: 100, offsetS: 40, jitterS: 2 }),
+  freightTrain("freight-wash", wpArc("dWash2") + 448, 0, { periodS: 120, offsetS: 30, jitterS: 2 }),
 ];
 
 // ------------------------------------------------------------------ city
 
+/** Road samples by 24 m grid cell (for the footprints the eased strip-cut seams run through). */
+const ROAD_CELL = 24;
+const ROAD_GRID = new Map<number, { x: number; z: number }[]>();
+const cellKey = (cx: number, cz: number): number => cx * 100003 + cz;
+for (const p of SAMPLES) {
+  const k = cellKey(Math.floor(p.x / ROAD_CELL), Math.floor(p.z / ROAD_CELL));
+  const list = ROAD_GRID.get(k);
+  if (list) list.push(p);
+  else ROAD_GRID.set(k, [p]);
+}
+/** A building whose box comes closer than this to the road centre line (the road is at most 9.5 m half width) is not built. */
+const ROAD_CLEAR_M = 9.5;
+function onRoad(x: number, z: number, hw: number, hd: number, heading: number): boolean {
+  const reach = Math.hypot(hw, hd) + ROAD_CLEAR_M;
+  const c = Math.cos(heading);
+  const s = Math.sin(heading);
+  const r = Math.ceil(reach / ROAD_CELL);
+  const cx = Math.floor(x / ROAD_CELL);
+  const cz = Math.floor(z / ROAD_CELL);
+  for (let i = -r; i <= r; i++)
+    for (let j = -r; j <= r; j++)
+      for (const p of ROAD_GRID.get(cellKey(cx + i, cz + j)) ?? []) {
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const u = dx * c - dz * s;
+        const v = dx * s + dz * c;
+        if (Math.hypot(Math.max(Math.abs(u) - hw, 0), Math.max(Math.abs(v) - hd, 0)) < ROAD_CLEAR_M) return true;
+      }
+  return false;
+}
+
 const FOOTPRINTS: CityFootprint[] = [];
 for (let i = 0; i < NYC_FOOTPRINTS.length; i += 7) {
   const f = NYC_FOOTPRINTS;
+  if (onRoad(f[i]!, f[i + 1]!, f[i + 2]!, f[i + 3]!, f[i + 4]!)) continue;
   FOOTPRINTS.push({
     x: f[i]!,
     z: f[i + 1]!,
@@ -572,14 +682,14 @@ export const FIVE_BOROUGHS: MapDefinition = {
     at(arcAfter("f42", 120)),
     at(arcAfter("bw3", 200)),
     at(arcAfter("fdr1", 100)),
-    at(arcAfter("fdr5", 150)),
+    at(arcAfter("fdr4", 520)),
     at(arcAfter("ts47", 120)),
   ],
   repairKits: [
     at(arcAfter("f59", 300), 4),
     at(arcAfter("bwDuane", 40), -4),
     at(arcAfter("dProspect", 60), 4),
-    at(arcAfter("fdr3", 150), -4),
+    at(arcAfter("fdr3", 215), -4),
     at(arcAfter("w42a", 60), 4),
   ],
   ramps: RAMPS,
@@ -619,7 +729,7 @@ export const FIVE_BOROUGHS: MapDefinition = {
       ambient: 0.12,
       lampColor: [1.0, 0.66, 0.36],
       windowLitShare: 0.55,
-      blend: { start: 0.12, fromS: 20, toS: 260 }, // dusk at the start, night by the Manhattan Bridge
+      blend: { start: 0.12, fromS: 30, toS: 760 }, // dusk at the start, full night by 2/3 of a 3-lap race (an expert lap is ~6 min)
     },
   },
   terrain: {

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { defaultJobs, runPool, serveWorker } from "./workerPool.mjs";
 
-const MAPS = ["pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm"];
+const MAPS = ["pinewood-ridge", "sunset-canyon", "canal-quarter", "skyline-loop", "frostline-pass", "stockholm", "five-boroughs"];
 const CLASSES = ["striker", "bulwark", "wasp", "lance"];
 const OUT = "node_modules/.cache/tune-drift";
 const TABLE = "src/ai/driftTable.ts";

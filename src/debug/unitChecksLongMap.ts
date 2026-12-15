@@ -40,10 +40,11 @@ function scaleChecks(r: UnitRecorder): void {
   r.eq("scale: 9.99 km is still a circuit", scaleOfLength(9999), "circuit");
   r.eq("scale: a named scale wins over the length", mapScale({ ...PINEWOOD_RIDGE, scale: "grand" }), "grand");
   for (const m of MAPS) {
+    // a menu map is a grand map only by naming it (Five Boroughs); the rest keep the unchanged HUD
     r.eq(
-      `scale: ${m.id} (${(controlPolylineLength(m.controlPoints) / 1000).toFixed(1)} km) is not a grand map`,
+      `scale: ${m.id} (${(controlPolylineLength(m.controlPoints) / 1000).toFixed(1)} km) is ${m.scale === "grand" ? "named" : "not"} a grand map`,
       isGrand(m),
-      false,
+      m.scale === "grand",
     );
     r.eq(
       `scale: ${m.id} shows no sector times (unchanged HUD)`,

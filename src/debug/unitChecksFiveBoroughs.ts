@@ -36,14 +36,17 @@ function route(r: UnitRecorder): void {
   const last = NYC_ROUTE[NYC_ROUTE.length - 1]!;
   r.range("route: points", NYC_ROUTE.length, 100, 1500);
   r.range("route: the lap closes (gap last -> first, m)", Math.hypot(first[0] - last[0], first[1] - last[1]), 0, 200);
-  r.range("lap length (m)", NYC_LENGTH, 12000, 24000);
+  r.range("lap length (m): the real lap at 0.9 (~21 km) less the strip cuts", NYC_LENGTH, 12000, 19000);
   r.eq("grand scale", mapScale(FIVE_BOROUGHS), "grand");
   r.eq("fillets: few radii had to shrink below the legs", NYC_FILLET_WARNINGS.length <= 60, true);
   let minR = Infinity;
   for (const seg of NYC_ROAD_SPEC.segments) if ("turn" in seg) minR = Math.min(minR, seg.radius);
   r.range("fillets: tightest corner radius (m)", minR, 2, 400);
   r.eq("city scale 0.9", NYC_SCALE, 0.9);
-  r.eq("no strip cuts (the avenue and the FDR diverge; see docs)", NYC_CUTS.length, 0);
+  r.range("strip cuts", NYC_CUTS.length, 5, 8);
+  for (const c of NYC_CUTS) r.range(`cut ${c.name}: width (real m)`, c.width, 200, 700);
+  // the bands lie in 5th Avenue's / the FDR's bearing range (a band turned further kinks the FDR or the avenue at its seam)
+  for (const c of NYC_CUTS) r.range(`cut ${c.name}: normal bearing (deg)`, c.normalDeg, 15, 35);
 }
 
 /** The pipeline's proportion check: every landmark's fitted footprint against its real one x the city scale. */

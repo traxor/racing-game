@@ -127,6 +127,8 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   const grid = hazardGrid(track);
   for (const rp of plan.ramps) {
     const name = `${mapId}: ${rp.spec.kind} at ${rp.lip.toFixed(0)} m (lateral ${rp.spec.lateral}, ${rp.spec.width} m wide)`;
+    // a mandatory jump's kicker is a full-width ramp the line goes over (src/ai/Ramps.ts, the jump's own `jump:` checks cover it)
+    if (track.jumps.some((j) => j.rampIndex === rp.index)) continue;
     r.ok(`${name}: the line passes beside it (road room)`, rp.side !== 0, String(rp.side), "+-1");
     let clear = Infinity;
     for (let d = rp.from - R.alongMarginM; d <= rp.to + R.alongMarginM; d += h) {
@@ -169,7 +171,8 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   }
   // a full-width kicker on the first ramp's spot: the line goes over it (side 0) on its centre line, straight over the
   // landing zone, and the profile is flat over the ramp zone at >= lineMinSpeed x design
-  const base = plan.ramps[0]!;
+  const base = plan.ramps.find((rp) => !track.jumps.some((j) => j.rampIndex === rp.index));
+  if (!base) return;
   const full: RampPose = {
     spec: {
       distance: base.spec.distance,
@@ -179,7 +182,7 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
       height: 1.2,
       kind: "kicker",
     },
-    lip: track.ramps[0]!.lip,
+    lip: track.ramps[base.index]!.lip,
   };
   const fake = Object.create(track, { ramps: { value: [full] }, dummySpots: { value: [] } }) as Track;
   const fp = rampPlan(fake);
@@ -361,6 +364,7 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
   const { ds, slope } = lineSteps(line);
   const best = Math.max(...CAR_CLASSES.map((c) => TUNING.ai.classGrip[c]));
   const factor = Math.min(LIMIT_FACTOR, LIMIT_CAP / best);
+  const zones = rampZones(line);
   for (const cls of CAR_CLASSES) {
     const spec = resolveCarSpec(cls);
     const model = longitudinalModel(spec);
@@ -406,7 +410,10 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
       if (!(v > 0) || !Number.isFinite(v)) finite = false;
       top = Math.max(top, v);
       worstAcc = Math.max(worstAcc, q * q - (v * v + 2 * model.accel(v, slope[i]!) * ds[i]!));
-      const b = brakeAvailable(model.brake(q, slope[i]!), q, line.kappa[(i + 1) % n]!, aLat);
+      // a ramp zone is flown straight: the passes take its curvature as 0 (computeSpeedProfile), so does this check
+      const qi = (i + 1) % n;
+      const kq = zones.some((z) => (z.from <= z.to ? qi >= z.from && qi <= z.to : qi >= z.from || qi <= z.to)) ? 0 : line.kappa[qi]!;
+      const b = brakeAvailable(model.brake(q, slope[i]!), q, kq, aLat);
       worstBrake = Math.max(worstBrake, v * v - (q * q + 2 * b * ds[i]!));
       const k = Math.abs(line.kappa[i]!);
       if (k > 1e-6 && v > Math.sqrt(aLat / k) + 1e-9) cornerOk = false;
