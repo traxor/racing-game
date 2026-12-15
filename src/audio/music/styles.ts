@@ -552,6 +552,7 @@ export function trackIdForMap(mapId: string): TrackId {
     case "pinewood-ridge":
       return "pinewood-ridge";
     case "sunset-canyon":
+    case "iron-gorge":
       return "sunset-canyon";
     case "canal-quarter":
     case "city-test":
