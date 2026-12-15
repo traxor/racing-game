@@ -496,3 +496,24 @@ A car in its 2 s spawn protection (`TrafficFrame.protect`, `car.isProtected`) is
 Skyhammer press) and never a Ram plate push target (`Tactics.ramPush`); bots still drive round it like any car. Bots respawn by the
 same road-anchor rule as players. `Tactics.evalSep`: a still ground hazard that already overlaps the bot is scored by its separation at
 the end of the horizon (else every escape scored the same and the bot stood still in "avoid").
+
+## v31: world hazards, jumps, branches and course phases (`docs/PLAN-v31-maps.md`)
+
+- **Crossings** (`ai/worldHazards.ts`, `TUNING.world.ai`): a bot reads a crossing's schedule the way a driver reads the
+  lights. It reacts only once the warning has started (or the window opens within `warnS + warnLookS`). It predicts its own
+  arrival on the crossing and, when that overlaps the occupied window plus its margin (`marginBaseS` 0.3 s for an expert,
+  growing with the reaction time), caps its speed to stop `holdM` (16 m) before the zone and waits. A seeded roll per (event,
+  cycle) at `mistakeRate x misjudgeScale` makes it ignore the warning (easy ~12%, experts almost never). The cap feeds
+  `Tactics.itemSpeedCap`. A resting boulder or a crane's container is a solid obstacle (`obstacleHalfPadM`).
+- **Mandatory jumps:** the speed profile treats the kicker's lip as a floor (`Ramps.jumpFloor` = `vDesign x aiFloorFactor`), not a
+  cap; a disabled jump (`Jumps.isEnabled`, e.g. Tower Bridge down) has no floor. Bots drop no rear deployables on a run-up, and
+  recovery never rejoins into the gap. The `ramps:` "line passes beside a ramp" check skips a mandatory jump's kicker.
+- **Route branches** (`ai/routes.ts`, `TUNING.ai.route`): `decideM` (220 m) before a fork a bot picks the route with the shorter
+  predicted lap plus a seeded preference (`prefJitterS`) and a repair-kit bonus when hurt (`hurtS`); it commits `commitM` before the
+  fork and stays on a branch to the merge. A branch closed by a course phase, or a crane lane that will be shut when the bot arrives
+  (`entryAheadM`, `closePadS`, `arriveSlackS`), is never chosen. Item boxes, kits and pads on the other lane of a fork are ignored, and
+  bots react only to hazards on their own route piece (the Container Port pack-race jam).
+- **Course phases:** a closed lane span narrows the racing line (`RacingLine`, `TUNING.phases.lineClearM`); bots read the same
+  `CoursePhases.effects()` as the scene.
+- **Checks:** `events:` (expert bots lose at most 1 wreck per 20 crossings), `jump:` and the 8-bot pack races on the new maps,
+  `branches:` (route choice, merges), the grand-lap sector checks (`aiLongScenarios.ts`).

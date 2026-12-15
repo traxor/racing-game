@@ -663,3 +663,24 @@ with a famous tower on it is not enough.
 5. **The Long Haul defaults to 1 lap.**
 
 Still open: the map list itself. Swap or drop any of the six; the shared systems (WP1-7) stand on their own.
+
+## Outcome and deviations (2026-12-15)
+
+All six maps and every engine work package landed on `feat/maps-v31` (12 menu maps). Where the result differs from the plan:
+
+- **Thames Reach:** about 3:02 a lap, 2 laps (plan: ~3:20). Tower Bridge only lowers and half raises. The half-raised leaves are
+  the mandatory jump: `RampSpec.whileJump` builds the kicker only while the jump is enabled, and the deck is flush when it is
+  down. A full raise that closes the road is not built. There is no dedicated granite river wall: the quays come from the land mask.
+- **Five Boroughs:** a grand map (16.7 km, ~6:50, 1 lap) instead of a 9 km circuit. Six strip cuts already remove 2.6 km, and the
+  forks and both bridges were worth keeping. It runs in the grand-map sector checks with The Long Haul. Freight trains at DUMBO
+  are shorter, slower and rarer than first planned.
+- **The Long Haul:** a lap of about 5:00-5:10 against the 6:30 target. There is no dam model: the spillway spray is a force
+  zone. The sun sweep moves the light, not the sky image.
+- **Container Port:** the crane lanes are route branches (two-lane canyons), not lane closures on one road. A crane container
+  shuts one lane on a 42 s cycle, and a car wrecked behind it respawns on the open lane (`roadAnchor.openRoute`). The
+  kicker is half-width (5.4 m) on the deck centre, so the racing line passes beside it.
+- **Iron Gorge:** R150 bends on a 14 m road meet the Lance ratio. The lap-2 quarry blast closes the cliff-side lane through a
+  tapered course phase.
+- **Balance:** the under-fire model counts Seeker hits per minute (3 per minute) instead of 3 per lap, so long laps are not
+  under-weighted and no map is left out of the class order. With it, Bulwark stays second in the order.
+- **WP14 integration** (menu cards, World hazards tutorial chapter, `TUTORIAL_VERSION` 4, `PROTOCOL_VERSION` 13) is the last step.

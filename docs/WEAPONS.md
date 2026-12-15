@@ -627,3 +627,16 @@ For `TUNING.respawn.protectS` (2 s) after a **wreck** respawn (not after a Reset
 IMMUNE number; online `dmg.im`). No knock, blast shove, spin or tumble, no chain wrap, no tether attach, no oil residual or spike
 puncture, no ice fall-through. Homing locks, the Skyhammer pick and the gatling auto-aim do not pick a protected car as a new target
 (a missile already locked keeps flying and bursts harmlessly). Car-to-car and car-to-world contacts still push.
+
+## v31: world hazards (`docs/PLAN-v31-maps.md`)
+
+- A train, aircraft, bascule leaf, crane container or falling boulder that touches a car above `TUNING.world.lethalSpeedMs`
+  (8 m/s relative) deals `TUNING.world.killHp`: a wreck whatever the armour. `HitKind` "world" skips shield sectors; spawn
+  protection still saves the car (it is pushed, not wrecked). Ledger kind "world" (`DMG_KINDS`); a chasm fall is "fell".
+- **Credit:** a scheduled hazard credits nobody. A blast within `rockfall.blastRadiusM` (28 m) of a `triggerByBlast` cliff starts a
+  fall credited to the shooter (`FallPlan.owner`, `worldHit.o`), so a boulder wreck counts as the shooter's KO. Blasts (45 HP by
+  default) and gatling rounds (6 HP) damage a resting boulder (150 HP) until it shatters. A zone can be re-triggered after
+  `retriggerS` (25 s).
+- Mandatory-jump run-ups refuse deployable drops (the drop point slides forward) and carry no item rows.
+- The `balance:` under-fire model counts Seeker hits per minute (`MODEL_HITS_PER_MIN` 3, `src/debug/carScenarios.ts`), not per lap,
+  so a 6-minute lap takes five times the fire of a 75 s one and every menu map weighs the same in the class order.

@@ -9,8 +9,8 @@
 // and Stamford Street past Tate Modern to Waterloo, Westminster Bridge Road past County Hall and the London Eye, over
 // Westminster Bridge, round Parliament Square, up Whitehall to Trafalgar Square and back down Northumberland Avenue.
 //
-// Dev map for now (maps/index.ts DEV_MAPS): the rain, the Tower Bridge bascule and the A / B branches are later work
-// packages (docs/PLAN-v31-maps.md WP4b / WP5); THAMES_BRANCHES is generated here and used by them.
+// A menu map (maps/index.ts MAPS) with rain (WP5), the Tower Bridge bascule and its half-raised jump (WP1 / WP2) and the
+// A / B branches (WP4b); THAMES_BRANCHES is generated here.
 import { buildRoad, filletPolyline, halfWidthAt, nearestArc, roadLength, roadPoseAt } from "./roadDsl";
 import type { RoadSpec } from "./roadDsl";
 import {
@@ -94,7 +94,9 @@ function simplifyRoute(tol: number): [number, number][] {
   for (let i = 1; i <= THAMES_ROUTE.length; i++) {
     const end = i === THAMES_ROUTE.length;
     if (!end && !THAMES_ROUTE[i]![2]) continue;
-    const part = THAMES_ROUTE.slice(from, Math.min(i + 1, THAMES_ROUTE.length)).map(([x, z]) => [x, z] as [number, number]);
+    const part = THAMES_ROUTE.slice(from, Math.min(i + 1, THAMES_ROUTE.length)).map(
+      ([x, z]) => [x, z] as [number, number],
+    );
     const s = simplify(part, tol);
     out.push(...(from === 0 ? s : s.slice(1)));
     from = i;
@@ -109,7 +111,11 @@ const PROTECTED = ["start", "towerBridge", "tbRoad", "tbApproach"];
 
 /** Corners (route points, "x,z" as generated) whose fillet radius is set by hand: the bend after Tower Bridge is a 100 degree turn at the
  *  end of a 300 m straight, which the light classes could not take at the 26 m minimum without running wide (the bot rejoin). */
-const RADIUS_OVERRIDES = new Map<string, number>([["1034.28,-261.8", 46], ["1206.24,467.9", 80], ["1272.46,412.92", 60]]);
+const RADIUS_OVERRIDES = new Map<string, number>([
+  ["1034.28,-261.8", 46],
+  ["1206.24,467.9", 80],
+  ["1272.46,412.92", 60],
+]);
 
 /** Corner fillet radius from the turn angle at each point: gentle kinks of the street line sweep wide, junction corners are
  *  tight (a radius bigger than its legs allow is shrunk to fit: THAMES_FILLET_WARNINGS). */
@@ -127,7 +133,10 @@ function radiusAt(pts: readonly (readonly [number, number])[], i: number): numbe
 
 /** Fillets the polyline; while a corner is squeezed under THAMES_MIN_RADIUS by short legs (OSM junction zigzags, the
  *  collapsed strip cuts) a point of it is dropped (the corner itself, else its neighbour on the shorter leg). */
-function repairCorners(start: [number, number][]): { pts: [number, number][]; fillet: ReturnType<typeof filletPolyline> } {
+function repairCorners(start: [number, number][]): {
+  pts: [number, number][];
+  fillet: ReturnType<typeof filletPolyline>;
+} {
   const keep = new Set(PROTECTED.map((n) => wp(n)).map((i) => `${THAMES_ROUTE[i]![0]},${THAMES_ROUTE[i]![1]}`));
   const locked = (q: readonly [number, number]): boolean => keep.has(`${q[0]},${q[1]}`);
   const pts = start.map((q) => [q[0], q[1]] as [number, number]);
@@ -150,9 +159,16 @@ function repairCorners(start: [number, number][]): { pts: [number, number][]; fi
     }
     if (worst < 0) return { pts, fillet };
     const n = pts.length;
-    const prevLeg = Math.hypot(pts[worst]![0] - pts[(worst - 1 + n) % n]![0], pts[worst]![1] - pts[(worst - 1 + n) % n]![1]);
+    const prevLeg = Math.hypot(
+      pts[worst]![0] - pts[(worst - 1 + n) % n]![0],
+      pts[worst]![1] - pts[(worst - 1 + n) % n]![1],
+    );
     const nextLeg = Math.hypot(pts[worst]![0] - pts[(worst + 1) % n]![0], pts[worst]![1] - pts[(worst + 1) % n]![1]);
-    const order = [worst, prevLeg < nextLeg ? (worst - 1 + n) % n : (worst + 1) % n, prevLeg < nextLeg ? (worst + 1) % n : (worst - 1 + n) % n];
+    const order = [
+      worst,
+      prevLeg < nextLeg ? (worst - 1 + n) % n : (worst + 1) % n,
+      prevLeg < nextLeg ? (worst + 1) % n : (worst - 1 + n) % n,
+    ];
     const victim = order.find((i) => !locked(pts[i]!));
     if (victim === undefined) return { pts, fillet };
     pts.splice(victim, 1);
@@ -289,7 +305,9 @@ const TB_GAP = 26;
 // the towers stand at the middle of the water crossing that holds the named bridge's far end (the OSM way ends on the south bank)
 const TB_CROSS = BRIDGES.find((b) => b.from <= TB_ARC.to && b.to >= TB_ARC.to)!;
 const TB_LIP = Math.round((TB_CROSS.from + TB_CROSS.to) / 2 - TB_GAP / 2);
-const TB_RAMPS: RampSpec[] = [{ distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker", whileJump: true }];
+const TB_RAMPS: RampSpec[] = [
+  { distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker", whileJump: true },
+];
 const TB_EVENTS: WorldEventSpec[] = [
   {
     id: "tower-bridge",
@@ -332,7 +350,12 @@ export const THAMES_B_POINTS: readonly (readonly [number, number])[] = [
 /** Main lap distance of the point `f` (0..1) of the way along branch B (the mapped distance). */
 const bAt = (f: number): number => B_FORK + f * (B_MERGE - B_FORK);
 /** B's rewards: four item rows (the second the widest) and two repair kits, the first by the cathedral. */
-const B_ROWS: ItemRow[] = [0.2, 0.42, 0.62, 0.84].map((f, i) => ({ distance: bAt(f), count: i === 1 ? 5 : 4, spacing: 3.2, branch: "B" }));
+const B_ROWS: ItemRow[] = [0.2, 0.42, 0.62, 0.84].map((f, i) => ({
+  distance: bAt(f),
+  count: i === 1 ? 5 : 4,
+  spacing: 3.2,
+  branch: "B",
+}));
 const BRANCHES: RouteBranchSpec[] = [
   {
     id: "B",
@@ -349,7 +372,14 @@ const PHASES: CoursePhaseSpec[] = [
   {
     id: "tide",
     trigger: { kind: "lap", lap: 2 },
-    changes: [{ kind: "surface", from: lap(arcAfter("temple", -330)) - 60, to: lap(arcAfter("temple", -250)) + 60, surface: "puddle" }],
+    changes: [
+      {
+        kind: "surface",
+        from: lap(arcAfter("temple", -330)) - 60,
+        to: lap(arcAfter("temple", -250)) + 60,
+        surface: "puddle",
+      },
+    ],
   },
 ];
 
@@ -448,7 +478,16 @@ const VIADUCTS: LandmarkSpec[] = (() => {
       const v = dx * Math.sin(heading) + dz * Math.cos(heading);
       if (Math.abs(u) < VIADUCT_HW + 8 && Math.abs(v) < VIADUCT_HD + half + 2) clear = false;
     }
-    if (clear) out.push({ kind: "brickViaduct", x, z, heading, halfWidth: VIADUCT_HW, halfDepth: VIADUCT_HD, heightScale: THAMES_HEIGHT_SCALE });
+    if (clear)
+      out.push({
+        kind: "brickViaduct",
+        x,
+        z,
+        heading,
+        halfWidth: VIADUCT_HW,
+        halfDepth: VIADUCT_HD,
+        heightScale: THAMES_HEIGHT_SCALE,
+      });
   }
   return out;
 })();
@@ -476,7 +515,8 @@ const FOOTPRINTS: CityFootprint[] = (() => {
       const dz = z - f.z;
       const u = dx * c - dz * sn;
       const v = dx * sn + dz * c;
-      if (Math.hypot(Math.max(Math.abs(u) - f.halfWidth, 0), Math.max(Math.abs(v) - f.halfDepth, 0)) < hw + 2.5) return false;
+      if (Math.hypot(Math.max(Math.abs(u) - f.halfWidth, 0), Math.max(Math.abs(v) - f.halfDepth, 0)) < hw + 2.5)
+        return false;
     }
     return true;
   });
