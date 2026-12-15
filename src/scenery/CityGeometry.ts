@@ -267,7 +267,13 @@ type Style = CityBuilding["style"];
 const STYLE_INDEX: Record<Style, number> = { towers: 0, midrise: 1, warehouse: 2, oldtown: 3 };
 
 /** Brick facade (old town, warehouses) or plaster / concrete facade (towers, mid-rise). */
-export function facadeOf(style: Style, stockholm = false, seed = 0, newyork = false): "brick" | "plaster" {
+export function facadeOf(style: Style, stockholm = false, seed = 0, newyork = false, london = false): "brick" | "plaster" {
+  if (london) {
+    // London palette: red / yellow stock brick for the old streets and warehouses, Portland stone (plaster) for mid-rises and towers
+    if (style === "oldtown" || style === "warehouse") return "brick";
+    if (style === "midrise") return ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) % 1 < 0.45 ? "brick" : "plaster";
+    return "plaster";
+  }
   if (newyork) {
     // New York palette: tenements and cast-iron warehouses are brick, three mid-rises in five too; Midtown towers stay glass and stone
     if (style === "oldtown" || style === "warehouse") return "brick";
@@ -839,6 +845,71 @@ export function carriageTemplate(): Soup {
   s.box(0, 1.2, 0.75, 1.5, 0.26, 0.9, 0, horse);
   s.box(0, 2.05, 1.2, 1.9, 0.2, 0.3, 0, horse);
   for (const x of [-0.14, 0.14]) for (const z of [0.5, 1.8]) s.box(x, z, 0, 0.78, 0.05, 0.05, 0, horse);
+  return s;
+}
+
+const LONDON_RED: V3 = [0.72, 0.06, 0.05];
+
+/** Double-decker bus, 9.5 m along local z, 4.3 m tall, red with a cream band. */
+export function busTemplate(): Soup {
+  const s = new Soup();
+  const glass: V3 = [0.08, 0.1, 0.12];
+  const dark: V3 = [0.06, 0.06, 0.07];
+  s.box(0, 0, 0.35, 3.9, 1.3, 4.7, 0, LONDON_RED);
+  s.box(0, 0, 1.0, 0.7, 1.32, 4.5, 0, glass);
+  s.box(0, 0, 2.3, 0.7, 1.32, 4.5, 0, glass);
+  s.box(0, 0, 2.95, 0.3, 1.32, 4.7, 0, [0.9, 0.88, 0.8]);
+  for (const x of [-1.15, 1.15]) for (const z of [-3.2, 3.2]) s.box(x, z, 0, 0.9, 0.12, 0.5, 0, dark);
+  return s;
+}
+
+/** London black cab, 4.6 m along local z. */
+export function blackCabTemplate(): Soup {
+  const s = new Soup();
+  const black: V3 = [0.03, 0.03, 0.04];
+  const glass: V3 = [0.1, 0.12, 0.14];
+  s.box(0, 0, 0.3, 0.95, 0.9, 2.3, 0, black);
+  s.box(0, -0.2, 0.95, 1.1, 0.8, 1.2, 0, glass);
+  s.box(0, -0.2, 1.38, 1.5, 0.8, 1.15, 0, black);
+  s.box(0, -0.2, 1.46, 1.58, 0.2, 0.1, 0, [0.95, 0.95, 0.85]);
+  for (const x of [-0.82, 0.82]) for (const z of [-1.5, 1.4]) s.box(x, z, 0, 0.6, 0.12, 0.32, 0, [0.05, 0.05, 0.06]);
+  return s;
+}
+
+/** K6 phone box, 2.5 m. */
+export function phoneBoxTemplate(): Soup {
+  const s = new Soup();
+  s.box(0, 0, 0, 2.3, 0.45, 0.45, 0, LONDON_RED);
+  s.box(0, 0, 2.3, 2.5, 0.5, 0.5, 0, LONDON_RED);
+  s.box(0, 0.05, 0.4, 1.9, 0.38, 0.38, 0, [0.7, 0.8, 0.85], false);
+  return s;
+}
+
+/** Pillar box, 1.5 m. */
+export function pillarBoxTemplate(): Soup {
+  const s = new Soup();
+  s.tube([0, 0, 0], [0, 1.35, 0], 0.32, 0.3, 10, LONDON_RED, false, true);
+  s.tube([0, 1.35, 0], [0, 1.5, 0], 0.34, 0.1, 10, LONDON_RED, false, true);
+  return s;
+}
+
+/** Dolphin lamp post, 6 m: a fluted black column with dolphins at the foot and a lantern on a scroll arm. */
+export function dolphinLampTemplate(): Soup {
+  const s = new Soup();
+  const iron: V3 = [0.04, 0.07, 0.05];
+  s.tube([0, 0, 0], [0, 0.9, 0], 0.26, 0.2, 8, iron, false, true);
+  s.tube([0, 0.9, 0], [0, 5.4, 0], 0.11, 0.07, 8, iron, false, true);
+  s.tube([0, 5.4, 0], [0, 6.1, 0], 0.2, 0.12, 8, [0.95, 0.92, 0.75], false, true);
+  s.box(0, 0.3, 0.4, 0.5, 0.12, 0.3, 0, iron);
+  return s;
+}
+
+/** Belisha beacon: black-and-white striped post with an amber globe, 3 m. */
+export function belishaTemplate(): Soup {
+  const s = new Soup();
+  for (let i = 0; i < 6; i++)
+    s.tube([0, i * 0.4, 0], [0, (i + 1) * 0.4, 0], 0.07, 0.07, 8, i % 2 ? [0.05, 0.05, 0.05] : [0.93, 0.93, 0.9], false, i === 5);
+  s.tube([0, 2.4, 0], [0, 3.0, 0], 0.2, 0.2, 10, [0.98, 0.7, 0.1], false, true);
   return s;
 }
 
