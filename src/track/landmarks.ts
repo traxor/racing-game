@@ -54,7 +54,7 @@ export const LANDMARK_NOMINAL: Record<LandmarkKind, { hw: number; hd: number }> 
   klaraKyrka: { hw: 15, hd: 33 },
   ...NEW_YORK_NOMINAL,
   // Thames Reach (London): the extents of the models in LandmarkModelsLondon.ts
-  palaceOfWestminster: { hw: 134, hd: 51 },
+  palaceOfWestminster: { hw: 134, hd: 44 },
   towerBridge: { hw: 19, hd: 122 },
   londonEye: { hw: 66, hd: 14 },
   nelsonsColumn: { hw: 6.5, hd: 6.5 },
@@ -63,9 +63,20 @@ export const LANDMARK_NOMINAL: Record<LandmarkKind, { hw: number; hd: number }> 
   monument: { hw: 3.6, hd: 3.6 },
   countyHall: { hw: 113, hd: 52 },
   nationalGallery: { hw: 96, hd: 69 },
-  tateModern: { hw: 83, hd: 61 },
+  tateModern: { hw: 83, hd: 46 },
   shard: { hw: 40.5, hd: 30.5 },
   gherkin: { hw: 28.5, hd: 28.5 },
+  somersetHouse: { hw: 67, hd: 57 },
+  cleopatrasNeedle: { hw: 3, hd: 5.5 },
+  hmsBelfast: { hw: 10, hd: 94 },
+  towerOfLondon: { hw: 96, hd: 76 },
+  horseGuards: { hw: 31, hd: 10 },
+  admiraltyArch: { hw: 61, hd: 15 },
+  millenniumBridge: { hw: 4, hd: 163 },
+  cenotaph: { hw: 2.4, hd: 4.2 },
+  walkieTalkie: { hw: 20, hd: 29 },
+  cheesegrater: { hw: 16, hd: 27 },
+  btTower: { hw: 13, hd: 13 },
 };
 
 /** Where Riksdagshuset's arch / passage gap is left clear in the nominal model when the spec has no `passage`. */
@@ -165,10 +176,10 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
   klaraKyrka: [B(-9, 9, -22, 22, 17), B(-15, 15, -4, 6, 17), B(-7, 7, -33, -21, 56)],
   ...NEW_YORK_SOLIDS,
   palaceOfWestminster: [
-    B(-118, 112, -50, -24, 24), // the river front
-    B(-100, 100, -24, 36, 18), // the main body
-    B(112.5, 127.5, -43.5, -28.5, 96), // Elizabeth Tower
-    B(-131.5, -108.5, -37.5, -14.5, 98.5), // Victoria Tower
+    B(-118, 112, -42.5, -16.5, 24), // the river front
+    B(-100, 100, -16.5, 43.5, 18), // the main body
+    B(112.5, 127.5, -36, -21, 96), // Elizabeth Tower
+    B(-131.5, -108.5, -30, -7, 98.5), // Victoria Tower
   ],
   towerBridge: [
     B(-17.5, 17.5, 21.7, 39.3, 64), // the two towers (clipped at the road's passage)
@@ -218,13 +229,24 @@ const SOLIDS: Record<LandmarkKind, NominalBox[]> = {
     B(-80, 80, 0, 60, 14), // the rear galleries
   ],
   tateModern: [
-    B(-82, 82, -30, 14, 33), // the turbine hall block
-    B(-4.6, 4.6, -12.6, -3.4, 99), // the chimney
-    B(-52, 52, 16, 60, 24), // the Switch House
-    B(-40, 40, 22, 54, 64),
+    B(-82, 82, -45, -1, 33), // the turbine hall block
+    B(-4.6, 4.6, -27.6, -18.4, 99), // the chimney
+    B(-52, 52, 1, 45, 24), // the Switch House
+    B(-40, 40, 7, 39, 64),
   ],
   shard: [B(-40, 40, -30, 30, 7), B(-26, 26, -26, 26, 120)],
   gherkin: [B(-28, 28, -28, 28, 6), B(-16, 16, -16, 16, 60)],
+  somersetHouse: [B(-67, 67, -52, -34, 22), B(-67, 67, 34, 52, 24), B(-67, -49, -34, 34, 22), B(49, 67, -34, 34, 22)],
+  cleopatrasNeedle: [B(-1.6, 1.6, -1.6, 1.6, 21)],
+  hmsBelfast: [B(-9, 9, -90, 90, 11), B(-6, 6, 19, 37, 24), B(-4, 4, 2, 14, 27), B(-4, 4, -20, -8, 27)],
+  towerOfLondon: [B(-93, -87, -73, 73, 12), B(87, 93, -73, 73, 12), B(-90, 90, -73, -67, 12), B(-90, 90, 67, 73, 12), B(-10, 22, -12, 24, 37)],
+  horseGuards: [B(-30, 30, -8, 8, 14), B(-28, -12, -9, 9, 15), B(12, 28, -9, 9, 15), B(-4.4, 4.4, -3.4, 5.4, 23)],
+  admiraltyArch: [B(-60, -6, -14, 14, 20), B(6, 60, -14, 14, 20)],
+  millenniumBridge: [B(-2.6, 2.6, -65, -59, 7), B(-2.6, 2.6, 59, 65, 7)],
+  cenotaph: [B(-2.2, 2.2, -3.4, 3.4, 11)],
+  walkieTalkie: [B(-14, 14, -20, 20, 100)],
+  cheesegrater: [B(-15, 15, -26, 26, 60)],
+  btTower: [B(-7.5, 7.5, -7.5, 7.5, 120)],
 };
 
 /** The nominal solids of a kind in LOCAL coordinates of the spec (applies the swap, the passage clip). */
