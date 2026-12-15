@@ -190,7 +190,7 @@ for (let x = -1000; x <= 1000; x += 125) {
       shape: "box",
       size: [55, 20, 4],
       direction: [0, 1, 0.15],
-      strength: 3200,
+      strength: 2700,
       duty: {
         period: LANDING.periodS,
         offset: LANDING.offsetS + landingTimeAt(x) - WAKE_ON_S * 0.35,

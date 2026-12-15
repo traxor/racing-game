@@ -27,6 +27,7 @@ export const MAPS: readonly MapDefinition[] = [
   SKYLINE_LOOP,
   FROSTLINE_PASS,
   STOCKHOLM,
+  MERIDIAN,
 ];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
@@ -43,7 +44,18 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, THAMES_REACH, EVENTS_TEST, BRANCH_TEST, MERIDIAN];
+export const DEV_MAPS: readonly MapDefinition[] = [
+  TEST_OVAL,
+  CITY_TEST,
+  CITY_TEST_NIGHT,
+  NYC_LANDMARKS,
+  JUMP_TEST,
+  RAIN_TEST,
+  LONG_TEST,
+  THAMES_REACH,
+  EVENTS_TEST,
+  BRANCH_TEST,
+];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
