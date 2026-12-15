@@ -15,6 +15,7 @@ export type TrackId =
   | "stockholm"
   | "long-haul"
   | "meridian-international"
+  | "thames-reach"
   | "menu";
 export const RACE_TRACKS: TrackId[] = [
   "test-oval",
@@ -26,6 +27,7 @@ export const RACE_TRACKS: TrackId[] = [
   "stockholm",
   "long-haul",
   "meridian-international",
+  "thames-reach",
 ];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
@@ -574,6 +576,58 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { pad: 1.1, arp: 1.2, power: 0.6, master: 0.9 },
     }),
   },
+  // Thames Reach: rain-slick London garage, E minor, 134 bpm, a shuffled broken kit, deep sub bass, gated chord
+  // stabs and a dark detuned lead under wet, short reverbs.
+  "thames-reach": {
+    id: "thames-reach",
+    kind: "race",
+    bpm: 134,
+    tonic: 4,
+    mode: "minor",
+    seed: 6121,
+    progressions: [
+      [0, 5, 6, 4],
+      [0, 3, 5, 6],
+      [5, 4, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "funk",
+    swing: 0.12,
+    bass: "sub",
+    arp: "gated",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c2, c4, c6],
+    leadGlide: true,
+    leadLow: 64,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 55,
+      kickDecay: 0.3,
+      kickDrive: 2.0,
+      snareTone: 210,
+      snareDecay: 0.2,
+      hatCut: 8200,
+      bassCutoff: 520,
+      bassDrive: 2.4,
+      padDetune: 12,
+      padClosed: 800,
+      padOpen: 4200,
+      arpCutoff: 2400,
+      arpDecay: 0.12,
+      leadCutoff: 3400,
+      leadVibrato: 5,
+      leadDetune: 11,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.42,
+      reverbSeconds: 2.2,
+      reverbDamp: 0.45,
+      duck: { bass: 0.6, pad: 0.6, arp: 0.4 },
+      mix: { pad: 1.15, arp: 1.0, power: 0.6, lead: 1.1, master: 0.92 },
+    }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu",
@@ -679,6 +733,8 @@ export function trackIdForMap(mapId: string): TrackId {
       return "long-haul";
     case "meridian-international":
       return "meridian-international";
+    case "thames-reach":
+      return "thames-reach";
     default:
       return "test-oval";
   }

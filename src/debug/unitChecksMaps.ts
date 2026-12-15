@@ -556,6 +556,7 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
       r.eq(`${map.id}: one frame per ramp`, track.rampFrames.length, map.ramps.length);
       track.rampFrames.forEach((fr, i) => {
         const spec = fr.spec;
+        track.setRampActive(i, true); // a `whileJump` kicker is checked as it stands while its jump is on
         const [a0, a1] = rampExtent(spec);
         let topErr = 0;
         let rayErr = 0;
@@ -747,7 +748,7 @@ function menuMapChecks(r: UnitRecorder): void {
     menuMaps(false).map((m) => m.id),
     MAPS.map((m) => m.id),
   );
-  r.eq("menuMaps: eight real maps", MAPS.length, 8);
+  r.eq("menuMaps: nine real maps", MAPS.length, 9);
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),

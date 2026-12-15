@@ -19,6 +19,7 @@ import {
   towerOfLondon,
   horseGuards,
   admiraltyArch,
+  brickViaduct,
   millenniumBridge,
   cenotaph,
   walkieTalkie,
@@ -1395,6 +1396,9 @@ export function buildModel(kind: LandmarkKind, opt: ModelOptions): ModelSoups {
       break;
     case "admiraltyArch":
       admiraltyArch(m);
+      break;
+    case "brickViaduct":
+      brickViaduct(m);
       break;
     case "millenniumBridge":
       millenniumBridge(m);

@@ -71,6 +71,9 @@ export interface RampSpec {
    *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
    *  water below. Default 0 (no gap). */
   gap?: number;
+  /** v31: a kicker that exists only while its mandatory jump is enabled (a bascule's half-raised state): its collider and look
+   *  are off and the road is flush while the jump is off (`Track.setRampActive`, switched with the jump). Default false. */
+  whileJump?: boolean;
   /** v31 WP4b: the ramp stands on this branch (`distance` is the mapped main lap distance). Default: the main road. */
   branch?: string;
 }
@@ -145,6 +148,12 @@ export interface CitySpec {
   /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
    *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
   reach?: number;
+  /** Seeded grid lots are never built over water (terrain below the water level at the centre or a corner): a river or a harbour
+   *  stays open beside a bridge. Default false (the older maps keep their placement). */
+  lotsDry?: boolean;
+  /** Rows of street trees along arc ranges (lap distances): one tree every `spacing` metres (default 14) on the `side` of the road
+   *  (+1 right, -1 left), on the pavement. Only the London palette draws them (an Embankment's planes). */
+  treeRows?: { from: number; to: number; side: 1 | -1; spacing?: number }[];
   /** Side-street stubs (asphalt rectangles with a traffic light at each unbacked grid street mouth along the boundary).
    *  Default true; false for a map whose streets are not the grid (Stockholm): the boundary blockades are all railings,
    *  and no traffic lights. */
@@ -239,7 +248,8 @@ export type LandmarkKind =
   | "cenotaph"
   | "walkieTalkie"
   | "cheesegrater"
-  | "btTower";
+  | "btTower"
+  | "brickViaduct";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale
@@ -501,6 +511,8 @@ export interface TerrainSpec {
    *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
    *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
   land?: { polygons: [number, number][][]; bedDepth: number };
+  /** false: the water draws no planar reflection (a murky river in rain; saves a pass and its warm-up). Default true. */
+  waterMirror?: boolean;
   /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
   frozen?: FrozenLakeSpec;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and

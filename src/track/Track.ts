@@ -280,6 +280,8 @@ export class Track implements TrackLayout {
   readonly tunnels: TunnelSpec[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
+  /** Per ramp: false for a `whileJump` kicker whose jump is off (no collider, no look, no height). */
+  private readonly rampOn: boolean[] = [];
   /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
   readonly rampGaps: RampGap[] = [];
   /** Mandatory jumps resolved on this track (MapDefinition.jumps, src/track/jumps.ts); empty on most maps. */
@@ -413,6 +415,7 @@ export class Track implements TrackLayout {
       const piece = pieceOf(r.branch);
       this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral, 0, piece) });
       this.rampFrames.push(rampFrameOf(r, this.frameOfPiece(piece, r.distance)));
+      this.rampOn.push(!r.whileJump);
     }
     this.rampObjects = new Ramps(scene, this.rampFrames, { lite: opts.lite, colliders: opts.colliders });
     this.visuals.ramps.push(...this.rampObjects.tops);
@@ -713,12 +716,21 @@ export class Track implements TrackLayout {
       const y = roadSurfaceHeight(h, h.lateral);
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
-    for (const fr of this.rampFrames) {
-      const y = rampTopHeight(fr, x, z);
+    for (let r = 0; r < this.rampFrames.length; r++) {
+      if (!this.rampOn[r]) continue;
+      const y = rampTopHeight(this.rampFrames[r]!, x, z);
       if (y === null) continue;
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
     return best;
+  }
+
+  /** Switches a `RampSpec.whileJump` kicker (its collider, look and height); a no-op for any other ramp. */
+  setRampActive(i: number, on: boolean): void {
+    const spec = this.rampFrames[i]?.spec;
+    if (!spec?.whileJump) return;
+    this.rampOn[i] = on;
+    this.rampObjects.setActive(i, on);
   }
 
   /** Open water at (x, z): below the water level with no ice over it. A frozen lake is not open water (an ice hole is, docs/PLAN-v8-snow.md WP2b). */

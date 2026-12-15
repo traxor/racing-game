@@ -850,29 +850,38 @@ export function carriageTemplate(): Soup {
 
 const LONDON_RED: V3 = [0.72, 0.06, 0.05];
 
-/** Double-decker bus, 9.5 m along local z, 4.3 m tall, red with a cream band. */
+/** Double-decker bus (Routemaster-like), 9.5 m along local z, 4.4 m tall: red body, cream band between the decks, black window
+ *  strips on both decks (each side), a stepped rounded roof, a dark front screen and four wheels. */
 export function busTemplate(): Soup {
   const s = new Soup();
-  const glass: V3 = [0.08, 0.1, 0.12];
-  const dark: V3 = [0.06, 0.06, 0.07];
-  s.box(0, 0, 0.35, 3.9, 1.3, 4.7, 0, LONDON_RED);
-  s.box(0, 0, 1.0, 0.7, 1.32, 4.5, 0, glass);
-  s.box(0, 0, 2.3, 0.7, 1.32, 4.5, 0, glass);
-  s.box(0, 0, 2.95, 0.3, 1.32, 4.7, 0, [0.9, 0.88, 0.8]);
-  for (const x of [-1.15, 1.15]) for (const z of [-3.2, 3.2]) s.box(x, z, 0, 0.9, 0.12, 0.5, 0, dark);
+  const glass: V3 = [0.03, 0.04, 0.05];
+  const dark: V3 = [0.05, 0.05, 0.06];
+  const cream: V3 = [0.86, 0.82, 0.7];
+  s.box(0, 0, 0.45, 3.05, 1.25, 4.7, 0, LONDON_RED); // the red body (the ends stay red)
+  s.box(0, 0, 1.55, 0.75, 1.3, 4.45, 0, glass); // lower window strips (the sides)
+  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 1.55, 0.75, 1.34, 0.12, 0, LONDON_RED); // window pillars
+  s.box(0, 0, 2.3, 0.35, 1.3, 4.5, 0, cream); // the band between the decks
+  s.box(0, 0, 2.65, 0.8, 1.28, 4.45, 0, glass); // upper window strips
+  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 2.65, 0.8, 1.32, 0.12, 0, LONDON_RED);
+  s.box(0, 0, 3.95, 0.3, 1.05, 4.5, 0, LONDON_RED); // the rounded roof, stepped in
+  s.box(0, 0, 4.2, 0.12, 0.7, 4.2, 0, [0.5, 0.12, 0.1]);
+  s.box(0, 4.7, 1.0, 1.4, 0.9, 0.06, 0, glass); // the front screen
+  for (const x of [-1.15, 1.15]) for (const z of [-3.1, 3.2]) s.box(x, z, 0, 0.95, 0.14, 0.55, 0, dark); // wheels
   return s;
 }
 
-/** London black cab, 4.6 m along local z. */
+/** London black cab, 4.6 m along local z: a tall rounded body, the high roof, the TAXI sign and a dark cabin. */
 export function blackCabTemplate(): Soup {
   const s = new Soup();
   const black: V3 = [0.03, 0.03, 0.04];
-  const glass: V3 = [0.1, 0.12, 0.14];
-  s.box(0, 0, 0.3, 0.95, 0.9, 2.3, 0, black);
-  s.box(0, -0.2, 0.95, 1.1, 0.8, 1.2, 0, glass);
-  s.box(0, -0.2, 1.38, 1.5, 0.8, 1.15, 0, black);
-  s.box(0, -0.2, 1.46, 1.58, 0.2, 0.1, 0, [0.95, 0.95, 0.85]);
-  for (const x of [-0.82, 0.82]) for (const z of [-1.5, 1.4]) s.box(x, z, 0, 0.6, 0.12, 0.32, 0, [0.05, 0.05, 0.06]);
+  const glass: V3 = [0.09, 0.11, 0.13];
+  s.box(0, 0, 0.3, 0.8, 0.9, 2.3, 0, black); // the lower body
+  s.box(0, -0.35, 1.1, 0.75, 0.82, 1.45, 0, glass); // the tall cabin glass
+  s.box(0, -0.35, 1.8, 0.1, 0.85, 1.5, 0, black); // the roof
+  s.box(0, 1.55, 1.1, 0.4, 0.8, 0.8, 0, black); // the bonnet block (the cab nose)
+  s.box(0, -0.35, 1.9, 0.14, 0.32, 0.12, 0, [0.95, 0.95, 0.85]); // the roof sign
+  s.box(0, 2.3, 0.5, 0.2, 0.7, 0.06, 0, [0.95, 0.95, 0.85]); // the grille
+  for (const x of [-0.82, 0.82]) for (const z of [-1.5, 1.5]) s.box(x, z, 0, 0.62, 0.13, 0.34, 0, [0.05, 0.05, 0.06]);
   return s;
 }
 

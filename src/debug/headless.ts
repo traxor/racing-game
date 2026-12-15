@@ -21,6 +21,7 @@ import { runRepairScenarios } from "./repairScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runMeridianScenarios } from "./meridianScenarios";
+import { runThamesScenarios } from "./thamesScenarios";
 import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
@@ -132,6 +133,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["rockfall", runRockfallScenarios],
     // Meridian International: aircraft crossings, take-off / landing pass, jet blast and wake zones ("meridian:").
     ["meridian", runMeridianScenarios],
+    // Thames Reach: the Tower Bridge bascule, the Blackfriars A / B branches and the tide ("thames:").
+    ["thames", runThamesScenarios],
     // Route branches and course phases on the dev map branch-test ("branches:", "phases:").
     ["branches", runBranchScenarios],
     ["phases", runPhaseScenarios],

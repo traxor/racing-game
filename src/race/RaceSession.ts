@@ -1043,7 +1043,12 @@ export class RaceSession implements GameContext {
     if (!this.headless)
       this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     this.jumps = new Jumps(track.jumps);
-    if (this.worldHazards) this.worldHazards.onBasculeJump = (id, on) => this.jumps.setEnabled(id, on);
+    if (this.worldHazards)
+      this.worldHazards.onBasculeJump = (id, on) => {
+        this.jumps.setEnabled(id, on);
+        const plan = this.jumps.plans.find((p) => p.id === id);
+        if (plan) track.setRampActive(plan.rampIndex, on); // a `whileJump` kicker rides the jump
+      };
     if (this.worldHazards)
       this.worldHazards.onBasculeUp = (id, up) => {
         if (up) this.phaseRt?.fire(id);
