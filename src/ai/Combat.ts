@@ -948,6 +948,15 @@ export class Combat {
   }
 
   /** Is waypoint `idx` in a corner, or does one turn in within `ahead` m? (A braking zone for the bot's purposes.) */
+  /** Is lap distance `s` inside a corner of the racing line? */
+  private static inCornerAt(track: TrackLayout, s: number): boolean {
+    const n = racingLine(track).n;
+    const L = track.length;
+    const idx = Math.round(((((s % L) + L) % L) / L) * n) % n;
+    for (const c of cornersOf(track)) if ((idx - c.start + n) % n <= (c.end - c.start + n) % n) return true;
+    return false;
+  }
+
   private static nearCorner(track: TrackLayout, idx: number, ahead: number): boolean {
     const n = racingLine(track).n;
     const h = track.length / n;
@@ -1210,7 +1219,9 @@ export class Combat {
       if (
         id === "barrier" &&
         Math.abs(f.d[j]! - f.d[me]!) <= C.deployLineM &&
-        behind / Math.max(f.vAlong[j]!, C.deployBarrierMinSpeedMs) < C.deployBarrierReactS
+        (behind / Math.max(f.vAlong[j]!, C.deployBarrierMinSpeedMs) < C.deployBarrierReactS ||
+          // ... nor round a corner: a chaser still in the corner behind cannot see it until it is on it
+          (behind <= C.deployBarrierBlindM && Combat.inCornerAt(track, f.s[j]!)))
       )
         unfair = true;
     }

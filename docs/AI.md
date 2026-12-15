@@ -176,8 +176,9 @@ most `deployLineM` ("a similar line"). Where: oil and spikes want a braking zone
 corner near); the mine goes at once. After `itemPatienceS` plus the reaction time any of them goes anyway. The leader keeps the
 item until a chaser shows up; a bot further back also unloads it at a racer within `deployFarM` behind after `deployHoldCapS`
 (so a held item does not sit for the whole race). A barrier is only dropped when a racer on the line could not reach it within `deployBarrierReactS` (1.2 s at its speed, at
-least `deployBarrierMinSpeedMs`): a block dropped on a chaser is a wall, not a hazard; the unload path obeys the same
-rule. The press is the Secondary button (`pressingSecondary`, shared with
+least `deployBarrierMinSpeedMs`) and none on the line within `deployBarrierBlindM` (80 m) is still in a corner (it cannot see
+a barrier dropped past the exit; one at the Meridian runway corner wedged a pack of four): a block dropped on a chaser is a wall,
+not a hazard; the unload path obeys the same rule. The press is the Secondary button (`pressingSecondary`, shared with
 flares); `counts.deployed` and `counts.byItem[id]` count the drops.
 
 **Avoiding** (`HazardAwareness`, `WorldView` hazard arrays, `Tactics.addHazards`): the session fills the world view with

@@ -1552,6 +1552,7 @@ export const TUNING = {
       deployNarrowHalfM: 6.5, // m: a road this narrow (half width) is also a good place for oil and spikes
       deployBarrierReactS: 1.2, // s: a barrier is only dropped when the chaser would take at least this long to reach it (it is a wall: time to see it and steer)
       deployBarrierMinSpeedMs: 10, // m/s: the chaser's speed is taken as at least this for that time
+      deployBarrierBlindM: 80, // m: nor while a chaser on that line this close behind is still in a corner (it cannot see the barrier)
       deployHoldCapS: 20, // s: a bot that is not the leader unloads a deployable at a racer within deployFarM after this long
       deployFarM: 70, // m
       deployIceWaitM: 200, // m: a bot holding a mine waits for an ice lane that starts within this distance (a mine on ice makes a hole)
