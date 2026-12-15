@@ -3,12 +3,20 @@
 // membership mask, so nothing is created or compiled during a race), surface changes become Track surface overrides
 // (logical: grip and bots; the road look is built once), and `closedPieces` / `closures` are what the bots read.
 // Owned by a RaceSession: `tick` runs in the sim step (leader's lap, race time), `activate` is the replica's / the
-// server event's way in. Deterministic and DOM-free (the visuals are plain boxes).
+// server event's way in. Deterministic and DOM-free (the visuals are plain boxes; a "debris" closure is a pile of boulders,
+// thin instances over the rockfall's boulder shape, built only with `rubble`: not headless). A tapered closure
+// (`innerEnd`) slants its segments along the taper, so cars meet one straight edge, no staircase.
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { Matrix } from "@babylonjs/core/Maths/math.vector";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import type { Material } from "@babylonjs/core/Materials/material";
+import { mulberry32 } from "../core/rng";
+import { boulderMesh } from "../effects/worldModels";
 import { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
@@ -17,15 +25,18 @@ import { TUNING } from "../config/tuning";
 import type { MapDefinition } from "../maps/types";
 import type { Track } from "../track/Track";
 import { CollisionGroup } from "../types";
-import { CoursePhases, closureKey, closureVariants } from "./CoursePhases";
+import { CoursePhases, closureKey, closureOf, closureVariants } from "./CoursePhases";
 import type { LaneClosure } from "./CoursePhases";
 
 const SEGMENT_M = 8;
 
 /** Ids of the branches a phase closes with a blockade (not `plug: false`: a crane's container blocks that road). */
-function plugBranches(specs: readonly { changes: readonly { kind: string; branch?: string; closed?: boolean; plug?: boolean }[] }[]): string[] {
+function plugBranches(
+  specs: readonly { changes: readonly { kind: string; branch?: string; closed?: boolean; plug?: boolean }[] }[],
+): string[] {
   const out: string[] = [];
-  for (const s of specs) for (const c of s.changes) if (c.kind === "branch" && c.closed && c.plug !== false && c.branch) out.push(c.branch);
+  for (const s of specs)
+    for (const c of s.changes) if (c.kind === "branch" && c.closed && c.plug !== false && c.branch) out.push(c.branch);
   return out;
 }
 
@@ -44,8 +55,14 @@ const PROP_COLOR: Record<LaneClosure["prop"], [number, number, number]> = {
 };
 
 /** Identity of a blockade: the closure it stands for. */
-const laneKey = (c: { ref: string; from: number; to: number; lateralFrom: number; lateralTo: number; piece: number }): string =>
-  `lane:${c.ref}:${c.piece}:${c.from}:${c.to}:${c.lateralFrom}:${c.lateralTo}`;
+const laneKey = (c: LaneClosure): string =>
+  `lane:${c.ref}:${c.piece}:${c.from}:${c.to}:${c.lateralFrom}:${c.lateralTo}:${c.innerAt[0]}:${c.innerAt[1]}`;
+
+/** Rubble: boulder radius range (m), boulders per square metre of closed road, how far the pile rises above the collider. */
+const RUBBLE_R: [number, number] = [0.45, 1.05];
+const RUBBLE_DENSITY = 0.55;
+/** Boulder shapes in the pile (one mesh each, seeds of `boulderMesh`). */
+const RUBBLE_SHAPES = 3;
 
 export class PhaseRuntime {
   readonly phases: CoursePhases;
@@ -54,11 +71,17 @@ export class PhaseRuntime {
   private closedSet: ReadonlySet<number> = new Set();
   private closureList: readonly LaneClosure[] = [];
   private closureKeyText = "";
+  /** The rubble's boulder meshes (thin-instanced, one per shape and blockade) and its own material (until `useSceneryRock`). */
+  private readonly rubble: Mesh[] = [];
+  private rubbleMat: PBRMaterial | null = null;
+  private rubbleShapes: VertexData[] | null = null;
 
   constructor(
     private readonly scene: Scene,
     private readonly track: Track,
     map: MapDefinition,
+    /** `rubble`: draw "debris" closures as boulder piles (the browser; the sim and the server draw nothing). */
+    private readonly opts: { rubble?: boolean } = {},
   ) {
     const pieceOf = (id: string | undefined): number => track.pieceOfBranch(id);
     this.phases = new CoursePhases(map.phases ?? [], pieceOf);
@@ -78,15 +101,7 @@ export class PhaseRuntime {
     for (const spec of map.phases ?? []) {
       for (const c of spec.changes) {
         if (c.kind === "closeLane") {
-          const cl: LaneClosure = {
-            ref: spec.id,
-            from: c.from,
-            to: c.to,
-            lateralFrom: Math.min(c.lateralFrom, c.lateralTo),
-            lateralTo: Math.max(c.lateralFrom, c.lateralTo),
-            piece: pieceOf(c.branch),
-            prop: c.prop ?? "cones",
-          };
+          const cl = closureOf(spec.id, c, pieceOf);
           const key = laneKey(cl);
           if (built.has(key)) continue;
           built.add(key);
@@ -124,13 +139,30 @@ export class PhaseRuntime {
     return this.phases.active;
   }
 
-  private addSegment(b: Blockade, d: number, lateral: number, width: number, depth: number, piece: number, mat: StandardMaterial): void {
+  /** One collider box (and its look) at lap distance `d`, `lateral` from the centreline; `yaw` turns it off the road heading
+   *  (a tapered closure's slant). `hidden`: the box only collides (a rubble pile draws the closure). */
+  private addSegment(
+    b: Blockade,
+    d: number,
+    lateral: number,
+    width: number,
+    depth: number,
+    piece: number,
+    mat: StandardMaterial,
+    yaw = 0,
+    hidden = false,
+  ): void {
     const H = TUNING.phases.blockadeHeight;
     const spot = this.track.spotAt(d, lateral, 0, piece);
-    const mesh = CreateBox(`blockade${this.blockades.length}_${b.meshes.length}`, { width, height: H, depth }, this.scene);
+    const mesh = CreateBox(
+      `blockade${this.blockades.length}_${b.meshes.length}`,
+      { width, height: H, depth },
+      this.scene,
+    );
     mesh.position.set(spot.position.x, spot.position.y + H / 2, spot.position.z);
-    mesh.rotationQuaternion = Quaternion.RotationYawPitchRoll(spot.heading, 0, 0);
+    mesh.rotationQuaternion = Quaternion.RotationYawPitchRoll(spot.heading + yaw, 0, 0);
     mesh.material = mat;
+    mesh.isVisible = !hidden;
     mesh.isPickable = false;
     mesh.computeWorldMatrix(true);
     const body = new PhysicsBody(mesh, PhysicsMotionType.STATIC, false, this.scene);
@@ -150,9 +182,113 @@ export class PhaseRuntime {
     const span = c.to - c.from;
     const n = Math.max(1, Math.ceil(span / SEGMENT_M));
     const seg = span / n;
-    for (let i = 0; i < n; i++)
-      this.addSegment(b, c.from + seg * (i + 0.5), (c.lateralFrom + c.lateralTo) / 2, c.lateralTo - c.lateralFrom, seg + 0.3, c.piece, mat);
+    const [e0, e1] = c.innerAt;
+    // the outer edge: the bound that is not the inner one (a right-hand closure's upper bound)
+    const outer = Math.abs(c.lateralFrom) <= Math.abs(c.lateralTo) ? c.lateralTo : c.lateralFrom;
+    const rubble = c.prop === "debris" && this.opts.rubble === true;
+    const pile: { d: number; lat: number; w: number; depth: number; yaw: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      // the inner edge over this segment (straight from e0 at `from` to e1 at `to`); the box spans it to the outer edge,
+      // turned by the slant so neighbouring boxes meet on one straight line
+      const a = e0 + ((e1 - e0) * i) / n;
+      const z = e0 + ((e1 - e0) * (i + 1)) / n;
+      const mid = (a + z) / 2;
+      const width = Math.max(0.6, Math.abs(outer - mid));
+      const lat = mid + (Math.sign(outer - mid) * width) / 2;
+      const yaw = Math.atan2(z - a, seg);
+      this.addSegment(b, c.from + seg * (i + 0.5), lat, width, seg + 0.3, c.piece, mat, yaw, rubble);
+      if (rubble) pile.push({ d: c.from + seg * (i + 0.5), lat, w: width, depth: seg + 0.3, yaw });
+    }
+    if (rubble) this.buildRubble(b, key, pile, c.piece, Math.sign(outer - (e0 + e1) / 2) || 1);
     this.blockades.push(b);
+  }
+
+  /**
+   * A pile of boulders over the segments of a "debris" closure: seeded by the closure's key, bigger and higher towards the
+   * outer edge (the blast threw them off the cliff side), the smallest along the inner edge so the pile meets the open lane
+   * low. One thin-instanced mesh per boulder shape; switched on and off with the blockade.
+   */
+  private buildRubble(
+    b: Blockade,
+    key: string,
+    segs: readonly { d: number; lat: number; w: number; depth: number; yaw: number }[],
+    piece: number,
+    outSign: number,
+  ): void {
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+    const rnd = mulberry32(h);
+    const shapes = (this.rubbleShapes ??= Array.from({ length: RUBBLE_SHAPES }, (_, k) => {
+      const raw = boulderMesh(k + 11);
+      const vd = new VertexData();
+      vd.positions = raw.pos;
+      vd.normals = raw.nor;
+      vd.uvs = raw.uv;
+      vd.indices = raw.idx;
+      return vd;
+    }));
+    const mat = (this.rubbleMat ??= (() => {
+      const m = new PBRMaterial("phaseRubble", this.scene);
+      m.albedoColor = new Color3(0.38, 0.35, 0.32); // the rockfall's boulders (and the scenery's rock fallback)
+      m.metallic = 0;
+      m.roughness = 0.9;
+      return m;
+    })());
+    const per: number[][] = shapes.map(() => []);
+    const M = new Matrix();
+    const q = new Quaternion();
+    const s3 = new Vector3();
+    const p3 = new Vector3();
+    // one boulder: `u` 0 = the inner edge .. 1 = the outer, `along` metres along the segment, lifted by `lift` (a second layer)
+    const place = (sg: (typeof segs)[number], u: number, along: number, r: number, lift: number): void => {
+      const across = (u - 0.5) * sg.w * outSign;
+      // the segment is turned by its slant: step along its own axis
+      const dAlong = along * Math.cos(sg.yaw) - across * Math.sin(sg.yaw);
+      const latOff = across * Math.cos(sg.yaw) + along * Math.sin(sg.yaw);
+      const spot = this.track.spotAt(sg.d + dAlong, sg.lat + latOff, 0, piece);
+      // squashed a little and sunk by a third: rocks lying on the road, not balls on it
+      s3.set(r * (0.9 + 0.3 * rnd()), r * (0.65 + 0.25 * rnd()), r * (0.9 + 0.3 * rnd()));
+      Quaternion.RotationYawPitchRollToRef(rnd() * Math.PI * 2, (rnd() - 0.5) * 0.6, (rnd() - 0.5) * 0.6, q);
+      p3.set(spot.position.x, spot.position.y + s3.y * 0.35 + lift, spot.position.z);
+      Matrix.ComposeToRef(s3, q, p3, M);
+      per[Math.floor(rnd() * shapes.length) % shapes.length]!.push(...M.asArray());
+    };
+    const H = TUNING.phases.blockadeHeight;
+    for (const sg of segs) {
+      // the inner edge: a row of mid-size boulders just inside it, so the edge a car meets reads as rock
+      const edgeU = Math.min(0.5, 0.45 / sg.w);
+      for (let along = -sg.depth / 2 + 0.5; along < sg.depth / 2; along += 1.1 + 0.4 * rnd())
+        place(sg, edgeU, along, 0.55 + 0.2 * rnd(), 0);
+      const count = Math.max(2, Math.round(sg.w * sg.depth * RUBBLE_DENSITY));
+      for (let k = 0; k < count; k++) {
+        const u = rnd(); // 0 = the inner edge, 1 = the outer
+        const along = (rnd() - 0.5) * sg.depth;
+        const r = RUBBLE_R[0] + (RUBBLE_R[1] - RUBBLE_R[0]) * (0.25 + 0.75 * u) * (0.6 + 0.4 * rnd());
+        place(sg, u, along, r, 0);
+        // away from the edge, a second boulder on top brings the pile up to the collider's height
+        if (u > 0.3 && rnd() < 0.6) place(sg, u, along + (rnd() - 0.5), r * 0.7, H * (0.35 + 0.3 * u));
+      }
+    }
+    per.forEach((data, k) => {
+      if (data.length === 0) return;
+      const mesh = new Mesh(`phaseRubble${this.blockades.length}_${k}`, this.scene);
+      shapes[k]!.applyToMesh(mesh);
+      mesh.material = mat;
+      mesh.isPickable = false;
+      mesh.thinInstanceSetBuffer("matrix", new Float32Array(data), 16, true);
+      mesh.setEnabled(false);
+      b.meshes.push(mesh);
+      this.rubble.push(mesh);
+    });
+  }
+
+  /** Use the scenery's rock material for the rubble once the scenery exists (the rockfall's boulders do the same). */
+  useSceneryRock(): void {
+    const m: Material | null = this.scene.getMaterialByName("rockFallbackMat");
+    if (!m || !this.rubbleMat) return;
+    for (const r of this.rubble) r.material = m;
+    this.rubbleMat.dispose();
+    this.rubbleMat = null;
   }
 
   /** A closed branch is plugged across its own road where it has parted from the main road (the roads overlap near the fork). */
@@ -236,6 +372,9 @@ export class PhaseRuntime {
     this.blockades.length = 0;
     for (const m of this.materials) m.dispose();
     this.materials.length = 0;
+    this.rubbleMat?.dispose();
+    this.rubbleMat = null;
+    this.rubble.length = 0;
     this.track.clearSurfaceOverrides();
   }
 }

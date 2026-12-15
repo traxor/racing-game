@@ -340,7 +340,7 @@ export function* terrainHeightsGen(
   const flat = spec.flatMargin;
   const blend = Math.max(0.01, spec.blendWidth);
   const reach = roads.maxHalfWidth + flat + blend;
-  const capReach = roads.maxHalfWidth + cell;
+  const capReach = spec.roadCap === false ? 0 : roads.maxHalfWidth + cell; // TerrainSpec.roadCap: on unless the map opts out
   const capHits: RoadHit[] = [];
   const wallRise = spec.wallRise ?? 0;
   const wallStart = spec.wallRiseStart ?? 0;

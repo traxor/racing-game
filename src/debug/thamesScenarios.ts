@@ -44,6 +44,7 @@ async function withSession(
   racers: RacerSpec[],
   laps: number,
   fn: (r: Rec, s: RaceSession) => void,
+  rngSeed?: number,
 ): Promise<{ rec: Rec; error?: string }> {
   const rec = new Rec();
   let error: string | undefined;
@@ -56,6 +57,7 @@ async function withSession(
     dummies: false,
     racers,
     laps,
+    rngSeed,
   });
   try {
     session.debug.reset();
@@ -72,7 +74,11 @@ async function withSession(
 const ext = (n: number): RacerSpec[] =>
   Array.from({ length: n }, (_, i) => ({ name: `R${i}`, control: "external" as const, carClass: "striker" as const }));
 
-const state = (s: RaceSession): string => s.debug.worldEvents().find((e) => e.id === "tower-bridge")!.detail.split(" ")[1] ?? "";
+const state = (s: RaceSession): string =>
+  s.debug
+    .worldEvents()
+    .find((e) => e.id === "tower-bridge")!
+    .detail.split(" ")[1] ?? "";
 
 export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = false): Promise<ScenarioResult[]> {
   const want = (n: string): boolean => !filter || n.toLowerCase().includes(filter.toLowerCase());
@@ -80,10 +86,21 @@ export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = fa
   const log = (m: string): void => {
     if (verbose) console.log(m);
   };
-  const add = async (name: string, racers: RacerSpec[], laps: number, fn: (r: Rec, s: RaceSession) => void): Promise<void> => {
+  const add = async (
+    name: string,
+    racers: RacerSpec[],
+    laps: number,
+    fn: (r: Rec, s: RaceSession) => void,
+    rngSeed?: number,
+  ): Promise<void> => {
     if (!want(name)) return;
-    const { rec, error } = await withSession(ctx, racers, laps, fn);
-    results.push({ name, ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok), checks: rec.checks, error });
+    const { rec, error } = await withSession(ctx, racers, laps, fn, rngSeed);
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
   };
 
   await add(THAMES_SCENARIO_NAMES[0]!, ext(1), 2, (r, s) => {
@@ -125,7 +142,12 @@ export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = fa
       s.debug.advance(DT);
       best = Math.max(best, s.track.nearest(car.position).progress * s.track.length);
     }
-    r.ok("a car past the raised leaves lands beyond the bridge gap", best > lip + THAMES_TB.gap + 5, best.toFixed(0), `> ${lip + THAMES_TB.gap + 5}`);
+    r.ok(
+      "a car past the raised leaves lands beyond the bridge gap",
+      best > lip + THAMES_TB.gap + 5,
+      best.toFixed(0),
+      `> ${lip + THAMES_TB.gap + 5}`,
+    );
   });
 
   await add(THAMES_SCENARIO_NAMES[2]!, ext(1), 2, (r, s) => {
@@ -158,18 +180,32 @@ export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = fa
           // within 100 m of a mouth the nearest road is a toss-up
           if (!(lap > bi.from - 160 && lap < bi.from + 160) && !(lap > bi.to - 160 && lap < bi.to + 160)) {
             used[i]!.add(n.piece ?? 0);
-            if (i === 0 && n.piece === bi.piece && Math.round(t / DT) % 30 === 0) log(`  A car on piece B at lap distance ${lap.toFixed(0)} (B ${bi.from.toFixed(0)}..${bi.to.toFixed(0)}) at ${s.racers[0]!.position.x.toFixed(0)},${s.racers[0]!.position.z.toFixed(0)} t ${t.toFixed(0)}`);
+            if (i === 0 && n.piece === bi.piece && Math.round(t / DT) % 30 === 0)
+              log(
+                `  A car on piece B at lap distance ${lap.toFixed(0)} (B ${bi.from.toFixed(0)}..${bi.to.toFixed(0)}) at ${s.racers[0]!.position.x.toFixed(0)},${s.racers[0]!.position.z.toFixed(0)} t ${t.toFixed(0)}`,
+              );
           }
           if (snap.racers[i]!.finished && done[i] === 0) done[i] = snap.raceTime;
           if (Math.round(t / DT) % 6 === 0 && s.captureNet().raceStates[i]!.wrongWay) wrong++;
         }
         if (snap.racers.every((x) => x.finished)) break;
       }
-      log(`  thames lap: A ${done[0]!.toFixed(1)} s, B ${done[1]!.toFixed(1)} s, pieces ${used.map((u) => [...u]).join(" | ")}`);
-      s.debug.snapshot().racers.forEach((x, i) => r.ok(`racer ${i} (${x.name}) finishes the lap`, x.finished, String(x.finished), "true"));
+      log(
+        `  thames lap: A ${done[0]!.toFixed(1)} s, B ${done[1]!.toFixed(1)} s, pieces ${used.map((u) => [...u]).join(" | ")}`,
+      );
+      s.debug
+        .snapshot()
+        .racers.forEach((x, i) =>
+          r.ok(`racer ${i} (${x.name}) finishes the lap`, x.finished, String(x.finished), "true"),
+        );
       r.ok("viaA never drove B", !used[0]!.has(bi.piece), [...used[0]!].join(","), "no B");
       r.ok("viaB drove B", used[1]!.has(bi.piece), [...used[1]!].join(","), "has B");
-      r.ok("B costs a few seconds, not a minute (autopilot lap time difference)", done[1]! - done[0]! < 30, (done[1]! - done[0]!).toFixed(1), "< 30");
+      r.ok(
+        "B costs a few seconds, not a minute (autopilot lap time difference)",
+        done[1]! - done[0]! < 30,
+        (done[1]! - done[0]!).toFixed(1),
+        "< 30",
+      );
       r.range("wrong-way samples", wrong, 0, 0, 0);
     },
   );
@@ -215,13 +251,23 @@ export async function runThamesScenarios(ctx: Ctx, filter?: string, verbose = fa
         if (s.debug.snapshot().racers.every((x) => x.finished)) break;
       }
       const snap = s.debug.snapshot();
-      log(`  thames pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((x) => x.finished).length}, A by ${viaA.size} bots, B by ${viaB.size}, wrong ${wrong}, missed ${missed}`);
-      r.ok("every bot finishes the race", snap.racers.every((x) => x.finished), `${snap.racers.filter((x) => x.finished).length} of ${n}`, `${n}`);
+      log(
+        `  thames pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((x) => x.finished).length}, A by ${viaA.size} bots, B by ${viaB.size}, wrong ${wrong}, missed ${missed}`,
+      );
+      r.ok(
+        "every bot finishes the race",
+        snap.racers.every((x) => x.finished),
+        `${snap.racers.filter((x) => x.finished).length} of ${n}`,
+        `${n}`,
+      );
       r.ok("bots drive branch A (the main road)", viaA.size > 0, String(viaA.size), "> 0");
       r.ok("bots drive branch B", viaB.size > 0, String(viaB.size), "> 0");
       r.range("wrong-way samples", wrong, 0, 0, 0);
       r.range("missed-gate samples", missed, 0, 0, 0);
     },
+    // a race seed whose route preferences send two of the eight slots to Blackfriars (B is ~2.3 s slower; the preference is
+    // +-TUNING.ai.route.prefJitterS per bot and race, BotDriver.routeSeed); at the default seed no slot prefers it
+    2,
   );
 
   return results;

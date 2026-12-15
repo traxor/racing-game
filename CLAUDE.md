@@ -42,7 +42,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
     Grand maps default to 1 lap; phones use the reduced-detail profile.
   - **Maps:** **Container Port** (~1.6 km, ~55 s, 6 laps: container canyons as two-lane branches, gantry cranes that drop a
     container across a lane, straddle carriers, a figure eight over a container bridge with a half-width kicker);
-    **Iron Gorge** (~4.6 km, ~1:57: three level crossings, quarry rockfall and a lap-2 blast that closes a lane, a rock tunnel and a
+    **Iron Gorge** (~4.6 km, ~1:57: three level crossings, quarry rockfall and a lap-2 blast that closes a lane (a boulder pile with straight tapers: `"debris"` closures draw as rubble,
+    `closeLane.innerEnd` slants the edge), a rock tunnel and a
     mandatory jump over the collapsed bridge; the railway runs level through crossing 3 in cuttings (`TerrainSpec.cuts`) and two
     tunnels whose lit mouths end in a solid dark wall); **Meridian International** (airport, 5.4 km, ~2:11: taxiway crossings with
     airliners, a lethal landing that rolls out along the runway straight (`AircraftEventSpec.rollout`, bots move beside it), jet

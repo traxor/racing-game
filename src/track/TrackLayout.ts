@@ -47,6 +47,9 @@ export interface Checkpoint {
   heading: number;
   /** Half the gate length, metres (road half-width + TUNING.race.checkpoints.margin). */
   halfSpan: number;
+  /** Metres above the gate a crossing still counts (absent: `TUNING.race.checkpoints.heightWindow`, as below it). Set on a gate
+   *  with no other road level over it (`openSkyGates`): a car blown or bounced over it still passes it. */
+  above?: number;
   /** v31 WP4b: the route piece this gate stands on (absent = the main road). */
   piece?: number;
   /** v31 WP4b: the same gate on each branch that covers its distance (same index and `distance`): passing the gate or

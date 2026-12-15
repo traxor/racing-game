@@ -160,6 +160,19 @@ export const MANHATTAN = {
  * deck; a masonry block under the roadway runs `length` past the end. The piers are solid (they stand at the road edge).
  */
 export const ANCHORAGE = { length: 42, cableV: 26, pierHalfV: 9, pierTopRise: 6 };
+/** How far (nominal metres along the bridge axis) a suspension bridge's model may run past its nominal half depth: the
+ *  anchorage block (its length + 2 m of batter) stands beyond the deck end. Its pier colliders end at cableV + pierHalfV. */
+export const ANCHORAGE_REACH = ANCHORAGE.length + 2;
+/** And how far (nominal metres) it may stand out to each side: the battered anchorage block is wider than the deck. */
+export const ANCHORAGE_SIDE = 4.5;
+/** The kinds that carry anchorages past their nominal half depth (the decks run on to the gate beam). */
+export const ANCHORED_KINDS: ReadonlySet<NewYorkKind> = new Set([
+  "brooklynBridge",
+  "brooklynDeck",
+  "manhattanBridge",
+  "manhattanDeck",
+  "williamsburgBridge",
+]);
 /** Signed lateral extents [u0, u1] of each bridge's two anchorage piers. The Brooklyn road runs through the +u tower arch
  *  (u ~ 8.3, up to 8.9 m half width at the ends): its +u pier stands beyond it, and the cables end in a gate beam over
  *  the road between the piers. */

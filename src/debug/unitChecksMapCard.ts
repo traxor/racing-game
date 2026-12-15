@@ -1,6 +1,6 @@
 // unit: map cards (v31 WP14, src/ui/menu/mapCard.ts): every menu map gets the expected size class, a lap estimate in range
 // and the hazard icons its data implies; the rail sorts Sprint, Circuit, Grand.
-import { MAPS } from "../maps";
+import { DEV_MAPS, MAPS } from "../maps";
 import { buildSetupModel, setupMapOf } from "../ui/menu/raceSetupModel";
 import type { SetupInput } from "../ui/menu/raceSetupModel";
 import { HAZARD_ICON_INNER } from "../ui/menu/hazardIcons";
@@ -58,27 +58,23 @@ function sorting(r: UnitRecorder): void {
     car: { classId: "striker", color: [0.1, 0.2, 0.3], isDefault: true },
   };
   const rail = buildSetupModel(input).rail;
-  const order = rail.map((x) => x.sizeLabel);
-  const rank = (s: string): number => ["Sprint", "Circuit", "Grand"].indexOf(s);
+  r.eq(
+    "rail keeps the menu order (maps/index.ts MAPS: mixed sizes and settings)",
+    rail.map((x) => x.id).join(","),
+    MAPS.map((m) => m.id).join(","),
+  );
+  // the order mixes sizes: no long run of one size (at most 3 in a row)
+  let run = 1;
+  let longest = 1;
+  for (let i = 1; i < rail.length; i++) {
+    run = rail[i]!.sizeLabel === rail[i - 1]!.sizeLabel ? run + 1 : 1;
+    longest = Math.max(longest, run);
+  }
+  r.ok("rail mixes the sizes (at most 3 of a size in a row)", longest <= 3, `${longest}`, "<= 3");
+  const withDev = buildSetupModel({ ...input, maps: [...MAPS, ...DEV_MAPS].reverse().map(setupMapOf) }).rail;
   r.ok(
-    "rail sorted Sprint, Circuit, Grand",
-    order.every((s, i) => i === 0 || rank(order[i - 1]!) <= rank(s)),
-  );
-  r.eq(
-    "rail keeps the menu order inside a size",
-    rail
-      .slice(0, 3)
-      .map((x) => x.id)
-      .join(","),
-    "pinewood-ridge,sunset-canyon,canal-quarter",
-  );
-  r.eq(
-    "grand maps come last",
-    rail
-      .slice(-2)
-      .map((x) => x.id)
-      .join(","),
-    "long-haul,five-boroughs",
+    "dev maps come last",
+    withDev.slice(-DEV_MAPS.length).every((x) => DEV_MAPS.some((m) => m.id === x.id)),
   );
   r.eq("rail keeps every map", rail.length, MAPS.length);
 }
@@ -86,6 +82,6 @@ function sorting(r: UnitRecorder): void {
 export function mapCardSuites(): UnitSuite[] {
   return [
     { name: "unit: map cards (size, lap time, hazards)", run: cards },
-    { name: "unit: map cards sort the rail by size", run: sorting },
+    { name: "unit: map cards keep the menu order, dev maps last", run: sorting },
   ];
 }

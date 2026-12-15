@@ -12,6 +12,33 @@ export interface LaneClosure extends LayoutClosure {
   /** The id of the phase that closed it (`openLane` refers to it). */
   ref: string;
   prop: "cones" | "barrier" | "debris";
+  /** The blockade's inner edge (the bound nearer the centreline) at `from` and at `to`: equal unless the spec tapers it
+   *  (`innerEnd`). `lateralFrom` / `lateralTo` cover the whole span (the bots' rectangle). */
+  innerAt: [number, number];
+}
+
+/** The closure a `closeLane` change of phase `ref` stands for (bots, blockades and keys all use this one). */
+export function closureOf(
+  ref: string,
+  c: Extract<CoursePhaseSpec["changes"][number], { kind: "closeLane" }>,
+  pieceOf: PieceOf,
+): LaneClosure {
+  const lo = Math.min(c.lateralFrom, c.lateralTo);
+  const hi = Math.max(c.lateralFrom, c.lateralTo);
+  // the inner edge: the bound nearer the centreline (a right-hand closure's lower bound, a left-hand one's upper)
+  const innerLow = Math.abs(lo) <= Math.abs(hi);
+  const start = innerLow ? lo : hi;
+  const end = c.innerEnd ?? start;
+  return {
+    ref,
+    from: c.from,
+    to: c.to,
+    lateralFrom: innerLow ? Math.min(lo, end) : lo,
+    lateralTo: innerLow ? hi : Math.max(hi, end),
+    piece: pieceOf(c.branch),
+    prop: c.prop ?? "cones",
+    innerAt: [start, end],
+  };
 }
 
 export interface SurfaceChange {
@@ -35,7 +62,11 @@ export const NO_PHASE_EFFECTS: PhaseEffects = { closures: [], surfaces: [], clos
 export type PieceOf = (branch: string | undefined) => number;
 
 /** Applies the changes of the `active` phases (ids, in activation order) to an empty course. */
-export function effectsOf(specs: readonly CoursePhaseSpec[], active: readonly string[], pieceOf: PieceOf): PhaseEffects {
+export function effectsOf(
+  specs: readonly CoursePhaseSpec[],
+  active: readonly string[],
+  pieceOf: PieceOf,
+): PhaseEffects {
   let closures: LaneClosure[] = [];
   const surfaces: SurfaceChange[] = [];
   const closed = new Set<string>();
@@ -44,15 +75,7 @@ export function effectsOf(specs: readonly CoursePhaseSpec[], active: readonly st
     if (!spec) continue;
     for (const c of spec.changes) {
       if (c.kind === "closeLane") {
-        closures.push({
-          ref: spec.id,
-          from: c.from,
-          to: c.to,
-          lateralFrom: Math.min(c.lateralFrom, c.lateralTo),
-          lateralTo: Math.max(c.lateralFrom, c.lateralTo),
-          piece: pieceOf(c.branch),
-          prop: c.prop ?? "cones",
-        });
+        closures.push(closureOf(spec.id, c, pieceOf));
       } else if (c.kind === "openLane") closures = closures.filter((l) => l.ref !== c.ref);
       else if (c.kind === "surface")
         surfaces.push({ from: c.from, to: c.to, surface: c.surface, piece: pieceOf(c.branch) });
@@ -82,8 +105,10 @@ export function phaseProblems(specs: readonly CoursePhaseSpec[], branchIds: read
     if (s.trigger.kind === "time" && !(s.trigger.t >= 0)) out.push(`${s.id}: negative time trigger`);
     for (const c of s.changes) {
       if (c.kind === "closeLane" && !(c.to > c.from)) out.push(`${s.id}: closeLane range ${c.from}..${c.to}`);
-      if (c.kind === "openLane" && !specs.some((o) => o.id === c.ref)) out.push(`${s.id}: openLane of unknown ${c.ref}`);
-      if (c.kind === "branch" && c.branch !== MAIN_ROUTE_ID && !branchIds.includes(c.branch)) out.push(`${s.id}: unknown branch ${c.branch}`);
+      if (c.kind === "openLane" && !specs.some((o) => o.id === c.ref))
+        out.push(`${s.id}: openLane of unknown ${c.ref}`);
+      if (c.kind === "branch" && c.branch !== MAIN_ROUTE_ID && !branchIds.includes(c.branch))
+        out.push(`${s.id}: unknown branch ${c.branch}`);
       if ((c.kind === "closeLane" || c.kind === "surface") && c.branch !== undefined && !branchIds.includes(c.branch))
         out.push(`${s.id}: unknown branch ${c.branch}`);
     }

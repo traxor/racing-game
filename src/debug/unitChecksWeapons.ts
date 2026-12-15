@@ -82,7 +82,7 @@ import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
 import type { BotSkill } from "../ai/types";
 import { NET_HAZARD_KINDS, isNetHazard } from "../net/protocol";
 import type { NetHazard, NetSnapshot } from "../net/protocol";
-import { holdHeightY, launchPitchY } from "../weapons/dumbFire";
+import { FLOOR_LOOK_M, holdHeightY, launchPitchY, terrainFloorSlope } from "../weapons/dumbFire";
 import type { Weapon } from "../weapons/Weapon";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -434,6 +434,27 @@ function dumbFireChecks(r: UnitRecorder): void {
   );
   r.eq("dumb fire: launch pitch follows the nose", launchPitchY(0.2, 1), 0.2);
   r.eq("dumb fire: launched backward the pitch flips", launchPitchY(0.2, -1), -0.2);
+  // the terrain floor of a homing missile: the least slope that clears the ground ahead
+  r.ok(
+    "terrain floor: flat ground well below: no constraint",
+    terrainFloorSlope(5, [0, 0, 0], FLOOR_LOOK_M, 3, 0.4) < 0,
+  );
+  r.near(
+    "terrain floor: a road rising 1 in 5 from under the missile",
+    terrainFloorSlope(0.4, [0.6, 1.4, 2.8], FLOOR_LOOK_M, 3, 0.4),
+    0.2,
+    1e-9,
+  );
+  r.near(
+    "terrain floor: the steepest sample decides (a crest 7 m ahead)",
+    terrainFloorSlope(1, [0.5, 3, 1], FLOOR_LOOK_M, 3, 0.4),
+    (3.4 - 1) / 7,
+    1e-9,
+  );
+  r.ok(
+    "terrain floor: no samples (the target is closer than the first)",
+    terrainFloorSlope(1, [9, 9, 9], FLOOR_LOOK_M, 0, 0.4) === -Infinity,
+  );
   r.eq(
     "dumb fire: the launch pitch is clamped",
     [launchPitchY(0.9, 1), launchPitchY(-0.9, 1)],

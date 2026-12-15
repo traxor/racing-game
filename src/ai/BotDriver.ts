@@ -35,7 +35,7 @@ export class BotDriver {
   private readonly humanModel: HumanModel;
   private readonly tactics: Tactics;
   private readonly recovery = new Recovery();
-  private readonly routes: RouteChooser;
+  private routes: RouteChooser;
   /** The route piece the car physically stands on (0 = the main road), from the last `input`. */
   private physPiece = 0;
   private readonly combatMind: Combat;
@@ -61,7 +61,7 @@ export class BotDriver {
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);
-    this.routes = new RouteChooser(this.seedFor(), this.spec);
+    this.routes = new RouteChooser(this.routeSeed(), this.spec);
     this.tactics = new Tactics(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind = new Combat(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
@@ -69,6 +69,22 @@ export class BotDriver {
 
   private seedFor(): number {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  /** The race's item seed (RaceSession rngSeed); only the route preference reads it (see routeSeed). */
+  private raceSeed: number = TUNING.sim.rngSeed;
+
+  /** The route preference's seed: the bot's own, mixed with the race's seed, so a grid slot does not prefer the same branch in
+   *  every race (a menu or server race draws a fresh seed). At the default seed it is the bot's own: the sim is unchanged. */
+  private routeSeed(): number {
+    return (this.seedFor() ^ (this.raceSeed ^ TUNING.sim.rngSeed)) >>> 0;
+  }
+
+  /** Sets the race's seed (the session, before each race's reset) and rebuilds the route preference from it. */
+  setRaceSeed(seed: number): void {
+    if (seed === this.raceSeed) return;
+    this.raceSeed = seed;
+    this.routes = new RouteChooser(this.routeSeed(), this.spec);
   }
 
   /** The route piece this bot is driving (0 = the main road; debug / scenarios). */

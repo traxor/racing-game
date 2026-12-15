@@ -452,7 +452,7 @@ function ambienceChecks(r: UnitRecorder): void {
   );
   r.eq(
     "every map has a theme (forest, canyon, cityDay, cityNight, alpine, test)",
-    ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]),
+    ALL_MAPS.map((m) => [m.id, ambienceThemeForMap(m.id)]).sort((a, b) => a[0]!.localeCompare(b[0]!)),
     [
       ["pinewood-ridge", "forest"],
       ["sunset-canyon", "canyon"],
@@ -476,7 +476,9 @@ function ambienceChecks(r: UnitRecorder): void {
       ["events-test", "test"],
       ["branch-test", "test"],
       ["training-grounds", "test"],
-    ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)),
+    ]
+      .filter(([id]) => ALL_MAPS.some((m) => m.id === id))
+      .sort((a, b) => a[0]!.localeCompare(b[0]!)), // by id: the check is the theme per map, not the menu order
   );
   r.eq("unknown map falls back to the test bed", ambienceThemeForMap("nope"), "test");
 

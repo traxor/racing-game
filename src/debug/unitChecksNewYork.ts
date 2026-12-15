@@ -6,7 +6,15 @@ import type { LandmarkKind, LandmarkSpec } from "../maps/types";
 import { Soup } from "../scenery/CityGeometry";
 import { LANDMARK_MATS, buildModel, modelBounds, modelOptions, placeLandmark } from "../scenery/LandmarkModels";
 import { LANDMARK_NOMINAL, landmarkBoxes } from "../track/landmarks";
-import { NEW_YORK_BUDGET, NEW_YORK_KINDS, NEW_YORK_TIER } from "../track/landmarksNewYork";
+import {
+  ANCHORAGE,
+  ANCHORAGE_REACH,
+  ANCHORAGE_SIDE,
+  ANCHORED_KINDS,
+  NEW_YORK_BUDGET,
+  NEW_YORK_KINDS,
+  NEW_YORK_TIER,
+} from "../track/landmarksNewYork";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -59,6 +67,11 @@ function colliders(r: UnitRecorder): void {
     const none = kind.endsWith("Deck") || kind === "williamsburgBridge";
     r.range(`${kind}: collider boxes`, boxes.length, none ? 0 : 1, 16);
     let worst = 0;
+    // a suspension bridge's anchorage piers stand past the deck end (ANCHORAGE): allowed along the bridge axis only
+    const overV = ANCHORED_KINDS.has(kind)
+      ? (ANCHORAGE.cableV + ANCHORAGE.pierHalfV) * (spec.halfDepth / LANDMARK_NOMINAL[kind].hd)
+      : 0;
+    const overU = ANCHORED_KINDS.has(kind) ? ANCHORAGE_SIDE * (spec.halfWidth / LANDMARK_NOMINAL[kind].hw) : 0;
     for (const b of boxes) {
       const c = Math.cos(b.heading);
       const s = Math.sin(b.heading);
@@ -73,7 +86,7 @@ function colliders(r: UnitRecorder): void {
           b.x + su * b.halfWidth * c + sv * b.halfDepth * s,
           b.z - su * b.halfWidth * s + sv * b.halfDepth * c,
         );
-        worst = Math.max(worst, Math.abs(u) - spec.halfWidth, Math.abs(v) - spec.halfDepth);
+        worst = Math.max(worst, Math.abs(u) - spec.halfWidth - overU, Math.abs(v) - spec.halfDepth - overV);
       }
     }
     r.ok(`${kind}: boxes inside the footprint (+0.5 m)`, worst <= 0.5, worst.toFixed(3), "<= 0.5");
@@ -116,7 +129,9 @@ function models(r: UnitRecorder): void {
       const model = buildModel(kind, modelOptions(spec, detail));
       const nom = LANDMARK_NOMINAL[kind];
       const b = modelBounds(model);
-      const over = Math.max(-b.minU - nom.hw, b.maxU - nom.hw, -b.minV - nom.hd, b.maxV - nom.hd);
+      const reach = nom.hd + (ANCHORED_KINDS.has(kind) ? ANCHORAGE_REACH : 0); // anchorages past the deck end
+      const side = nom.hw + (ANCHORED_KINDS.has(kind) ? ANCHORAGE_SIDE : 0);
+      const over = Math.max(-b.minU - side, b.maxU - side, -b.minV - reach, b.maxV - reach);
       r.ok(`${kind} (detail ${detail}): inside the nominal footprint (+1 m)`, over <= 1, over.toFixed(3), "<= 1");
       // the model must also fill it: the widest extent reaches 55% of the nominal half extent on each axis
       const fillU = Math.max(-b.minU, b.maxU) / nom.hw;

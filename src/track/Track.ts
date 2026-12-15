@@ -22,7 +22,7 @@ import { buildCityLayoutGen, FOUNTAIN_RIM_HEIGHT } from "./City";
 import type { CityLayout } from "./City";
 import { bayHeight } from "./containerYard";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
-import { generateCheckpoints } from "./Checkpoints";
+import { generateCheckpoints, openSkyGates } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
 import { inRampGap, rampFrameOf, rampGap, rampTopHeight } from "./rampFlight";
 import { jumpGaps, jumpTerrainRanges, jumpZones, planJumps } from "./jumps";
@@ -449,6 +449,7 @@ export class Track implements TrackLayout {
     for (const p of map.repairKits ?? []) this.repairKitSpots.push(this.placement(p).position);
     this.checkpoints = generateCheckpoints(sp, map);
     if (this.branchRoutes.length > 0) pairGates(this.checkpoints, this.branchRoutes, TUNING.race.checkpoints.margin);
+    openSkyGates(this.checkpoints, [sp, ...this.branchRoutes.map((b) => b.spline)]);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
     // a copy: the solid placement is memoised per map, and the city buildings are appended below
     this.obstacles = [...pre.solid.obstacles];

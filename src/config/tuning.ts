@@ -1668,7 +1668,7 @@ export const TUNING = {
       reverseMaxKmh: 14, // the brake pedal is released above this reverse speed
       cooldownSeconds: 1, // no stuck detection this long after an attempt
       attempts: 3, // failed attempts within attemptWindowS, then the reset button
-      attemptWindowS: 15,
+      attemptWindowS: 20, // a drive-back-into-it cycle of ~5.3 s (nose in to a container stack, Container Port) still ends in a reset
       giveUpSeconds: 25, // s in a row out of the racing state (rejoin / wrong way / unstuck cycling): press reset (v22)
       resetPressSeconds: 0.12, // the reset button is held this long (a person's press)
       // --- flipped, water, wrecked
@@ -2362,6 +2362,7 @@ export const TUNING = {
       apexCurvature: 1 / 90, // 1/m, only corners tighter than this attract a gate
       margin: 8, // m beyond the road edge on each side
       heightWindow: 4, // m above/below the road height (separates the decks of a crossover)
+      openSkyAbove: 12, // m above a gate with no other road level over it (a car thrown up by a blast still passes it)
       wrongWaySeconds: 1.5,
     },
   },

@@ -248,7 +248,16 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
                 );
               }
             }
-            if (st[i]!.missed) missedTicks++;
+            if (st[i]!.missed) {
+              missedTicks++;
+              if (verbose) {
+                const nn = session.track.nearest(session.racers[i]!.position);
+                const rs = session.debug.snapshot().racers[i]!;
+                console.log(
+                  `  missed gate: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)} next ${session.debug.snapshot().racers[i]!.nextCheckpoint} v ${rs.speedKmh.toFixed(0)} wrecked ${rs.wrecked}`,
+                );
+              }
+            }
           }
         }
         if (session.debug.snapshot().racers.every((r) => r.finished)) break;

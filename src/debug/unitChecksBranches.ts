@@ -3,16 +3,18 @@
 // tests live in `branches:` / `phases:` (src/debug/branchScenarios.ts).
 import { BRANCH_TEST, BRANCH_TEST_LENGTH } from "../maps/branchTest";
 import type { CoursePhaseSpec, RouteBranchSpec } from "../maps/types";
-import {
-  CoursePhases,
-  closureKey,
-  closureVariants,
-  effectsOf,
-  phaseProblems,
-} from "../race/CoursePhases";
+import { closureOf, CoursePhases, closureKey, closureVariants, effectsOf, phaseProblems } from "../race/CoursePhases";
 import { TUNING } from "../config/tuning";
 import { TrackSpline } from "../track/TrackSpline";
-import { arcOfLap, barriersWithGaps, branchLengthProblem, branchProblem, buildBranch, mapToLap, pairGates } from "../track/branches";
+import {
+  arcOfLap,
+  barriersWithGaps,
+  branchLengthProblem,
+  branchProblem,
+  buildBranch,
+  mapToLap,
+  pairGates,
+} from "../track/branches";
 import type { BranchRoute } from "../track/branches";
 import type { Checkpoint } from "../track/TrackLayout";
 import type { UnitSuite } from "./unitChecks";
@@ -105,7 +107,11 @@ function pairing(r: UnitRecorder): void {
   r.eq("gate 0 is never twinned", gates[0]!.alts, undefined);
   const both = [gate(0, 0), gate(1, 300)];
   pairGates(both, [fakeBranch(1, 100, 500, 300), fakeBranch(2, 200, 600, 300)], 2);
-  r.eq("overlapping ranges (rejected by branchProblem anyway) give a twin each", both[1]!.alts?.map((g) => g.piece), [1, 2]);
+  r.eq(
+    "overlapping ranges (rejected by branchProblem anyway) give a twin each",
+    both[1]!.alts?.map((g) => g.piece),
+    [1, 2],
+  );
 }
 
 function validation(r: UnitRecorder): void {
@@ -119,17 +125,36 @@ function validation(r: UnitRecorder): void {
     ],
   });
   r.eq("one branch is fine", branchProblem([spec("a", 100, 400)], 1000), null);
-  r.eq("three branches are the limit", branchProblem([spec("a", 0, 100), spec("b", 200, 300), spec("c", 400, 500)], 1000), null);
+  r.eq(
+    "three branches are the limit",
+    branchProblem([spec("a", 0, 100), spec("b", 200, 300), spec("c", 400, 500)], 1000),
+    null,
+  );
   r.ok(
     "four branches are refused",
-    (branchProblem([spec("a", 0, 100), spec("b", 200, 300), spec("c", 400, 500), spec("d", 600, 700)], 1000) ?? "").includes("more than"),
+    (
+      branchProblem([spec("a", 0, 100), spec("b", 200, 300), spec("c", 400, 500), spec("d", 600, 700)], 1000) ?? ""
+    ).includes("more than"),
   );
-  r.ok("nested / overlapping branches are refused", (branchProblem([spec("a", 100, 500), spec("b", 300, 600)], 1000) ?? "").includes("overlap"));
+  r.ok(
+    "nested / overlapping branches are refused",
+    (branchProblem([spec("a", 100, 500), spec("b", 300, 600)], 1000) ?? "").includes("overlap"),
+  );
   r.ok("a range past the lap is refused", (branchProblem([spec("a", 900, 1100)], 1000) ?? "").includes("bad range"));
   r.ok("an empty range is refused", (branchProblem([spec("a", 500, 500)], 1000) ?? "").includes("bad range"));
-  r.ok("duplicate ids are refused", (branchProblem([spec("a", 0, 100), spec("a", 200, 300)], 1000) ?? "").includes("duplicate"));
+  r.ok(
+    "duplicate ids are refused",
+    (branchProblem([spec("a", 0, 100), spec("a", 200, 300)], 1000) ?? "").includes("duplicate"),
+  );
   r.eq("the branch-test map's branches are valid", branchProblem(BRANCH_TEST.branches ?? [], BRANCH_TEST_LENGTH), null);
-  r.eq("the branch-test map's phases are valid", phaseProblems(BRANCH_TEST.phases ?? [], (BRANCH_TEST.branches ?? []).map((b) => b.id)), []);
+  r.eq(
+    "the branch-test map's phases are valid",
+    phaseProblems(
+      BRANCH_TEST.phases ?? [],
+      (BRANCH_TEST.branches ?? []).map((b) => b.id),
+    ),
+    [],
+  );
 }
 
 function lengthRatio(r: UnitRecorder): void {
@@ -140,7 +165,10 @@ function lengthRatio(r: UnitRecorder): void {
   r.ok("a too short branch is refused", (branchLengthProblem(rt(400 * min - 1)) ?? "").includes("ratio"));
   r.eq("a branch exactly at the upper ratio is fine", branchLengthProblem(rt(400 / min - 0.01)), null);
   r.ok("a huge detour is refused", (branchLengthProblem(rt(400 / min + 1)) ?? "").includes("ratio"));
-  r.ok("the problem names the branch", (branchLengthProblem([{ id: "Q", length: 10, span: 400 }]) ?? "").includes("branch Q"));
+  r.ok(
+    "the problem names the branch",
+    (branchLengthProblem([{ id: "Q", length: 10, span: 400 }]) ?? "").includes("branch Q"),
+  );
   const spline = new TrackSpline(BRANCH_TEST.controlPoints, BRANCH_TEST.halfWidth);
   const built = (BRANCH_TEST.branches ?? []).map((b, i) => buildBranch(b, i, spline, BRANCH_TEST.halfWidth));
   r.eq("the branch-test map's built branches are inside the ratio limits", branchLengthProblem(built), null);
@@ -153,17 +181,61 @@ function barriers(r: UnitRecorder): void {
     { from: 0, to: 100 },
     { from: 200, to: 1000 },
   ]);
-  r.eq("a cut at the lap start trims the first range", barriersWithGaps([{ from: 0, to: 300 }], 1000, [{ from: 0, to: 50 }]), [{ from: 50, to: 300 }]);
-  r.eq("a cut over a whole range removes it", barriersWithGaps([{ from: 100, to: 200 }], 1000, [{ from: 50, to: 250 }]), []);
+  r.eq(
+    "a cut at the lap start trims the first range",
+    barriersWithGaps([{ from: 0, to: 300 }], 1000, [{ from: 0, to: 50 }]),
+    [{ from: 50, to: 300 }],
+  );
+  r.eq(
+    "a cut over a whole range removes it",
+    barriersWithGaps([{ from: 100, to: 200 }], 1000, [{ from: 50, to: 250 }]),
+    [],
+  );
 }
 
 const SPECS: CoursePhaseSpec[] = [
-  { id: "lane", trigger: { kind: "lap", lap: 2 }, changes: [{ kind: "closeLane", from: 100, to: 140, lateralFrom: 6, lateralTo: 1, prop: "cones" }] },
+  {
+    id: "lane",
+    trigger: { kind: "lap", lap: 2 },
+    changes: [{ kind: "closeLane", from: 100, to: 140, lateralFrom: 6, lateralTo: 1, prop: "cones" }],
+  },
   { id: "late", trigger: { kind: "time", t: 30 }, changes: [{ kind: "surface", from: 500, to: 600, surface: "ice" }] },
   { id: "storm", trigger: { kind: "event", id: "rain" }, changes: [{ kind: "branch", branch: "B", closed: true }] },
-  { id: "clear", trigger: { kind: "lap", lap: 4 }, changes: [{ kind: "openLane", ref: "lane" }, { kind: "branch", branch: "B", closed: false }] },
+  {
+    id: "clear",
+    trigger: { kind: "lap", lap: 4 },
+    changes: [
+      { kind: "openLane", ref: "lane" },
+      { kind: "branch", branch: "B", closed: false },
+    ],
+  },
 ];
 const pieceOf = (id: string | undefined): number => (id === undefined ? 0 : id === "A" ? 1 : id === "B" ? 2 : -1);
+
+/** A closure with `innerEnd` slants its inner edge; the bots' rectangle covers the whole span at its widest. */
+function tapers(r: UnitRecorder): void {
+  const none = (): number => 0;
+  const right = closureOf(
+    "t",
+    { kind: "closeLane", from: 0, to: 20, lateralFrom: 7, lateralTo: 7.5, innerEnd: 1.5 },
+    none,
+  );
+  r.eq("right-hand taper: inner edge from 7 to 1.5", right.innerAt, [7, 1.5]);
+  r.eq("right-hand taper: the bots' span is 1.5 .. 7.5", [right.lateralFrom, right.lateralTo], [1.5, 7.5]);
+  const left = closureOf(
+    "t",
+    { kind: "closeLane", from: 0, to: 20, lateralFrom: -7.5, lateralTo: -6, innerEnd: -2 },
+    none,
+  );
+  r.eq("left-hand taper: inner edge from -6 to -2", left.innerAt, [-6, -2]);
+  r.eq("left-hand taper: the bots' span is -7.5 .. -2", [left.lateralFrom, left.lateralTo], [-7.5, -2]);
+  const flat = closureOf("t", { kind: "closeLane", from: 0, to: 20, lateralTo: 2.5, lateralFrom: 7.5 }, none);
+  r.eq(
+    "no taper: the inner edge holds, the span is unchanged",
+    [flat.innerAt, flat.lateralFrom, flat.lateralTo],
+    [[2.5, 2.5], 2.5, 7.5],
+  );
+}
 
 function phases(r: UnitRecorder): void {
   const p = new CoursePhases(SPECS, pieceOf);
@@ -177,8 +249,16 @@ function phases(r: UnitRecorder): void {
   r.eq("firing it again starts nothing", p.fire("rain"), []);
   r.eq("active phases keep their activation order", [...p.active], ["lane", "late", "storm"]);
   const fx = p.effects();
-  r.eq("one closure, ordered span, on the main road", fx.closures.map((c) => [c.from, c.to, c.lateralFrom, c.lateralTo, c.piece]), [[100, 140, 1, 6, 0]]);
-  r.eq("the surface change is listed", fx.surfaces.map((s) => [s.from, s.to, s.surface, s.piece]), [[500, 600, "ice", 0]]);
+  r.eq(
+    "one closure, ordered span, on the main road",
+    fx.closures.map((c) => [c.from, c.to, c.lateralFrom, c.lateralTo, c.piece]),
+    [[100, 140, 1, 6, 0]],
+  );
+  r.eq(
+    "the surface change is listed",
+    fx.surfaces.map((s) => [s.from, s.to, s.surface, s.piece]),
+    [[500, 600, "ice", 0]],
+  );
   r.eq("branch B is closed", fx.closedBranches, ["B"]);
   r.eq("the last phase opens the lane and the branch", p.update(4, 120), ["clear"]);
   const fx2 = p.effects();
@@ -193,15 +273,50 @@ function phases(r: UnitRecorder): void {
   r.eq("activate refuses an unknown id", new CoursePhases(SPECS, pieceOf).activate("nope"), false);
   r.eq(
     "a branch lane closure carries the branch piece",
-    effectsOf([{ id: "x", trigger: { kind: "lap", lap: 2 }, changes: [{ kind: "closeLane", from: 1, to: 9, lateralFrom: 0, lateralTo: 3, branch: "A" }] }], ["x"], pieceOf).closures[0]!.piece,
+    effectsOf(
+      [
+        {
+          id: "x",
+          trigger: { kind: "lap", lap: 2 },
+          changes: [{ kind: "closeLane", from: 1, to: 9, lateralFrom: 0, lateralTo: 3, branch: "A" }],
+        },
+      ],
+      ["x"],
+      pieceOf,
+    ).closures[0]!.piece,
     1,
   );
-  r.eq("closure keys do not depend on order", closureKey([{ from: 1, to: 2, lateralFrom: 0, lateralTo: 1, piece: 0 }, { from: 5, to: 6, lateralFrom: 0, lateralTo: 1, piece: 1 }]), closureKey([{ from: 5, to: 6, lateralFrom: 0, lateralTo: 1, piece: 1 }, { from: 1, to: 2, lateralFrom: 0, lateralTo: 1, piece: 0 }]));
-  r.eq("variants: the sets the phases reach (the lane closure once; the open lane leaves none)", closureVariants(SPECS, pieceOf).map((v) => v.length), [1]);
+  r.eq(
+    "closure keys do not depend on order",
+    closureKey([
+      { from: 1, to: 2, lateralFrom: 0, lateralTo: 1, piece: 0 },
+      { from: 5, to: 6, lateralFrom: 0, lateralTo: 1, piece: 1 },
+    ]),
+    closureKey([
+      { from: 5, to: 6, lateralFrom: 0, lateralTo: 1, piece: 1 },
+      { from: 1, to: 2, lateralFrom: 0, lateralTo: 1, piece: 0 },
+    ]),
+  );
+  r.eq(
+    "variants: the sets the phases reach (the lane closure once; the open lane leaves none)",
+    closureVariants(SPECS, pieceOf).map((v) => v.length),
+    [1],
+  );
   r.eq("problems of a good list", phaseProblems(SPECS, ["A", "B"]), []);
-  r.ok("an unknown branch is a problem", phaseProblems(SPECS, ["A"]).some((m) => m.includes("unknown branch")));
-  r.ok("a duplicate id is a problem", phaseProblems([SPECS[0]!, SPECS[0]!], []).some((m) => m.includes("duplicate")));
-  r.ok("an openLane of nothing is a problem", phaseProblems([{ id: "o", trigger: { kind: "lap", lap: 2 }, changes: [{ kind: "openLane", ref: "zz" }] }], []).some((m) => m.includes("unknown")));
+  r.ok(
+    "an unknown branch is a problem",
+    phaseProblems(SPECS, ["A"]).some((m) => m.includes("unknown branch")),
+  );
+  r.ok(
+    "a duplicate id is a problem",
+    phaseProblems([SPECS[0]!, SPECS[0]!], []).some((m) => m.includes("duplicate")),
+  );
+  r.ok(
+    "an openLane of nothing is a problem",
+    phaseProblems([{ id: "o", trigger: { kind: "lap", lap: 2 }, changes: [{ kind: "openLane", ref: "zz" }] }], []).some(
+      (m) => m.includes("unknown"),
+    ),
+  );
 }
 
 export function branchSuites(): UnitSuite[] {
@@ -212,5 +327,6 @@ export function branchSuites(): UnitSuite[] {
     { name: "unit: route branch length ratio", run: lengthRatio },
     { name: "unit: route branch barrier gaps", run: barriers },
     { name: "unit: course phases", run: phases },
+    { name: "unit: tapered lane closures (innerEnd)", run: tapers },
   ];
 }

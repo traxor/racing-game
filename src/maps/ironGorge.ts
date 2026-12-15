@@ -718,27 +718,31 @@ function setPieces(): SetPieceSpec[] {
   return out;
 }
 
-/** The quarry blast's closure of the cliff-side lane: a core of the full width of the closed lane with a staircase taper of
- *  20 m steps at each end, so a pack funnels off the cliff side over 100 m instead of meeting a wall. */
+/** The quarry blast's closure of the cliff-side lane: a rubble pile over the full width of the closed lane, with a straight 100 m taper at
+ *  each end (five slanted pieces, `innerEnd`), so a pack funnels off the cliff side along one edge instead of meeting a wall. */
 function quarryClosure(): PhaseChange[] {
   const a = segStart("w1") + 20;
   const b = segStart("w4") + 40;
   const STEP = 20;
-  const NEAR = [6.5, 5.5, 4.5, 3.5, 2.5]; // lateralFrom of the taper steps, from the outside in
+  const STEPS = 5;
+  const EDGE = 7.3; // the inner edge where the taper starts (the lane's outer edge is at 7.5)
   const CORE = 1.5;
-  const taper = NEAR.length * STEP;
-  const close = (from: number, to: number, lateralFrom: number): PhaseChange => ({
+  const taper = STEPS * STEP;
+  const edge = (i: number): number => EDGE - ((EDGE - CORE) * i) / STEPS;
+  const close = (from: number, to: number, inner: number, innerEnd = inner): PhaseChange => ({
     kind: "closeLane",
     from: lap(from),
     to: lap(to),
-    lateralFrom,
+    lateralFrom: inner,
     lateralTo: 7.5,
+    innerEnd,
     prop: "debris",
   });
   const out: PhaseChange[] = [];
-  NEAR.forEach((lf, i) => out.push(close(a + i * STEP, a + (i + 1) * STEP, lf)));
+  for (let i = 0; i < STEPS; i++) out.push(close(a + i * STEP, a + (i + 1) * STEP, edge(i), edge(i + 1)));
   out.push(close(a + taper, b - taper, CORE));
-  NEAR.forEach((lf, i) => out.push(close(b - (i + 1) * STEP, b - i * STEP, lf)));
+  for (let i = 0; i < STEPS; i++)
+    out.push(close(b - taper + i * STEP, b - taper + (i + 1) * STEP, edge(STEPS - i), edge(STEPS - i - 1)));
   return out;
 }
 

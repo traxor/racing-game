@@ -6,7 +6,7 @@ import type { GameContext, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
-import { holdHeightY, launchPitchY } from "./dumbFire";
+import { FLOOR_LOOK_M, holdHeightY, launchPitchY, terrainFloorSlope } from "./dumbFire";
 import { missileLockTarget, rearLockTarget } from "./locks";
 import { acquireMissileMeshes, projectileLook } from "./MissileVisual";
 import type { ProjectileKind } from "./MissileVisual";
@@ -121,6 +121,7 @@ export function hornetVariant(yawOffset: number): HomingVariant {
 }
 
 // scratch vectors of update() (it never re-enters)
+const GROUND_AHEAD: number[] = [0, 0, 0];
 const DESIRED = new Vector3();
 const TO = new Vector3();
 const SCALED = new Vector3();
@@ -269,6 +270,7 @@ export class HomingMissile extends Projectile {
       this.dir.y = 0;
       this.dir.normalize();
     }
+    this.keepOffTerrain();
 
     const from = FROM.copyFrom(this.pos);
     this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(T.speed * dt));
@@ -293,6 +295,40 @@ export class HomingMissile extends Projectile {
     if (this.age >= T.lifetime) {
       this.explode(null, true);
     }
+  }
+
+  /**
+   * The terrain floor (every variant, locked or not): the ground a few metres ahead (never past a locked target) may not come
+   * closer than the clearance, so a straight line at a car over a crest or up a rising road climbs over the road instead of into it.
+   * Locked, the clearance is the target's own height over its ground (it still meets the car body), at most half the cruise height.
+   */
+  private keepOffTerrain(): void {
+    const track = this.ctx.track;
+    const h = Math.hypot(this.dir.x, this.dir.z);
+    if (h < 0.2) return; // (nearly) vertical: nothing ahead to read
+    const hx = this.dir.x / h;
+    const hz = this.dir.z / h;
+    let clearance = this.V.flyHeight * 0.5;
+    let reach = Infinity;
+    const t = this.target;
+    if (t) {
+      const tp = t.position;
+      const agl = tp.y - track.heightAt(tp.x, tp.z, tp.y);
+      clearance = Math.max(0.25, Math.min(clearance, agl - 0.1));
+      reach = (tp.x - this.pos.x) * hx + (tp.z - this.pos.z) * hz;
+    }
+    let n = 0;
+    for (const look of FLOOR_LOOK_M) {
+      if (look > reach) break;
+      const x = this.pos.x + hx * look;
+      const z = this.pos.z + hz * look;
+      GROUND_AHEAD[n++] = track.heightAt(x, z, this.pos.y + this.dir.y * (look / h));
+    }
+    if (n === 0) return;
+    const need = terrainFloorSlope(this.pos.y, GROUND_AHEAD, FLOOR_LOOK_M, n, clearance);
+    if (this.dir.y / h >= need) return;
+    this.dir.set(hx, Math.min(need, 1.5), hz); // a steep pull-up at most (~56 degrees)
+    this.dir.normalize();
   }
 
   /** Closest non-owner car whose centre passed within hitRadius of the segment a..b. */

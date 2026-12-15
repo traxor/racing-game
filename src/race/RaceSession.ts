@@ -1026,7 +1026,8 @@ export class RaceSession implements GameContext {
       );
     }
     const track = this.track;
-    if (this.map.phases && this.map.phases.length > 0) this.phaseRt = new PhaseRuntime(scene, this.track, this.map);
+    if (this.map.phases && this.map.phases.length > 0)
+      this.phaseRt = new PhaseRuntime(scene, this.track, this.map, { rubble: !this.headless });
     P?.end("track");
     if (WorldHazards.wanted(this.map) && !(this.replica && this.replica.worldSeed === undefined))
       this.worldHazards = new WorldHazards({ scene, track, map: this.map, worldSeed: this.worldSeed });
@@ -1247,6 +1248,7 @@ export class RaceSession implements GameContext {
       await this.buildScenery(scene, g);
       if (this.disposed) return;
       this.rockFx?.useSceneryRock();
+      this.phaseRt?.useSceneryRock();
       await this.paintYield();
       P?.begin("hud");
       this.syncCarProbe();
@@ -7042,6 +7044,7 @@ export class RaceSession implements GameContext {
       ctl.activity.reset();
       ctl.gateSerial = 0;
       ctl.retiredFor = null;
+      ctl.bot?.setRaceSeed(this.rngSeed); // the route preference varies per race
       ctl.bot?.reset();
     }
     this.sim.reset();

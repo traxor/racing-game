@@ -676,6 +676,10 @@ export interface TerrainSpec {
   /** Under bridge decks the terrain is never carved below this height (flat city maps: an elevated road's low ends do
    *  not dig a pit into the street). Default: no floor. */
   bridgeFloor?: number;
+  /** Coarse grids (a city map, ~7 m cells, flatMargin 0): no vertex within one cell of a road edge stands above that road's
+   *  surface (the terrain's triangles otherwise poke through the asphalt where the road dips below the ground). Default on;
+   *  false opts out (Stockholm: its ground never stands over the road, and the cap only moved it a few cm). */
+  roadCap?: boolean;
   /** Smooth hills added to the noise (a mountain over a tunnel). */
   mounds?: TerrainMound[];
   /** Cuttings (a railway at a level grade through a bank): along each polyline the ground is lowered to `floor` within
@@ -951,6 +955,9 @@ export type PhaseChange =
       lateralTo: number;
       branch?: string;
       prop?: "cones" | "barrier" | "debris";
+      /** A taper: the span's inner edge (the bound nearer the centreline) at `to`; it runs straight from its value at `from`
+       *  to this, so a lane narrows along one slanted edge instead of a staircase. The bots read the span at its widest. */
+      innerEnd?: number;
     }
   /** Re-open the lane an earlier phase closed (`ref` = that phase's id). */
   | { kind: "openLane"; ref: string }

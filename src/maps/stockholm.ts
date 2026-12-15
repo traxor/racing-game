@@ -351,6 +351,7 @@ export const STOCKHOLM: MapDefinition = {
     envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
   },
   terrain: {
+    roadCap: false, // the ground never stands over the road here (the cap only moved it a few cm, TerrainSpec.roadCap)
     size: 1000,
     resolution: 501,
     hillAmplitude: 0,
