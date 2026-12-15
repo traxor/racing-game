@@ -44,7 +44,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "skyline-loop": { striker: 80.25, bulwark: 83.1, wasp: 79.6, lance: 82.55 },
   "frostline-pass": { striker: 81.8, bulwark: 84.85, wasp: 81.7, lance: 84.65 },
   stockholm: { striker: 79.1, bulwark: 81.45, wasp: 78.15, lance: 81.95 },
-  "thames-reach": { striker: 180.6, bulwark: 186.5, wasp: 178.8, lance: 187.35 },
+  "thames-reach": { striker: 179.15, bulwark: 185, wasp: 177.3, lance: 186 },
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {
@@ -126,6 +126,8 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
   const h = track.length / n;
   const grid = hazardGrid(track);
   for (const rp of plan.ramps) {
+    // a mandatory jump's kicker is driven over (the bots take it at the jump's floor speed): its own `ai:` / `jump:` checks cover it
+    if (rp.jumpFloor > 0) continue;
     const name = `${mapId}: ${rp.spec.kind} at ${rp.lip.toFixed(0)} m (lateral ${rp.spec.lateral}, ${rp.spec.width} m wide)`;
     r.ok(`${name}: the line passes beside it (road room)`, rp.side !== 0, String(rp.side), "+-1");
     let clear = Infinity;

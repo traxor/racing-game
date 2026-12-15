@@ -145,6 +145,12 @@ export interface CitySpec {
   /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
    *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
   reach?: number;
+  /** Seeded grid lots are never built over water (terrain below the water level at the centre or a corner): a river or a harbour
+   *  stays open beside a bridge. Default false (the older maps keep their placement). */
+  lotsDry?: boolean;
+  /** Rows of street trees along arc ranges (lap distances): one tree every `spacing` metres (default 14) on the `side` of the road
+   *  (+1 right, -1 left), on the pavement. Only the London palette draws them (an Embankment's planes). */
+  treeRows?: { from: number; to: number; side: 1 | -1; spacing?: number }[];
   /** Side-street stubs (asphalt rectangles with a traffic light at each unbacked grid street mouth along the boundary).
    *  Default true; false for a map whose streets are not the grid (Stockholm): the boundary blockades are all railings,
    *  and no traffic lights. */

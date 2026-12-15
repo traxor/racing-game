@@ -447,10 +447,13 @@ const FOOTPRINTS: CityFootprint[] = (() => {
   });
 })();
 
+/** Tower Bridge's model is centred on the middle of the bascule event's gap, so the moving leaves sit exactly in the towers' passage
+ *  (the OSM range ends on the south bank, which put the model 8 m off the gap); the model has no road leaves of its own. */
+const TB_CENTRE = roadPoseAt(THAMES_ROAD_SPEC, TB_LIP + TB_GAP / 2);
 const LANDMARKS: LandmarkSpec[] = THAMES_LANDMARKS.filter((l) => !("skyline" in l)).map((l) => ({
   kind: l.kind,
-  x: l.x,
-  z: l.z,
+  x: l.kind === "towerBridge" ? TB_CENTRE.x : l.x,
+  z: l.kind === "towerBridge" ? TB_CENTRE.z : l.z,
   heading: l.heading,
   halfWidth: l.halfWidth,
   halfDepth: l.halfDepth,
@@ -493,10 +496,10 @@ export const THAMES_REACH: MapDefinition = {
   ],
   repairKits: [
     at(arcAfter("needle", 130), 3),
-    at(arcAfter("tooley3", 165), -3),
+    at(arcAfter("tooley3", 200), -3),
     at(arcAfter("stamford4", 10), 3),
     at(arcAfter("whitehall2", 40), -3),
-    { distance: bAt(0.52), lateral: -3, branch: "B" },
+    { distance: bAt(0.55), lateral: -3, branch: "B" },
   ],
   barriers: false, // a branch builds its own barriers unless a map says false
   ramps: TB_RAMPS,
@@ -521,6 +524,9 @@ export const THAMES_REACH: MapDefinition = {
     landmarks: [...LANDMARKS, ...THAMES_SKYLINE],
     palette: "london",
     reach: 190,
+    lotsDry: true,
+    // Victoria Embankment: the plane trees along the river side (the road runs east, the river is on its right)
+    treeRows: [{ from: lap(START_S + 40), to: lap(arcAfter("temple", 40)), side: 1, spacing: 14 }],
     streetStubs: false,
   },
   theme: {

@@ -554,6 +554,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
 
   const accept = (l: Lot): boolean => {
     const box = lotBox(l);
+    if (city.lotsDry && (wet(box.x, box.z) || boxCorners(box).some(([x, z]) => wet(x, z)))) return false;
     for (const o of opens) if (boxRectGap(box, o.rect) <= 0) return false;
     for (const lb of landmarkGround) if (boxGap(box, lb) <= LANDMARK_GAP) return false;
     if (channels.length > 0) {
@@ -1371,6 +1372,22 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       const spot = roadSpot(s + jitter, side * (f.halfWidth + off), 1.5);
       if (!spot) continue;
       pushProp(kind, spot.x, spot.z, vehicle ? spot.heading + Math.PI / 2 : spot.heading, rngO);
+    }
+  }
+  // London palette: rows of plane trees along named arc ranges (CitySpec.treeRows; their own stage)
+  if (city.palette === "london" && city.treeRows) {
+    const rngR = stage(13);
+    for (const row of city.treeRows) {
+      const step = row.spacing ?? 14;
+      for (let s = row.from; s < row.to; s += step) {
+        const f = q.frameAt(s);
+        const spot = roadSpot(s, row.side * (f.halfWidth + Math.max(1.4, sidewalk * 0.6)), 1.5);
+        if (spot) pushProp("parkTree", spot.x, spot.z, rngR() * Math.PI * 2, rngR);
+        else {
+          rngR();
+          rngR();
+        }
+      }
     }
   }
   // no street furniture inside or right at a fountain's basin
