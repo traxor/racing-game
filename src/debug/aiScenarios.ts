@@ -85,7 +85,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 80.25,
     "frostline-pass": 65.9,
     stockholm: 79.1,
-    "iron-gorge": 116.8,
+    "iron-gorge": 116.25,
     "thames-reach": 180.6,
   },
   bulwark: {
@@ -96,7 +96,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 83.1,
     "frostline-pass": 68.2,
     stockholm: 81.45,
-    "iron-gorge": 120.6,
+    "iron-gorge": 120.05,
     "thames-reach": 186.5,
   },
   wasp: {
@@ -107,7 +107,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 79.6,
     "frostline-pass": 67.9,
     stockholm: 78.15,
-    "iron-gorge": 117.6,
+    "iron-gorge": 117.35,
     "thames-reach": 178.8,
   },
   lance: {
@@ -118,7 +118,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 82.55,
     "frostline-pass": 64.9,
     stockholm: 81.95,
-    "iron-gorge": 119.7,
+    "iron-gorge": 119.05,
     "thames-reach": 187.35,
   },
 };

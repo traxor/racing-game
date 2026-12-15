@@ -91,7 +91,7 @@ export const TUNNEL_FROM = SUMMIT + 30;
 export const TUNNEL_TO = SUMMIT + 150;
 /** The lip of the mandatory jump, 300 m on from the tunnel's exit (run-up >= 200 m), and the gap. */
 export const JUMP_LIP = SUMMIT + 450;
-export const JUMP_GAP = 25;
+export const JUMP_GAP = 28;
 
 /** Train speeds, m/s: the freight is long and slow, the passenger short and fast. */
 const FREIGHT_SPEED = 25;
@@ -143,9 +143,9 @@ export const IRON_GORGE_ROAD_SPEC: RoadSpec = {
     [SUMMIT + 90, 45],
     [TUNNEL_TO, 44],
     [SUMMIT + 300, 38.5],
-    [SUMMIT + 360, 37.2],
-    [SUMMIT + 560, 36.2],
-    [segStart("nwCorner"), 36.5],
+    [SUMMIT + 360, 37.4],
+    [SUMMIT + 560, 36.3],
+    [segStart("nwCorner"), 35.6],
     [segStart("s1"), 36],
     [segStart("trestle"), 24],
     [segStart("s7"), 12],
@@ -547,7 +547,7 @@ export const IRON_GORGE: MapDefinition = {
     row(segStart("s7") + 10, 4), // the SW corner, into town
   ],
   boostPads: [at(segStart("cross1") + 230), at(segStart("s7"), -3)],
-  repairKits: [at(segStart("e6") + 100, -3.5), at(segStart("s1") + 30, 3.5)],
+  repairKits: [at(segStart("e6") + 100, -3.5), at(segStart("s1") + 75, 3.5)],
   // the kicker of the mandatory jump over the collapsed bridge (the road has no deck for JUMP_GAP metres past its lip)
   ramps: [
     {
@@ -555,7 +555,7 @@ export const IRON_GORGE: MapDefinition = {
       lateral: 0,
       width: 12,
       length: 11,
-      height: 1.4,
+      height: 1.3,
       kind: "kicker",
     } satisfies RampSpec,
   ],
