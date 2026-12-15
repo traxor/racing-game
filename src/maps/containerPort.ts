@@ -351,7 +351,7 @@ const CARRIERS = [-200, -160, -100, -75, -15].map((x, i) => ({
 // ------------------------------------------------------------------ puddles (concrete yard)
 const PUDDLES: SurfaceRange[] = [
   { ...span(legArc(0, 140), legArc(0, 176)), kind: "puddle" },
-  { ...span(legArc(LEG_YARD, 120), legArc(LEG_YARD, 156)), kind: "puddle" },
+  { ...span(legArc(LEG_YARD, 190), legArc(LEG_YARD, 226)), kind: "puddle" },
 ];
 
 export const CONTAINER_PORT: MapDefinition = {
@@ -372,7 +372,7 @@ export const CONTAINER_PORT: MapDefinition = {
     row(legArc(0, 160), 4, 3.4), // quay
     row(legArc(LEG_C2, DROP_AT + 38), 3, 3), // C2, lane A past the drop
     row(legArc(LEG_C2, DROP_AT + 38), 3, 3, "C2"), // C2, lane B past the drop
-    row(legArc(LEG_BRIDGE, 130), 3, 3), // the long street before the bridge
+    row(legArc(LEG_BRIDGE, 180), 3, 3), // the long street before the bridge
     row(legArc(LEG_BRIDGE, 375), 3, 3), // past the bridge
     row(legArc(LEG_C1, DROP_AT + 38), 3, 3), // C1, lane A past the drop
     row(legArc(LEG_C1, DROP_AT + 38), 3, 3, "C1"), // C1, lane B past the drop
@@ -391,7 +391,7 @@ export const CONTAINER_PORT: MapDefinition = {
   ],
   bridges: [{ ...span(BRIDGE_FROM, BRIDGE_TO), flare: 4 }],
   // the crossover is also a kicker: off the east end of the deck (the road falls away down the ramp), with an item box at the apex
-  ramps: [{ distance: lap(X_DECK + DECK_HALF - 40), lateral: -1.8, width: 5.4, length: 6, height: 1.0, kind: "kicker", airBox: true }],
+  ramps: [{ distance: lap(X_DECK + DECK_HALF - 40), lateral: 0, width: 5.4, length: 8, height: 0.8, kind: "kicker", airBox: true }],
   surfaces: PUDDLES,
   branches: BRANCHES,
   phases: PHASES,

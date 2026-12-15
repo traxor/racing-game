@@ -4,16 +4,15 @@
 //  - containers: ONE merged mesh per 80 m chunk (vertex colours from the block palette, UVs for the corrugation normal map), one
 //    PBR material with the rib normal map: 3 draw calls in a typical view, ~20k triangles in the camera's range;
 //  - decor: one merged vertex-coloured mesh per chunk (steel paint, hulls, deck loads), a second material.
-// No texture files: the rib normal map is generated in code (containerMesh.ribNormalMap).
-import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
-import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+// No texture files.
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Scene } from "@babylonjs/core/scene";
 import type { CityContainers } from "../maps/types";
 import type { ContainerBay } from "../track/containerYard";
-import { containerChunks, ribNormalMap } from "./containerMesh";
+import { containerChunks } from "./containerMesh";
 import { Soup } from "./CityGeometry";
 import { buildCanyonGantry, buildQuayCrane, buildShip, buildStraddleCarrier } from "./ContainerDecor";
 
@@ -53,23 +52,7 @@ export async function buildContainerYard(ctx: ContainerYardContext): Promise<Con
   // ---------------------------------------------------------------- containers
   const mat = ctx.pbr("containerMat", [1, 1, 1], 0.5, 0.3);
   mat.environmentIntensity = 0.9;
-  if (!ctx.low) {
-    const bump = RawTexture.CreateRGBATexture(
-      ribNormalMap(),
-      16,
-      4,
-      scene,
-      true,
-      false,
-      Texture.TRILINEAR_SAMPLINGMODE,
-    );
-    bump.wrapU = Texture.WRAP_ADDRESSMODE;
-    bump.wrapV = Texture.WRAP_ADDRESSMODE;
-    bump.name = "containerRibs";
-    ctx.ownTexture(bump);
-    mat.bumpTexture = bump;
-    mat.bumpTexture.level = 0.9;
-  }
+  // no bump map: PBR + normal map + CSM + the SSAO prepass is over WebGPU's 16 varyings and blacks out the frame
   const chunks = containerChunks(bays, CHUNK);
   let k = 0;
   for (const [id, d] of chunks) {

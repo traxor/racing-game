@@ -19,6 +19,7 @@ export default async function ({ wasmBinary }: { wasmBinary: ArrayBuffer }): Pro
       console.log("  ", w.x.toFixed(1), w.z.toFixed(1));
     }
   }
+  track.pickupSpots.forEach((p, i) => { const n = track.nearest(p); console.log("box", i, (n.progress * track.length).toFixed(0), "lat", n.lateral.toFixed(1), "piece", n.piece); });
   for (let z = -130; z <= -90; z += 4) console.log('h', z, track.heightAt(-198, z).toFixed(2), track.heightAt(-215, z).toFixed(2), track.heightAt(-206.5, z).toFixed(2));
   const [px, pz, rad] = (process.env.NEAR ?? "").split(",").map(Number);
   if (px !== undefined && !Number.isNaN(px)) {

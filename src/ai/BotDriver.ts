@@ -188,6 +188,7 @@ export class BotDriver {
       return rec.out;
     }
     if (rec.state === "racing") {
+      this.combatMind.routePiece = this.routes.piece;
       if (this.combatOff) this.combatMind.idle();
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
