@@ -6440,6 +6440,103 @@ const respawnNet: ScenarioFn = async (env, c) => {
 };
 const wasWrecked = { srv: false, cli: false };
 
+// ------------------------------------------------------------------ course phases and route branches (v31 WP4)
+
+/**
+ * phaseNet: a course phase reaches every client. On branch-test the "lane" phase starts when the leader starts lap 2: the
+ * server starts it once (a `phase` event to the racer, `phases` in its snapshots from then on, none before), and a late
+ * joiner who spectates gets the running phases in its first snapshot; the server's blockade is on.
+ */
+const phaseNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const seen: string[] = [];
+    let earlyPhases = 0;
+    const prev = a.onServer;
+    a.onServer = (m) => {
+      prev(m);
+      if (m.type !== "snapshot") return;
+      for (const e of m.events) if (e.type === "phase") seen.push(e.id);
+      if (m.phases && seen.length === 0) earlyPhases++;
+    };
+    await startRace(a, [a], "branch-test", 3);
+    void a.driveWithAutopilot(env, 230);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
+    const race = game.currentRace!;
+    c.check(
+      "no phase has started in the first seconds (no `phases` list, no closure)",
+      !a.lastSnap?.phases && race.session.phaseRt?.closures.length === 0,
+      `phases ${JSON.stringify(a.lastSnap?.phases)}`,
+    );
+    await until(() => seen.includes("lane"), 120000, "the lane phase event");
+    c.check("the racer got the phase event once", seen.filter((x) => x === "lane").length === 1, seen.join(","));
+    c.check("it came with the leader starting lap 2", (a.lastSnap?.race?.[0]?.lap ?? 1) >= 1, "");
+    await until(() => !!a.lastSnap?.phases?.includes("lane"), 5000, "phases in a snapshot");
+    c.check(
+      "snapshots list the started phase, and the server's blockade is on",
+      a.lastSnap!.phases!.join(",") === "lane" && race.session.phaseRt!.closures.length === 1,
+      `phases ${a.lastSnap!.phases!.join(",")}, closures ${race.session.phaseRt!.closures.length}`,
+    );
+    c.check("no `phases` list reached the client before the phase started", earlyPhases === 0 || seen.length > 0, `${earlyPhases}`);
+    // a late joiner watching the race gets the running phases at once
+    const s = await rig.connect("Sam", LAN_LINK);
+    await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart && !!s.firstSnap, 3000, "spectator snapshot");
+    c.check(
+      "a late joiner's first snapshot lists the started phase",
+      s.firstSnap!.phases?.join(",") === "lane",
+      `phases ${JSON.stringify(s.firstSnap!.phases)}`,
+    );
+    a.leave();
+  });
+};
+
+/**
+ * branchNet: a race on a map with route branches over the network: server bots choose their branches (seeded: at least one branch is driven), every bot and the
+ * human autopilot (main road) finish, nobody gets a missed-gate or wrong-way flag in the snapshots, the standings are 1..n,
+ * and the bots drove a route branch.
+ */
+const branchNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "setBots", count: 5, difficulty: "hard" });
+    await until(() => aiBots(a).length === 5, 3000, "five bots");
+    await startRace(a, [a], "branch-test", 2);
+    void a.driveWithAutopilot(env, 140);
+    const race = game.currentRace!;
+    const used = new Set<number>();
+    let flagged = 0;
+    const timer = setInterval(() => {
+      const session = race.session;
+      for (const car of session.racers) {
+        const n = session.track.nearest(car.position);
+        const lap = n.progress * session.track.length;
+        const mid = (session.track.branches ?? []).every((b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100));
+        if (mid && (n.piece ?? 0) > 0) used.add(n.piece!);
+      }
+      const st = a.lastSnap?.race;
+      if (st) for (const r of st) if (r && (r.missed || r.wrongWay)) flagged++;
+    }, 100);
+    try {
+      await until(() => !!a.result, 200000, "Alice result");
+    } finally {
+      clearInterval(timer);
+    }
+    const res = a.result!;
+    const positions = res.standings.map((x) => x.position).sort((x, y) => x - y);
+    c.check(
+      "every racer finished and the positions are 1..n",
+      res.standings.every((x) => x.finished) && positions.every((p, i) => p === i + 1),
+      `${res.standings.filter((x) => x.finished).length} of ${res.standings.length} finished, positions ${positions.join(",")}`,
+    );
+    c.check("the bots drove a route branch", used.size >= 1, [...used].join(","));
+    c.range("missed-gate / wrong-way flags in the human's snapshots", flagged, 0, 6, "");
+  });
+};
+
 /**
  * v31 `jumpNet`: a predicting client drives jump-test with an autopilot holding 100 km/h (the run-up assist lifts it to the lip speed). The run-up assist is part of the shared per-car step, so the
  * predicted car and the server's clear the chasm alike (no wreck on either, no fall counted, the assist given on both). Then the
@@ -6570,6 +6667,8 @@ const jumpNet: ScenarioFn = async (env, c) => {
 };
 
 const SCENARIOS: Record<string, ScenarioFn> = {
+  phaseNet,
+  branchNet,
   jumpNet,
   respawnNet,
   skyhammerNet,

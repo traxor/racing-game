@@ -100,6 +100,9 @@ export interface BuilderOptions {
   /** Non-asphalt road ranges (MapDefinition.surfaces): the road ribbon's collider is one Havok body per surface run
    *  (an ice run is in the ICE group and marked as ice for the wheels); the render mesh stays one mesh. */
   surfaces?: readonly SurfaceRange[];
+  /** v31 WP4b: this builder makes a route branch (an open spline): no start line, taper chevrons, paved pads or boundary
+   *  wall, and the ribbon rides TUNING.track.branch.lift above a coincident road. */
+  branch?: boolean;
   /** Build the road ribbon (visual and collider), the edge lines and the curbs in pieces of about this many metres, so
    *  frustum culling works on a long lap (tiled-terrain maps: TUNING.longMap.roadChunkM). Default: one piece. */
   chunkM?: number;
@@ -228,7 +231,7 @@ export class TrackBuilder {
     private readonly terrain: Terrain,
     private readonly opts: BuilderOptions = {},
   ) {
-    this.K = sp.count;
+    this.K = sp.closed ? sp.count : sp.count - 1;
     this.isBridge = new Uint8Array(sp.count + 1);
     for (let i = 0; i <= sp.count; i++) {
       const s = i * sp.ds;
@@ -278,7 +281,7 @@ export class TrackBuilder {
       terrainTiles: terrain.meshes,
       roadChunks: this.roadExtra,
       water: terrain.water,
-      tapers: opts.lite ? [] : findTaperMarks(sp),
+      tapers: opts.lite || opts.branch ? [] : findTaperMarks(sp),
       ramps: [],
       iceSheet: null,
       iceLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces),
@@ -294,7 +297,7 @@ export class TrackBuilder {
       if (opts.roadLooks?.length) this.buildRoadLooks(opts.roadLooks);
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
-      this.buildPads(terrain);
+      if (!opts.branch) this.buildPads(terrain);
     }
     if (!opts.deferWalls) this.finishWalls();
   }
@@ -437,8 +440,9 @@ export class TrackBuilder {
   private buildRoad(): Mesh {
     const sp = this.sp;
     const K = this.K;
-    const left = this.row(0, K, (k) => this.deckEdge(k, -1), 0);
-    const right = this.row(0, K, (k) => this.deckEdge(k, 1), 0);
+    const lift = this.opts.branch ? TUNING.track.branch.lift : 0;
+    const left = this.row(0, K, (k) => this.deckEdge(k, -1), lift);
+    const right = this.row(0, K, (k) => this.deckEdge(k, 1), lift);
     if (this.opts.chunkM && this.opts.chunkM > 0) return this.buildRoadChunks(left, right);
     const md = new MeshData();
     for (const [a, b] of this.roadRuns())
@@ -581,6 +585,7 @@ export class TrackBuilder {
       }
       if (per === Infinity) flush();
     }
+    if (this.opts.branch) return;
     // start / finish line: two rows of black and white squares across the road at s = 0
     const md = new MeshData();
     const f0 = sp.frame(-0.6);

@@ -17,6 +17,8 @@ export interface RoadAnchor {
   dist: number;
   lateral: number;
   y: number;
+  /** v31 WP4b: the route piece the racer was on (0 / absent = the main road, 1.. = a route branch); `dist` is the mapped lap distance. */
+  piece?: number;
 }
 
 /** The track queries the anchor maths use (a TrackLayout satisfies it; unit checks pass a synthetic road). */
@@ -139,7 +141,7 @@ export function flightZonesOf(track: Pick<TrackLayout, "ramps" | "waypoints" | "
 export function anchorSample(near: NearestResult, s: AnchorSample, ctx: AnchorContext, out: RoadAnchor): boolean {
   const R = TUNING.respawn;
   if (s.wrecked || s.sunk || s.upY <= 0.8 || s.wheelsGrounded < 3 || s.waterDepth > R.maxWaterM) return false;
-  const hw = ctx.track.halfWidthAt(near.index);
+  const hw = ctx.track.halfWidthAt(near.index, near.piece);
   if (Math.abs(near.lateral) > hw - R.edgeMarginM) return false;
   if (Math.abs(s.y - near.height) > R.deckTolM) return false;
   const L = ctx.track.length;
@@ -151,6 +153,7 @@ export function anchorSample(near: NearestResult, s: AnchorSample, ctx: AnchorCo
   out.dist = dist;
   out.lateral = near.lateral;
   out.y = near.height;
+  if (near.piece !== undefined) out.piece = near.piece;
   return true;
 }
 
@@ -159,6 +162,8 @@ export interface RespawnPick {
   spot: Spot;
   dist: number;
   lateral: number;
+  /** The route piece the spot lies on (the anchor's). */
+  piece?: number;
   /** How many `backM` steps back from the anchor it took (0 = the plain back-off). */
   steps: number;
 }
@@ -206,7 +211,7 @@ export function respawnSpot(
     const last = off <= 0;
     if (last) off = 0;
     const d = wrap(w.from + off, L);
-    const free = Math.max(0, ctx.track.halfWidthAt(wpIndexAt(ctx.track, d)) - R.edgeMarginM);
+    const free = Math.max(0, ctx.track.halfWidthAt(wpIndexAt(ctx.track, d), anchor.piece) - R.edgeMarginM);
     const base = Math.max(-free, Math.min(free, anchor.lateral));
     tmpCandidates[0] = base;
     tmpCandidates[1] = 0;
@@ -214,9 +219,9 @@ export function respawnSpot(
     tmpCandidates[3] = free * 0.5;
     for (let k = 0; k < 4; k++) {
       const lat = tmpCandidates[k]!;
-      const spot = ctx.track.spotAt(d, lat);
+      const spot = ctx.track.spotAt(d, lat, 0, anchor.piece);
       if (blocked(spot.position, d, ctx, blockers)) continue;
-      return { spot, dist: d, lateral: lat, steps: step };
+      return { spot, dist: d, lateral: lat, steps: step, piece: anchor.piece };
     }
     if (last) break;
   }

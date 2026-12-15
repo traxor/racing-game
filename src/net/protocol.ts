@@ -614,6 +614,8 @@ export type NetEvent =
   | { type: "deploy"; tick: number; car: number; k: "oil" | "spikes" | "barrier" | "mine" }
   /** A spike strip punctured wheel `wheel` (0,1 front; even = left) of car `car`. */
   | { type: "puncture"; tick: number; car: number; wheel: number }
+  /** v31 WP4a: the course phase `id` started (MapDefinition.phases): the replica applies its changes at once. Additive. */
+  | { type: "phase"; tick: number; id: string }
   /** Racer `car` took a repair kit (full repair: green sparks, cue, HUD flash for the view car). */
   | { type: "repair"; tick: number; car: number }
   /** A bumper shield absorbed a hit (a short flash on `slot` of racer `car`). */
@@ -728,6 +730,8 @@ export interface NetSnapshot {
   hazards: NetHazard[];
   /** The holes in the ice (live ones plus recent scars; [] on maps without a frozen lake). Protocol v7. */
   holes: NetHole[];
+  /** v31 WP4a: the course phases that have started, in order (absent while none; a late joiner's way in). Additive. */
+  phases?: string[];
   /** v23: the live tethers and the ones that just broke (absent while there is none; see NetTether). */
   tethers?: NetTether[];
   /** v23: the live smoke volumes (absent while there is none; see NetSmoke). */

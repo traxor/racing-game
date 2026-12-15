@@ -25,6 +25,7 @@ import type { TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
+import type { RoadNet } from "./RoadNet";
 import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import { skirtDepthFor, tileMeshData, tiledHeightsGen } from "./TerrainTiles";
 import type { Tile, TiledHeights } from "./TerrainTiles";
@@ -295,7 +296,12 @@ export function* terrainHeightsGen(
   bridges: readonly BridgeRange[],
   seed: number,
   tunnels: readonly TunnelSpec[] = [],
+  /** Route branches (v31 WP4b): their roads flatten and pull the terrain like the main road. */
+  net?: RoadNet,
 ): Sliced<Float32Array> {
+  const roads: { roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number; readonly maxHalfWidth: number } =
+    net ?? spline;
+  const roadSplines = net ? net.splines : [spline];
   const N = Math.max(2, Math.round(spec.resolution));
   const half = spec.size / 2;
   const cell = spec.size / (N - 1);
@@ -308,7 +314,7 @@ export function* terrainHeightsGen(
   const wavelength = Math.max(1, spec.hillWavelength);
   const flat = spec.flatMargin;
   const blend = Math.max(0.01, spec.blendWidth);
-  const reach = spline.maxHalfWidth + flat + blend;
+  const reach = roads.maxHalfWidth + flat + blend;
   const wallRise = spec.wallRise ?? 0;
   const wallStart = spec.wallRiseStart ?? 0;
   const wallRamp = Math.max(8, wallRise * 1.1);
@@ -339,14 +345,16 @@ export function* terrainHeightsGen(
         const x = -half + gx * trendCell;
         let sw = 0;
         let swy = 0;
-        for (let k = 0; k < spline.count; k += step) {
-          const dx = spline.px[k]! - x;
-          const dz = spline.pz[k]! - z;
-          const d2 = dx * dx + dz * dz;
-          if (d2 > cut * cut) continue;
-          const w = Math.exp(-d2 * inv);
-          sw += w;
-          swy += w * (spline.py[k]! - base);
+        for (const sp of roadSplines) {
+          for (let k = 0; k < sp.count; k += step) {
+            const dx = sp.px[k]! - x;
+            const dz = sp.pz[k]! - z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 > cut * cut) continue;
+            const w = Math.exp(-d2 * inv);
+            sw += w;
+            swy += w * (sp.py[k]! - base);
+          }
         }
         trend[gz * trendN + gx] = (T.trendStrength * swy) / (sw + eps);
       }
@@ -372,7 +380,7 @@ export function* terrainHeightsGen(
   const exact = new Uint8Array(N * N);
   const hits: RoadHit[] = [];
   const landHits: RoadHit[] = [];
-  const landReach = spline.maxHalfWidth + QUAY_SETBACK + 2 * QUAY_HALF;
+  const landReach = roads.maxHalfWidth + QUAY_SETBACK + 2 * QUAY_HALF;
   const bridgeAt = (s: number): BridgeRange | null => {
     for (const b of bridges) if (s >= b.from && s <= b.to) return b;
     return null;
@@ -389,7 +397,7 @@ export function* terrainHeightsGen(
       const uncarved = h;
       if (tunnels.length > 0) heights[N * N + iz * N + ix] = h;
 
-      const n = spline.roadHits(x, z, reach, hits);
+      const n = roads.roadHits(x, z, reach, hits);
       let nearestEdge = Infinity;
       // road pull
       let wSum = 0;
@@ -417,10 +425,10 @@ export function* terrainHeightsGen(
         const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
         const surface = roadSurfaceHeight(hit, lat);
         const target = surface - TERRAIN_BELOW_ROAD;
-        const br = bridgeAt(hit.s);
+        const br = bridgeAt(hit.lap);
         if (br) {
           // bridge: the terrain meets the deck at the ends and is cut away underneath
-          const e = Math.min(hit.s - br.from, br.to - hit.s);
+          const e = Math.min(hit.lap - br.from, br.to - hit.lap);
           const ramp = smoothstep(e / T.bridgeRamp);
           carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
           b *= 1 - ramp;
@@ -438,7 +446,7 @@ export function* terrainHeightsGen(
         let zq = -1;
         let zi = 0;
         for (let q = 0; q < n; q++) {
-          const z = tunnelZone(tunnels, hits[q]!.s, spline.length);
+          const z = tunnelZone(tunnels, hits[q]!.lap, spline.length);
           if (z.w > zw) {
             zw = z.w;
             zq = q;
@@ -487,10 +495,10 @@ export function* terrainHeightsGen(
           // a quayside sidewalk: never water within QUAY_SETBACK of a road edge off the bridges (the shore, and the
           // walled-water boundary, stay clear of the asphalt)
           let edge = Infinity;
-          const nl = spline.roadHits(x, z, landReach, landHits);
+          const nl = roads.roadHits(x, z, landReach, landHits);
           for (let q = 0; q < nl; q++) {
             const hit = landHits[q]!;
-            if (!bridgeAt(hit.s)) edge = Math.min(edge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
+            if (!bridgeAt(hit.lap)) edge = Math.min(edge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
           }
           if (edge < Infinity) lf = Math.max(lf, 1 - smoothstep((edge - QUAY_SETBACK) / (2 * QUAY_HALF)));
           h = landBed + (h - landBed) * lf;
