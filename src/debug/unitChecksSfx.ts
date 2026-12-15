@@ -463,12 +463,12 @@ function ambienceChecks(r: UnitRecorder): void {
       ["test-oval", "test"],
       ["city-test", "cityDay"],
       ["city-test-night", "cityNight"],
-      ["events-test", "test"],
       ["nyc-landmarks", "cityDay"],
       ["jump-test", "test"],
       ["rain-test", "cityDay"],
       ["long-test", "forest"],
       ["thames-reach", "cityDay"],
+      ["events-test", "test"],
       ["training-grounds", "test"],
     ].filter(([id]) => ALL_MAPS.some((m) => m.id === id)),
   );
