@@ -424,6 +424,7 @@ export const BALANCE_MAPS = [
   "iron-gorge",
   "thames-reach",
   "meridian-international",
+  "five-boroughs",
 ] as const;
 /** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
 type BalanceMap = (typeof BALANCE_MAPS)[number] | "rain-test";
@@ -442,14 +443,19 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "iron-gorge": 116.85,
   "thames-reach": 182,
   "meridian-international": 131,
+  "five-boroughs": 410,
   "rain-test": 60,
 };
-/** The cross-map class order uses the menu maps only: Thames Reach is a 3 min city lap of tight London corners that favours the
- *  agile Wasp (a dev map), so it joins the lap table and the spread checks but not the ranking. */
-const RANK_EXCLUDE: readonly string[] = ["thames-reach"];
-/** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
- *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
-export const FIRE_AT = [0.25, 0.5, 0.75];
+/** Maps left out of the cross-map class order (none: under fire is counted per minute, so long laps weigh like short ones). */
+const RANK_EXCLUDE: readonly string[] = [];
+/** Attacks come at a rate, not a count per lap: a 6 minute lap takes five times the fire of a 75 s one. 3 per minute is
+ *  the mean rate of the old "3 hits per lap" over the oval and the first six menu maps (28-83 s laps). */
+export const MODEL_HITS_PER_MIN = 3;
+/** Seeker hits in the model on a map: MODEL_HITS_PER_MIN over its reference lap. */
+export const modelHits = (refLapS: number): number => (MODEL_HITS_PER_MIN * refLapS) / 60;
+/** Simulated (informational) fire lap: one direct missile hit (from behind, like a chasing missile) every this many
+ *  seconds of race time, the same for every class; a wreck and its respawn count in the lap time. */
+export const FIRE_EVERY_S = 60 / MODEL_HITS_PER_MIN;
 /** A balance lap is abandoned (time -1) after this multiple of the map's reference lap. */
 const LAP_CAP_FACTOR = 4;
 /** The limit autopilot's cornering limit is this share of the class's measured skidpad lateral acceleration ... */
@@ -460,8 +466,6 @@ export const LIMIT_FACTOR = 0.92;
 export const LIMIT_CAP = 13.5;
 /** The measured wrecks happen at these fractions of the reference lap (one lap each, the cost is the mean). */
 const WRECK_AT = [0.2, 0.4, 0.6, 0.8];
-/** Hits per lap in the expected-cost model (the same for every class). */
-export const MODEL_HITS = 3;
 /** Weapons v3 sources of damage in the model: how many of an item's projectiles land on a car it attacks (a dart volley: 3 darts,
  *  half land; a hornet swarm: 6 rockets, 60%; a gatling burst: 1.5 s at 20 rounds/s, half of them), the crash speed change (m/s)
  *  of a car running into a barrier (measured in weapons:barrierBlocks: 38 m/s in, about 19 m/s lost in one tick, 55 HP for the Striker) and of one ramming
@@ -520,7 +524,8 @@ interface LapRun {
 function lapRun(d: DebugApi, mapId: BalanceMap, mode: "clean" | "fire" | "wreck", wreckFraction = 0.5): LapRun {
   const fire = mode === "fire";
   let wreckPending = mode === "wreck";
-  const hitTimes = fire ? FIRE_AT.map((f) => f * REFERENCE_LAP[mapId]) : [];
+  const hitTimes: number[] = [];
+  if (fire) for (let t = FIRE_EVERY_S; t < REFERENCE_LAP[mapId]; t += FIRE_EVERY_S) hitTimes.push(t);
   const cap = REFERENCE_LAP[mapId] * LAP_CAP_FACTOR;
   d.reset({ laps: 1 });
   let next = 0;
@@ -607,9 +612,9 @@ const f = (x: number, n = 2): string => x.toFixed(n);
 interface UnderFireModel {
   meanHit: number;
   maxHit: number;
-  /** Weapons v3 mix: HP-equivalent of one landing attack on this class (armour and part resistance applied), and attacks per lap. */
+  /** Weapons v3 mix: HP-equivalent of one landing attack on this class (armour and part resistance applied), and attacks per lap per map. */
   attackCost: number;
-  attacks: number;
+  attacks: Record<BalanceMap, number>;
   wreckCost: Record<BalanceMap, number>;
   expected: Record<BalanceMap, number>;
 }
@@ -646,14 +651,14 @@ function formatTable(
     if (model) {
       row("HP lost per hit, mean (80-160 km/h)", (c) => f(model[c].meanHit));
       row("HP lost per hit, max", (c) => f(model[c].maxHit));
-      row(`expected wrecks, ${MODEL_HITS} hits per lap`, (c) =>
-        f((MODEL_HITS * model[c].meanHit) / resolveCarSpec(c).damage.maxHealth),
+      row(`expected wrecks per minute (${MODEL_HITS_PER_MIN} hits)`, (c) =>
+        f((MODEL_HITS_PER_MIN * model[c].meanHit) / resolveCarSpec(c).damage.maxHealth),
       );
       for (const m of BALANCE_MAPS) row(`wreck cost ${m} (s)`, (c) => f(model[c].wreckCost[m]));
       for (const m of BALANCE_MAPS) row(`under fire (model) ${m}`, (c) => f(model[c].expected[m]));
     }
     for (const m of BALANCE_MAPS)
-      row(`simulated 3 hits ${m} (info)`, (c) => `${f(laps[c].fire[m].time)}${laps[c].fire[m].wrecks ? "*" : ""}`);
+      row(`simulated fire, a hit every ${f(FIRE_EVERY_S, 0)} s, ${m} (info)`, (c) => `${f(laps[c].fire[m].time)}${laps[c].fire[m].wrecks ? "*" : ""}`);
     lines.push("    (simulated laps are informational and chaotic: * = wrecked at least once; no assertions)");
   }
   return lines;
@@ -904,7 +909,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
   const model = {} as Record<CarClassId, UnderFireModel>;
   const sources = damageSources();
   const seekerSource = sources.find((x) => x.id === "missile")!;
-  const attacks = attacksPerLap(sources, seekerSource.hp + seekerSource.partPoints * PART_HP, MODEL_HITS, PART_HP);
+  // attacks per lap on each map: the same rate per minute everywhere (modelHits), so a long lap takes more fire
+  const attacksOn = {} as Record<BalanceMap, number>;
+  for (const m of BALANCE_MAPS)
+    attacksOn[m] = attacksPerLap(sources, seekerSource.hp + seekerSource.partPoints * PART_HP, modelHits(REFERENCE_LAP[m]), PART_HP);
   for (const c of CAR_CLASSES) {
     const losses = survival[c].map((h) => h.loss);
     const meanHit = losses.reduce((a, b) => a + b, 0) / losses.length;
@@ -915,9 +923,9 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     const attackCost = classAttackCost(sources, dmg.armor, dmg.partResist, PART_HP, { missile: meanHit });
     for (const m of BALANCE_MAPS) {
       wreckCost[m] = meanWreckCost[m];
-      expected[m] = expectedUnderFire(laps[c].clean[m].time, attacks, attackCost, dmg.maxHealth, wreckCost[m]);
+      expected[m] = expectedUnderFire(laps[c].clean[m].time, attacksOn[m], attackCost, dmg.maxHealth, wreckCost[m]);
     }
-    model[c] = { meanHit, maxHit: Math.max(...losses), attackCost, attacks, wreckCost, expected };
+    model[c] = { meanHit, maxHit: Math.max(...losses), attackCost, attacks: attacksOn, wreckCost, expected };
   }
   const fireOf = (m: BalanceMap): Record<string, number> =>
     Object.fromEntries(CAR_CLASSES.map((c) => [c, model[c].expected[m]]));
@@ -963,7 +971,8 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       r.range(`${c} rain-test: wet lap / dry reference`, L.time / RAIN_DRY_LAP, 1.03, 1.3);
     }
     r.range("rain-test: wet lap spread (fraction, <= 12%)", relativeSpread(times), 0, 0.12);
-    if (verbose) console.log(`  rain-test wet laps: ${CAR_CLASSES.map((c, i) => `${c} ${times[i]!.toFixed(2)}`).join(", ")}`);
+    if (verbose)
+      console.log(`  rain-test wet laps: ${CAR_CLASSES.map((c, i) => `${c} ${times[i]!.toFixed(2)}`).join(", ")}`);
   });
 
   await guard("balance: clean laps", (r) => {
@@ -977,7 +986,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     }
     for (const m of BALANCE_MAPS) {
       const clean = cleanOf(m);
-      r.range(`clean-lap spread on ${m} (fraction, <= 5%)`, relativeSpread(Object.values(clean)), 0, 0.05);
+      r.range(
+        `clean-lap spread on ${m} (fraction, <= 5%)`,
+        relativeSpread(Object.values(clean)),
+        0,
+        0.05,
+      );
       rankLowToHigh(clean).forEach((c, i) => ranks[c]!.push(i));
     }
     for (const c of CAR_CLASSES) {
@@ -1020,7 +1034,7 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
 
   // Under fire is an expected-cost model (expectedUnderFire in balanceMath.ts), not a simulated lap: the hit matrix
   // gives HP lost per hit (mean of 80/120/160 km/h x 5 angles), effective HP gives the wrecks expected from
-  // MODEL_HITS hits per lap, and each wreck costs what a deterministic wreck costs that class on that map.
+  // MODEL_HITS_PER_MIN hits per minute of the map's reference lap, and each wreck costs what a deterministic wreck costs that class on that map.
   await guard("balance: under fire (expected cost)", (r) => {
     for (const c of CAR_CLASSES) {
       for (const m of BALANCE_MAPS) {
@@ -1028,7 +1042,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       }
     }
     for (const m of BALANCE_MAPS)
-      r.range(`under-fire spread on ${m} (model, fraction, <= 6%)`, relativeSpread(Object.values(fireOf(m))), 0, 0.06);
+      r.range(
+        `under-fire spread on ${m} (model, fraction, <= 6%)`,
+        relativeSpread(Object.values(fireOf(m))),
+        0,
+        0.06,
+      );
     r.ok(
       "bulwark in the top two (model, mean relative time)",
       fireOrder.indexOf("bulwark") <= 1,
@@ -1094,7 +1113,9 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
             CAR_CLASSES.map((c) => `${c} ${f(frac(x.id, c) * 100, 1)}%`).join("  "),
         );
       console.log(
-        `    attacks per lap ${f(attacks, 2)} (3 Seeker hits' worth)  cost per attack (HP-eq): ` +
+        `    attacks per lap (${MODEL_HITS_PER_MIN} Seeker hits' worth per minute): ` +
+          BALANCE_MAPS.map((m) => `${m} ${f(attacksOn[m], 1)}`).join("  ") +
+          "  cost per attack (HP-eq): " +
           CAR_CLASSES.map((c) => `${c} ${f(model[c].attackCost, 2)}`).join("  "),
       );
     }

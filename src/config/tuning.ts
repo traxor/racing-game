@@ -2474,6 +2474,7 @@ export const TUNING = {
     "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
+    "five-boroughs": { medium: [0, 0, 112, 463, 1213000, 141], high: [0, 0, 143, 580, 1213000, 141] }, // v31: measured x 1.05 with the strip cuts (terrain: the 761 grid over 7.4 km)
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
     "thames-reach": { medium: [0, 0, 172, 1190, 1213000, 106], high: [0, 0, 205, 1390, 1213000, 114] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
     "meridian-international": { medium: [1820, 7, 0, 0, 525000, 16], high: [4600, 8, 0, 0, 525000, 16] }, // v31 airport: measured x 1.05 (the airport meshes are 14 draws + 3 tunnel shells, outside this model)

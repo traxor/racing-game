@@ -22,7 +22,7 @@ interface Ctx {
   wasmBinary: ArrayBuffer;
 }
 
-export const GRAND_MAPS: readonly string[] = ["long-test", "long-haul"];
+export const GRAND_MAPS: readonly string[] = ["long-test", "long-haul", "five-boroughs"];
 
 export interface GrandLap {
   cls: CarClassId;
@@ -39,7 +39,12 @@ export interface GrandLap {
 }
 
 /** The time the profile predicts over line waypoints [i0, i1): sum of ds / mean speed. */
-export function predictedRange(line: { n: number; length: number }, prof: Float64Array, i0: number, i1: number): number {
+export function predictedRange(
+  line: { n: number; length: number },
+  prof: Float64Array,
+  i0: number,
+  i1: number,
+): number {
   const ds = line.length / line.n;
   let t = 0;
   for (let i = i0; i < i1; i++) t += ds / (0.5 * (prof[i % line.n]! + prof[(i + 1) % line.n]!));
@@ -123,7 +128,12 @@ export function grandLapChecks(r: GrandLap): Check[] {
   };
   const P = TUNING.longMap.pace;
   ok(`${r.cls}: the lap finishes (${r.lapSeconds.toFixed(0)} s)`, r.finished, r.lapSeconds.toFixed(1));
-  ok(`${r.cls}: every sector timed`, r.sectors.length === r.predicted.length, String(r.sectors.length), String(r.predicted.length));
+  ok(
+    `${r.cls}: every sector timed`,
+    r.sectors.length === r.predicted.length,
+    String(r.sectors.length),
+    String(r.predicted.length),
+  );
   r.sectors.forEach((t, i) => {
     const ratio = t / r.predicted[i]!;
     // sector 1 starts from standing

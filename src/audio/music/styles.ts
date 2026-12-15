@@ -17,6 +17,7 @@ export type TrackId =
   | "long-haul"
   | "meridian-international"
   | "thames-reach"
+  | "five-boroughs"
   | "menu";
 export const RACE_TRACKS: TrackId[] = [
   "test-oval",
@@ -30,6 +31,7 @@ export const RACE_TRACKS: TrackId[] = [
   "long-haul",
   "meridian-international",
   "thames-reach",
+  "five-boroughs",
 ];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
@@ -679,6 +681,56 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { pad: 1.15, arp: 1.0, power: 0.6, lead: 1.1, master: 0.92 },
     }),
   },
+  // Five Boroughs: late-afternoon New York, B-flat mixolydian, 120 bpm, a rock backbeat with a funk bass line, a bouncing
+  // arpeggio and a brassy square lead over eighth-note chords: dusk turning into a night drive.
+  "five-boroughs": {
+    id: "five-boroughs",
+    kind: "race",
+    bpm: 120,
+    tonic: 10,
+    mode: "mixolydian",
+    seed: 7741,
+    progressions: [
+      [0, 6, 3, 4],
+      [0, 3, 0, 4],
+      [3, 4, 0, 5],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0.12,
+    bass: "funk",
+    arp: "bounce",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c2, c5, c4],
+    leadGlide: false,
+    leadLow: 62,
+    leadHigh: 86,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 48,
+      kickDecay: 0.27,
+      snareTone: 200,
+      bassCutoff: 680,
+      bassDrive: 2.6,
+      arpWave: "square",
+      arpCutoff: 2800,
+      arpDecay: 0.13,
+      leadWave: "square",
+      leadCutoff: 3600,
+      leadVibrato: 6,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.35,
+      padClosed: 800,
+      padOpen: 4800,
+      hatCut: 8200,
+      reverbSeconds: 2.4,
+      reverbDamp: 0.4,
+      duck: { bass: 0.6, pad: 0.55, arp: 0.4 },
+      mix: { power: 0.9, hats: 1.05, pad: 1.1, bass: 1.05, master: 0.9 },
+    }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu",
@@ -777,6 +829,8 @@ export function trackIdForMap(mapId: string): TrackId {
     case "skyline-loop":
     case "city-test-night":
       return "skyline-loop";
+    case "five-boroughs":
+      return "five-boroughs";
     case "frostline-pass":
       return "frostline-pass";
     case "stockholm":

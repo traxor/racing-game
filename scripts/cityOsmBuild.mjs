@@ -291,7 +291,7 @@ export async function buildAll(cfg, dir, root, cmd, args) {
       for (let i = 0; i < list.length; i++) {
         const p = list[i];
         if (Math.abs(cutDist(c, p.x, p.y)) > c.w / 2 + 12) continue;
-        if (p.bridge || (cfg.bridgeNames ?? []).includes(p.street)) fail(`cut ${c.name} cuts a bridge (${p.street}, ${label})`);
+        if (!(cfg.cutOkBridges ?? []).includes(p.street) && (p.bridge || (cfg.bridgeNames ?? []).includes(p.street))) fail(`cut ${c.name} cuts a bridge (${p.street}, ${label})`);
         const back = list.slice(0, i).reverse().find((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 30);
         const fwd = list.slice(i + 1).find((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 30);
         if (back && fwd) {
@@ -997,7 +997,7 @@ export function blockedMap(cfg, r, landmarksReal, normalDeg, half) {
   const list = r.pts;
   for (let i = 0; i < list.length; i++) {
     const p = list[i];
-    if (p.bridge || (cfg.bridgeNames ?? []).includes(p.street)) mark(proj(p.x, p.y), proj(p.x, p.y), "bridge " + p.street);
+    if (!(cfg.cutOkBridges ?? []).includes(p.street) && (p.bridge || (cfg.bridgeNames ?? []).includes(p.street))) mark(proj(p.x, p.y), proj(p.x, p.y), "bridge " + p.street);
     const back = list.slice(0, i).reverse().find((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 30);
     const fwd = list.slice(i + 1).find((q) => Math.hypot(q.x - p.x, q.y - p.y) >= 30);
     if (back && fwd) {
@@ -1088,11 +1088,12 @@ function cutOpt(cfg, r, landmarksReal, banks) {
   const route = [r.pts.map((p) => [p.x, p.y])];
   const regions = cfg.cutRegions ?? [];
   const found = regions.map(() => []);
-  for (let deg = 60; deg <= 120; deg += 3) {
+  const [dLo, dHi] = cfg.cutDegrees ?? [60, 120];
+  for (let deg = dLo; deg <= dHi; deg += cfg.cutDegStep ?? 3) {
     const bb = (deg * Math.PI) / 180,
       nx = Math.sin(bb),
       ny = Math.cos(bb);
-    for (const W of [320, 280, 240, 200, 160, 120]) {
+    for (const W of cfg.cutWidths ?? [320, 280, 240, 200, 160, 120]) {
       const blocked = blockedMap(cfg, r, landmarksReal, deg, W / 2);
       for (let t = -1800; t <= 3000; t += 10) {
         if (blocked.has(t)) continue;
@@ -1100,13 +1101,13 @@ function cutOpt(cfg, r, landmarksReal, banks) {
         if (jb > (cfg.maxBankJog ?? 35)) continue;
         const jr = bandJog(route, nx, ny, t - W / 2, t + W / 2);
         if (jr > (cfg.maxRouteJog ?? 28)) continue;
-        const x = t / nx;
-        regions.forEach((rg, i) => x >= rg[0] && x <= rg[1] && found[i].push({ W, deg, x: Math.round(x), jb: Math.round(jb), jr: Math.round(jr) }));
+        const x = t * ny; // northing of the band centre on the line through the origin
+        regions.forEach((rg, i) => x >= rg[0] && x <= rg[1] && found[i].push({ W, deg, t, x: Math.round(x), jb: Math.round(jb), jr: Math.round(jr) }));
       }
     }
   }
   regions.forEach((rg, i) => {
     found[i].sort((a, b) => b.W - a.W || a.jb + a.jr - (b.jb + b.jr));
-    console.log(`region ${rg}: ` + found[i].slice(0, 6).map((f) => `W${f.W} deg${f.deg} x${f.x} jog ${f.jb}/${f.jr}`).join(" | "));
+    console.log(`region ${rg}: ` + found[i].slice(0, cfg.cutShow ?? 6).map((f) => `W${f.W} deg${f.deg} x${f.x} t${f.t} jog ${f.jb}/${f.jr}`).join(" | "));
   });
 }

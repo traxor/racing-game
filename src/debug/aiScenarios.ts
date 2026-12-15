@@ -1,7 +1,7 @@
 // AI bot scenarios ("ai: ..."): a lone bot from a standing start over three laps, per class x map for the expert and per
 // difficulty (3 seeds) for the Striker. Checks pace against the limit autopilot's clean lap (carScenarios), clean driving and that
 // nothing caps the speed. Headless only (npm run sim, filter "ai"). Deterministic: fixed ticks, seeded bot, no clock.
-import { branchPackScenario } from "./branchScenarios";
+import { branchPackScenario, cityPackScenario } from "./branchScenarios";
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { racingLine } from "../ai/RacingLine";
@@ -1112,6 +1112,7 @@ class Rec {
 
 export const AI_SCENARIO_NAMES = [
   "ai: pack race on the branch map (8 bots, branches, no wrong way)",
+  "ai: pack race on five-boroughs (8 bots, one lap, branches, jump, freight)",
   "ai: pace (expert, every class and map)",
   "ai: pace by difficulty (striker)",
   "ai: difficulty order and bands (striker)",
@@ -2036,6 +2037,9 @@ export async function runAiScenarios(
   };
   await guard("ai: pack race on the branch map (8 bots, branches, no wrong way)", async (rec) => {
     await branchPackScenario(ctx, rec, verbose);
+  });
+  await guard("ai: pack race on five-boroughs (8 bots, one lap, branches, jump, freight)", async (rec) => {
+    await cityPackScenario(ctx, rec, verbose);
   });
   await guard("ai: pack race (8 bots, every map)", async (rec) => {
     for (const map of MAPS) {

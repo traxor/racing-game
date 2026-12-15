@@ -12,8 +12,13 @@ import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
 const MAP = "jump-test";
+/** The grand city map's construction gap on the FDR Drive (a 220 m run-up). */
+const CITY_JUMP_MAP = "five-boroughs";
 const CONDITIONS = ["full health", "engine 50%", "worst tyre"] as const;
 type Condition = (typeof CONDITIONS)[number];
+
+const cityJumpName = (c: CarClassId): string =>
+  `jump: ${c} clears the construction gap on ${CITY_JUMP_MAP} from a standing start at the run-up`;
 
 export const JUMP_SCENARIO_NAMES: string[] = [
   ...CAR_CLASSES.flatMap((c) => CONDITIONS.map((k) => `jump: ${c} ${k} clears the chasm from a standing start`)),
@@ -21,6 +26,7 @@ export const JUMP_SCENARIO_NAMES: string[] = [
   "jump: no item box and no dropped hazard on the run-up",
   "jump: a disabled conditional jump has no assist and no fall zone",
   "jump: 8 bots, 3 laps, fewer than 2% failed jumps",
+  ...CAR_CLASSES.map((c) => cityJumpName(c)),
   ...CAR_CLASSES.map((c) => `forces: ${c} crossing full blast at 100 km/h drifts at most one lane`),
   "forces: a steam vent lifts a car",
   "forces: duty cycle (off in the off part) and the external level",
@@ -60,10 +66,14 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
     if (verbose) console.log(m);
   };
 
-  const create = (racers: { cls: CarClassId; control?: "external" | "ai" }[], laps = 3): Promise<RaceSession> =>
+  const create = (
+    racers: { cls: CarClassId; control?: "external" | "ai" }[],
+    laps = 3,
+    mapId = MAP,
+  ): Promise<RaceSession> =>
     RaceSession.create({
       engine: ctx.engine,
-      map: getMap(MAP)!,
+      map: getMap(mapId)!,
       graphics: HEADLESS_GRAPHICS,
       headless: true,
       wasmBinary: ctx.wasmBinary,
@@ -207,6 +217,59 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
           error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
         }
         results.push({ name: padName, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
+      }
+    } finally {
+      session.dispose();
+    }
+  }
+
+  // ---- the city map's construction gap: every class from a standing start at the run-up -------------------------
+  if (CAR_CLASSES.some((c) => want(cityJumpName(c)))) {
+    const session = await create(
+      CAR_CLASSES.map((cls) => ({ cls })),
+      1,
+      CITY_JUMP_MAP,
+    );
+    try {
+      const plan = session.track.jumps[0]!;
+      const d = session.debug;
+      for (const [ci, cls] of CAR_CLASSES.entries()) {
+        const name = cityJumpName(cls);
+        if (!want(name)) continue;
+        const r = new Rec();
+        let error: string | undefined;
+        try {
+          start(session);
+          park(session, ci);
+          const sp = session.track.spotAt(plan.runUpFrom, 0);
+          d.teleportCar(ci, sp.position.x, sp.position.z, sp.heading, 0);
+          let lip = 0;
+          let landed = NaN;
+          let air = 0;
+          let wasAir = false;
+          let wrecked = false;
+          for (let i = 0; i < 30 / DT; i++) {
+            drive(session, ci);
+            const s = d.advance(DT).racers[ci]!;
+            const a = distOf(session, ci) - plan.lip;
+            if (lip === 0 && a >= 0) lip = s.forwardSpeed;
+            if (s.wrecked) wrecked = true;
+            const inAir = s.wheelsGrounded === 0;
+            if (inAir) air += DT;
+            if (wasAir && !inAir && Number.isNaN(landed) && air > 0.3) landed = a;
+            wasAir = inAir;
+            if (wrecked || a > plan.landingTo - plan.lip + 15) break;
+          }
+          log(
+            `  ${cls}: lip ${(lip * 3.6).toFixed(1)} km/h (vDesign ${(plan.vDesign * 3.6).toFixed(1)}), landed ${landed.toFixed(1)} m`,
+          );
+          r.ok("not wrecked (no fall)", !wrecked);
+          r.range("lip speed / vReq", lip / plan.vReq, 1.0, 2.5);
+          r.range("landed past the gap", landed, plan.gap, plan.landingTo - plan.lip);
+        } catch (e) {
+          error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+        }
+        results.push({ name, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
       }
     } finally {
       session.dispose();

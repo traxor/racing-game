@@ -47,6 +47,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "iron-gorge": { striker: 116.85, bulwark: 120.75, wasp: 118.4, lance: 118.95 },
   "thames-reach": { striker: 179.15, bulwark: 185, wasp: 177.3, lance: 186 },
   "meridian-international": { striker: 129.1, bulwark: 133.6, wasp: 131.2, lance: 129.1 },
+  "five-boroughs": { striker: 393.2, bulwark: 408.65, wasp: 399.65, lance: 389.5 },
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {
@@ -135,6 +136,8 @@ function rampChecks(r: UnitRecorder, mapId: string, track: Track): void {
     // a mandatory jump's kicker is driven over (the bots take it at the jump's floor speed): its own `ai:` / `jump:` checks cover it
     if (rp.jumpFloor > 0) continue;
     const name = `${mapId}: ${rp.spec.kind} at ${rp.lip.toFixed(0)} m (lateral ${rp.spec.lateral}, ${rp.spec.width} m wide)`;
+    // a mandatory jump's kicker is a full-width ramp the line goes over (src/ai/Ramps.ts, the jump's own `jump:` checks cover it)
+    if (track.jumps.some((j) => j.rampIndex === rp.index)) continue;
     r.ok(`${name}: the line passes beside it (road room)`, rp.side !== 0, String(rp.side), "+-1");
     let clear = Infinity;
     for (let d = rp.from - R.alongMarginM; d <= rp.to + R.alongMarginM; d += h) {
@@ -369,6 +372,7 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
   const { ds, slope } = lineSteps(line);
   const best = Math.max(...CAR_CLASSES.map((c) => TUNING.ai.classGrip[c]));
   const factor = Math.min(LIMIT_FACTOR, LIMIT_CAP / best);
+  const zones = rampZones(line);
   for (const cls of CAR_CLASSES) {
     const spec = resolveCarSpec(cls);
     const model = longitudinalModel(spec);
@@ -415,7 +419,7 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
       top = Math.max(top, v);
       worstAcc = Math.max(worstAcc, q * q - (v * v + 2 * model.accel(v, slope[i]!) * ds[i]!));
       const j = (i + 1) % n;
-      const inRamp = rampZones(line).some((z) => (z.from <= z.to ? j >= z.from && j <= z.to : j >= z.from || j <= z.to));
+      const inRamp = zones.some((z) => (z.from <= z.to ? j >= z.from && j <= z.to : j >= z.from || j <= z.to));
       const b = brakeAvailable(model.brake(q, slope[i]!), q, inRamp ? 0 : line.kappa[j]!, aLat); // a ramp zone counts as straight
       worstBrake = Math.max(worstBrake, v * v - (q * q + 2 * b * ds[i]!));
       const k = Math.abs(line.kappa[i]!);

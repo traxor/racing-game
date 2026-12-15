@@ -21,6 +21,7 @@ const MAPS = [
   "stockholm",
   "meridian-international",
   "iron-gorge",
+  "five-boroughs",
 ];
 const CLASSES = ["striker", "bulwark", "wasp", "lance"];
 const OUT = "node_modules/.cache/tune-drift";

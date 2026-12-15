@@ -78,6 +78,7 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "thames-reach": "cityDay",
   "iron-gorge": "canyon",
   "meridian-international": "cityDay", // an airfield: wind, distant jets and the apron hum
+  "five-boroughs": "cityNight",
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

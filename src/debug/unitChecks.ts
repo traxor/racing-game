@@ -104,6 +104,7 @@ import { landmarkSuites } from "./unitChecksLandmarks";
 import { newYorkSuites } from "./unitChecksNewYork";
 import { thamesSuites } from "./unitChecksThames";
 import { meridianSuites } from "./unitChecksMeridian";
+import { fiveBoroughsSuites } from "./unitChecksFiveBoroughs";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
@@ -646,7 +647,7 @@ function menuLogic(r: UnitRecorder): void {
   r.eq("formatLength", [formatLength(2437), formatLength(640)], ["2.4 km", "640 m"]);
   for (const m of ALL_MAPS) {
     const len = trackLength(m.controlPoints);
-    r.range(`track length of ${m.id} is plausible`, len, 300, 20000);
+    r.range(`track length of ${m.id} is plausible`, len, 300, 25000);
   }
   const square = [0, 1, 2, 3].map((i) => ({ x: [0, 100, 100, 0][i]!, y: 0, z: [0, 0, 100, 100][i]! }));
   r.range("square 100m loop smoothed is between 300 and 450 m", trackLength(square), 300, 450);
@@ -814,6 +815,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "63dfbcf5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
     "meridian-international": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "7f64e092" }, // airport solids (buildings, aircraft, containers)
+    "five-boroughs": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "be1840c7" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs newyork build)
   };
 
 function fnv(s: string): string {
@@ -1105,6 +1107,7 @@ export function unitSuites(): UnitSuite[] {
     ...newYorkSuites(),
     ...thamesSuites(),
     ...meridianSuites(),
+    ...fiveBoroughsSuites(),
     ...barrierRunSuites(),
     ...snowSuites(),
     ...dynResSuites(),

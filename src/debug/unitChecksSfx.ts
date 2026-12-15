@@ -464,6 +464,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["long-haul", "forest"],
       ["meridian-international", "cityDay"],
       ["thames-reach", "cityDay"],
+      ["five-boroughs", "cityNight"],
       ["test-oval", "test"],
       ["city-test", "cityDay"],
       ["city-test-night", "cityNight"],

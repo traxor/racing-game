@@ -748,7 +748,7 @@ function menuMapChecks(r: UnitRecorder): void {
     menuMaps(false).map((m) => m.id),
     MAPS.map((m) => m.id),
   );
-  r.eq("menuMaps: ten real maps", MAPS.length, 10);
+  r.eq("menuMaps: eleven real maps", MAPS.length, 11);
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),

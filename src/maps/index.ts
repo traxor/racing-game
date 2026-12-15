@@ -12,6 +12,7 @@ import { LONG_TEST } from "./longTest";
 import { LONG_HAUL } from "./longHaul";
 import { LONG_HAUL_ROAD_SPEC } from "./longHaulRoute";
 import { MERIDIAN, MERIDIAN_ROAD_SPEC } from "./meridianInternational";
+import { FIVE_BOROUGHS, NYC_ROAD_SPEC } from "./fiveBoroughs";
 import { FROSTLINE_PASS, FROSTLINE_ROAD_SPEC } from "./frostlinePass";
 import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
@@ -34,6 +35,7 @@ export const MAPS: readonly MapDefinition[] = [
   LONG_HAUL,
   MERIDIAN,
   THAMES_REACH,
+  FIVE_BOROUGHS,
 ];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
@@ -49,6 +51,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [IRON_GORGE.id]: IRON_GORGE_ROAD_SPEC,
   [LONG_HAUL.id]: LONG_HAUL_ROAD_SPEC,
   [MERIDIAN.id]: MERIDIAN_ROAD_SPEC,
+  [FIVE_BOROUGHS.id]: NYC_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
