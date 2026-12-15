@@ -1000,6 +1000,9 @@ export class RaceSession implements GameContext {
     // rain maps: the road's wetness is a pure function of the map and the sim time (every client and the server agree on it); 0 on
     // a dry map unless the debug override (`setRain`) says otherwise
     env.wetness = () => roadWetness(this.rainNow(this.iceTickNow()));
+    if (this.map.phases?.some((p) => p.changes.some((c) => c.kind === "surface")))
+      env.phaseSurface = (x, z) => track.phaseSurfaceAt(x, z); // course phases that change a surface reach the wheels' grip
+    
     const holes = this.iceHoles;
     if (holes) {
       // a predicted step reads the holes at its own tick, everything else the (lagging) displayed one

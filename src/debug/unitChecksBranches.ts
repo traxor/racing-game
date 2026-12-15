@@ -10,7 +10,9 @@ import {
   effectsOf,
   phaseProblems,
 } from "../race/CoursePhases";
-import { arcOfLap, barriersWithGaps, branchProblem, mapToLap, pairGates } from "../track/branches";
+import { TUNING } from "../config/tuning";
+import { TrackSpline } from "../track/TrackSpline";
+import { arcOfLap, barriersWithGaps, branchLengthProblem, branchProblem, buildBranch, mapToLap, pairGates } from "../track/branches";
 import type { BranchRoute } from "../track/branches";
 import type { Checkpoint } from "../track/TrackLayout";
 import type { UnitSuite } from "./unitChecks";
@@ -130,6 +132,20 @@ function validation(r: UnitRecorder): void {
   r.eq("the branch-test map's phases are valid", phaseProblems(BRANCH_TEST.phases ?? [], (BRANCH_TEST.branches ?? []).map((b) => b.id)), []);
 }
 
+function lengthRatio(r: UnitRecorder): void {
+  const min = TUNING.track.branch.minLenRatio;
+  const rt = (length: number, span = 400) => [{ id: "x", length, span }];
+  r.eq("a branch as long as its span is fine", branchLengthProblem(rt(400)), null);
+  r.eq("a branch exactly at the lower ratio is fine", branchLengthProblem(rt(400 * min)), null);
+  r.ok("a too short branch is refused", (branchLengthProblem(rt(400 * min - 1)) ?? "").includes("ratio"));
+  r.eq("a branch exactly at the upper ratio is fine", branchLengthProblem(rt(400 / min - 0.01)), null);
+  r.ok("a huge detour is refused", (branchLengthProblem(rt(400 / min + 1)) ?? "").includes("ratio"));
+  r.ok("the problem names the branch", (branchLengthProblem([{ id: "Q", length: 10, span: 400 }]) ?? "").includes("branch Q"));
+  const spline = new TrackSpline(BRANCH_TEST.controlPoints, BRANCH_TEST.halfWidth);
+  const built = (BRANCH_TEST.branches ?? []).map((b, i) => buildBranch(b, i, spline, BRANCH_TEST.halfWidth));
+  r.eq("the branch-test map's built branches are inside the ratio limits", branchLengthProblem(built), null);
+}
+
 function barriers(r: UnitRecorder): void {
   r.eq("barriers off stay off", barriersWithGaps(false, 1000, [{ from: 100, to: 200 }]), false);
   r.eq("no cuts leave the setting alone", barriersWithGaps(true, 1000, []), true);
@@ -193,6 +209,7 @@ export function branchSuites(): UnitSuite[] {
     { name: "unit: route branch distance mapping", run: mapping },
     { name: "unit: route branch gate pairing", run: pairing },
     { name: "unit: route branch validation", run: validation },
+    { name: "unit: route branch length ratio", run: lengthRatio },
     { name: "unit: route branch barrier gaps", run: barriers },
     { name: "unit: course phases", run: phases },
   ];

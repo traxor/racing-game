@@ -713,6 +713,7 @@ export class Car {
     oilSummary(this.oil, this.oilNow);
     this.vehicle.oilLevel = this.oilNow.level;
     this.vehicle.wetness = this.env?.wetness ? this.env.wetness() : 0;
+    this.vehicle.phaseSurface = this.env?.phaseSurface ? this.env.phaseSurface(this.position.x, this.position.z) : null;
     this.vehicle.oilInSlick = this.oilNow.inSlick;
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.braking = input.brake > 0.05;

@@ -41,7 +41,7 @@ import { TunnelBuilder } from "./TunnelBuilder";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
-import { arcOfLap, barriersWithGaps, branchProblem, buildBranch, forkBarrierCuts, mapToLap, pairGates } from "./branches";
+import { arcOfLap, barriersWithGaps, branchLengthProblem, branchProblem, buildBranch, forkBarrierCuts, mapToLap, pairGates } from "./branches";
 import type { BranchRoute } from "./branches";
 import { RoadNet } from "./RoadNet";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
@@ -154,6 +154,8 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     if (bad) throw new Error(`map ${map.id}: ${bad}`);
   }
   const branches = branchSpecs.map((b, i) => buildBranch(b, i, spline, map.halfWidth));
+  const lenBad = branchLengthProblem(branches);
+  if (lenBad) throw new Error(`map ${map.id}: ${lenBad}`);
   const net = new RoadNet(spline, branches);
   const bridges = [...(map.bridges ?? []), ...jumpTerrainRanges(map)]; // a mandatory jump's chasm is cut like a bridge
   yield 0.02;
@@ -732,6 +734,23 @@ export class Track implements TrackLayout {
       if (this.surfaceAt(h.lap, h.piece) === "ice") return true;
     }
     return false;
+  }
+
+  /** The kind a course phase has set on the road under (x, z), or null where no override covers it (a wheel then keeps the
+   *  surface its ray hit). One cheap test while no phase changed a surface. */
+  phaseSurfaceAt(x: number, z: number): RoadSurfaceKind | null {
+    const o = this.surfaceOverrides;
+    if (o.length === 0) return null;
+    const n = this.net.roadHits(x, z, this.net.maxHalfWidth, this.hits);
+    for (let q = 0; q < n; q++) {
+      const h = this.hits[q]!;
+      if (Math.abs(h.lateral) > h.hw) continue;
+      for (let i = o.length - 1; i >= 0; i--) {
+        const r = o[i]!;
+        if ((r.piece === h.piece || r.piece === -1) && h.lap >= r.from && h.lap <= r.to) return r.kind;
+      }
+    }
+    return null;
   }
 
   /** True when the road point (lap distance s, lateral) lies in a drawbridge deck gap (no deck: heightAt skips it). */

@@ -17,6 +17,8 @@ export interface CarEnvironment {
   groundHeight(x: number, z: number, nearY?: number): number;
   /** Rain maps (v31 WP5): the road's wetness 0..1 at the car's tick (a pure function of the map and the race time). Absent: dry. */
   wetness?(): number;
+  /** v31 WP4a: the surface a course phase set under (x, z) (grip side: ice / wet / puddle / asphalt), null = what the ray hit. */
+  phaseSurface?(x: number, z: number): "asphalt" | "ice" | "wet" | "puddle" | null;
   /** Frozen-lake maps: the session's ice holes (docs/PLAN-v8-snow.md WP2b). Absent: nothing here ever breaks. */
   ice?: {
     holes: IceHoles;

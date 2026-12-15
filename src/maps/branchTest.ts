@@ -98,6 +98,12 @@ const phases: CoursePhaseSpec[] = [
     trigger: { kind: "lap", lap: 3 },
     changes: [{ kind: "branch", branch: "B", closed: true }],
   },
+  // an external event (the `phases:` scenario fires it): the main road from 100 to 400 m turns into a puddle range
+  {
+    id: "puddles",
+    trigger: { kind: "event", id: "puddles" },
+    changes: [{ kind: "surface", from: 100, to: 400, surface: "puddle" }],
+  },
 ];
 
 export const BRANCH_TEST: MapDefinition = {

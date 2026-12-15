@@ -30,6 +30,7 @@ export const BRANCH_SCENARIO_NAMES = [
 export const PHASE_SCENARIO_NAMES = [
   "phases: the closure starts on the leader's lap 2 and blocks the lane for everyone",
   "phases: a closed branch is not taken by bots",
+  "phases: a surface change reaches the wheels' grip (puddle, wet, ice, back to asphalt)",
 ];
 
 export class Rec {
@@ -422,6 +423,30 @@ export async function runPhaseScenarios(ctx: Ctx, filter?: string, verbose = fal
       void onA;
     },
   );
+
+  // 3. a surface phase: the wheels of a car on the range read the new surface (grip side), outside it they keep asphalt
+  await run(PHASE_SCENARIO_NAMES[2]!, [{ name: "leader", control: "autopilot", carClass: "striker", autopilotRoute: "main", autopilotSpeedKmh: 60 }, ...ext(2)], 3, (r, session) => {
+    const dbg = session.debug;
+    const surfaces = (i: number): string => session.racers[i]!.vehicle.wheels.map((w) => w.surface).join(",");
+    const settle = (): void => {
+      for (let t = 0; t < 1; t += DT) dbg.advance(DT);
+    };
+    put(session, 1, 250, 0, 0);
+    put(session, 2, 600, 0, 0);
+    settle();
+    r.ok("before the phase every wheel is on asphalt", surfaces(1).split(",").every((x) => x === "asphalt"), surfaces(1), "asphalt x4");
+    const started = dbg.firePhase("puddles");
+    r.ok("the surface phase starts by its event id", started.join(",") === "puddles", started.join(","), "puddles");
+    settle();
+    r.ok("a car on the range has puddle wheels", surfaces(1).split(",").every((x) => x === "puddle"), surfaces(1), "puddle x4");
+    r.ok("a car outside the range keeps asphalt", surfaces(2).split(",").every((x) => x === "asphalt"), surfaces(2), "asphalt x4");
+    session.track.setSurfaceOverride(100, 400, "wet", -1);
+    settle();
+    r.ok("a wet range gives wet wheels", surfaces(1).split(",").every((x) => x === "wet"), surfaces(1), "wet x4");
+    session.track.setSurfaceOverride(100, 400, "ice", -1);
+    settle();
+    r.ok("an ice range gives ice wheels", surfaces(1).split(",").every((x) => x === "ice"), surfaces(1), "ice x4");
+  });
 
   return results;
 }

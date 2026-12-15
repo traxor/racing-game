@@ -38,6 +38,21 @@ export interface BranchRoute {
   readonly maxZ: number;
 }
 
+/**
+ * Checks the built branches' lengths against the main road they replace (`TUNING.track.branch.minLenRatio`): a branch must be
+ * neither a tiny shortcut nor a huge detour, `length / span` within [minLenRatio, 1 / minLenRatio], or the mapped lap distance
+ * stretches too far for standings and gaps. Returns a problem text or null.
+ */
+export function branchLengthProblem(routes: readonly { id: string; length: number; span: number }[]): string | null {
+  const min = TUNING.track.branch.minLenRatio;
+  for (const b of routes) {
+    const ratio = b.length / Math.max(1e-6, b.span);
+    if (ratio < min || ratio > 1 / min)
+      return `branch ${b.id} is ${b.length.toFixed(0)} m for ${b.span.toFixed(0)} m of main road (ratio ${ratio.toFixed(2)}, allowed ${min}..${(1 / min).toFixed(2)})`;
+  }
+  return null;
+}
+
 /** Validates the branch list of a map against its lap length; returns a problem text or null. */
 export function branchProblem(specs: readonly RouteBranchSpec[], lapLength: number): string | null {
   if (specs.length > MAX_BRANCHES) return `more than ${MAX_BRANCHES} branches`;
