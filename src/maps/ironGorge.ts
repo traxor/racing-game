@@ -24,7 +24,7 @@ const NAMED: [string, RoadSegment][] = [
   ["e1", { turn: -25, radius: 150 }],
   ["e2", { straight: 40 }],
   ["e3", { turn: 25, radius: 150 }],
-  ["cross1", { straight: 249.119 }], // level crossing 1
+  ["cross1", { straight: 294.119 }], // level crossing 1
   ["e5", { turn: 35, radius: 150 }],
   ["e6", { straight: 290 }],
   ["e7", { turn: -35, radius: 150 }],
@@ -35,12 +35,12 @@ const NAMED: [string, RoadSegment][] = [
   ["n1", { turn: -30, radius: 150 }],
   ["n2", { straight: 40 }],
   ["n3", { turn: 30, radius: 150 }],
-  ["n4", { straight: 77.275 }],
+  ["n4", { straight: 32.275 }],
   ["n5", { turn: 25, radius: 150 }],
   ["n6", { straight: 220 }],
   ["n7", { turn: -25, radius: 150 }],
   ["n8", { straight: 100 }],
-  ["neCorner", { turn: -90, radius: 85 }],
+  ["neCorner", { turn: -90, radius: 130 }],
   // west leg (heading -90): crossing 3, the quarry ledge, the summit tunnel, the jump straight
   ["cross3", { straight: 390 }], // level crossing 3
   ["w1", { turn: -30, radius: 150 }],
@@ -115,15 +115,14 @@ for (const [name, g] of NAMED) {
 }
 
 const widths: WidthSection[] = [
-  { from: segStart("sb1") - 12, to: segEnd("sb2") - 20, ramp: 9, halfWidth: 9.5 }, // the switchbacks
+  { from: segStart("sb1") - 12, to: segEnd("sb2") - 20, ramp: 16, halfWidth: 9.5 }, // the switchbacks
   { from: TUNNEL_FROM - 20, to: JUMP_LIP + JUMP_GAP + 90, ramp: 6, halfWidth: 7 }, // tunnel, run-up and the jump (a 12 m kicker)
-  { from: segStart("neCorner") - 40, to: segEnd("neCorner") + 40, ramp: 30, halfWidth: 9 }, // the NE corner: a fast approach down the valley
-  { from: segStart("swCorner") + 30, to: LENGTH + 280, ramp: 12, halfWidth: 10 }, // the SW corner exit and the town straight: grid room, the station platform beside it
+  { from: segStart("swCorner") + 30, to: LENGTH + 280, ramp: 19, halfWidth: 10 }, // the SW corner exit and the town straight: grid room, the station platform beside it
 ];
 
 /** The road as DSL data (exported for the unit: checks: width tapers). */
 export const IRON_GORGE_ROAD_SPEC: RoadSpec = {
-  x: -576,
+  x: -640,
   z: -389,
   heading: 90,
   segments: SEGMENTS,
@@ -614,7 +613,7 @@ export const IRON_GORGE: MapDefinition = {
       path: RAIL_LINE.map(([x, z]) => ({ x, z })),
       speedMs: FREIGHT_SPEED,
       consist: { locomotives: 2, wagons: 12, style: "freight" },
-      schedule: { periodS: 135, offsetS: 14, jitterS: 3 },
+      schedule: { periodS: 150, offsetS: 14, jitterS: 3 },
       warnS: 7,
       lethal: true,
       crossings: [lap(CROSS1), lap(CROSS2), lap(CROSS3)],
@@ -625,7 +624,7 @@ export const IRON_GORGE: MapDefinition = {
       path: RAIL_LINE_2.map(([x, z]) => ({ x, z })),
       speedMs: PASSENGER_SPEED,
       consist: { locomotives: 1, wagons: 4, style: "passenger" },
-      schedule: { periodS: 72, offsetS: 40, jitterS: 3 },
+      schedule: { periodS: 80, offsetS: 40, jitterS: 3 },
       warnS: 6,
       lethal: true,
       crossings: [lap(CROSS1), lap(CROSS2), lap(CROSS3)],

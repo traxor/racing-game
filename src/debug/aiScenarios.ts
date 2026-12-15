@@ -47,10 +47,10 @@ const DT = TUNING.sim.fixedDt;
 
 /** The map as the driving measurements (pace, clean laps, pack races) see it: the world's lethal events (trains, falling rock)
  *  are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
- *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Maps without such events are unchanged. */
+ *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Only Iron Gorge is stripped: the other event maps (bascule, aircraft) are part of their driving. */
 function drivingMap(id: string): MapDefinition {
   const map = getMap(id)!;
-  if (!map.events && !map.rockfall) return map;
+  if (id !== "iron-gorge" || (!map.events && !map.rockfall)) return map;
   return { ...map, events: undefined, rockfall: undefined };
 }
 
@@ -86,7 +86,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 80.25,
     "frostline-pass": 65.9,
     stockholm: 79.1,
-    "iron-gorge": 116.65,
+    "iron-gorge": 116.85,
     "thames-reach": 179.15,
     "meridian-international": 129.1,
   },
@@ -98,7 +98,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 83.1,
     "frostline-pass": 68.2,
     stockholm: 81.45,
-    "iron-gorge": 120.5,
+    "iron-gorge": 120.75,
     "thames-reach": 185,
     "meridian-international": 133.6,
   },
@@ -110,7 +110,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 79.6,
     "frostline-pass": 67.9,
     stockholm: 78.15,
-    "iron-gorge": 117.95,
+    "iron-gorge": 118.4,
     "thames-reach": 177.3,
     "meridian-international": 131.2,
   },
@@ -122,7 +122,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 82.55,
     "frostline-pass": 64.9,
     stockholm: 81.95,
-    "iron-gorge": 118.8,
+    "iron-gorge": 118.95,
     "thames-reach": 186,
     "meridian-international": 129.1,
   },

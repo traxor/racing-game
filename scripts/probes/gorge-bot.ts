@@ -9,7 +9,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   const [cls = "striker", diff = "expert", secs = "300"] = args;
   const s = await RaceSession.create({
     engine: new NullEngine(),
-    map: getMap("iron-gorge")!,
+    map: process.env.NOEV ? { ...getMap("iron-gorge")!, events: undefined, rockfall: undefined, setPieces: process.env.NOSP ? undefined : getMap("iron-gorge")!.setPieces } : getMap("iron-gorge")!,
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary,
@@ -33,13 +33,14 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
       console.log("    near " + nb.map((q) => `${q.o.kind}@${q.o.x.toFixed(0)},${q.o.z.toFixed(0)} r${q.o.radius.toFixed(1)} d${q.dd.toFixed(1)}`).join(" | "));
       console.log(`    phases ${JSON.stringify(d.coursePhases())} pos ${p.pos.map((q) => q.toFixed(1)).join(",")} heading ${p.heading.toFixed(2)}`);
     }
-    if (sn.raceTime > Number(process.env.TFROM ?? 1e9) && sn.raceTime < Number(process.env.TTO ?? 0) && i % 20 === 0)
-      console.log(`  t ${sn.raceTime.toFixed(1)} d ${dist.toFixed(0)} v ${p.speedKmh.toFixed(0)} ` + d.worldEvents().map((e) => `${e.id}:${e.phase} u${e.u.toFixed(1)} open${e.nextOpenS.toFixed(1)}`).join(" "));
+    if (sn.raceTime > Number(process.env.TFROM ?? 1e9) && sn.raceTime < Number(process.env.TTO ?? 0) && i % (process.env.EVERY ? Number(process.env.EVERY) : 6) === 0)
+      console.log(`  t ${sn.raceTime.toFixed(1)} d ${dist.toFixed(0)} lat ${n.lateral.toFixed(1)} v ${p.speedKmh.toFixed(0)} hp ${p.health.toFixed(0)} wg ${p.wheelsGrounded} wr ${p.wrecked} y ${p.pos[1].toFixed(2)} ` + d.worldEvents().map((e) => `${e.id}:${e.phase} u${e.u.toFixed(1)} open${e.nextOpenS.toFixed(1)}`).join(" "));
     const st = s.botOf(0)!.recover.machine.state;
     if (st !== lastState) {
       console.log(`  state ${lastState} -> ${st} at t ${sn.raceTime.toFixed(1)} d ${dist.toFixed(0)} lat ${n.lateral.toFixed(1)} v ${p.speedKmh.toFixed(0)}`);
       lastState = st;
     }
+    if (process.env.DUMP && sn.raceTime > Number(process.env.DUMP) && sn.raceTime < Number(process.env.DUMP) + 0.05) console.log(JSON.stringify(sn.racers[0]).slice(0, 1500));
     hp = p.health;
     if (sn.phase === "finished") {
       console.log(`finished ${sn.raceTime.toFixed(1)}`);

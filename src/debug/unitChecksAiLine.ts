@@ -44,7 +44,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "skyline-loop": { striker: 80.25, bulwark: 83.1, wasp: 79.6, lance: 82.55 },
   "frostline-pass": { striker: 81.8, bulwark: 84.85, wasp: 81.7, lance: 84.65 },
   stockholm: { striker: 79.1, bulwark: 81.45, wasp: 78.15, lance: 81.95 },
-  "iron-gorge": { striker: 116.65, bulwark: 120.5, wasp: 117.95, lance: 118.8 },
+  "iron-gorge": { striker: 116.85, bulwark: 120.75, wasp: 118.4, lance: 118.95 },
   "thames-reach": { striker: 179.15, bulwark: 185, wasp: 177.3, lance: 186 },
   "meridian-international": { striker: 129.1, bulwark: 133.6, wasp: 131.2, lance: 129.1 },
 };
