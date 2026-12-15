@@ -38,6 +38,7 @@ import { tiledHeightsGen } from "./TerrainTiles";
 import type { TiledHeights } from "./TerrainTiles";
 import { TrackBuilder } from "./TrackBuilder";
 import { TunnelBuilder } from "./TunnelBuilder";
+import { airportSolids } from "./airportSolids";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
@@ -455,6 +456,8 @@ export class Track implements TrackLayout {
       for (const f of layout.fountains)
         this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
+    // an airport map's buildings, parked airliners and container yards (MapDefinition.airport)
+    if (map.airport) this.obstacles.push(...airportSolids(map.airport, map.terrain.baseHeight ?? 0));
     // marked posts (MapDefinition.posts): solid poles the Grapple can hook, painted unless headless
     const postObstacles = (map.posts ?? []).map((p) => {
       const at = this.spotAt(p.distance, p.lateral);

@@ -12,7 +12,6 @@ import { NYC_LANDMARKS } from "../maps/nycLandmarks";
 import { THAMES_REACH } from "../maps/thamesReach";
 import { TEST_OVAL } from "../maps/testOval";
 import { LONG_TEST } from "../maps/longTest";
-import { LONG_HAUL } from "../maps/longHaul";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
 import { isGrand } from "../maps/scale";
 import { visibleTileTriangles } from "../track/TerrainTiles";
@@ -276,6 +275,6 @@ function helperSuite(): UnitSuite {
 export function budgetSuites(): UnitSuite[] {
   return [
     helperSuite(),
-    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, TRAINING_GROUNDS, LONG_TEST, LONG_HAUL].map(mapSuite),
+    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
   ];
 }
