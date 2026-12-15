@@ -11,6 +11,16 @@ import type { UnitRecorder } from "./unitRecorder";
 
 // the Stockholm kinds (the New York ones are checked in unitChecksNewYork.ts)
 const NY: readonly string[] = NEW_YORK_KINDS;
+/** Small or plain London kinds (an obelisk, a pylon, slab towers): fewer triangles and surface classes than a church. */
+const SIMPLE: ReadonlySet<LandmarkKind> = new Set<LandmarkKind>([
+  "cleopatrasNeedle",
+  "horseGuards",
+  "admiraltyArch",
+  "millenniumBridge",
+  "cenotaph",
+  "walkieTalkie",
+  "cheesegrater",
+]);
 const KINDS = (Object.keys(LANDMARK_NOMINAL) as LandmarkKind[]).filter((k) => !NY.includes(k));
 const SCALE = 0.55;
 
@@ -120,8 +130,8 @@ function models(r: UnitRecorder): void {
         for (const i of s.idx) if (i < 0 || i >= s.pos.length / 3) bad++;
       }
       r.eq(`${kind} model (detail ${detail}): positions, normals, indices valid`, bad, 0);
-      r.range(`${kind} model (detail ${detail}): triangles`, tris, 300, 60000);
-      r.range(`${kind} model: surface classes used (draw calls)`, mats, 3, 8);
+      r.range(`${kind} model (detail ${detail}): triangles`, tris, SIMPLE.has(kind) ? 12 : 300, 60000);
+      r.range(`${kind} model: surface classes used (draw calls)`, mats, SIMPLE.has(kind) ? 1 : 3, 8);
       if (detail) total += tris;
       // placed: counts preserved, vertices near the spec (a swapped frame keeps the winding valid)
       const placed = new Soup();

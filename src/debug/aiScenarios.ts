@@ -53,6 +53,7 @@ const MAPS = [
   "frostline-pass",
   "stockholm",
   "container-port",
+  "thames-reach",
 ] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
@@ -75,6 +76,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 65.9,
     stockholm: 79.1,
     "container-port": 45,
+    "thames-reach": 180.6,
   },
   bulwark: {
     "test-oval": 28.9,
@@ -85,6 +87,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 68.2,
     stockholm: 81.45,
     "container-port": 46,
+    "thames-reach": 186.5,
   },
   wasp: {
     "test-oval": 27.65,
@@ -95,6 +98,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 67.9,
     stockholm: 78.15,
     "container-port": 44,
+    "thames-reach": 178.8,
   },
   lance: {
     "test-oval": 28.95,
@@ -105,6 +109,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 64.9,
     stockholm: 81.95,
     "container-port": 46.5,
+    "thames-reach": 187.35,
   },
 };
 

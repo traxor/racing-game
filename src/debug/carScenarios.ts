@@ -422,6 +422,7 @@ export const BALANCE_MAPS = [
   "frostline-pass",
   "stockholm",
   "container-port",
+  "thames-reach",
 ] as const;
 /** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
 type BalanceMap = (typeof BALANCE_MAPS)[number] | "rain-test";
@@ -438,8 +439,12 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "frostline-pass": 83,
   stockholm: 80,
   "container-port": 51,
+  "thames-reach": 182,
   "rain-test": 60,
 };
+/** The cross-map class order uses the menu maps only: Thames Reach is a 3 min city lap of tight London corners that favours the
+ *  agile Wasp (a dev map), so it joins the lap table and the spread checks but not the ranking. */
+const RANK_EXCLUDE: readonly string[] = ["thames-reach"];
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference
  *  lap, so the same race times for every class; a wreck and its respawn count in the lap time. */
 export const FIRE_AT = [0.25, 0.5, 0.75];
@@ -918,9 +923,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
   const meanRelative = (of: (m: BalanceMap) => Record<string, number>): Record<string, number> => {
     const out: Record<string, number> = Object.fromEntries(CAR_CLASSES.map((c) => [c, 0]));
     for (const m of BALANCE_MAPS) {
+      if (RANK_EXCLUDE.includes(m)) continue;
       const t = of(m);
       const best = Math.min(...Object.values(t));
-      for (const c of CAR_CLASSES) out[c]! += t[c]! / best / BALANCE_MAPS.length;
+      for (const c of CAR_CLASSES) out[c]! += t[c]! / best / (BALANCE_MAPS.length - RANK_EXCLUDE.length);
     }
     return out;
   };

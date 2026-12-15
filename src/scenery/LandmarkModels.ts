@@ -13,6 +13,17 @@ import type { V3 } from "./CityGeometry";
 import {
   countyHall,
   gherkin,
+  somersetHouse,
+  cleopatrasNeedle,
+  hmsBelfast,
+  towerOfLondon,
+  horseGuards,
+  admiraltyArch,
+  millenniumBridge,
+  cenotaph,
+  walkieTalkie,
+  cheesegrater,
+  btTower,
   londonEye,
   monument,
   nationalGallery,
@@ -1366,6 +1377,39 @@ export function buildModel(kind: LandmarkKind, opt: ModelOptions): ModelSoups {
       break;
     case "gherkin":
       gherkin(m);
+      break;
+    case "somersetHouse":
+      somersetHouse(m);
+      break;
+    case "cleopatrasNeedle":
+      cleopatrasNeedle(m);
+      break;
+    case "hmsBelfast":
+      hmsBelfast(m);
+      break;
+    case "towerOfLondon":
+      towerOfLondon(m);
+      break;
+    case "horseGuards":
+      horseGuards(m);
+      break;
+    case "admiraltyArch":
+      admiraltyArch(m);
+      break;
+    case "millenniumBridge":
+      millenniumBridge(m);
+      break;
+    case "cenotaph":
+      cenotaph(m);
+      break;
+    case "walkieTalkie":
+      walkieTalkie(m);
+      break;
+    case "cheesegrater":
+      cheesegrater(m);
+      break;
+    case "btTower":
+      btTower(m);
       break;
     default:
       if (isNewYorkKind(kind)) buildNewYorkModel(kind, m, opt.passage, opt.archY);
