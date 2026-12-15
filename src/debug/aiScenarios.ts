@@ -41,7 +41,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
 import { runPass, spotsFor } from "./aiRacecraftScenarios";
 import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenarios";
-import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./aiLongScenarios";
+import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, grandMapOf, runGrandLap } from "./aiLongScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -64,6 +64,7 @@ const MAPS = [
   "stockholm",
   "iron-gorge",
   "thames-reach",
+  "meridian-international",
 ] as const;
 type MapId = (typeof MAPS)[number];
 /** The dev city map: not in MAPS (no limit-autopilot reference lap, no pace bands); `ai: city-test clean laps` runs it. */
@@ -86,7 +87,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 65.9,
     stockholm: 79.1,
     "iron-gorge": 116.65,
-    "thames-reach": 180.6,
+    "thames-reach": 179.15,
+    "meridian-international": 129.1,
   },
   bulwark: {
     "test-oval": 28.9,
@@ -97,7 +99,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 68.2,
     stockholm: 81.45,
     "iron-gorge": 120.5,
-    "thames-reach": 186.5,
+    "thames-reach": 185,
+    "meridian-international": 133.6,
   },
   wasp: {
     "test-oval": 27.65,
@@ -108,7 +111,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 67.9,
     stockholm: 78.15,
     "iron-gorge": 117.95,
-    "thames-reach": 178.8,
+    "thames-reach": 177.3,
+    "meridian-international": 131.2,
   },
   lance: {
     "test-oval": 28.95,
@@ -119,7 +123,8 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "frostline-pass": 64.9,
     stockholm: 81.95,
     "iron-gorge": 118.8,
-    "thames-reach": 187.35,
+    "thames-reach": 186,
+    "meridian-international": 129.1,
   },
 };
 
@@ -2217,9 +2222,9 @@ export async function runAiScenarios(
   for (const name of GRAND_LAP_NAMES) {
     await guard(name, async (rec) => {
       const cls = grandClassOf(name)!;
-      const r = await runGrandLap(ctx, cls);
+      const r = await runGrandLap(ctx, cls, grandMapOf(name));
       table.push(
-        `  ${cls.padEnd(8)} grand lap ${f(r.lapSeconds, 1)} s  sectors ${r.sectors.map((t, i) => f(t / r.predicted[i]!, 3)).join(" ")} x predicted  (${r.ticks} ticks, ${f(r.wallClockMs / 1000, 1)} s wall)`,
+        `  ${cls.padEnd(8)} ${grandMapOf(name)} grand lap ${f(r.lapSeconds, 1)} s  sectors ${r.sectors.map((t, i) => f(t / r.predicted[i]!, 3)).join(" ")} x predicted  (${r.ticks} ticks, ${f(r.wallClockMs / 1000, 1)} s wall)`,
       );
       rec.checks.push(...grandLapChecks(r));
     });

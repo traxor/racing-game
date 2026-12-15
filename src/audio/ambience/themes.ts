@@ -73,9 +73,11 @@ export const MAP_THEMES: Record<string, AmbienceTheme> = {
   "rain-test": "cityDay",
   "frostline-pass": "alpine",
   "long-test": "forest",
+  "long-haul": "forest",
   stockholm: "cityDay",
   "thames-reach": "cityDay",
   "iron-gorge": "canyon",
+  "meridian-international": "cityDay", // an airfield: wind, distant jets and the apron hum
 };
 
 export function ambienceThemeForMap(mapId: string): AmbienceTheme {

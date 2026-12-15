@@ -313,7 +313,7 @@ export function computeSpeedProfile(
     // a mandatory jump (v31): its design speed is a FLOOR at the lip (the zone is flown at least that fast, up to 1.3x it)
     const t =
       z.floor > 0
-        ? Math.min(model.topSpeed, Math.max(z.floor, Math.min(z.floor * TUNING.world.jump.aiCapFactor, lo)))
+        ? Math.min(model.topSpeed, Math.max(z.floor, Math.min(z.floor * R.jumpMaxFactor, lo)))
         : Math.min(model.topSpeed, Math.max(R.lineMinSpeed * d, Math.min(R.lineMaxSpeed * d, lo)));
     for (let i = 0; i < n; i++)
       if (inZone(i, z)) {

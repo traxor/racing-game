@@ -113,9 +113,9 @@ export async function dressTrack(
   const night = map.theme?.night ? nightLightHub(scene) : null;
   if (night) night.level = 1;
   // rain maps (theme.weather.rain, v31 WP5): the same hub carries the wet look (a day map keeps level 0: no lamp light),
-  // driven by hub.rain from effects/RainWorld.ts. A day map with tunnels keeps its tunnel hub (no wet look there: known gap).
+  // driven by hub.rain from effects/RainWorld.ts. A day map with rain AND tunnels (The Long Haul) keeps its tunnel light map in the hub and the wet look rides on it (TrackShadingPlugin attachTunnel wet).
   const rain = map.theme?.weather?.rain ?? null;
-  const rainHub = !night && rain && !visuals.tunnelLight ? nightLightHub(scene) : null;
+  const rainHub = !night && rain ? nightLightHub(scene) : null;
   const wetHub = night ?? rainHub;
   if (wetHub && rain) wetHub.puddle = puddleShift(rain);
   const wet = (night !== null && graphics.reflections !== "low") || rainHub !== null;
@@ -137,11 +137,11 @@ export async function dressTrack(
   }
   const tunnelMats = new Set<Material>();
   const lamps = <P extends TrackShadingPlugin>(p: P, wetLook = false): P => {
-    if (wetHub) p.attachNight(wetHub, wetLook && wet);
-    else if (tunnelHub && fillLight) {
-      p.attachTunnel(tunnelHub);
+    if (tunnelHub && fillLight) {
+      // a day map with tunnels (and maybe rain: the same hub also carries the wet look)
+      p.attachTunnel(tunnelHub, wetLook && wet && rainHub !== null);
       tunnelMats.add(p.owner);
-    }
+    } else if (wetHub) p.attachNight(wetHub, wetLook && wet);
     return p;
   };
   const fillExcluded: AbstractMesh[] = [];
@@ -236,6 +236,7 @@ export async function dressTrack(
         { diffuse: ta[0]!, normal: ta[1]!, arm: ta[2]! } as TerrainLayerTextures,
         { diffuse: tb[0]!, normal: tb[1]!, arm: tb[2]! } as TerrainLayerTextures,
       );
+      plugin.setAltBlend(map.terrain.altBlend);
     } else {
       console.warn(`[TrackMaterials] terrain textures for "${map.terrain.surface}" missing; flat colour used`);
     }
@@ -299,6 +300,7 @@ export async function dressTrack(
         graphics,
         scene.activeCamera,
         !!map.terrain.frozen,
+        map.terrain.waterMirror === false,
       );
     } catch (e) {
       console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);

@@ -284,6 +284,51 @@ async function buildSceneryBase(
   terrainHeight?: (x: number, z: number) => number,
   pacing?: BuildPacing,
 ): Promise<Scenery> {
+  const base = await buildCityAndVegetation(scene, track, map, graphics, assets, terrainHeight, pacing);
+  if (!map.airport || scene.isDisposed) return base;
+  // airport maps (Meridian): the terminal, hangars, aircraft, markings and lights (AirportRender.ts)
+  const { buildAirport } = await import("./AirportRender");
+  const airport = buildAirport(scene, track, map, graphics, terrainHeight);
+  const airStats = airport.stats();
+  return {
+    casters: base.casters,
+    reflectChunks: [...base.reflectChunks, ...airport.reflectChunks],
+    chunkRadius: base.chunkRadius,
+    setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
+      base.setShadowGenerator(sg, casterRange);
+      airport.setShadowGenerator(sg, casterRange);
+    },
+    setCameraFade: (focus, camera) => base.setCameraFade(focus, camera),
+    setNight: (level) => {
+      base.setNight(level);
+      airport.setNight(level);
+    },
+    setSnowCover: (on) => base.setSnowCover(on),
+    stats: () => {
+      const v = base.stats();
+      return {
+        ...v,
+        chunks: v.chunks + airStats.chunks,
+        meshes: v.meshes + airStats.meshes,
+        fullDetailTriangles: v.fullDetailTriangles + airStats.triangles,
+      };
+    },
+    dispose(): void {
+      airport.dispose();
+      base.dispose();
+    },
+  };
+}
+
+async function buildCityAndVegetation(
+  scene: Scene,
+  track: TrackLayout,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  assets: AssetLibrary,
+  terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
+): Promise<Scenery> {
   const layout = (track as { city?: CityLayout | null }).city ?? null;
   // city maps: the city is nearly all of the work (their vegetation rules place nothing)
   const veg = await buildVegetation(

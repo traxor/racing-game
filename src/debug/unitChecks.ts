@@ -103,6 +103,7 @@ import { barrierRunSuites } from "./unitChecksBarrierRuns";
 import { landmarkSuites } from "./unitChecksLandmarks";
 import { newYorkSuites } from "./unitChecksNewYork";
 import { thamesSuites } from "./unitChecksThames";
+import { meridianSuites } from "./unitChecksMeridian";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
@@ -809,8 +810,10 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
     "iron-gorge": { n: 688, obstacles: "9c166e17", instances: "260c30e9", trackObstacles: "c73b0820" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
+    "long-haul": { n: 964, obstacles: "24327fac", instances: "af41f723", trackObstacles: "6e12e486" }, // v31 WP13: The Long Haul
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
-    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "6287b5b5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
+    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "63dfbcf5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
+    "meridian-international": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "7f64e092" }, // airport solids (buildings, aircraft, containers)
   };
 
 function fnv(s: string): string {
@@ -1101,6 +1104,7 @@ export function unitSuites(): UnitSuite[] {
     ...landmarkSuites(),
     ...newYorkSuites(),
     ...thamesSuites(),
+    ...meridianSuites(),
     ...barrierRunSuites(),
     ...snowSuites(),
     ...dynResSuites(),

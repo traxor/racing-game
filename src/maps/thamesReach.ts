@@ -24,7 +24,19 @@ import {
   THAMES_ROUTE,
   THAMES_TUNNELS,
 } from "./thamesReachData";
-import type { ArcRange, BridgeSpec, CityFootprint, ItemRow, LandmarkSpec, MapDefinition, TrackPlacement } from "./types";
+import type {
+  ArcRange,
+  BridgeSpec,
+  CityFootprint,
+  CoursePhaseSpec,
+  ItemRow,
+  LandmarkSpec,
+  MapDefinition,
+  RampSpec,
+  RouteBranchSpec,
+  TrackPlacement,
+  WorldEventSpec,
+} from "./types";
 
 const N = THAMES_ROUTE.length;
 function wp(name: string): number {
@@ -95,10 +107,16 @@ export const THAMES_MIN_RADIUS = 26;
 /** Waypoints whose position the landmarks and the start are fitted to: never moved by the corner repair. */
 const PROTECTED = ["start", "towerBridge", "tbRoad", "tbApproach"];
 
+/** Corners (route points, "x,z" as generated) whose fillet radius is set by hand: the bend after Tower Bridge is a 100 degree turn at the
+ *  end of a 300 m straight, which the light classes could not take at the 26 m minimum without running wide (the bot rejoin). */
+const RADIUS_OVERRIDES = new Map<string, number>([["1034.28,-261.8", 46], ["1206.24,467.9", 80], ["1272.46,412.92", 60]]);
+
 /** Corner fillet radius from the turn angle at each point: gentle kinks of the street line sweep wide, junction corners are
  *  tight (a radius bigger than its legs allow is shrunk to fit: THAMES_FILLET_WARNINGS). */
 function radiusAt(pts: readonly (readonly [number, number])[], i: number): number {
   const m = pts.length;
+  const fixed = RADIUS_OVERRIDES.get(`${pts[i]![0]},${pts[i]![1]}`);
+  if (fixed !== undefined) return fixed;
   const a = pts[(i - 1 + m) % m]!,
     b = pts[i]!,
     c = pts[(i + 1) % m]!;
@@ -142,7 +160,9 @@ function repairCorners(start: [number, number][]): { pts: [number, number][]; fi
   throw new Error("thamesReach: corner repair did not converge");
 }
 
-const REPAIRED = repairCorners(straightenNoise(simplifyRoute(4)));
+/** Route points dropped by hand (a jink of the street line that only adds a lateral swing to the racing line). */
+const DROPPED = new Set(["1229.26,465.31", "1244.64,454.34"]);
+const REPAIRED = repairCorners(straightenNoise(simplifyRoute(4).filter((p) => !DROPPED.has(`${p[0]},${p[1]}`))));
 const PTS = REPAIRED.pts;
 const FILLET = REPAIRED.fillet;
 const SEGMENTS = FILLET.segments;
@@ -215,7 +235,7 @@ const CROSSINGS = waterCrossings(7);
 /** Half-widths (default 7.5 m): the wide Embankment and Whitehall, the bridges, narrower side streets. */
 const WIDTHS = [
   { from: 20, to: arcAfter("temple", 60), ramp: 18, halfWidth: 9.5 }, // Victoria Embankment (after the DSL arc 0 seam)
-  { from: arcAfter("lts2", 0), to: arcAfter("tbApproach", -30), ramp: 9, halfWidth: 8.5 }, // Lower Thames Street
+  { from: arcAfter("lts2", 0), to: arcAfter("tbApproach", 50), ramp: 9, halfWidth: 9 }, // Lower Thames Street, wide through the Tower Hill sweep
   { from: arcAfter("wmBridgeE", -20), to: arcAfter("psq1", -20), ramp: 9, halfWidth: 9 }, // Westminster Bridge
   { from: arcAfter("whitehall1", 0), to: arcAfter("whitehall3", 0), ramp: 9, halfWidth: 8.5 }, // Whitehall
 ].sort((a, b) => a.from - b.from);
@@ -223,7 +243,10 @@ const WIDTHS = [
 /** Bridges hump a little over the water (0.6 m, long ones 1.2 m), as on Stockholm's. */
 function elevation(): [number, number][] {
   const keys: [number, number][] = [];
+  // Tower Bridge's deck stays level (as in life): the mandatory jump takes off on the flat, not up a hump
+  const tbAt = arcAfter("towerBridge", 0);
   for (const [s0, s1] of CROSSINGS) {
+    if (tbAt >= s0 && tbAt <= s1) continue;
     const mid = (s0 + s1) / 2;
     const long = s1 - s0 > 45;
     keys.push([s0 - 35, 0], [mid, long ? 1.2 : 0.6], [s1 + 35, 0]);
@@ -256,6 +279,79 @@ export const THAMES_BRIDGE_ARCS = THAMES_BRIDGES.map(([x0, z0, x1, z1, name]) =>
   from: lap(arcAt(x0, z0)),
   to: lap(arcAt(x1, z1)),
 }));
+
+// ------------------------------------------------------------------ Tower Bridge (bascule), branches, tide
+
+/** Tower Bridge's bascule: the leaves cover a 26 m gap in the middle of the bridge, behind a kicker lip (a mandatory jump while the
+ *  leaves are not raised all the way). Lap distances; the span is the middle of the named bridge's range. */
+const TB_ARC = THAMES_BRIDGE_ARCS.find((b) => b.name === "Tower Bridge")!;
+const TB_GAP = 26;
+// the towers stand at the middle of the water crossing that holds the named bridge's far end (the OSM way ends on the south bank)
+const TB_CROSS = BRIDGES.find((b) => b.from <= TB_ARC.to && b.to >= TB_ARC.to)!;
+const TB_LIP = Math.round((TB_CROSS.from + TB_CROSS.to) / 2 - TB_GAP / 2);
+const TB_RAMPS: RampSpec[] = [{ distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker", whileJump: true }];
+const TB_EVENTS: WorldEventSpec[] = [
+  {
+    id: "tower-bridge",
+    kind: "bascule",
+    arc: { from: TB_LIP, to: TB_LIP + TB_GAP },
+    leafM: 12,
+    widthM: 15,
+    opens: "half", // Tower Bridge never closes in a race: down <-> half raised (the mandatory jump)
+    jump: "tb-jump",
+    schedule: { periodS: 50, offsetS: 18, jitterS: 2 },
+    warnS: 5,
+    lethal: false,
+    crossings: [TB_LIP + TB_GAP / 2],
+  },
+];
+
+// Branch B (Blackfriars B, hand-authored: the one-way OSM streets made a 90 degree T off the Embankment and a path that looped past its
+// own merge): a smooth fork off the Embankment before the Blackfriars underpass, up a Queen Victoria Street line, past the south side of St Paul's
+// Churchyard (the cathedral on its inside), down a Cannon Street line and a long wide merge into Upper
+// Thames Street after the tunnel. A (the main road) is the underpass and the tunnel: fast and covered; B is wide and flowing, with more item
+// boxes and a repair kit.
+const B_FORK = lap(arcAt(-330, 466.5));
+const B_MERGE = lap(arcAt(610, 402));
+/** Interior control points of B in driving order (x, z): up the Queen Victoria Street line, along the south side of St Paul's
+ *  Churchyard (Ludgate Hill / Cannon Street, 15 m from the cathedral's south wall) and down a Cannon Street line. */
+export const THAMES_B_POINTS: readonly (readonly [number, number])[] = [
+  [-210, 484],
+  [-150, 528],
+  [-85, 577],
+  [-20, 622],
+  [40, 648],
+  [110, 656],
+  [185, 654],
+  [255, 646],
+  [320, 622],
+  [380, 586],
+  [440, 540],
+  [500, 484],
+];
+/** Main lap distance of the point `f` (0..1) of the way along branch B (the mapped distance). */
+const bAt = (f: number): number => B_FORK + f * (B_MERGE - B_FORK);
+/** B's rewards: four item rows (the second the widest) and two repair kits, the first by the cathedral. */
+const B_ROWS: ItemRow[] = [0.2, 0.42, 0.62, 0.84].map((f, i) => ({ distance: bAt(f), count: i === 1 ? 5 : 4, spacing: 3.2, branch: "B" }));
+const BRANCHES: RouteBranchSpec[] = [
+  {
+    id: "B",
+    from: B_FORK,
+    to: B_MERGE,
+    halfWidth: 10,
+    junction: 60,
+    points: THAMES_B_POINTS.map(([x, z]) => ({ x, y: -0.26, z })), // the Embankment road level: a branch above the main road leaves a step in its overlap
+  },
+];
+
+/** Course phases: the bridge raised all the way closes the road before it (a barrier across the whole width), and the Thames tide from lap 2 floods the lowest Embankment section (puddles across both lanes). */
+const PHASES: CoursePhaseSpec[] = [
+  {
+    id: "tide",
+    trigger: { kind: "lap", lap: 2 },
+    changes: [{ kind: "surface", from: lap(arcAfter("temple", -330)) - 60, to: lap(arcAfter("temple", -250)) + 60, surface: "puddle" }],
+  },
+];
 
 // ------------------------------------------------------------------ tunnel, rain
 
@@ -304,6 +400,59 @@ for (let i = 0; i < THAMES_FOOTPRINTS.length; i += 7) {
   });
 }
 
+/** Points every `step` metres along a Catmull-Rom curve through `pts` (the first and last point stand in for the missing neighbours). */
+function catmullSamples(pts: readonly (readonly [number, number])[], step: number): [number, number][] {
+  const out: [number, number][] = [];
+  const n = pts.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!,
+      p1 = pts[i]!,
+      p2 = pts[i + 1]!,
+      p3 = pts[Math.min(n - 1, i + 2)]!;
+    const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const k = Math.max(1, Math.ceil(len / step));
+    for (let j = 0; j < k; j++) {
+      const t = j / k;
+      const t2 = t * t,
+        t3 = t2 * t;
+      const f = (a: number, b: number, c: number, d: number): number =>
+        0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  return out;
+}
+
+/** The Tooley Street railway viaduct: 60 m brick stretches on the south side of the street (towards -z), each kept clear of the road
+ *  by its depth and the street half width, and skipped where the street bends in under it. */
+const VIADUCT_HW = 30;
+const VIADUCT_HD = 5.5;
+const VIADUCTS: LandmarkSpec[] = (() => {
+  const out: LandmarkSpec[] = [];
+  for (let m = -150; m <= 330; m += 2 * VIADUCT_HW + 2) {
+    const d = lap(arcAfter("tooley2", m));
+    const q = roadPoseAt(THAMES_ROAD_SPEC, d);
+    const half = halfWidthAt(THAMES_ROAD_SPEC.halfWidth ?? 7.5, THAMES_ROAD_SPEC.widths ?? [], d, LENGTH);
+    const s = Math.sin(q.heading) > 0 ? 1 : -1; // the road's right-hand side points to -z when sin(heading) > 0
+    const off = half + 4 + VIADUCT_HD;
+    const x = q.x + s * Math.cos(q.heading) * off;
+    const z = q.z - s * Math.sin(q.heading) * off;
+    const heading = q.heading + (s * Math.PI) / 2;
+    // the street must stay clear of the stretch along its whole length (a bend would cut into the wall)
+    let clear = true;
+    for (let t = -VIADUCT_HW; t <= VIADUCT_HW && clear; t += 4) {
+      const p = roadPoseAt(THAMES_ROAD_SPEC, (d + t + LENGTH) % LENGTH);
+      const dx = p.x - x;
+      const dz = p.z - z;
+      const u = dx * Math.cos(heading) - dz * Math.sin(heading);
+      const v = dx * Math.sin(heading) + dz * Math.cos(heading);
+      if (Math.abs(u) < VIADUCT_HW + 8 && Math.abs(v) < VIADUCT_HD + half + 2) clear = false;
+    }
+    if (clear) out.push({ kind: "brickViaduct", x, z, heading, halfWidth: VIADUCT_HW, halfDepth: VIADUCT_HD, heightScale: THAMES_HEIGHT_SCALE });
+  }
+  return out;
+})();
+
 /** Buildings the (simplified, filleted) road would run through are dropped: the generator cleared them from the raw OSM route. */
 const FOOTPRINTS: CityFootprint[] = (() => {
   const samples: [number, number, number][] = [];
@@ -311,6 +460,13 @@ const FOOTPRINTS: CityFootprint[] = (() => {
     const q = roadPoseAt(THAMES_ROAD_SPEC, d);
     samples.push([q.x, q.z, halfWidthAt(THAMES_ROAD_SPEC.halfWidth ?? 7.5, THAMES_ROAD_SPEC.widths ?? [], d, LENGTH)]);
   }
+  // branch B's road: a Catmull-Rom curve through its control points (the road's own spline is built with the track)
+  for (const [x, z] of catmullSamples(THAMES_B_POINTS, 3)) samples.push([x, z, 11]);
+  // the viaduct stretches stand where OSM buildings would otherwise overlap them
+  for (const v of VIADUCTS)
+    for (let t = -VIADUCT_HW; t <= VIADUCT_HW; t += 5) {
+      samples.push([v.x + Math.cos(v.heading) * t, v.z - Math.sin(v.heading) * t, VIADUCT_HD + 1]);
+    }
   return ALL_FOOTPRINTS.filter((f) => {
     const c = Math.cos(f.heading);
     const sn = Math.sin(f.heading);
@@ -326,10 +482,13 @@ const FOOTPRINTS: CityFootprint[] = (() => {
   });
 })();
 
+/** Tower Bridge's model is centred on the middle of the bascule event's gap, so the moving leaves sit exactly in the towers' passage
+ *  (the OSM range ends on the south bank, which put the model 8 m off the gap); the model has no road leaves of its own. */
+const TB_CENTRE = roadPoseAt(THAMES_ROAD_SPEC, TB_LIP + TB_GAP / 2);
 const LANDMARKS: LandmarkSpec[] = THAMES_LANDMARKS.filter((l) => !("skyline" in l)).map((l) => ({
   kind: l.kind,
-  x: l.x,
-  z: l.z,
+  x: l.kind === "towerBridge" ? TB_CENTRE.x : l.x,
+  z: l.kind === "towerBridge" ? TB_CENTRE.z : l.z,
   heading: l.heading,
   halfWidth: l.halfWidth,
   halfDepth: l.halfDepth,
@@ -360,7 +519,7 @@ export const THAMES_REACH: MapDefinition = {
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [at(arcAfter("temple", 200), 4.5), at(arcAfter("tooley2", 60), 4.5), at(arcAfter("whitehall2", 30), 4.5)],
   pickups: [at(arcAfter("blackfriars", 150), 0), at(arcAfter("stamford2", 40), 0)],
-  itemRows: ROWS,
+  itemRows: [...ROWS, ...B_ROWS],
   boostPads: [
     at(arcAfter("start", 120)),
     at(arcAfter("lts2", 40)),
@@ -368,54 +527,71 @@ export const THAMES_REACH: MapDefinition = {
     at(arcAfter("southwark1", 30)),
     at(arcAfter("wbr2", 30)),
     at(arcAfter("whitehall1", 60)),
+    { distance: bAt(0.9), lateral: 0, branch: "B" },
   ],
   repairKits: [
     at(arcAfter("needle", 130), 3),
-    at(arcAfter("tooley3", 165), -3),
+    at(arcAfter("tooley3", 200), -3),
     at(arcAfter("stamford4", 10), 3),
     at(arcAfter("whitehall2", 40), -3),
+    { distance: bAt(0.55), lateral: -3, branch: "B" },
   ],
-  barriers: [],
+  barriers: false, // a branch builds its own barriers unless a map says false
+  ramps: TB_RAMPS,
+  jumps: [{ id: "tb-jump", kicker: 0, gap: TB_GAP, conditional: true }],
+  events: TB_EVENTS,
+  branches: BRANCHES,
+  phases: PHASES,
   bridges: BRIDGES,
   tunnels: [{ ...span(TUN_FROM, TUN_TO), portal: "concrete" }],
   surfaces: PUDDLES.map((r) => ({ ...r, kind: "puddle" as const })),
   boundary: { distance: 5, wallWater: true, ranges: [{ ...span(TUN_FROM - 40, TUN_TO + 40), distance: 4 }] },
   city: {
     grid: { originX: 0, originZ: 0, angle: 0, cell: 130 },
-    sidewalk: 3,
-    districts: [],
+    sidewalk: 2.2,
+    // continuous facade walls: the OSM footprints first, then seeded lots in every block the corridor reaches (midrise stone in
+    // Westminster and the Strand, brick warehouses along Tooley Street and Bermondsey, old brick east of the Monument)
+    districts: [
+      { rect: [-1900, -1900, 380, 1900], style: "midrise", heightRange: [16, 34] },
+      { rect: [380, -1900, 1900, 1900], style: "warehouse", heightRange: [12, 24] },
+    ],
     footprints: FOOTPRINTS,
-    landmarks: [...LANDMARKS, ...THAMES_SKYLINE],
+    landmarks: [...LANDMARKS, ...VIADUCTS, ...THAMES_SKYLINE],
     palette: "london",
-    reach: 110,
+    reach: 190,
+    lotsDry: true,
+    // Victoria Embankment: the plane trees along the river side (the road runs east, the river is on its right)
+    treeRows: [{ from: lap(START_S + 40), to: lap(arcAfter("temple", 40)), side: 1, spacing: 14 }],
     streetStubs: false,
   },
   theme: {
     // a grey wet afternoon: the low sun a pale patch behind cloud, cool flat light, brown river
     sunDirection: [-0.35, -0.45, -0.82],
     sunColor: [0.86, 0.88, 0.94],
-    sunIntensity: 1.2,
-    skyZenith: [0.42, 0.47, 0.54],
-    skyHorizon: [0.66, 0.69, 0.73],
-    haze: [0.62, 0.65, 0.69],
-    fogDensity: 0.0021,
-    fillIntensity: 0.9,
-    saturation: 0.82,
-    contrast: 1.04,
-    envIntensityScale: 0.8,
-    envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
+    sunIntensity: 0.5,
+    skyZenith: [0.45, 0.48, 0.52],
+    skyHorizon: [0.7, 0.72, 0.75],
+    haze: [0.66, 0.68, 0.71],
+    fogDensity: 0.0042,
+    atmoDensity: 0.0042,
+    fillIntensity: 1.05,
+    saturation: 0.78,
+    contrast: 1.0,
+    exposure: 0.88,
+    envIntensityScale: 1.0,
     sun: { disc: 0.3, glare: 0.3 },
     weather: { rain: { intensity: 0.7, wind: [2, -1], puddles: true, puddleDensity: 0.35 } },
   },
   terrain: {
     size: THAMES_HALF * 2,
-    resolution: 761,
+    resolution: 513,
     hillAmplitude: 0,
     hillWavelength: 100,
     flatMargin: 0,
     blendWidth: 1,
     baseHeight: -0.06,
     waterLevel: -1.6,
+    waterMirror: false,
     land: { polygons: THAMES_LAND.map((l) => l.ring), bedDepth: 4 },
     surface: "city",
   },
@@ -425,6 +601,10 @@ export const THAMES_REACH: MapDefinition = {
 /** Fillet warnings (radii shrunk to fit their legs). */
 export const THAMES_FILLET_WARNINGS: readonly string[] = FILLET.warnings;
 export const THAMES_LENGTH = LENGTH;
+/** The bascule's lip and gap (lap distances), for the checks. */
+export const THAMES_TB = { lip: TB_LIP, gap: TB_GAP };
 export { N as THAMES_ROUTE_POINTS };
 /** Points of the simplified, corner-repaired lap polyline. */
 export const THAMES_LAP_POINTS = PTS.length;
+/** The simplified, corner-repaired lap polyline (the fillet corners' vertices). */
+export const THAMES_LAP_POLYLINE: readonly (readonly [number, number])[] = PTS;

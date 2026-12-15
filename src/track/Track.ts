@@ -38,6 +38,7 @@ import { tiledHeightsGen } from "./TerrainTiles";
 import type { TiledHeights } from "./TerrainTiles";
 import { TrackBuilder } from "./TrackBuilder";
 import { TunnelBuilder } from "./TunnelBuilder";
+import { airportSolids } from "./airportSolids";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
@@ -167,7 +168,14 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     // tiled terrain: the tiles' heights stand in for the single grid
     tiled = (opts.dataCache?.get(heightsKey) as TiledHeights | undefined) ?? null;
     if (!tiled) {
-      tiled = yield* scaled(tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+      tiled = yield* scaled(
+        tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id), {
+          tunnels: map.tunnels,
+          net: branches.length > 0 ? net : undefined,
+        }),
+        0.02,
+        0.3,
+      );
       opts.dataCache?.set(heightsKey, tiled);
     }
     heights = new Float32Array(0);
@@ -273,6 +281,8 @@ export class Track implements TrackLayout {
   readonly tunnels: TunnelSpec[];
   /** Per `ramps` entry: the ramp's rigid frame (src/track/rampFlight.ts), for its top surface and flight maths. */
   readonly rampFrames: RampFrame[] = [];
+  /** Per ramp: false for a `whileJump` kicker whose jump is off (no collider, no look, no height). */
+  private readonly rampOn: boolean[] = [];
   /** Drawbridge deck gaps (RampSpec.gap, src/track/rampFlight.ts rampGap): no road there (heightAt, road collider). */
   readonly rampGaps: RampGap[] = [];
   /** Mandatory jumps resolved on this track (MapDefinition.jumps, src/track/jumps.ts); empty on most maps. */
@@ -375,7 +385,7 @@ export class Track implements TrackLayout {
     this.shadowCasters.push(...this.builder.shadowCasters);
     this.iceSheet = this.buildIceSheet(scene, map, opts);
     this.noScenery = combineExclusions(tunnelExclusion(sp, this.tunnels, this.terrain.cell), setPieceExclusion(map));
-    const capGround = tunnelGround(map.terrain, pre.heights);
+    const capGround = pre.tiled ? pre.tiled.uncarved : tunnelGround(map.terrain, pre.heights);
     if (this.tunnels.length > 0 && capGround) {
       this.tunnelBuilder = new TunnelBuilder(scene, sp, this.tunnels, this.terrain, capGround, {
         lite: opts.lite,
@@ -406,6 +416,7 @@ export class Track implements TrackLayout {
       const piece = pieceOf(r.branch);
       this.ramps.push({ spec: r, lip: this.spotAt(r.distance, r.lateral, 0, piece) });
       this.rampFrames.push(rampFrameOf(r, this.frameOfPiece(piece, r.distance)));
+      this.rampOn.push(!r.whileJump);
     }
     this.rampObjects = new Ramps(scene, this.rampFrames, { lite: opts.lite, colliders: opts.colliders });
     this.visuals.ramps.push(...this.rampObjects.tops);
@@ -449,6 +460,8 @@ export class Track implements TrackLayout {
       for (const f of layout.fountains)
         this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
+    // an airport map's buildings, parked airliners and container yards (MapDefinition.airport)
+    if (map.airport) this.obstacles.push(...airportSolids(map.airport, map.terrain.baseHeight ?? 0));
     // marked posts (MapDefinition.posts): solid poles the Grapple can hook, painted unless headless
     const postObstacles = (map.posts ?? []).map((p) => {
       const at = this.spotAt(p.distance, p.lateral);
@@ -706,12 +719,21 @@ export class Track implements TrackLayout {
       const y = roadSurfaceHeight(h, h.lateral);
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
-    for (const fr of this.rampFrames) {
-      const y = rampTopHeight(fr, x, z);
+    for (let r = 0; r < this.rampFrames.length; r++) {
+      if (!this.rampOn[r]) continue;
+      const y = rampTopHeight(this.rampFrames[r]!, x, z);
       if (y === null) continue;
       if (nearY === undefined ? y > best : Math.abs(y - nearY) < Math.abs(best - nearY)) best = y;
     }
     return best;
+  }
+
+  /** Switches a `RampSpec.whileJump` kicker (its collider, look and height); a no-op for any other ramp. */
+  setRampActive(i: number, on: boolean): void {
+    const spec = this.rampFrames[i]?.spec;
+    if (!spec?.whileJump) return;
+    this.rampOn[i] = on;
+    this.rampObjects.setActive(i, on);
   }
 
   /** Open water at (x, z): below the water level with no ice over it. A frozen lake is not open water (an ice hole is, docs/PLAN-v8-snow.md WP2b). */

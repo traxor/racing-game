@@ -110,6 +110,9 @@ export interface RampSpec {
    *  leaf's inner edge to the road edge; a low divider wall runs along the inner edge), so a short jump lands in the
    *  water below. Default 0 (no gap). */
   gap?: number;
+  /** v31: a kicker that exists only while its mandatory jump is enabled (a bascule's half-raised state): its collider and look
+   *  are off and the road is flush while the jump is off (`Track.setRampActive`, switched with the jump). Default false. */
+  whileJump?: boolean;
   /** v31 WP4b: the ramp stands on this branch (`distance` is the mapped main lap distance). Default: the main road. */
   branch?: string;
 }
@@ -184,6 +187,12 @@ export interface CitySpec {
   /** Lots further than this from the road (nearest outline point) are not built, metres. Default 150; raise it when
    *  the route encloses blocks further from it than that (no empty hole in the middle of a lobe). */
   reach?: number;
+  /** Seeded grid lots are never built over water (terrain below the water level at the centre or a corner): a river or a harbour
+   *  stays open beside a bridge. Default false (the older maps keep their placement). */
+  lotsDry?: boolean;
+  /** Rows of street trees along arc ranges (lap distances): one tree every `spacing` metres (default 14) on the `side` of the road
+   *  (+1 right, -1 left), on the pavement. Only the London palette draws them (an Embankment's planes). */
+  treeRows?: { from: number; to: number; side: 1 | -1; spacing?: number }[];
   /** Side-street stubs (asphalt rectangles with a traffic light at each unbacked grid street mouth along the boundary).
    *  Default true; false for a map whose streets are not the grid (Stockholm): the boundary blockades are all railings,
    *  and no traffic lights. */
@@ -278,7 +287,8 @@ export type LandmarkKind =
   | "cenotaph"
   | "walkieTalkie"
   | "cheesegrater"
-  | "btTower";
+  | "btTower"
+  | "brickViaduct";
 
 /** A landmark, fitted to its real footprint: centre, heading (0 = +Z, the building's local +Z axis, its "front" is
  *  local -Z unless the kind says otherwise), half extents across (local x) and along (local z), and a height scale
@@ -340,6 +350,13 @@ export interface TunnelSpec extends ArcRange {
   lampSpacing?: number;
   /** Portal look. Default "rock". */
   portal?: "rock" | "concrete";
+  /** v31 (Meridian): "building" makes the tunnel a flat-roofed covered structure on level ground (a hangar, a terminal deck):
+   *  a near-flat ceiling, no mountain cap, and an outer concrete shell with `look` colours instead of the terrain cap.
+   *  Cover, lighting, colliders and the AI treat it as a tunnel. Default: a tunnel through a hill. */
+  build?: "building";
+  /** Building colour scheme: "hangar" (pale cladding, a dark door lintel), "terminal" (glass band, white fascia),
+   *  "arcade" (a covered gate walkway: blue glazing, grey). Default "hangar". */
+  look?: "hangar" | "terminal" | "arcade";
 }
 
 /** Weather of a map (render only: never in the sim or on the server). */
@@ -430,6 +447,11 @@ export interface EnvironmentTheme {
   weather?: WeatherSpec;
   /** Sun look (effects/SunGlare.ts), scales on the TUNING.graphics.sun defaults (1 = as tuned): the disc and the glare. */
   sun?: { disc?: number; glare?: number };
+  /** The sun sinks over the race (docs/PLAN-v31-maps.md section 13; effects/timeOfDay.ts, a pure function of the race time):
+   *  the sun light lowers by `sinkDeg` degrees of elevation over `overS` seconds and shifts to the `warm` colour, its
+   *  intensity easing to `dim` x as the day goes and by up to `rainDim` x the rain intensity. Only the directional light and
+   *  its shadows move: the sky image and the sun disc are baked and stay. */
+  sunSweep?: { sinkDeg: number; overS: number; warm: [number, number, number]; dim: number; rainDim: number };
 }
 
 export interface NightTheme {
@@ -485,6 +507,11 @@ export interface SceneryRule {
   roadFalloff?: [number, number][];
   /** false: never a collider, even for a solid kind (decorative trees/rocks beyond the boundary). */
   solid?: boolean;
+  /** Only place inside one of these world rectangles (a biome of one region of a long map). Default: everywhere. */
+  region?: WorldRect[];
+  /** Only place in straight rows (vineyards): a point is kept when its position across the rows (an axis at `angle` radians
+   *  to +X), modulo `spacing` metres, is within `width` metres of a row line. */
+  rows?: { spacing: number; width: number; angle: number };
 }
 
 export interface TerrainSpec {
@@ -523,6 +550,8 @@ export interface TerrainSpec {
    *  water (the bed `bedDepth` below waterLevel), the polygons are land at baseHeight, with a steep stone quay edge
    *  (at most ~2 m wide in plan) between. Requires waterLevel. Bridges carry the road over the water. */
   land?: { polygons: [number, number][][]; bedDepth: number };
+  /** false: the water draws no planar reflection (a murky river in rain; saves a pass and its warm-up). Default true. */
+  waterMirror?: boolean;
   /** The map's lake (terrain below waterLevel) is frozen: see FrozenLakeSpec. */
   frozen?: FrozenLakeSpec;
   /** Palette: grass / dirt / rock surface hint for the terrain material. "city": paved concrete. "alpine": snow and
@@ -534,6 +563,9 @@ export interface TerrainSpec {
    *  tiles: hills, mounds, the road pull, bridges. Not yet (they need one global grid): `wallRise`, `land`, `frozen`,
    *  `channels`, water, tunnels, `paved`; `resolution` is unused. */
   tiles?: TerrainTilesSpec;
+  /** Altitude blend of the ground (The Long Haul): forest ground turns to snow between `snowFrom` and `snowTo` metres above the
+   *  sea, and the ground below `valleyBelow` m takes the warm valley grade. Opt-in: a map without it renders as before. */
+  altBlend?: { snowFrom: number; snowTo: number; valleyBelow: number };
 }
 
 /** TerrainSpec.tiles. Each LOD spacing must divide `tileSize` and be a multiple of the one before. */
@@ -786,6 +818,91 @@ export interface CoursePhaseSpec {
   trigger: PhaseTrigger;
   changes: PhaseChange[];
 }
+/** A building box of an airport (MapDefinition.airport): terminal, hangar, control tower, cargo shed. Solid; drawn by
+ *  src/scenery/AirportRender.ts. heading 0 = +Z, halfWidth across, halfDepth along. */
+export interface AirportBuilding {
+  kind: "terminal" | "pier" | "hangar" | "tower" | "shed" | "garage" | "fuel";
+  x: number;
+  z: number;
+  heading: number;
+  halfWidth: number;
+  halfDepth: number;
+  height: number;
+  seed?: number;
+}
+
+/** A parked airliner (original design, generic livery): nose direction = heading (0 = +Z), `livery` 0..2 picks the stripe. */
+export interface AirportAircraft {
+  x: number;
+  z: number;
+  heading: number;
+  /** Scale on the 66 m airliner. Default 1. */
+  scale?: number;
+  livery?: number;
+}
+
+/** A stack block of shipping containers: `cols` x `rows` stacks on a 6.2 x 2.6 m grid (long side along heading), up to
+ *  `tiers` high (a seeded fill). Solid as one box. */
+export interface AirportContainers {
+  x: number;
+  z: number;
+  heading: number;
+  cols: number;
+  rows: number;
+  tiers: number;
+  seed?: number;
+}
+
+/** A painted runway (the closed one is the route): centreline, threshold bars, aiming and touchdown marks, edge lines, numbers. */
+export interface AirportRunway {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  /** Total width, metres. */
+  width: number;
+  /** The runway numbers at the start and the end ("09", "27"). */
+  numbers: [string, string];
+  /** Closed runways get a big yellow cross at each end. */
+  closed?: boolean;
+  /** White edge lights every 60 m. */
+  edgeLights?: boolean;
+}
+
+/** A taxiway: a yellow centreline polyline (the paved strip is in `paved`), blue edge lights optional. */
+export interface AirportTaxiway {
+  points: [number, number][];
+  width: number;
+  edgeLights?: boolean;
+}
+
+/** An aircraft crossing of the route: stop bars (red lights) on both sides of the road and a sign; `heading` is the
+ *  taxiway's direction (0 = +Z). The aircraft themselves are world events. */
+export interface AirportCrossing {
+  id: string;
+  x: number;
+  z: number;
+  heading: number;
+  /** Half the road width the bars span, metres. */
+  halfWidth: number;
+}
+
+/** Decor and solids of an airport map (the renderer is src/scenery/AirportRender.ts, the solid boxes are in Track.obstacles). */
+export interface AirportSpec {
+  /** Terrain `paved` rectangles (asphalt / concrete the wheels count as road). */
+  paved: { minX: number; maxX: number; minZ: number; maxZ: number }[];
+  runways: AirportRunway[];
+  taxiways: AirportTaxiway[];
+  crossings: AirportCrossing[];
+  buildings: AirportBuilding[];
+  aircraft: AirportAircraft[];
+  containers: AirportContainers[];
+  /** Light masts (apron floodlights): world x, z, height. */
+  masts: [number, number, number][];
+  /** Perimeter fence: a closed polyline, drawn as a chain-link fence with posts (visual only; the boundary wall is the collider). */
+  fence?: [number, number][];
+}
+
 export type MapScale = "sprint" | "circuit" | "grand";
 
 export interface MapDefinition {
@@ -819,6 +936,8 @@ export interface MapDefinition {
   jumps?: MandatoryJumpSpec[];
   /** Force zones: jet blast, steam vents, gusts (v31). */
   forceZones?: ForceZoneSpec[];
+  /** v31 (Meridian International): airport decor and solid buildings (src/scenery/AirportRender.ts). */
+  airport?: AirportSpec;
   /** City maps: buildings, blockades, street props. */
   city?: CitySpec;
   boostPads: TrackPlacement[];
@@ -859,6 +978,9 @@ export interface MapDefinition {
   phases?: CoursePhaseSpec[];
   /** Tutorial map only: the named zones the tutorial script (src/tutorial/script.ts) triggers on, ascending. */
   tutorialZones?: TutorialZone[];
+  /** Grand maps: lap distances where sectors 2..n start (ascending), so the HUD sectors follow the regions instead of equal
+   *  fractions (`maps/scale.ts` `sectorStarts`). Omitted: equal sectors. */
+  sectorBounds?: number[];
   theme: EnvironmentTheme;
   terrain: TerrainSpec;
   scenery: SceneryRule[];

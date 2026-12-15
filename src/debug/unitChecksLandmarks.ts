@@ -16,6 +16,7 @@ const SIMPLE: ReadonlySet<LandmarkKind> = new Set<LandmarkKind>([
   "cleopatrasNeedle",
   "horseGuards",
   "admiraltyArch",
+  "brickViaduct",
   "millenniumBridge",
   "cenotaph",
   "walkieTalkie",

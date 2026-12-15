@@ -9,7 +9,6 @@ import type { PerfBudgetMetric } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
 import { NYC_LANDMARKS } from "../maps/nycLandmarks";
-import { THAMES_REACH } from "../maps/thamesReach";
 import { TEST_OVAL } from "../maps/testOval";
 import { LONG_TEST } from "../maps/longTest";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
@@ -189,7 +188,12 @@ function mapSuite(map: MapDefinition): UnitSuite {
             for (const g of input.groups[preset]) total += g.instances;
             const per = total / (input.track.length / 1000);
             measuredPerKm.set(`${map.id}:${preset}`, per);
-            r.ok(`${preset} placed instances per km = ${per.toFixed(0)} <= ${perKm}`, per <= perKm, per.toFixed(0), `<= ${perKm}`);
+            r.ok(
+              `${preset} placed instances per km = ${per.toFixed(0)} <= ${perKm}`,
+              per <= perKm,
+              per.toFixed(0),
+              `<= ${perKm}`,
+            );
           }
         }
       } finally {
@@ -268,5 +272,8 @@ function helperSuite(): UnitSuite {
 }
 
 export function budgetSuites(): UnitSuite[] {
-  return [helperSuite(), ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, THAMES_REACH, TRAINING_GROUNDS, LONG_TEST].map(mapSuite)];
+  return [
+    helperSuite(),
+    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
+  ];
 }

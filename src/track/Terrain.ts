@@ -596,13 +596,16 @@ export class Terrain {
     this.parks = opts.parks ?? [];
     if (spec.tiles) {
       // tiled: one heightfield and a set of LOD meshes per tile (src/track/TerrainTiles.ts)
-      const tiled = opts.tiled ?? runSync(tiledHeightsGen(spec, spline, bridges, seed));
+      const tiled = opts.tiled ?? runSync(tiledHeightsGen(spec, spline, bridges, seed, { tunnels: opts.tunnels }));
       this.tiled = tiled;
       this.resolution = 0;
       this.cell = tiled.nearCell;
       this.heights = new Float32Array(0);
       if (opts.colliders !== false) this.buildTileColliders(tiled);
-      if (!opts.lite) this.buildTileMeshes(tiled, Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0)));
+      if (!opts.lite) {
+        this.buildTileMeshes(tiled, Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0)));
+        this.buildTileWater(tiled);
+      }
       return;
     }
     this.resolution = Math.max(2, Math.round(spec.resolution));
@@ -751,6 +754,78 @@ export class Terrain {
           }
         }
       }
+    }
+    if (indices.length === 0) return;
+    const water = new Mesh("water", this.scene);
+    const normals = new Array<number>(positions.length).fill(0);
+    for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.indices = indices;
+    vd.applyToMesh(water);
+    water.position.y = level;
+    const mat = new StandardMaterial("waterMat", this.scene);
+    mat.diffuseColor = new Color3(0.06, 0.18, 0.24);
+    mat.specularColor = new Color3(0.8, 0.85, 0.9);
+    mat.specularPower = 128;
+    mat.alpha = 0.85;
+    mat.backFaceCulling = false;
+    water.material = mat;
+    water.isPickable = false;
+    this.materials.push(mat);
+    this.water = water;
+  }
+
+  /** Render-only sea of a tiled map: the cells of every tile that are near or below the water level (plus a ring), at each
+   *  tile's own vertex spacing (near tiles 6 m, far tiles 24 m: waves are shader displacement, so a coarse grid is enough). One
+   *  mesh at the origin, y = level, like `buildWater`. */
+  private buildTileWater(tiled: TiledHeights): void {
+    const level = this.spec.waterLevel;
+    if (level === undefined) return;
+    const SHORE_MARGIN = 0.6;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (const t of tiled.all()) {
+      const n = t.n;
+      const cells = n - 1;
+      let low = Infinity;
+      for (let i = 0; i < t.heights.length; i++) low = Math.min(low, t.heights[i]!);
+      if (low >= level + SHORE_MARGIN) continue;
+      const wet = new Uint8Array(cells * cells);
+      for (let iz = 0; iz < cells; iz++) {
+        for (let ix = 0; ix < cells; ix++) {
+          const i = iz * n + ix;
+          const lo = Math.min(t.heights[i]!, t.heights[i + 1]!, t.heights[i + n]!, t.heights[i + n + 1]!);
+          if (lo >= level + SHORE_MARGIN) continue;
+          for (let dz = -1; dz <= 1; dz++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = ix + dx;
+              const z = iz + dz;
+              if (x >= 0 && z >= 0 && x < cells && z < cells) wet[z * cells + x] = 1;
+            }
+        }
+      }
+      const vert = new Map<number, number>();
+      const vertex = (gx: number, gz: number): number => {
+        const key = gz * n + gx;
+        let id = vert.get(key);
+        if (id === undefined) {
+          id = positions.length / 3;
+          positions.push(t.x0 + gx * t.cell, 0, t.z0 + gz * t.cell);
+          vert.set(key, id);
+        }
+        return id;
+      };
+      for (let iz = 0; iz < cells; iz++)
+        for (let ix = 0; ix < cells; ix++) {
+          if (!wet[iz * cells + ix]) continue;
+          const a = vertex(ix, iz);
+          const b = vertex(ix + 1, iz);
+          const c = vertex(ix, iz + 1);
+          const d = vertex(ix + 1, iz + 1);
+          indices.push(a, b, c, b, d, c);
+        }
     }
     if (indices.length === 0) return;
     const water = new Mesh("water", this.scene);

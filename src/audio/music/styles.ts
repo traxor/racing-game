@@ -14,6 +14,9 @@ export type TrackId =
   | "frostline-pass"
   | "stockholm"
   | "iron-gorge"
+  | "long-haul"
+  | "meridian-international"
+  | "thames-reach"
   | "menu";
 export const RACE_TRACKS: TrackId[] = [
   "test-oval",
@@ -24,6 +27,9 @@ export const RACE_TRACKS: TrackId[] = [
   "frostline-pass",
   "stockholm",
   "iron-gorge",
+  "long-haul",
+  "meridian-international",
+  "thames-reach",
 ];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
@@ -515,6 +521,164 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { pad: 1.2, arp: 1.1, power: 0.7, master: 0.9 },
     }),
   },
+  // The Long Haul: a wide-screen road-trip anthem, D minor, 118 bpm, a driving rock kit, galloping power chords, long
+  // swelling chords and a soaring glide lead: built for a single 5-minute lap through four regions.
+  "long-haul": {
+    id: "long-haul",
+    kind: "race",
+    bpm: 118,
+    tonic: 2,
+    mode: "minor",
+    seed: 4417,
+    progressions: [
+      [0, 5, 3, 6],
+      [0, 6, 5, 4],
+      [3, 4, 0, 0],
+    ],
+    chordBars: 2,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0,
+    bass: "sub",
+    arp: "gated",
+    power: "gallop",
+    padRhythm: "long",
+    leadCells: [c1, c3, c5],
+    leadGlide: true,
+    leadLow: 62,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 140,
+      kickBody: 60,
+      kickDecay: 0.32,
+      kickDrive: 2.2,
+      snareTone: 190,
+      snareDecay: 0.22,
+      hatCut: 7600,
+      bassCutoff: 640,
+      bassDrive: 2.8,
+      padDetune: 10,
+      padClosed: 900,
+      padOpen: 4800,
+      arpCutoff: 2600,
+      arpDecay: 0.16,
+      leadCutoff: 3800,
+      leadVibrato: 8,
+      leadDetune: 8,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.45,
+      powerDrive: 3.2,
+      powerCutoff: 2800,
+      reverbSeconds: 3.6,
+      reverbDamp: 0.25,
+      duck: { bass: 0.6, pad: 0.55, arp: 0.4, power: 0.5 },
+      mix: { pad: 1.3, arp: 0.9, power: 0.8, lead: 1.15, master: 0.95 },
+    }),
+  },
+  // Meridian International: sleek terminal electro, F sharp minor, 128 bpm, a pop four-on-the-floor, offbeat bass, a 16th
+  // up arpeggio like a departures board and clipped stabs: glass, jet noise and runway lights.
+  "meridian-international": {
+    id: "meridian-international",
+    kind: "race",
+    bpm: 130,
+    tonic: 6,
+    mode: "minor",
+    seed: 7303,
+    progressions: [
+      [0, 6, 5, 6],
+      [0, 3, 6, 4],
+      [5, 6, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "simple",
+    swing: 0,
+    bass: "rolling",
+    arp: "up16",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c1, c3, c5],
+    leadGlide: false,
+    leadLow: 66,
+    leadHigh: 86,
+    sound: sound({
+      kickPitch: 170,
+      kickBody: 45,
+      kickDecay: 0.26,
+      kickDrive: 1.6,
+      snareTone: 240,
+      snareDecay: 0.16,
+      hatCut: 9400,
+      bassCutoff: 820,
+      bassDrive: 2.0,
+      padDetune: 6,
+      padClosed: 1200,
+      padOpen: 6200,
+      arpCutoff: 3600,
+      arpDecay: 0.12,
+      leadCutoff: 4800,
+      leadVibrato: 6,
+      leadDetune: 5,
+      leadDelayBeats: 0.5,
+      leadDelayFeedback: 0.35,
+      reverbSeconds: 2.4,
+      reverbDamp: 0.4,
+      duck: { bass: 0.65, pad: 0.6, arp: 0.4 },
+      mix: { pad: 1.1, arp: 1.2, power: 0.6, master: 0.9 },
+    }),
+  },
+  // Thames Reach: rain-slick London garage, E minor, 134 bpm, a shuffled broken kit, deep sub bass, gated chord
+  // stabs and a dark detuned lead under wet, short reverbs.
+  "thames-reach": {
+    id: "thames-reach",
+    kind: "race",
+    bpm: 134,
+    tonic: 4,
+    mode: "minor",
+    seed: 6121,
+    progressions: [
+      [0, 5, 6, 4],
+      [0, 3, 5, 6],
+      [5, 4, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "funk",
+    swing: 0.12,
+    bass: "sub",
+    arp: "gated",
+    power: "stabs",
+    padRhythm: "eighths",
+    leadCells: [c2, c4, c6],
+    leadGlide: true,
+    leadLow: 64,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 55,
+      kickDecay: 0.3,
+      kickDrive: 2.0,
+      snareTone: 210,
+      snareDecay: 0.2,
+      hatCut: 8200,
+      bassCutoff: 520,
+      bassDrive: 2.4,
+      padDetune: 12,
+      padClosed: 800,
+      padOpen: 4200,
+      arpCutoff: 2400,
+      arpDecay: 0.12,
+      leadCutoff: 3400,
+      leadVibrato: 5,
+      leadDetune: 11,
+      leadDelayBeats: 0.75,
+      leadDelayFeedback: 0.42,
+      reverbSeconds: 2.2,
+      reverbDamp: 0.45,
+      duck: { bass: 0.6, pad: 0.6, arp: 0.4 },
+      mix: { pad: 1.15, arp: 1.0, power: 0.6, lead: 1.1, master: 0.92 },
+    }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu",
@@ -617,6 +781,13 @@ export function trackIdForMap(mapId: string): TrackId {
       return "frostline-pass";
     case "stockholm":
       return "stockholm";
+    case "long-haul":
+    case "long-test":
+      return "long-haul";
+    case "meridian-international":
+      return "meridian-international";
+    case "thames-reach":
+      return "thames-reach";
     default:
       return "test-oval";
   }

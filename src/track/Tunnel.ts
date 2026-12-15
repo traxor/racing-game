@@ -22,17 +22,25 @@ export interface TunnelDims {
   /** Wall collider thickness. */
   thickness: number;
   portal: "rock" | "concrete";
+  /** A flat-roofed covered building on level ground (TunnelSpec.build). */
+  building: boolean;
+  look: "hangar" | "terminal" | "arcade";
 }
 
 export function tunnelDims(spec: TunnelSpec): TunnelDims {
   const T = TUNING.track.tunnel;
+  const building = spec.build === "building";
+  // a building's ceiling is flat (a hand's breadth of rounding at the corners), its walls reach the ceiling
+  const height = building ? Math.max(spec.height ?? T.height, 4) : Math.max(spec.height ?? T.height, T.wallHeight + 0.5);
   return {
     gap: spec.wallGap ?? T.wallGap,
-    wallH: T.wallHeight,
-    height: Math.max(spec.height ?? T.height, T.wallHeight + 0.5),
+    wallH: building ? height - T.buildingRoundM : T.wallHeight,
+    height,
     lampSpacing: spec.lampSpacing ?? T.lampSpacing,
     thickness: T.wallThickness,
-    portal: spec.portal ?? "rock",
+    portal: building ? "concrete" : (spec.portal ?? "rock"),
+    building,
+    look: spec.look ?? "hangar",
   };
 }
 
