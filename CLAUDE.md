@@ -57,7 +57,11 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
     `meridian:`, `gorge:` scenarios, grand-lap sector checks (`aiLongScenarios.ts`), `balance:` on every menu map (the under-fire
     model counts 3 hits per minute, so long laps weigh like short ones), netsim per map (`worldEventsNet`, `branchNet`,
     `ironGorgeNet`, `longHaulNet`, `container-port-race`, ...). Dev maps `events-test`, `jump-test`, `rain-test`, `branch-test`,
-    `long-test`, `nyc-landmarks`. Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep
+    `long-test`, `nyc-landmarks`.
+  - **WP14:** menu map cards show size (Sprint / Circuit / Grand), lap time and hazard icons, and the track rail sorts by size
+    (`ui/menu/mapCard.ts`, `hazardIcons.ts`); tutorial chapter 7 "World hazards" on Training Grounds (a timed level crossing, a
+    puddle, a 28 m mandatory jump, a rockfall; `TUTORIAL_VERSION` 4, objective `reach`); `PROTOCOL_VERSION` 13 (the v31 wire
+    additions). Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep
     does not move the sky image; Tower Bridge only lowers / half raises; no dedicated granite river wall in London.
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
@@ -345,11 +349,11 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `damageCompleteness`), `npm run netsim` (`damageNet`, `latencyNet`).
 - **Tutorial (v16, `docs/PLAN-v16-tutorial.md`):** Main menu > Tutorial (also a one-time "New here?" card on Single Player,
   Settings > Controls > Play tutorial, `?tutorial`). An offline `RaceSetup.mode "tutorial"` on the hidden map Training Grounds
-  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 40 steps in 6 chapters
+  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 45 steps in 7 chapters
   (chapter 4 = front items: Front fire, harpoon, break free, anchor on a marked post `MapDefinition.posts`, Ram plate)
   live in `src/tutorial/script.ts` as data. They teach driving, handling, all 17 items on parked dummies, and survival. A player who finished it
   earlier sees a one-time "New items" card on the main menu (`UserSettings.tutorialSeenVersion` < `TUTORIAL_VERSION`) that starts the short
-  `RaceSetup.tutorialRun "newItems"` (only the steps added since the version the player has seen: `TutorialStep.since`, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`; v23 steps = 2, Skyhammer = 3). Rear items
+  `RaceSetup.tutorialRun "newItems"` (only the steps added since the version the player has seen: `TutorialStep.since`, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`; v23 steps = 2, Skyhammer = 3, v31 World hazards = 4). Rear items
   are used on the Rookie, an unarmed sparring car (racer 1, `RacerSpec.noPickups`, `tutorial/rookieDriver.ts`) that follows the
   player's own path.
   `tutorial/TutorialDirector.ts` runs in the sim tick. A freeze (`RaceSession.setFrozen`, separate from pause; eased time scale
