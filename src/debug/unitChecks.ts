@@ -62,6 +62,7 @@ import { iceHoleSuites } from "./unitChecksIceHoles";
 import { respawnSuites } from "./unitChecksRespawn";
 import { worldSuites } from "./unitChecksWorld";
 import { worldEventSuites } from "./unitChecksWorldEvents";
+import { ironGorgeSuites } from "./unitChecksIronGorge";
 import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
@@ -807,6 +808,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
     "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
+    "iron-gorge": { n: 737, obstacles: "457f2c22", instances: "b1b37d46", trackObstacles: "4bdedd9" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
     "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
     "long-haul": { n: 964, obstacles: "24327fac", instances: "af41f723", trackObstacles: "6e12e486" }, // v31 WP13: The Long Haul
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
@@ -1112,6 +1114,7 @@ export function unitSuites(): UnitSuite[] {
     ...respawnSuites(),
     ...worldSuites(),
     ...worldEventSuites(),
+    ...ironGorgeSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),

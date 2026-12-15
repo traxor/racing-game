@@ -256,6 +256,34 @@ export async function buildScenery(
   terrainHeight?: (x: number, z: number) => number,
   pacing?: BuildPacing,
 ): Promise<Scenery> {
+  const base = await buildSceneryBase(scene, track, map, graphics, assets, terrainHeight, pacing);
+  if (!map.setPieces || map.setPieces.length === 0 || scene.isDisposed) return base;
+  // hand-placed props (MapDefinition.setPieces): merged meshes, disposed with the scenery
+  try {
+    const { buildSetPieces } = await import("./SetPieces");
+    const sp = buildSetPieces(scene, map, terrainHeight ?? ((x, z) => track.heightAt(x, z)));
+    if (sp) {
+      const dispose = base.dispose.bind(base);
+      base.dispose = (): void => {
+        sp.dispose();
+        dispose();
+      };
+    }
+  } catch (e) {
+    console.error("[Scenery] set pieces failed; continuing without them", e);
+  }
+  return base;
+}
+
+async function buildSceneryBase(
+  scene: Scene,
+  track: TrackLayout,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  assets: AssetLibrary,
+  terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
+): Promise<Scenery> {
   const base = await buildCityAndVegetation(scene, track, map, graphics, assets, terrainHeight, pacing);
   if (!map.airport || scene.isDisposed) return base;
   // airport maps (Meridian): the terminal, hangars, aircraft, markings and lights (AirportRender.ts)

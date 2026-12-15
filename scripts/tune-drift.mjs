@@ -20,6 +20,7 @@ const MAPS = [
   "frostline-pass",
   "stockholm",
   "meridian-international",
+  "iron-gorge",
 ];
 const CLASSES = ["striker", "bulwark", "wasp", "lance"];
 const OUT = "node_modules/.cache/tune-drift";

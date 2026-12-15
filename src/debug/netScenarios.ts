@@ -6863,6 +6863,57 @@ const jumpNet: ScenarioFn = async (env, c) => {
 };
 
 /**
+ * v31 `ironGorgeNet`: Iron Gorge online. The map's two trains and two rockfall zones are a function of the race's world seed and
+ * the tick, so a predicting client and the server must agree on every crossing's phase at every tick; the jump's far side and the
+ * lap-2 phase are the sim's business (`gorge:`). Here: the lobby accepts the map, the race runs, the car gets ahead, the clocks agree.
+ */
+const ironGorgeNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    const F = { seedsEqual: false, checks: 0, mismatch: 0, maxDist: 0 };
+    await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs: 60,
+      jitterMs: 6,
+      seconds: 30,
+      mapId: "iron-gorge",
+      laps: 3,
+      onFrame: (session, net) => {
+        const srv = rig.server.game.currentRace?.session;
+        const me = net.myIndex;
+        if (!srv || me < 0 || !session.worldHazards || !srv.worldHazards) return;
+        F.seedsEqual ||= net.worldSeed === srv.worldSeed && session.worldSeed === srv.worldSeed;
+        const t = srv.debug.snapshot().tick * TUNING.sim.fixedDt;
+        for (const e of srv.worldHazards.events) {
+          const ce = session.worldHazards.events.find((x) => x.id === e.id);
+          if (!ce) {
+            F.mismatch++;
+            continue;
+          }
+          for (let ci = 0; ci < e.crossings.length; ci++) {
+            const a = newCrossingState();
+            const b = newCrossingState();
+            crossingState(e, ci, srv.worldHazards.worldSeed, t, null, a);
+            crossingState(ce, ci, session.worldHazards.worldSeed, t, null, b);
+            F.checks++;
+            if (a.phase !== b.phase || Math.abs(a.toOpenS - b.toOpenS) > 1e-9) F.mismatch++;
+          }
+        }
+        F.maxDist = Math.max(F.maxDist, srv.track.nearest(srv.racers[me]!.position).progress * srv.track.length);
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    c.check("ironGorge: the client's world seed is the server's", F.seedsEqual, "");
+    c.check(
+      `ironGorge: client and server agree on every crossing phase (${F.checks} reads)`,
+      F.checks > 100 && F.mismatch === 0,
+      String(F.mismatch),
+    );
+    c.check("ironGorge: the car drove (300 m+ along the lap)", F.maxDist > 300, F.maxDist.toFixed(0));
+  });
+};
+
+/**
  * longHaulNet (v31 WP13): three server bots and a human autopilot race one full lap of The Long Haul (15 km, four regions, a
  * mandatory jump, a tunnel, a branch, a train crossing, rockfall, rain and a sinking sun) over the network: the bots finish,
  * the standings are 1..n and the human's snapshots carry no missed-gate / wrong-way flags to speak of.
@@ -6920,6 +6971,7 @@ const longHaulRun: ScenarioFn = async (env, c) => {
 };
 
 const SCENARIOS: Record<string, ScenarioFn> = {
+  ironGorgeNet,
   meridianNet,
   worldEventsNet,
   rockfallNet,

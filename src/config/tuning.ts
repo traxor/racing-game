@@ -2477,6 +2477,7 @@ export const TUNING = {
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
     "thames-reach": { medium: [0, 0, 172, 1190, 1213000, 106], high: [0, 0, 205, 1390, 1213000, 114] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
     "meridian-international": { medium: [1820, 7, 0, 0, 525000, 16], high: [4600, 8, 0, 0, 525000, 16] }, // v31 airport: measured x 1.05 (the airport meshes are 14 draws + 3 tunnel shells, outside this model)
+    "iron-gorge": { medium: [5460, 146, 0, 0, 243000, 504], high: [9320, 191, 0, 0, 243000, 782] }, // v31: measured x 1.05
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,

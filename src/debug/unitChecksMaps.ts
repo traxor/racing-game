@@ -748,7 +748,7 @@ function menuMapChecks(r: UnitRecorder): void {
     menuMaps(false).map((m) => m.id),
     MAPS.map((m) => m.id),
   );
-  r.eq("menuMaps: nine real maps", MAPS.length, 9);
+  r.eq("menuMaps: ten real maps", MAPS.length, 10);
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),
@@ -784,6 +784,7 @@ export function mapSuites(): UnitSuite[] {
           "skyline-loop": 2,
           "frostline-pass": 2,
           stockholm: 2,
+          "iron-gorge": 2,
         };
         for (const [id, n] of Object.entries(counts))
           r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);

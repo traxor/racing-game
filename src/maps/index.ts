@@ -3,6 +3,7 @@ import { BRANCH_TEST } from "./branchTest";
 import { CANAL_QUARTER, CANAL_QUARTER_ROAD_SPEC } from "./canalQuarter";
 import { CITY_TEST } from "./cityTest";
 import { CITY_TEST_NIGHT } from "./cityTestNight";
+import { IRON_GORGE, IRON_GORGE_ROAD_SPEC } from "./ironGorge";
 import { EVENTS_TEST } from "./eventsTest";
 import { NYC_LANDMARKS } from "./nycLandmarks";
 import { JUMP_TEST } from "./jumpTest";
@@ -29,6 +30,7 @@ export const MAPS: readonly MapDefinition[] = [
   SKYLINE_LOOP,
   FROSTLINE_PASS,
   STOCKHOLM,
+  IRON_GORGE,
   LONG_HAUL,
   MERIDIAN,
   THAMES_REACH,
@@ -44,6 +46,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [STOCKHOLM.id]: STOCKHOLM_ROAD_SPEC,
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
   [THAMES_REACH.id]: THAMES_ROAD_SPEC,
+  [IRON_GORGE.id]: IRON_GORGE_ROAD_SPEC,
   [LONG_HAUL.id]: LONG_HAUL_ROAD_SPEC,
   [MERIDIAN.id]: MERIDIAN_ROAD_SPEC,
 };

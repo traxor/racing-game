@@ -13,6 +13,7 @@ export type TrackId =
   | "skyline-loop"
   | "frostline-pass"
   | "stockholm"
+  | "iron-gorge"
   | "long-haul"
   | "meridian-international"
   | "thames-reach"
@@ -25,6 +26,7 @@ export const RACE_TRACKS: TrackId[] = [
   "skyline-loop",
   "frostline-pass",
   "stockholm",
+  "iron-gorge",
   "long-haul",
   "meridian-international",
   "thames-reach",
@@ -260,6 +262,55 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       reverbDamp: 0.6,
       duck: { bass: 0.6, pad: 0.55, power: 0.2 },
       mix: { power: 1.0, pad: 0.9, perc: 1.4, master: 0.85 },
+    }),
+  },
+  // Iron Gorge: late-afternoon mountain rail, A dorian, 136 bpm, a chugging rock shuffle, a low square bass and a
+  // sliding lead over wide, rusty pads.
+  "iron-gorge": {
+    id: "iron-gorge",
+    kind: "race",
+    bpm: 136,
+    tonic: 9,
+    mode: "dorian",
+    seed: 6203,
+    progressions: [
+      [0, 6, 0, 3],
+      [0, 3, 6, 4],
+      [5, 6, 0, 0],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0,
+    bass: "rolling",
+    arp: "gated",
+    power: "gallop",
+    padRhythm: "long",
+    leadCells: [c5, c4, c1],
+    leadGlide: true,
+    leadLow: 64,
+    leadHigh: 84,
+    sound: sound({
+      kickPitch: 140,
+      kickDecay: 0.32,
+      snareTone: 190,
+      snareDecay: 0.22,
+      bassWave: "square",
+      bassCutoff: 620,
+      bassDrive: 3,
+      leadWave: "square",
+      leadCutoff: 2700,
+      leadVibrato: 14,
+      leadDetune: 8,
+      powerDrive: 8,
+      powerCutoff: 3000,
+      padClosed: 520,
+      padOpen: 3200,
+      arpCutoff: 1700,
+      reverbSeconds: 2.9,
+      reverbDamp: 0.55,
+      duck: { bass: 0.6, pad: 0.55, power: 0.25 },
+      mix: { power: 0.95, pad: 1.0, perc: 1.3, master: 0.85 },
     }),
   },
   // Canal Quarter: golden hour city funk, F dorian, 126 bpm, swung 16ths, slap-ish bass, offbeat stabs.
@@ -717,6 +768,8 @@ export function trackIdForMap(mapId: string): TrackId {
       return "pinewood-ridge";
     case "sunset-canyon":
       return "sunset-canyon";
+    case "iron-gorge":
+      return "iron-gorge";
     case "canal-quarter":
     case "city-test":
     case "rain-test":
