@@ -38,7 +38,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
       if (slow.length) console.log(`t ${snap.raceTime.toFixed(0)} ${slow.join(" | ")}`);
     }
     snap.racers.forEach((r, i) => {
-      if (r.wrecked && !prevW[i]) wrecks++;
+      if (r.wrecked && !prevW[i]) { wrecks++; if (process.env.WRECKLOG) console.log("wreck", i, snap.raceTime.toFixed(1), "piece", s.botOf(i)?.routePiece, "v", r.speedKmh.toFixed(0), "hp", r.health.toFixed(0), r.pos[0].toFixed(0), r.pos[2].toFixed(0)); }
       prevW[i] = r.wrecked;
       const down = !r.wrecked && r.upY < 0.3;
       if (down && !flipped[i]) flips++;

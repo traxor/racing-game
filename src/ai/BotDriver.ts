@@ -36,6 +36,8 @@ export class BotDriver {
   private readonly tactics: Tactics;
   private readonly recovery = new Recovery();
   private readonly routes: RouteChooser;
+  /** The route piece the car physically stands on (0 = the main road), from the last `input`. */
+  private physPiece = 0;
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
@@ -135,7 +137,7 @@ export class BotDriver {
       this.routes.view(
         track,
         n.progress * track.length,
-        n.piece ?? 0,
+        (this.physPiece = n.piece ?? 0),
         this.aLatBase,
         race?.closedPieces,
         hp < 0.5,
@@ -193,7 +195,7 @@ export class BotDriver {
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
       if (race?.world) {
-        race.world.carPiece = this.routes.piece;
+        race.world.carPiece = this.physPiece !== 0 ? this.physPiece : this.routes.piece; // the road it stands on wins: a bot shoved into the other lane
         const wcap = worldSpeedCap(race.world, car.forwardSpeed, this.skillValue.reactionMs, this.skillValue.mistakeRate, this.seedFor());
         this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, wcap);
       }

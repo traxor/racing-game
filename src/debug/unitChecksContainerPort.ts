@@ -14,7 +14,7 @@ import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function layout(r: UnitRecorder): void {
-  r.range("lap length (m)", CONTAINER_PORT_LENGTH, 1400, 1800);
+  r.range("lap length (m)", CONTAINER_PORT_LENGTH, 1500, 1900);
   r.range("fillets: corners whose radius had to shrink on a short leg", CONTAINER_PORT_FILLET_WARNINGS.length, 0, 3);
   r.eq("six laps by default", CONTAINER_PORT.defaultLaps, 6);
   r.eq("sprint scale", CONTAINER_PORT.scale, "sprint");

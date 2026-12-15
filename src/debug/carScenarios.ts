@@ -5,6 +5,7 @@ import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { MapDefinition } from "../maps/types";
 import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
@@ -112,10 +113,18 @@ interface Ctx {
   wasmBinary: ArrayBuffer;
 }
 
+/** The map for a handling / balance run: a crane that closes a lane (Container Port) is taken out with its phases, because the plain autopilot
+ *  cannot choose a lane and would measure how long it waits for the container, not how the class drives. The bots' laps with the cranes are `ai:`. */
+function handlingMap(mapId: string): MapDefinition {
+  const m = getMap(mapId)!;
+  if (!m.events?.some((e) => e.kind === "crane")) return m;
+  return { ...m, events: m.events.filter((e) => e.kind !== "crane"), phases: [] };
+}
+
 async function makeSession(ctx: Ctx, mapId: string, racers: RacerSpec[]): Promise<RaceSession> {
   return RaceSession.create({
     engine: ctx.engine,
-    map: getMap(mapId)!,
+    map: handlingMap(mapId),
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
@@ -439,7 +448,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "skyline-loop": 81,
   "frostline-pass": 83,
   stockholm: 80,
-  "container-port": 51,
+  "container-port": 55.0,
   "thames-reach": 182,
   "meridian-international": 131,
   "rain-test": 60,

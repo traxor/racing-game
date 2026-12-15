@@ -35,27 +35,25 @@ import type {
 } from "./types";
 
 /** Canyon corner radius and the road half-widths (metres): the yard streets, the canyon lanes, the quay, the bridge deck. */
-const R = 32;
+const R = 36;
 const HW_STREET = 8;
-const HW_LANE = 5.5;
+const HW_LANE = 6;
 const HW_QUAY = 11;
-const HW_BRIDGE = 6;
+const HW_BRIDGE = 7;
 /** Shift of the whole layout that centres it on the terrain square. */
 const SHIFT = { x: 45, z: -62 };
 
 /** Corner points in driving order (x, z), before SHIFT. Leg i runs from point i to point i + 1. */
-const ZS = 100; // the long street (z)
-const ZT = ZS + 245; // the top of the east canyon
+const ZS = 110; // the long street (z)
+const ZT = ZS + 255; // the top of the east canyon
 const RAW: [number, number][] = [
   [-60, -145], //  0  R: west onto the quay
   [-260, -145], // 1  R: north up C2
   [-260, ZS], //   2  R: east, the long street over the bridge
-  [170, ZS], //    3  L: north up C1
-  [170, ZT], //    4  L: west
-  [90, ZT], //     5  L: south
-  [90, ZT - 75], // 6  R: west
-  [0, ZT - 75], //  7  L: south, down the yard street (under the bridge)
-  [0, -80], //     8  R: south-west, back onto the quay
+  [240, ZS], //    3  L: north up C1
+  [240, ZT], //    4  L: south-west along a diagonal
+  [0, ZT - 75], //  5  L: south, down the yard street (under the bridge)
+  [0, -80], //     6  R: south-west, back onto the quay
 ];
 const N = RAW.length;
 const PTS: [number, number][] = RAW.map(([x, z]) => [x + SHIFT.x, z + SHIFT.z]);
@@ -94,7 +92,7 @@ function legArc(i: number, d: number): number {
 
 /** The two crossings of the figure eight: the bridge deck (east-going along z = ZS) and the yard street below (x = 0). */
 const LEG_BRIDGE = 2;
-const LEG_YARD = 7;
+const LEG_YARD = 5;
 const DECK_AT = 260; // metres along the long street: x = 0
 const X_DECK = legArc(LEG_BRIDGE, DECK_AT);
 const X_STREET = legArc(LEG_YARD, ZT - 75 - ZS);
@@ -143,8 +141,8 @@ function elevationKeys(): [number, number][] {
 /** Lane separation (centre to centre) and the shape of a canyon, metres along its leg from the leg's start point. The fork is 36 m into the
  *  straight; the branch keeps the main road's heading for the junction run, swings out over `swing` m, runs beside it for `parallel` m behind
  *  the container wall, and swings back. */
-const LANE_OFFSET = 17;
-const CANYON = { from: 36, junction: 8, swing: 56, parallel: 30 };
+const LANE_OFFSET = 18;
+const CANYON = { from: 46, junction: 8, swing: 56, parallel: 30 };
 const CANYON_TO = CANYON.from + 2 * (CANYON.junction + CANYON.swing) + CANYON.parallel;
 /** Where the crane drops its container: just inside the parallel run, on the lane's centre line. */
 const DROP_AT = CANYON.from + CANYON.junction + CANYON.swing + 4;
@@ -245,8 +243,8 @@ const CARRIER_STREET_D = 110; // metres along the long street
 const CARRIER_YARD_Z = ZT - 75 - CARRIER_YARD_D;
 const CARRIER_STREET_X = -260 + CARRIER_STREET_D;
 const EVENTS: WorldEventSpec[] = [
-  craneEvent("c2", LEG_C2, "C2", 30, 0),
-  craneEvent("c1", LEG_C1, "C1", 9, 1),
+  craneEvent("c2", LEG_C2, "C2", 30, 1),
+  craneEvent("c1", LEG_C1, "C1", 26, 1),
   carrierEvent("carrier-yard", [-100, CARRIER_YARD_Z], [100, CARRIER_YARD_Z], legArc(LEG_YARD, CARRIER_YARD_D), 11),
   carrierEvent("carrier-street", [CARRIER_STREET_X, -30], [CARRIER_STREET_X, ZS + 98], legArc(LEG_BRIDGE, CARRIER_STREET_D), 31),
 ];
@@ -320,13 +318,13 @@ const YARD: CityContainerBlock[] = [
   // north of the long street, up to the stair
   ...blocks([-345, ZS + 12, -8, ZT - 75 + 10], "x", [2, 5], "teal"),
   // south-east of the yard street, and between it and the east canyon
-  ...blocks([8, -138, 260, ZS - 10], "z", [2, 5], "orange"),
-  ...blocks([8, ZS + 12, 170 - HW_LANE - 0.5, ZT - 75 - 4], "z", [2, 4], "green"),
-  ...blocks([100, ZT - 75 - 4, 170 - HW_LANE - 0.5, ZT - 10], "z", [2, 5], "mixed"),
+  ...blocks([8, -138, 330, ZS - 10], "z", [2, 5], "orange"),
+  ...blocks([8, ZS + 12, 240 - HW_LANE - 0.5, ZT - 75 - 4], "z", [2, 4], "green"),
+  ...blocks([100, ZT - 75 - 4, 240 - HW_LANE - 0.5, ZT - 10], "z", [2, 5], "mixed"),
   // east of the east canyon, and round the top of the stair
-  ...blocks([170 + LANE_OFFSET + HW_LANE + 0.5, ZS + 12, 270, ZT + 30], "z", [2, 5], "mixed"),
+  ...blocks([240 + LANE_OFFSET + HW_LANE + 0.5, ZS + 12, 340, ZT + 30], "z", [2, 5], "mixed"),
   ...blocks([-60, ZT - 75 + 12, 82, ZT + 40], "x", [1, 4], "orange"),
-  ...blocks([90, ZT + 12, 190, ZT + 60], "x", [2, 5], "blue"),
+  ...blocks([90, ZT + 12, 260, ZT + 60], "x", [2, 5], "blue"),
   // the lane walls
   ...wall(LEG_C2, "grey"),
   ...wall(LEG_C1, "grey"),
@@ -353,7 +351,7 @@ const CARRIERS = [-200, -160, -100, -75, -15].map((x, i) => ({
 // ------------------------------------------------------------------ puddles (concrete yard)
 const PUDDLES: SurfaceRange[] = [
   { ...span(legArc(0, 140), legArc(0, 176)), kind: "puddle" },
-  { ...span(legArc(LEG_YARD, 190), legArc(LEG_YARD, 226)), kind: "puddle" },
+  { ...span(legArc(LEG_YARD, 120), legArc(LEG_YARD, 156)), kind: "puddle" },
 ];
 
 export const CONTAINER_PORT: MapDefinition = {
@@ -369,7 +367,7 @@ export const CONTAINER_PORT: MapDefinition = {
   spawn: { distance: LENGTH - 5, lateral: 0 },
   // parked test targets (the pack races and the sandbox): on long straights, far from the corners, the lanes and the crossings
   dummies: [at(legArc(0, 150), 4), at(legArc(LEG_YARD, 100), -4), at(legArc(LEG_BRIDGE, 140), 3)],
-  pickups: [at(legArc(8, 28)), at(legArc(8, 40))],
+  pickups: [at(legArc(6, 28)), at(legArc(6, 40))],
   itemRows: [
     row(legArc(0, 160), 4, 3.4), // quay
     row(legArc(LEG_C2, DROP_AT + 38), 3, 3), // C2, lane A past the drop
@@ -378,23 +376,22 @@ export const CONTAINER_PORT: MapDefinition = {
     row(legArc(LEG_BRIDGE, 375), 3, 3), // past the bridge
     row(legArc(LEG_C1, DROP_AT + 38), 3, 3), // C1, lane A past the drop
     row(legArc(LEG_C1, DROP_AT + 38), 3, 3, "C1"), // C1, lane B past the drop
-    row(legArc(5, 37), 3, 3), // the top stair
-    row(legArc(6, 45), 3, 3),
+    row(legArc(4, 90), 3, 3), // the diagonal at the top
     row(legArc(LEG_YARD, 75), 4, 3.4), // the yard street north of the crossover
     row(legArc(LEG_YARD, 215), 3, 3), // and south of it
-    row(legArc(8, 44), 3, 3), // the diagonal
+    row(legArc(6, 44), 3, 3), // the diagonal
   ],
   boostPads: [at(legArc(0, 60)), at(legArc(LEG_BRIDGE, 90)), at(legArc(LEG_YARD, 170))],
   // two repair kits, off the racing line: the long street and the top stair
-  repairKits: [at(legArc(LEG_BRIDGE, 100), 5.5), at(legArc(6, 45), -6)].map((p) => ({ distance: p.distance, lateral: p.lateral })),
+  repairKits: [at(legArc(LEG_BRIDGE, 40), 5.5), at(legArc(4, 150), -6)].map((p) => ({ distance: p.distance, lateral: p.lateral })),
   // concrete barriers: the quay only (the yard streets are walled by the stacks)
   barriers: [
-    { from: lap(legArc(8, 12)), to: LENGTH },
+    { from: lap(legArc(6, 12)), to: LENGTH },
     { from: 0, to: lap(legArc(1, 0) - 8) },
   ],
   bridges: [{ ...span(BRIDGE_FROM, BRIDGE_TO), flare: 4 }],
   // the crossover is also a kicker: off the east end of the deck (the road falls away down the ramp), with an item box at the apex
-  ramps: [{ distance: lap(X_DECK + DECK_HALF - 6), lateral: 0, width: 2 * HW_BRIDGE - 1, length: 8, height: 1.3, kind: "kicker", airBox: true }],
+  ramps: [{ distance: lap(X_DECK + DECK_HALF - 40), lateral: -1.8, width: 5.4, length: 6, height: 1.0, kind: "kicker", airBox: true }],
   surfaces: PUDDLES,
   branches: BRANCHES,
   phases: PHASES,
@@ -425,8 +422,8 @@ export const CONTAINER_PORT: MapDefinition = {
     sun: { disc: 0.15, glare: 0.12 },
   },
   terrain: {
-    size: 720,
-    resolution: 361,
+    size: 840,
+    resolution: 421,
     hillAmplitude: 0,
     hillWavelength: 100,
     flatMargin: 0,
@@ -438,8 +435,8 @@ export const CONTAINER_PORT: MapDefinition = {
     channels: [
       {
         points: [
-          [-380 + SHIFT.x, -246 + SHIFT.z],
-          [380 + SHIFT.x, -246 + SHIFT.z],
+          [-420 + SHIFT.x, -246 + SHIFT.z],
+          [420 + SHIFT.x, -246 + SHIFT.z],
         ],
         halfWidth: 60,
         depth: 6,
@@ -463,5 +460,5 @@ export const CONTAINER_PORT_X = { deck: lap(X_DECK), street: lap(X_STREET) };
 export const CONTAINER_PORT_FILLET_WARNINGS = FILLET.warnings;
 export const CONTAINER_PORT_SHIFT = SHIFT;
 /** The kicker's lip lap distance. */
-export const CONTAINER_PORT_KICKER = lap(X_DECK + DECK_HALF - 6);
+export const CONTAINER_PORT_KICKER = lap(X_DECK + DECK_HALF - 40);
 void TUNING;

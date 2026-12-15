@@ -22,7 +22,7 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
     headless: true,
     wasmBinary,
     gridSeed: Number(process.env.AI_PACK_SEED ?? 4242),
-    racers: DIFFS.map((d, i) => ({ name: `r${i}`, control: "ai" as const, carClass: CAR_CLASSES[i % 4]!, ai: { difficulty: d } })),
+    racers: DIFFS.slice(0, Number(process.env.N ?? 8)).map((d, i) => ({ name: `r${i}`, control: "ai" as const, carClass: CAR_CLASSES[i % 4]!, ai: { difficulty: d } })),
   });
   const d = s.debug;
   if (process.env.ITEMS === "0") for (let i = 0; i < s.racers.length; i++) s.botOf(i)!.combatOff = true;
