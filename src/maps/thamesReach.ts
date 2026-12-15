@@ -24,7 +24,18 @@ import {
   THAMES_ROUTE,
   THAMES_TUNNELS,
 } from "./thamesReachData";
-import type { ArcRange, BridgeSpec, CityFootprint, ItemRow, LandmarkSpec, MapDefinition, TrackPlacement } from "./types";
+import type {
+  ArcRange,
+  BridgeSpec,
+  CityFootprint,
+  CoursePhaseSpec,
+  ItemRow,
+  LandmarkSpec,
+  MapDefinition,
+  RampSpec,
+  TrackPlacement,
+  WorldEventSpec,
+} from "./types";
 
 const N = THAMES_ROUTE.length;
 function wp(name: string): number {
@@ -257,6 +268,54 @@ export const THAMES_BRIDGE_ARCS = THAMES_BRIDGES.map(([x0, z0, x1, z1, name]) =>
   to: lap(arcAt(x1, z1)),
 }));
 
+// ------------------------------------------------------------------ Tower Bridge (bascule), branches, tide
+
+/** Tower Bridge's bascule: the leaves cover a 26 m gap in the middle of the bridge, behind a kicker lip (a mandatory jump while the
+ *  leaves are not raised all the way). Lap distances; the span is the middle of the named bridge's range. */
+const TB_ARC = THAMES_BRIDGE_ARCS.find((b) => b.name === "Tower Bridge")!;
+const TB_GAP = 26;
+// the towers stand at the middle of the water crossing that holds the named bridge's far end (the OSM way ends on the south bank)
+const TB_CROSS = BRIDGES.find((b) => b.from <= TB_ARC.to && b.to >= TB_ARC.to)!;
+const TB_LIP = Math.round((TB_CROSS.from + TB_CROSS.to) / 2 - TB_GAP / 2);
+const TB_RAMPS: RampSpec[] = [{ distance: TB_LIP, lateral: 0, width: 13, length: 10, height: 1.6, kind: "kicker" }];
+const TB_EVENTS: WorldEventSpec[] = [
+  {
+    id: "tower-bridge",
+    kind: "bascule",
+    arc: { from: TB_LIP, to: TB_LIP + TB_GAP },
+    leafM: 12,
+    widthM: 15,
+    opens: "alternate",
+    jump: "tb-jump",
+    closeEvent: "tb-up",
+    schedule: { periodS: 50, offsetS: 18, jitterS: 2 },
+    warnS: 5,
+    lethal: false,
+    crossings: [TB_LIP + TB_GAP / 2],
+  },
+];
+
+// Route branches are NOT used yet. THAMES_BRANCHES (Blackfriars B round St Paul's, the Tower Bridge detour) comes out of one-way OSM streets:
+// the St Paul's path leaves the Embankment in a 90 degree T at the Blackfriars underpass mouth (an autopilot car stalls in it), a fork
+// that leaves at a shallow angle drags the main road's cars over its curbs, and the path ends by looping past its merge. The detour is
+// 0.37 x the main road it replaces (the floor is 0.55). Worth a hand-authored pair of roads; until then the raised bridge closes the road.
+
+/** Course phases: the bridge raised all the way closes the road before it (a barrier across the whole width), and the Thames tide from lap 2 floods the lowest Embankment section (puddles across both lanes). */
+const PHASES: CoursePhaseSpec[] = [
+  {
+    id: "bridge-closed",
+    trigger: { kind: "event", id: "tb-up" },
+    changes: [
+      { kind: "closeLane", from: TB_LIP - 70, to: TB_LIP - 64, lateralFrom: -9, lateralTo: 9, prop: "barrier" },
+    ],
+  },
+  {
+    id: "tide",
+    trigger: { kind: "lap", lap: 2 },
+    changes: [{ kind: "surface", from: lap(arcAfter("temple", -330)) - 60, to: lap(arcAfter("temple", -250)) + 60, surface: "puddle" }],
+  },
+];
+
 // ------------------------------------------------------------------ tunnel, rain
 
 /** The Blackfriars Underpass / Upper Thames Street tunnel (the first covered stretch of the route; the 40 m stub after
@@ -376,6 +435,10 @@ export const THAMES_REACH: MapDefinition = {
     at(arcAfter("whitehall2", 40), -3),
   ],
   barriers: [],
+  ramps: TB_RAMPS,
+  jumps: [{ id: "tb-jump", kicker: 0, gap: TB_GAP, conditional: true }],
+  events: TB_EVENTS,
+  phases: PHASES,
   bridges: BRIDGES,
   tunnels: [{ ...span(TUN_FROM, TUN_TO), portal: "concrete" }],
   surfaces: PUDDLES.map((r) => ({ ...r, kind: "puddle" as const })),
@@ -432,6 +495,8 @@ export const THAMES_REACH: MapDefinition = {
 /** Fillet warnings (radii shrunk to fit their legs). */
 export const THAMES_FILLET_WARNINGS: readonly string[] = FILLET.warnings;
 export const THAMES_LENGTH = LENGTH;
+/** The bascule's lip and gap (lap distances), for the checks. */
+export const THAMES_TB = { lip: TB_LIP, gap: TB_GAP };
 export { N as THAMES_ROUTE_POINTS };
 /** Points of the simplified, corner-repaired lap polyline. */
 export const THAMES_LAP_POINTS = PTS.length;
