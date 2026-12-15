@@ -17,7 +17,7 @@ import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import type { BasculeEventSpec, MapDefinition } from "../maps/types";
+import type { BasculeEventSpec, CraneEventSpec, MapDefinition } from "../maps/types";
 import { markRoadBody } from "../track/RoadSurface";
 import { wpIndexAt } from "../track/roadAnchor";
 import type { TrackLayout } from "../track/TrackLayout";
@@ -29,6 +29,8 @@ import {
   bodyCount,
   basculeAt,
   bodyDims,
+  craneBlockedSlot,
+  craneBlocksSlot,
   evalBodies,
   eventZoneAt,
   newBodyPose,
@@ -108,8 +110,13 @@ export class WorldHazards {
   /** Scratch for `forced` lookups. */
   /** Set by the session: switches a conditional mandatory jump (`BasculeEventSpec.jump`): on while the bascule's leaves are not up. */
   onBasculeJump: ((id: string, on: boolean) => void) | null = null;
-  /** Set by the session: a bascule with `closeEvent` is raised all the way (`up` true) or not. Called on every change. */
+  /** Set by the session: a bascule with `closeEvent` is raised all the way (`up` true) or not, or a crane's container (`CraneEventSpec.closes`)
+   *  lies on a slot (`up` true) or is lifted off it. Called on every change. */
   onBasculeUp: ((closeEvent: string, up: boolean) => void) | null = null;
+  /** Crane lane closures: which route piece the container blocks while it lies on a slot (from the map's phases). */
+  private readonly closeTable: { e: number; slot: number; piece: number; distance: number }[] = [];
+  /** The slot each crane's container blocked at the last sync (-1 none, undefined not synced yet). */
+  private readonly craneSlotOn: (number | undefined)[] = [];
   private readonly basculeJumpOn: (boolean | undefined)[] = [];
   private readonly basculeUpOn: (boolean | undefined)[] = [];
   private readonly basc: BasculeState = { angle: 0, state: "down", opening: "half", u: -1 };
@@ -119,10 +126,13 @@ export class WorldHazards {
     this.scene = opts.scene;
     this.worldSeed = opts.worldSeed;
     const track = opts.track;
+    const pieceOf = (id: string | undefined): number =>
+      id === undefined || id === "main" ? 0 : (opts.map.branches?.findIndex((b) => b.id === id) ?? -1) + 1;
     const ctx = {
-      locate: (d: number, lat: number) => {
-        const s = track.spotAt(d, lat);
-        return { x: s.position.x, y: s.position.y, z: s.position.z, heading: s.heading };
+      locate: (d: number, lat: number, branch?: string) => {
+        const piece = pieceOf(branch);
+        const s = track.spotAt(d, lat, 0, piece);
+        return { x: s.position.x, y: s.position.y, z: s.position.z, heading: s.heading, piece };
       },
       halfWidthAt: (d: number) => track.halfWidthAt(wpIndexAt(track, d)),
       groundAt: (x: number, z: number) => track.heightAt(x, z),
@@ -130,6 +140,15 @@ export class WorldHazards {
     this.events = resolveEvents(opts.map.events ?? [], ctx);
     this.zones = (opts.map.rockfall ?? []).map((z, i) => resolveRockZone(z, i, ctx));
     this.forcedStart = this.events.map(() => null);
+    // which route a crane's container closes while it lies on each slot: the phases triggered by the event's `closes` ids
+    this.events.forEach((re, e) => {
+      const closes = (re.spec as CraneEventSpec).closes;
+      if (re.kind !== "crane" || !closes) return;
+      for (let k = 0; k < 2; k++)
+        for (const ph of opts.map.phases ?? [])
+          if (ph.trigger.kind === "event" && ph.trigger.id === closes[k])
+            for (const c of ph.changes) if (c.kind === "branch" && c.closed) this.closeTable.push({ e, slot: k, piece: pieceOf(c.branch), distance: re.crossings[k]?.distance ?? 0 });
+    });
     this.rocks = this.zones.length > 0 ? new RockfallSim(this.zones, opts.worldSeed) : null;
     for (const re of this.events) {
       const bad = scheduleProblem(re);
@@ -229,6 +248,7 @@ export class WorldHazards {
       const poses = this.poses[e]!;
       const on = evalBodies(re, this.worldSeed, t, this.forcedStart[e] ?? null, poses);
       if (re.kind === "bascule") this.basculeSyncOne(e, re, t);
+      else if (re.kind === "crane") this.craneSyncOne(e, re, t);
       for (let i = 0; i < bodies.length; i++) {
         if (!on) this.park(bodies[i]!);
         else {
@@ -261,12 +281,45 @@ export class WorldHazards {
     }
   }
 
+  /** A crane's lane-closing phases from its pure state at `t`: the phase of the slot the container blocks is fired, the one it left released. */
+  private craneSyncOne(e: number, re: ResolvedEvent, t: number): void {
+    const closes = (re.spec as CraneEventSpec).closes;
+    if (!closes || !this.onBasculeUp) return;
+    const now = craneBlockedSlot(re, this.worldSeed, t, this.forcedStart[e] ?? null);
+    const was = this.craneSlotOn[e];
+    if (was === now) return;
+    this.craneSlotOn[e] = now;
+    if (was !== undefined && was >= 0) this.onBasculeUp(closes[was]!, false);
+    if (now >= 0) this.onBasculeUp(closes[now]!, true);
+  }
+
+  /**
+   * Will route `piece` (0 = the main road) be closed by a crane's container when a bot gets to the crane lane `aheadS` seconds after
+   * `tick`? True when the container blocks a slot of that piece at any moment within `padS` of then (the table is built from the
+   * crane's `closes` phases). The bots' route choice reads it (ai/routes.ts); the phase state itself is only "now". `from` / `to`: only the
+   * cranes whose slot lies in that lap range count (the main road is one route of every fork: each fork asks about its own crane).
+   */
+  routeClosedAt(piece: number, tick: number, aheadS: number, padS: number, from = -Infinity, to = Infinity): boolean {
+    const t = tick * DT() + aheadS;
+    for (const c of this.closeTable) {
+      if (c.piece !== piece || c.distance < from || c.distance > to) continue;
+      if (craneBlocksSlot(this.events[c.e]!, this.worldSeed, t, this.forcedStart[c.e] ?? null, c.slot, padS)) return true;
+    }
+    return false;
+  }
+
+  /** Whether any crane closes routes (the bots only ask then). */
+  get hasRouteClosures(): boolean {
+    return this.closeTable.length > 0;
+  }
+
   /** Brings the bascule switches up to date for `tick` (a replica's display path, where `prePhysics` does not run). */
   basculeSync(tick: number): void {
     const t = tick * DT();
     for (let e = 0; e < this.events.length; e++) {
       const re = this.events[e]!;
       if (re.kind === "bascule") this.basculeSyncOne(e, re, t);
+      else if (re.kind === "crane") this.craneSyncOne(e, re, t);
     }
   }
 
@@ -567,6 +620,7 @@ export class WorldHazards {
     this.rockPhases.clear();
     this.rockSeenMask.clear();
     this.warned.clear();
+    this.craneSlotOn.length = 0;
     this.outCount = 0;
     for (const slots of this.rockSlots)
       for (const s of slots) {

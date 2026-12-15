@@ -4,7 +4,7 @@
 import { Scene } from "@babylonjs/core/scene";
 import { initPhysics } from "../core/Physics";
 import { CONTAINER_PORT, CONTAINER_PORT_FILLET_WARNINGS, CONTAINER_PORT_LENGTH } from "../maps/containerPort";
-import { containerAt, resolveEvents, scheduleProblem } from "../race/worldEventMath";
+import { containerAt, craneBlockedSlot, resolveEvents, scheduleProblem } from "../race/worldEventMath";
 import type { ContainerState } from "../race/worldEventMath";
 import { expandItemRows } from "../track/placements";
 import { wpIndexAt } from "../track/roadAnchor";
@@ -14,7 +14,7 @@ import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function layout(r: UnitRecorder): void {
-  r.range("lap length (m)", CONTAINER_PORT_LENGTH, 1300, 1700);
+  r.range("lap length (m)", CONTAINER_PORT_LENGTH, 1400, 1800);
   r.range("fillets: corners whose radius had to shrink on a short leg", CONTAINER_PORT_FILLET_WARNINGS.length, 0, 3);
   r.eq("six laps by default", CONTAINER_PORT.defaultLaps, 6);
   r.eq("sprint scale", CONTAINER_PORT.scale, "sprint");
@@ -59,17 +59,18 @@ async function events(r: UnitRecorder, ctx: UnitContext): Promise<void> {
   await initPhysics(scene, ctx.wasmBinary);
   const track = new Track(scene, CONTAINER_PORT, { lite: true });
   const res = resolveEvents(CONTAINER_PORT.events ?? [], {
-    locate: (d, lat) => {
-      const s = track.spotAt(d, lat);
-      return { x: s.position.x, y: s.position.y, z: s.position.z, heading: s.heading };
+    locate: (d, lat, branch) => {
+      const piece = branch === undefined ? 0 : (CONTAINER_PORT.branches ?? []).findIndex((b) => b.id === branch) + 1;
+      const s = track.spotAt(d, lat, 0, piece);
+      return { x: s.position.x, y: s.position.y, z: s.position.z, heading: s.heading, piece };
     },
     halfWidthAt: (d) => track.halfWidthAt(wpIndexAt(track, d)),
     groundAt: (x, z) => track.heightAt(x, z),
   });
   r.eq(
-    "two straddle carriers (the crane drops are held back, see CRANE_EVENTS)",
+    "two cranes (one per canyon) and two straddle carriers",
     res.map((e) => e.kind),
-    ["train", "train"],
+    ["crane", "crane", "train", "train"],
   );
   for (const e of res) r.eq(`${e.id}: the schedule is sound`, scheduleProblem(e), null);
   const rowD = expandItemRows(CONTAINER_PORT.itemRows ?? [], 3.4).map((p) => p.distance);
@@ -89,6 +90,18 @@ async function events(r: UnitRecorder, ctx: UnitContext): Promise<void> {
       if (cs.phase === "rest" && cs.slot !== 0 && cs.slot !== 1) bad++;
     }
     r.ok(`${e.id}: it rests in one of the two lanes, never both, and uses both`, bad === 0 && used.size === 2);
+  }
+  // every crane's `closes` ids are fired by exactly one phase per slot, and the blocked slot alternates over time
+  for (const e of res.filter((x) => x.kind === "crane")) {
+    const spec = (CONTAINER_PORT.events ?? []).find((s) => s.id === e.id)!;
+    if (spec.kind !== "crane") continue;
+    for (let k = 0; k < 2; k++) {
+      const ph = (CONTAINER_PORT.phases ?? []).filter((p) => p.trigger.kind === "event" && p.trigger.id === spec.closes?.[k]);
+      r.eq(`${e.id}: slot ${k} has one closing phase`, ph.length, 1);
+    }
+    const seen = new Set<number>();
+    for (let t = 0; t < 400; t += 0.1) seen.add(craneBlockedSlot(e, 7, t, null));
+    r.ok(`${e.id}: a lane is blocked at times and both lanes take turns`, seen.has(0) && seen.has(1));
   }
   for (const s of CONTAINER_PORT.events ?? []) {
     if (s.kind === "train") r.eq(`${s.id}: a straddle carrier is not lethal`, s.lethal, false);

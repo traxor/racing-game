@@ -81,6 +81,8 @@ export interface BotRaceView {
   world?: WorldAwareness | null;
   /** Route pieces a course phase has closed (v31 WP4b): bots never choose them. */
   closedPieces?: ReadonlySet<number>;
+  /** Will route piece `piece` be blocked by a crane's container `aheadS` seconds from now (v31 Container Port)? The route choice at a fork asks it for the moment the bot reaches the lane (ai/routes.ts); from / to: the fork's lap range. */
+  routeClosedAt?: (piece: number, aheadS: number, from: number, to: number) => boolean;
   /** Lane spans a course phase has closed, and their key (v31 WP4a): the bot drives the racing-line variant that avoids them. */
   closures?: readonly LaneClosure[];
   closureKey?: string;

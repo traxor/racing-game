@@ -104,7 +104,7 @@ export function* buildContainerYardGen(
   seed: number,
 ): Sliced<ContainerBay[]> {
   const bays: ContainerBay[] = [];
-  const bay = Math.max(1, Math.floor(spec.bay ?? DEFAULT_BAY));
+  const defaultBay = Math.max(1, Math.floor(spec.bay ?? DEFAULT_BAY));
   const reach = spec.reach ?? DEFAULT_REACH;
   const pts: [number, number][] = [];
   const tryBox = (box: GroundBox): boolean => {
@@ -122,6 +122,7 @@ export function* buildContainerYardGen(
   for (const block of spec.blocks) {
     const rng = mulberry32((seed ^ Math.imul(blockNo + 1, 0x9e3779b1)) >>> 0);
     blockNo++;
+    const bay = Math.max(1, Math.floor(block.bay ?? defaultBay));
     const [x0, z0, x1, z1] = block.rect;
     const alongX = block.axis === "x";
     const heading = alongX ? Math.PI / 2 : 0;

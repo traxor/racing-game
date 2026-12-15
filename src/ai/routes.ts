@@ -56,6 +56,8 @@ export class RouteChooser {
     aLat: number,
     closed: ReadonlySet<number> | undefined,
     hurt: boolean,
+    closedAt?: (piece: number, aheadS: number, from: number, to: number) => boolean,
+    speed = 0,
   ): void {
     if (!hasBranches(track)) return;
     const R = TUNING.ai.route;
@@ -71,6 +73,12 @@ export class RouteChooser {
           let cost = t[b.piece]! - main + (this.pref[k] ?? 0);
           if (hurt && track.repairKitSpots.some((k) => b.waypoints.some((w) => Math.hypot(w.x - k.x, w.z - k.z) < 20))) cost -= R.hurtS;
           this.piece = cost < 0 && !closed?.has(b.piece) ? b.piece : 0;
+          // a crane's container blocks a lane: the route that is open when the bot gets there wins (the map keeps one lane open)
+          if (closedAt) {
+            const aheadS = Math.max(0, b.from + R.entryAheadM - lap) / Math.max(speed, R.arriveSpeedMs);
+            const shut = (p: number): boolean => closedAt(p, aheadS, b.from, b.to) || closedAt(p, aheadS + R.arriveSlackS, b.from, b.to);
+            if (this.piece === 0 ? shut(0) && !shut(b.piece) : shut(b.piece) && !shut(0)) this.piece = this.piece === 0 ? b.piece : 0;
+          }
         } else if (this.piece === b.piece && closed?.has(b.piece)) this.piece = 0;
       } else if (lap < b.from - R.decideM || lap >= b.to) {
         this.decided[k] = false;

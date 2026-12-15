@@ -34,6 +34,7 @@ import {
   basculeLeafParts,
   boomParts,
   cableParts,
+  carrierParts,
   coachParts,
   containerParts,
   crossingLampParts,
@@ -196,7 +197,12 @@ export class WorldEventFx {
         const b = this.newBody(`worldFx.${re.id}.${i}`);
         const w = T.train.widthM;
         const h = T.train.heightM;
-        if (v.type === 0) this.instances(`loco${v.len}`, () => locomotiveParts(v.len, w, h), b.node);
+        if (v.type === 3) {
+          const cw = T.carrier.widthM;
+          const ch = T.carrier.heightM;
+          const colour = (hashString(re.id) + i) % 4;
+          this.instances(`carrier${v.len}.${colour}`, () => carrierParts(v.len, cw, ch, colour), b.node);
+        } else if (v.type === 0) this.instances(`loco${v.len}`, () => locomotiveParts(v.len, w, h), b.node);
         else if (v.type === 2) this.instances(`coach${v.len}`, () => coachParts(v.len, w, h), b.node);
         else {
           const variant = i % 3;
@@ -245,9 +251,16 @@ export class WorldEventFx {
     const g = re.crane!;
     const hw = this.track.halfWidthAt(0);
     const mid = re.crossings[0]!.distance;
-    const span = hw + 3;
+    // the gantry stands over the middle of the two slots with its beam along the line between them (two lanes of a canyon: a wide span)
+    const sdx = g.sx[1] - g.sx[0];
+    const sdz = g.sz[1] - g.sz[0];
+    const span = Math.max(hw + 3, Math.hypot(sdx, sdz) / 2 + Math.max(g.wid, g.len) / 2 + 3);
     const H = g.carryH + g.hgt + 2.2;
-    const at = this.track.spotAt(mid, 0);
+    const road = this.track.spotAt(mid, 0);
+    const at = {
+      position: { x: (g.sx[0] + g.sx[1]) / 2, y: Math.min(g.sy[0], g.sy[1]) - g.hgt / 2, z: (g.sz[0] + g.sz[1]) / 2 },
+      heading: Math.hypot(sdx, sdz) > 0.5 ? Math.atan2(-sdz, sdx) : road.heading,
+    };
     // static gantry in world space
     const soups: ModelParts = {};
     const model = gantryParts({ span, height: H });

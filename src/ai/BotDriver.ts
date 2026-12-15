@@ -132,7 +132,16 @@ export class BotDriver {
     if (hasBranches(track)) {
       const n = track.nearest(car.position);
       const hp = car.health / car.spec.damage.maxHealth;
-      this.routes.view(track, n.progress * track.length, n.piece ?? 0, this.aLatBase, race?.closedPieces, hp < 0.5);
+      this.routes.view(
+        track,
+        n.progress * track.length,
+        n.piece ?? 0,
+        this.aLatBase,
+        race?.closedPieces,
+        hp < 0.5,
+        race?.routeClosedAt,
+        car.forwardSpeed,
+      );
       track = routeView(track, this.routes.piece, race?.closures, race?.closureKey);
     } else if (race?.closures && race.closures.length > 0) track = routeView(track, 0, race.closures, race.closureKey);
     const rec = this.recovery;
@@ -180,13 +189,14 @@ export class BotDriver {
       if (this.combatOff) this.combatMind.idle();
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
+      this.tactics.routePiece = this.routes.piece;
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
-      if (race?.world)
-        this.tactics.itemSpeedCap = Math.min(
-          this.tactics.itemSpeedCap,
-          worldSpeedCap(race.world, car.forwardSpeed, this.skillValue.reactionMs, this.skillValue.mistakeRate, this.seedFor()),
-        );
+      if (race?.world) {
+        race.world.carPiece = this.routes.piece;
+        const wcap = worldSpeedCap(race.world, car.forwardSpeed, this.skillValue.reactionMs, this.skillValue.mistakeRate, this.seedFor());
+        this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, wcap);
+      }
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       this.combatMind.passing = this.tactics.overtaking;
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)

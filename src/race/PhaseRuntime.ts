@@ -22,6 +22,13 @@ import type { LaneClosure } from "./CoursePhases";
 
 const SEGMENT_M = 8;
 
+/** Ids of the branches a phase closes with a blockade (not `plug: false`: a crane's container blocks that road). */
+function plugBranches(specs: readonly { changes: readonly { kind: string; branch?: string; closed?: boolean; plug?: boolean }[] }[]): string[] {
+  const out: string[] = [];
+  for (const s of specs) for (const c of s.changes) if (c.kind === "branch" && c.closed && c.plug !== false && c.branch) out.push(c.branch);
+  return out;
+}
+
 interface Blockade {
   key: string;
   meshes: Mesh[];
@@ -84,7 +91,7 @@ export class PhaseRuntime {
           if (built.has(key)) continue;
           built.add(key);
           this.buildLane(key, cl, mat(cl.prop));
-        } else if (c.kind === "branch" && c.closed) {
+        } else if (c.kind === "branch" && c.closed && c.plug !== false) {
           const key = `branch:${c.branch}`;
           if (built.has(key)) continue;
           built.add(key);
@@ -175,7 +182,8 @@ export class PhaseRuntime {
   private apply(): void {
     const fx = this.phases.effects();
     const lanes = new Set(fx.closures.map(laneKey));
-    const plugs = new Set(fx.closedBranches.map((id) => `branch:${id}`));
+    const plugged = new Set(plugBranches(this.phases.specs));
+    const plugs = new Set(fx.closedBranches.filter((id) => plugged.has(id)).map((id) => `branch:${id}`));
     for (const b of this.blockades) this.setOn(b, lanes.has(b.key) || plugs.has(b.key));
     this.track.clearSurfaceOverrides();
     for (const s of fx.surfaces) this.track.setSurfaceOverride(s.from, s.to, s.surface, s.piece === 0 ? -1 : s.piece);

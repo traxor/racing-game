@@ -17,6 +17,8 @@ export interface WorldAwareness {
   lapLength: number;
   /** This bot's lap distance (any multiple of laps: only its value modulo the lap counts). */
   carS: number;
+  /** The route piece the bot is driving or has chosen (0 = main, 1.. = a route branch): a crossing on another piece is none of its business. Default 0. */
+  carPiece?: number;
 }
 
 const CS = newCrossingState();
@@ -39,6 +41,7 @@ export function worldSpeedCap(w: WorldAwareness, speed: number, reactionMs: numb
     for (let ci = 0; ci < re.crossings.length; ci++) {
       const c = re.crossings[ci]!;
       if (!c.hazardous) continue;
+      if (c.piece !== undefined && c.piece !== (w.carPiece ?? 0)) continue; // a crane's lane on the other route
       const d = ahead(w.carS, c.distance, w.lapLength);
       const entry = d - A.zoneHalfM;
       const exit = d + A.zoneHalfM;

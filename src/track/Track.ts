@@ -51,6 +51,7 @@ import {
   buildBranch,
   forkBarrierCuts,
   mapToLap,
+  MAIN_ROUTE_ID,
   pairGates,
 } from "./branches";
 import type { BranchRoute } from "./branches";
@@ -545,9 +546,9 @@ export class Track implements TrackLayout {
     return this.spotAt(p.distance, p.lateral, p.headingOffset ?? 0, this.pieceOfBranch(p.branch));
   }
 
-  /** Piece id of a branch id (0 = the main road for undefined). */
+  /** Piece id of a branch id (0 = the main road for undefined or "main"). */
   pieceOfBranch(id: string | undefined): number {
-    if (id === undefined) return 0;
+    if (id === undefined || id === MAIN_ROUTE_ID) return 0;
     const b = this.branchRoutes.find((r) => r.id === id);
     if (!b) throw new Error(`map ${this.mapId}: unknown branch "${id}"`);
     return b.piece;

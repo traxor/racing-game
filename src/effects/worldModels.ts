@@ -398,6 +398,39 @@ export function addContainer(m: ModelParts, cx: number, cy: number, cz: number, 
   for (const dx of [-0.8, -0.35, 0.35, 0.8]) cuboid(dark, cx + dx, cy, zf - 0.005, 0.025, hy - 0.15, 0.04);
 }
 
+/**
+ * A straddle carrier (Container Port): four tall legs on wheels, a top frame with a cab, and a 40 ft container slung low between the legs. The
+ * collision box is `w` x `h` x `len` (the legs' outer width, up to the carried container's top); the legs and frame rise above it. Frame: the
+ * origin is the centre of that box, +z the travel direction.
+ */
+export function carrierParts(len: number, w: number, h: number, colour: number): ModelParts {
+  const m: ModelParts = {};
+  const gy = -h / 2 - 0.15;
+  const steel = part(m, "craneSteel");
+  const dark = part(m, "dark");
+  const metal = part(m, "metal");
+  const glass = part(m, "glass");
+  const hw = w / 2 - 0.45;
+  const hl = len / 2 - 0.8;
+  const top = gy + 7.3;
+  for (const sx of [-1, 1])
+    for (const sz of [-1, 1]) {
+      cuboid(steel, sx * hw, (gy + 0.9 + top) / 2, sz * hl, 0.3, (top - gy - 0.9) / 2, 0.42);
+      cuboid(dark, sx * hw, gy + 0.65, sz * hl, 0.42, 0.65, 0.78); // wheel
+      cuboid(metal, sx * hw, gy + 1.6, sz * hl, 0.34, 0.14, 0.48); // axle housing
+    }
+  // top frame and the lifting beams along both sides
+  cuboid(steel, 0, top + 0.5, 0, hw + 0.7, 0.5, hl + 0.7);
+  for (const sx of [-1, 1]) cuboid(metal, sx * (hw - 0.35), gy + 4.2, 0, 0.1, 0.1, hl - 0.2, false, false);
+  // cab on the front left corner, with a window
+  cuboid(metal, -hw - 0.5, top + 1.5, hl - 0.2, 0.85, 0.9, 1.0);
+  cuboid(glass, -hw - 0.5, top + 1.65, hl + 0.82, 0.7, 0.4, 0.03);
+  // the load: a container carried low between the legs, held by the spreader above it
+  addContainer(m, 0, gy + 0.65 + 1.3, 0, len - 2.4, 2.44, 2.59, colour);
+  cuboid(dark, 0, gy + 0.65 + 2.6 + 0.12, 0, 1.0, 0.12, (len - 2.4) / 2 - 0.4);
+  return m;
+}
+
 /** The container the crane carries (one body, `colour` 0..3). */
 export function containerParts(len: number, wid: number, hgt: number, colour: number): ModelParts {
   const m: ModelParts = {};

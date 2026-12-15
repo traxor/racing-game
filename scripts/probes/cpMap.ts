@@ -58,13 +58,15 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   let cont = 0;
   for (const b of bays) cont += b.n * b.levels;
   console.log(`bays ${bays.length}, containers ${cont}, obstacles ${track.obstacles.length}, props ${track.city?.props.length}, blockades ${track.city?.blockades.length}`);
-  const S = 2;
-  const half = map.terrain.size / 2;
-  const W = Math.round(map.terrain.size * S);
+  const S = Number(process.env.S ?? 2);
+  const CX = Number(process.env.CX ?? 0);
+  const CZ = Number(process.env.CZ ?? 0);
+  const half = process.env.CR ? Number(process.env.CR) : map.terrain.size / 2;
+  const W = Math.round(half * 2 * S);
   const img = new Uint8Array(W * W * 3).fill(120);
   const set = (x: number, z: number, c: [number, number, number]): void => {
-    const px = Math.round((x + half) * S);
-    const py = Math.round((half - z) * S);
+    const px = Math.round((x - CX + half) * S);
+    const py = Math.round((half - (z - CZ)) * S);
     if (px < 0 || py < 0 || px >= W || py >= W) return;
     const o = (py * W + px) * 3;
     img[o] = c[0];
@@ -74,20 +76,31 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
   // ground check: water
   for (let py = 0; py < W; py++)
     for (let px = 0; px < W; px++) {
-      const x = px / S - half;
-      const z = half - py / S;
+      const x = px / S - half + CX;
+      const z = half - py / S + CZ;
       if (track.terrain.terrainHeight(x, z) < (map.terrain.waterLevel ?? -99)) set(x, z, [40, 80, 120]);
     }
   // road
   for (let i = 0; i < track.waypoints.length; i++) {
     const w = track.waypoints[i]!;
     const hw = track.halfWidthAt(i);
-    for (let a = -hw; a <= hw; a += 0.4) {
+    for (let a = -hw; a <= hw; a += 0.4) for (let q = 0; q < 5; q += 0.4) {
       const n = track.waypoints[(i + 1) % track.waypoints.length]!;
       const l = Math.hypot(n.x - w.x, n.z - w.z) || 1;
       const nx = (n.z - w.z) / l;
       const nz = -(n.x - w.x) / l;
-      set(w.x + nx * a, w.z + nz * a, w.y > 1 ? [230, 200, 80] : [70, 70, 75]);
+      set(w.x + nx * a + (q / 5) * (n.x - w.x), w.z + nz * a + (q / 5) * (n.z - w.z), w.y > 1 ? [230, 200, 80] : [70, 70, 75]);
+    }
+  }
+  // branch roads (lane B of the canyons)
+  for (const b of track.branches) {
+    for (let i = 0; i + 1 < b.waypoints.length; i++) {
+      const w = b.waypoints[i]!;
+      const n = b.waypoints[i + 1]!;
+      const l = Math.hypot(n.x - w.x, n.z - w.z) || 1;
+      const nx = (n.z - w.z) / l;
+      const nz = -(n.x - w.x) / l;
+      for (let a = -5.5; a <= 5.5; a += 0.4) for (let q = 0; q < 1; q += 0.1) set(w.x + nx * a + q * (n.x - w.x), w.z + nz * a + q * (n.z - w.z), [90, 110, 200]);
     }
   }
   // bays

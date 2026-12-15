@@ -4,6 +4,7 @@
 // spans, the surface ranges and the closed branches, with every change applied in activation order. The scene side
 // (blockade colliders, surface overrides) is `race/PhaseRuntime.ts`; bots read the same effects (ai/routes.ts, RacingLine).
 import type { CoursePhaseSpec, RoadSurfaceKind } from "../maps/types";
+import { MAIN_ROUTE_ID } from "../track/branches";
 import type { LaneClosure as LayoutClosure } from "../track/TrackLayout";
 
 /** A lateral span of an arc range that is closed (a blockade stands in it). `piece` 0 = the main road, 1.. = a branch piece. */
@@ -82,7 +83,7 @@ export function phaseProblems(specs: readonly CoursePhaseSpec[], branchIds: read
     for (const c of s.changes) {
       if (c.kind === "closeLane" && !(c.to > c.from)) out.push(`${s.id}: closeLane range ${c.from}..${c.to}`);
       if (c.kind === "openLane" && !specs.some((o) => o.id === c.ref)) out.push(`${s.id}: openLane of unknown ${c.ref}`);
-      if (c.kind === "branch" && !branchIds.includes(c.branch)) out.push(`${s.id}: unknown branch ${c.branch}`);
+      if (c.kind === "branch" && c.branch !== MAIN_ROUTE_ID && !branchIds.includes(c.branch)) out.push(`${s.id}: unknown branch ${c.branch}`);
       if ((c.kind === "closeLane" || c.kind === "surface") && c.branch !== undefined && !branchIds.includes(c.branch))
         out.push(`${s.id}: unknown branch ${c.branch}`);
     }

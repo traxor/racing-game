@@ -671,6 +671,9 @@ export class RaceSession implements GameContext {
     missed: false,
     wrongWay: false,
   };
+  /** The bots' question "will this route be blocked by a crane's container when I get there?" (BotRaceView.routeClosedAt). */
+  private readonly routeClosedAt = (piece: number, aheadS: number, from: number, to: number): boolean =>
+    this.worldHazards?.routeClosedAt(piece, this.tickCount, aheadS, TUNING.ai.route.closePadS, from, to) ?? false;
   private readonly botWorld: WorldAwareness = { events: [], seed: 0, t: 0, forced: () => null, lapLength: 1, carS: 0 };
   /** Total ms spent in bot brains and how many bot inputs that was (only with `botTimer`). */
   botMsTotal = 0;
@@ -3505,6 +3508,7 @@ export class RaceSession implements GameContext {
           aw.carS = rm.progress(car) * this.track.length;
           view.world = aw;
         }
+        if (wh && wh.hasRouteClosures) view.routeClosedAt = this.routeClosedAt;
         if (this.phaseRt) {
           view.closedPieces = this.phaseRt.closedPieces;
           view.closures = this.phaseRt.closures;

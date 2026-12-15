@@ -177,6 +177,8 @@ export interface CityContainerBlock {
   /** Stack height range in containers (levels, 1..6). */
   levels: [number, number];
   palette: ContainerPalette;
+  /** Containers per bay along the short axis for this block (default `CityContainers.bay`; 1 = single columns). */
+  bay?: number;
 }
 
 /** A gantry crane on a quay or over a yard (static look; the moving crane of a world event is its own object). */
@@ -664,7 +666,7 @@ export interface TrainEventSpec extends WorldEventBase {
   speedMs?: number;
   /** The consist: `locomotives` engines in front, then `wagons`. `style` picks the wagon model: freight boxcars or a
    *  passenger set. Defaults: 1 locomotive, 8 freight wagons. */
-  consist?: { locomotives?: number; wagons?: number; style?: "freight" | "passenger" };
+  consist?: { locomotives?: number; wagons?: number; style?: "freight" | "passenger" | "carrier" };
 }
 
 /** An aircraft. `taxi`: on the ground along `path` (wheels at `y` = 0); `takeoff`: accelerates along the path and its
@@ -729,6 +731,10 @@ export interface CraneEventSpec extends WorldEventBase {
   liftS?: number;
   travelS?: number;
   dropS?: number;
+  /** Ids of course-phase event triggers (`MapDefinition.phases`, `{ kind: "event", id }`), one per slot: fired while the container
+   *  lies on that slot (it blocks that lane) and released when it is lifted off again (`WorldHazards.onCraneRest`, from the event's
+   *  pure state). The phase marks the lane's route closed for the bots (`PhaseChange` `branch` with `plug: false`). */
+  closes?: [string, string];
 }
 
 /** A scheduled moving hazard (`MapDefinition.events`). */
@@ -810,8 +816,10 @@ export type PhaseChange =
   | { kind: "openLane"; ref: string }
   /** Change the surface kind of an arc range (generic over RoadSurfaceKind: asphalt, ice, wet, puddle ...). */
   | { kind: "surface"; from: number; to: number; surface: RoadSurfaceKind; branch?: string }
-  /** Close / open a branch for the race (a closed branch is blocked and never chosen by a bot). */
-  | { kind: "branch"; branch: string; closed: boolean };
+  /** Close / open a branch for the race (a closed branch is blocked and never chosen by a bot). `branch` "main" is the main road
+   *  (the route a bot choosing at a fork must not take). `plug` false: no blockade is built, something else blocks the road (a
+   *  crane's container): the route is only marked closed for the bots. Default true. */
+  | { kind: "branch"; branch: string; closed: boolean; plug?: boolean };
 
 /** A course phase (v31 WP4a, docs/PLAN-v31-maps.md "Changing course"): a trigger and the changes it makes. */
 export interface CoursePhaseSpec {

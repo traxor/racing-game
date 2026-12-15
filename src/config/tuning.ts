@@ -657,6 +657,11 @@ export const TUNING = {
       locomotives: 1,
       wagons: 8,
     },
+    carrier: {
+      lengthM: 9, // a straddle carrier (Container Port): one slow vehicle, a solid box from the ground to the top of the carried container
+      widthM: 4.9,
+      heightM: 3.5,
+    },
     aircraft: {
       lengthM: 64,
       spanM: 60,
@@ -1231,6 +1236,10 @@ export const TUNING = {
       decideM: 220, // m before a fork at which a bot picks its route
       prefJitterS: 4, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
       hurtS: 4, // s a route with a repair kit is worth to a bot below half health
+      entryAheadM: 70, // m past the fork where a crane's container may lie (a bot's arrival time there decides if the lane is open)
+      arriveSpeedMs: 12, // m/s: the speed floor of the arrival-time estimate
+      closePadS: 0.6, // s: a crane's container counts as in the lane this long before / after it is (lifting, dropping)
+      arriveSlackS: 1.2, // s: a lane also counts as closed when it is within this much after the estimate (a slower arrival)
       mouthM: 40, // m past a fork / before a merge (x2): the roads overlap there (nearest road is a toss-up), so the route chosen stands
     },
     // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.

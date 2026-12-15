@@ -174,11 +174,13 @@ export interface ResolvedCrossing {
   hazardous: boolean;
   /** Crane: the slot (0 / 1) this crossing is. -1 otherwise. */
   slot: number;
+  /** The road piece of the crossing (0 = main road, 1.. = a route branch): a bot on another piece is not on this crossing. Default 0. */
+  piece?: number;
 }
 
 export interface TrainVehicle {
-  /** 0 locomotive, 1 freight wagon, 2 passenger coach. */
-  type: 0 | 1 | 2;
+  /** 0 locomotive, 1 freight wagon, 2 passenger coach, 3 straddle carrier. */
+  type: 0 | 1 | 2 | 3;
   len: number;
   /** Distance of the front of the vehicle behind the head, metres. */
   front: number;
@@ -252,7 +254,7 @@ export interface ResolvedEvent {
 /** Map access the resolver needs (from a TrackLayout: `spotAt`, `halfWidthAt`, `heightAt`). */
 export interface ResolveContext {
   /** The road frame point at `distance`, `lateral` metres right of the centre line. */
-  locate(distance: number, lateral: number): { x: number; y: number; z: number; heading: number };
+  locate(distance: number, lateral: number, branch?: string): { x: number; y: number; z: number; heading: number; piece?: number };
   /** The road's half width at a lap distance. */
   halfWidthAt(distance: number): number;
   /** Ground height at a point. */
@@ -348,12 +350,15 @@ function resolveTrain(re: ResolvedEvent, spec: TrainEventSpec, ctx: ResolveConte
   const wagons = spec.consist?.wagons ?? T.wagons;
   const style = spec.consist?.style ?? "freight";
   let front = 0;
-  const push = (type: 0 | 1 | 2, len: number): void => {
+  const push = (type: 0 | 1 | 2 | 3, len: number): void => {
     re.vehicles.push({ type, len, front });
     front += len + T.couplerGapM;
   };
-  for (let i = 0; i < locos; i++) push(0, T.locoLengthM);
-  for (let i = 0; i < wagons; i++) push(style === "passenger" ? 2 : 1, style === "passenger" ? T.coachLengthM : T.freightLengthM);
+  if (style === "carrier") push(3, W().carrier.lengthM); // a straddle carrier: one vehicle
+  else {
+    for (let i = 0; i < locos; i++) push(0, T.locoLengthM);
+    for (let i = 0; i < wagons; i++) push(style === "passenger" ? 2 : 1, style === "passenger" ? T.coachLengthM : T.freightLengthM);
+  }
   re.trainLen = Math.max(0, front - T.couplerGapM);
   re.durS = (path.length + re.trainLen) / re.speed;
   spec.crossings.forEach((d, index) => {
@@ -488,9 +493,11 @@ function resolveCrane(re: ResolvedEvent, spec: CraneEventSpec, ctx: ResolveConte
     carryH: C.carryHeightM,
     start: spec.start ?? 0,
   };
+  const pieces: number[] = [0, 0];
   for (let k = 0; k < 2; k++) {
     const s = spec.slots[k]!;
-    const p = ctx.locate(s.distance, s.lateral);
+    const p = ctx.locate(s.distance, s.lateral, s.branch);
+    pieces[k] = p.piece ?? 0;
     g.sx[k] = p.x;
     g.sy[k] = p.y + hgt / 2 + 0.02;
     g.sz[k] = p.z;
@@ -513,6 +520,7 @@ function resolveCrane(re: ResolvedEvent, spec: CraneEventSpec, ctx: ResolveConte
       winB: re.durS + 0.3,
       hazardous: true,
       slot: k,
+      piece: pieces[k]!,
     });
   }
 }
@@ -692,6 +700,7 @@ export function bodyDims(re: ResolvedEvent, i: number): { hx: number; hy: number
   const T = W();
   switch (re.kind) {
     case "train":
+      if (re.vehicles[i]!.type === 3) return { hx: T.carrier.widthM / 2, hy: T.carrier.heightM / 2, hz: re.vehicles[i]!.len / 2 };
       return { hx: T.train.widthM / 2, hy: T.train.heightM / 2, hz: re.vehicles[i]!.len / 2 };
     case "aircraft":
       return i === 0
@@ -867,11 +876,13 @@ export function evalBodies(re: ResolvedEvent, seed: number, t: number, forced: n
         pathAt(path, c, SCRATCH_POS);
         b.x = SCRATCH_POS.x;
         b.z = SCRATCH_POS.z;
-        b.y = SCRATCH_POS.y + 0.15 + T.train.heightM / 2;
+        const carrier = v.type === 3;
+        const hy = carrier ? T.carrier.heightM / 2 : T.train.heightM / 2;
+        b.y = SCRATCH_POS.y + 0.15 + hy;
         b.yaw = Math.atan2(SCRATCH_POS.tx, SCRATCH_POS.tz);
         b.pitch = 0;
-        b.hx = T.train.widthM / 2;
-        b.hy = T.train.heightM / 2;
+        b.hx = carrier ? T.carrier.widthM / 2 : T.train.widthM / 2;
+        b.hy = hy;
         b.hz = v.len / 2;
         b.lethal = re.lethal;
         b.deck = false;
@@ -1045,6 +1056,23 @@ export function restingObstacles(res: readonly ResolvedEvent[], seed: number, t:
       out.push({ x: cs.x, y: cs.y, z: cs.z, yaw: cs.yaw, hx: g.wid / 2, hz: g.len / 2, id: re.index * 8 + (cs.slot < 0 ? 0 : cs.slot) });
     }
   }
+}
+
+/** The slot a crane's container blocks at `t`: resting on it, being lifted off it (under a metre) or coming down onto it (under half a metre).
+ *  -1 while it is in the air between the slots. The same test `restingObstacles` uses. */
+export function craneBlockedSlot(re: ResolvedEvent, seed: number, t: number, forced: number | null): number {
+  const cs = containerAt(re, seed, t, forced, CONTAINER);
+  if (cs.phase === "rest" || (cs.phase === "lift" && cs.clearM < 1) || (cs.phase === "drop" && cs.clearM < 0.5)) return cs.slot;
+  return -1;
+}
+
+/** Is slot `slot` of crane `re` blocked at any moment of [t - padS, t + padS]? (A bot arriving at `t` with a margin.) */
+export function craneBlocksSlot(re: ResolvedEvent, seed: number, t: number, forced: number | null, slot: number, padS: number): boolean {
+  return (
+    craneBlockedSlot(re, seed, t, forced) === slot ||
+    craneBlockedSlot(re, seed, t - padS, forced) === slot ||
+    craneBlockedSlot(re, seed, t + padS, forced) === slot
+  );
 }
 
 const CS_TMP: CrossingState = newCrossingState();

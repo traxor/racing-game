@@ -10,6 +10,9 @@ import type { Frame } from "./TrackSpline";
 import type { Checkpoint } from "./TrackLayout";
 import { TUNING } from "../config/tuning";
 
+/** The id a course phase uses for the main road ("close the main route": a bot choosing at a fork must not take it). Not a branch id. */
+export const MAIN_ROUTE_ID = "main";
+
 /** The most branches a map may have (no nesting, ranges apart). */
 export const MAX_BRANCHES = 3;
 
@@ -58,7 +61,7 @@ export function branchProblem(specs: readonly RouteBranchSpec[], lapLength: numb
   if (specs.length > MAX_BRANCHES) return `more than ${MAX_BRANCHES} branches`;
   const ids = new Set<string>();
   for (const b of specs) {
-    if (ids.has(b.id)) return `duplicate branch id ${b.id}`;
+    if (ids.has(b.id) || b.id === MAIN_ROUTE_ID) return `duplicate or reserved branch id ${b.id}`;
     ids.add(b.id);
     if (!(b.from >= 0 && b.to > b.from && b.to <= lapLength)) return `branch ${b.id}: bad range ${b.from}..${b.to}`;
     if (b.points.length < 2) return `branch ${b.id}: needs at least 2 control points`;
