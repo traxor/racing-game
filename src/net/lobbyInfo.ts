@@ -114,6 +114,8 @@ export interface RaceStartInfo {
   racers: NetRacer[];
   startTick: number;
   gridSeed: number;
+  /** v31: the world events' seed (absent from an older server: the replica then shows no events). */
+  worldSeed?: number;
   /** The answer to a `spectate` request (the receiver is no racer). */
   spectate?: true;
 }
@@ -156,6 +158,7 @@ export function sanitizeRaceStart(msg: unknown): RaceStartInfo | null {
     startTick: isNum(msg.startTick) ? msg.startTick : 0,
     gridSeed: isNum(msg.gridSeed) ? msg.gridSeed : 0,
   };
+  if (isNum(msg.worldSeed) && Number.isInteger(msg.worldSeed)) out.worldSeed = msg.worldSeed;
   if (msg.spectate === true) out.spectate = true;
   return out;
 }

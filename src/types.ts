@@ -136,6 +136,12 @@ export interface GameContext {
    * session draws tracers, sparks and dust (no-op headless) and batches the hits into a NetEvent for replicas.
    */
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void;
+  /**
+   * v31: a blast of `radius` / `hp` went off at `at` (sim event, weapons/blast.ts detonate): near a cliff of a rockfall zone with
+   * `triggerByBlast` it starts a fall credited to `owner` (car index), and it damages resting boulders. Optional: absent on hosts
+   * without world hazards.
+   */
+  worldBlast?(at: Vector3, radius: number, hp: number, owner: number): void;
   /** `car` fired flares (sim event: the burst behind it is presentation; replicas get it as a NetEvent). */
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
@@ -292,8 +298,22 @@ export interface DamageNumberTestSpec {
   car?: number;
   lost?: number;
   absorbed?: number;
-  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water" | "fall";
+  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water" | "fall" | "world";
   wrecked?: boolean;
+}
+
+/** One row of `DebugApi.worldEvents()`. */
+export interface WorldEventDebug {
+  id: string;
+  kind: "train" | "aircraft" | "bascule" | "crane" | "rockfall";
+  phase: "idle" | "warn" | "active" | "clear";
+  /** The cycle index (-2 = forced, -1 = none; rockfall: live falls). */
+  cycle: number;
+  /** Seconds since the cycle started (negative: warning lead). */
+  u: number;
+  /** Seconds until the next occupied window of the first crossing opens (negative: open now; Infinity: none). */
+  nextOpenS: number;
+  detail: string;
 }
 
 export interface DebugSnapshot {
@@ -447,6 +467,11 @@ export interface DebugApi {
   setRain(intensity: number | null): number;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Debug (v31): starts world event / rockfall zone `id` (map `events` / `rockfall`) now: an event's next cycle begins in 0.2 s,
+   *  a rockfall's rumble in 0.2 s. False for an unknown id or a map without world hazards. Offline / sandbox only (not replicated). */
+  forceEvent(id: string): boolean;
+  /** Debug (v31): the state of every world event and rockfall zone now (phase, cycle, seconds into it, next opening). [] on maps without any. */
+  worldEvents(): WorldEventDebug[];
   /** Course phases (v31 WP4a): the map's phase ids, the ones that started (in order), the closed branches and the closed lane spans. */
   coursePhases(): { phases: string[]; active: string[]; closedBranches: string[]; closures: { ref: string; from: number; to: number; piece: number }[] };
   /** Debug (v31 WP4a): starts the phases an event id triggers (or the phase of that id). Returns the phase ids started. */
