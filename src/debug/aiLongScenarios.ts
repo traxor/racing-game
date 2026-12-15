@@ -23,6 +23,8 @@ interface Ctx {
 }
 
 export const GRAND_MAP = "long-test";
+/** Every map whose grand lap is checked per sector (each class of each map its own section). */
+export const GRAND_MAPS: readonly string[] = [GRAND_MAP, "five-boroughs"];
 
 export interface GrandLap {
   cls: CarClassId;
@@ -46,8 +48,8 @@ export function predictedRange(line: { n: number; length: number }, prof: Float6
   return t;
 }
 
-export async function runGrandLap(ctx: Ctx, cls: CarClassId): Promise<GrandLap> {
-  const map = getMap(GRAND_MAP)!;
+export async function runGrandLap(ctx: Ctx, cls: CarClassId, mapId: string = GRAND_MAP): Promise<GrandLap> {
+  const map = getMap(mapId)!;
   const wall = performance.now();
   const session = await RaceSession.create({
     engine: ctx.engine,
@@ -145,5 +147,8 @@ export function grandLapChecks(r: GrandLap): Check[] {
 }
 
 /** The scenario names, one per class (each its own section of a parallel sim). */
-export const GRAND_LAP_NAMES: readonly string[] = CAR_CLASSES.map((c) => `ai: grand lap per sector (${c}, ${GRAND_MAP})`);
+export const GRAND_LAP_NAMES: readonly string[] = GRAND_MAPS.flatMap((m) =>
+  CAR_CLASSES.map((c) => `ai: grand lap per sector (${c}, ${m})`),
+);
 export const grandClassOf = (name: string): CarClassId | null => CAR_CLASSES.find((c) => name.includes(`(${c},`)) ?? null;
+export const grandMapOf = (name: string): string => GRAND_MAPS.find((m) => name.endsWith(`, ${m})`)) ?? GRAND_MAP;

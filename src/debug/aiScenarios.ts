@@ -40,7 +40,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
 import { runPass, spotsFor } from "./aiRacecraftScenarios";
 import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenarios";
-import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./aiLongScenarios";
+import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, grandMapOf, runGrandLap } from "./aiLongScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -2202,7 +2202,7 @@ export async function runAiScenarios(
   for (const name of GRAND_LAP_NAMES) {
     await guard(name, async (rec) => {
       const cls = grandClassOf(name)!;
-      const r = await runGrandLap(ctx, cls);
+      const r = await runGrandLap(ctx, cls, grandMapOf(name));
       table.push(
         `  ${cls.padEnd(8)} grand lap ${f(r.lapSeconds, 1)} s  sectors ${r.sectors.map((t, i) => f(t / r.predicted[i]!, 3)).join(" ")} x predicted  (${r.ticks} ticks, ${f(r.wallClockMs / 1000, 1)} s wall)`,
       );

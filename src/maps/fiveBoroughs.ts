@@ -336,9 +336,62 @@ const BRANCH_STYLE: Record<string, { halfWidth: number; junction: number }> = {
   broadway: { halfWidth: 5.5, junction: 24 },
   timesSq: { halfWidth: 8, junction: 24 },
 };
+/** Branches whose real street line leaves and rejoins the main road at a steep angle: their lateral offset from the main road is
+ *  eased in and out over EASE_FORK_M, so a car sees a gentle fork (the speed profile cannot brake for a branch it has not chosen). */
+const EASE_FORK_M = 300;
+const EASE_BOX_M = 120;
+const EASED_BRANCHES = new Set(["timesSq"]);
+
+/** The branch polyline as (main arc, lateral) pairs, re-laid along the main road with the lateral offset eased at both ends. */
+function easeBranch(pts: [number, number][], fromArc: number, toArc: number): [number, number][] {
+  const right = (h: number): [number, number] => [Math.cos(h), -Math.sin(h)];
+  // real lateral offset by main arc, monotone in the arc
+  const real: [number, number][] = [];
+  for (const [x, z] of pts) {
+    const a = arcAt(x, z, fromArc, 1200);
+    if (a < fromArc || a > toArc) continue;
+    if (real.length > 0 && a <= real[real.length - 1]![0]) continue;
+    const pose = roadPoseAt(BASE, a);
+    const [rx, rz] = right(pose.heading);
+    real.push([a, (x - pose.x) * rx + (z - pose.z) * rz]);
+  }
+  const latAt = (a: number): number => {
+    if (a <= real[0]![0]) return real[0]![1];
+    for (let i = 1; i < real.length; i++) {
+      if (a <= real[i]![0]) {
+        const u = (a - real[i - 1]![0]) / (real[i]![0] - real[i - 1]![0]);
+        return real[i - 1]![1] + (real[i]![1] - real[i - 1]![1]) * u;
+      }
+    }
+    return real[real.length - 1]![1];
+  };
+  const ease = (u: number): number => {
+    const c = Math.min(1, Math.max(0, u));
+    return c * c * (3 - 2 * c);
+  };
+  const out: [number, number][] = [];
+  for (let a = fromArc; a <= toArc + 1e-6; a += 20) {
+    const w = Math.min(ease((a - fromArc) / EASE_FORK_M), ease((toArc - a) / EASE_FORK_M));
+    const pose = roadPoseAt(BASE, a);
+    const [rx, rz] = right(pose.heading);
+    // the real offset, box filtered (the street line turns almost square to the avenue at the fork)
+    let sum = 0;
+    let n = 0;
+    for (let d = -EASE_BOX_M; d <= EASE_BOX_M; d += 10, n++) sum += latAt(Math.min(toArc, Math.max(fromArc, a + d)));
+    const lat = (sum / n) * w;
+    out.push([pose.x + rx * lat, pose.z + rz * lat]);
+  }
+  return out;
+}
+
 const BRANCHES: RouteBranchSpec[] = NYC_BRANCHES.map((b) => {
   const style = BRANCH_STYLE[b.id]!;
-  const pts = smoothBranch(b.points.map(([x, z]) => [x, z] as [number, number]), 2, 10);
+  let pts = smoothBranch(b.points.map(([x, z]) => [x, z] as [number, number]), 2, 10);
+  if (EASED_BRANCHES.has(b.id)) {
+    const a0 = arcAt(NYC_ROUTE[wp(b.from)]![0], NYC_ROUTE[wp(b.from)]![1], wpArc(b.from));
+    const a1 = arcAt(NYC_ROUTE[wp(b.to)]![0], NYC_ROUTE[wp(b.to)]![1], wpArc(b.to));
+    pts = easeBranch(pts, a0, a1);
+  }
   const interior: ControlPoint[] = pts.slice(1, -1).map(([x, z]) => ({ x, y: 0, z }));
   const fromWp = NYC_ROUTE[wp(b.from, b.from === "f42" ? 1 : 0)]!;
   const toWp = NYC_ROUTE[wp(b.to)]!;
@@ -422,18 +475,26 @@ const ROAD_LOOKS: RoadLookRange[] = [
 
 // ------------------------------------------------------------------ harbour freight (two level crossings on the DUMBO cobbles)
 
-/** A freight train across the road at an arc of the lap (the old harbour sidings): it runs along the cross street, +-RAIL_HALF_M. */
-function freightTrain(id: string, arc: number, schedule: { periodS: number; offsetS: number; jitterS: number }): WorldEventSpec {
-  const RAIL_HALF_M = 170;
+/** Half length of a freight rail's drawn path, metres: the train comes out of the blocks beside the road (the swept line goes on
+ *  straight both ways, one train length each side; the spots were picked so that line meets one stretch of the lap only). */
+const RAIL_HALF_M = 45;
+/** A freight train across the road at an arc of the lap (the old harbour sidings), `skewDeg` off square. */
+function freightTrain(
+  id: string,
+  arc: number,
+  skewDeg: number,
+  schedule: { periodS: number; offsetS: number; jitterS: number },
+): WorldEventSpec {
   const pose = roadPoseAt(BASE, arc);
-  const rx = Math.cos(pose.heading);
-  const rz = -Math.sin(pose.heading);
+  const h = pose.heading + Math.PI / 2 + (skewDeg * Math.PI) / 180;
+  const dx = Math.sin(h);
+  const dz = Math.cos(h);
   return {
     id,
     kind: "train",
     path: [
-      { x: pose.x - rx * RAIL_HALF_M, z: pose.z - rz * RAIL_HALF_M },
-      { x: pose.x + rx * RAIL_HALF_M, z: pose.z + rz * RAIL_HALF_M },
+      { x: pose.x - dx * RAIL_HALF_M, z: pose.z - dz * RAIL_HALF_M },
+      { x: pose.x + dx * RAIL_HALF_M, z: pose.z + dz * RAIL_HALF_M },
     ],
     speedMs: 22,
     consist: { locomotives: 1, wagons: 6, style: "freight" },
@@ -445,8 +506,8 @@ function freightTrain(id: string, arc: number, schedule: { periodS: number; offs
 }
 
 const EVENTS: WorldEventSpec[] = [
-  freightTrain("freight-water", (wpArc("dWash2") + wpArc("dWash")) / 2, { periodS: 42, offsetS: 18, jitterS: 2 }),
-  freightTrain("freight-wash", (wpArc("dAdams") + wpArc("dProspect")) / 2, { periodS: 48, offsetS: 33, jitterS: 2 }),
+  freightTrain("freight-water", wpArc("dWash2") + 160, 20, { periodS: 42, offsetS: 18, jitterS: 2 }),
+  freightTrain("freight-wash", wpArc("dWash2") + 460, -40, { periodS: 48, offsetS: 33, jitterS: 2 }),
 ];
 
 // ------------------------------------------------------------------ city

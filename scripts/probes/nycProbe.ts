@@ -29,3 +29,4 @@ console.log(
   "rows near the bridges",
   JSON.stringify((FIVE_BOROUGHS.itemRows ?? []).filter((r) => r.distance > 6000 && r.distance < 8200).map((r) => [Math.round(r.distance), r.count])),
 );
+for (const e of FIVE_BOROUGHS.events ?? []) console.log("event", e.id, JSON.stringify(e.crossings), e.kind === "train" ? JSON.stringify(e.path.map((q) => [Math.round(q.x), Math.round(q.z)])) : "");
