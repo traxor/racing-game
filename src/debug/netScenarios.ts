@@ -38,6 +38,7 @@ import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
 import { grappleState, probeFor } from "../weapons/grappleItem";
 import { NetClient } from "../net/NetClient";
+import { crossingState, newCrossingState } from "../race/worldEventMath";
 import { LatentTransport } from "../net/testing/LatentTransport";
 import { blendClock, bracketSnapshots } from "../net/Interpolator";
 import { clockAtTick } from "../net/predictionWorld";
@@ -6438,6 +6439,157 @@ const respawnNet: ScenarioFn = async (env, c) => {
     });
   }
 };
+
+/**
+ * v31 `worldEventsNet`: the world events are a function of `raceStart.worldSeed` and the tick, so a client shows the train the
+ * server runs without any snapshot data; only `worldHit` crosses the wire. A predicting client on the dev map events-test: the
+ * client's seed is the server's, both compute the same crossing phase at the same tick, a car parked on the crossing is wrecked by the
+ * server's train (the wire carries a `worldHit` event and the client's car wrecks).
+ */
+const worldEventsNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      const tap = new WireTap();
+      const F = {
+        seedsEqual: false,
+        phaseChecks: 0,
+        phaseMismatch: 0,
+        placed: false,
+        srvWrecked: false,
+        cliWrecked: false,
+        hitSeen: false,
+      };
+      let phase = "wait" as "wait" | "placed" | "done";
+      let placedAt = 0;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "events-test",
+        laps: 5,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame) => {
+          tap.scan(net);
+          const srv = rig.server.game.currentRace?.session;
+          const me = net.myIndex;
+          if (!srv || me < 0 || !session.worldHazards || !srv.worldHazards) return;
+          const car = session.racers[me]!;
+          const sc = srv.racers[me]!;
+          F.seedsEqual ||= net.worldSeed === srv.worldSeed && session.worldSeed === srv.worldSeed;
+          const wh = srv.worldHazards;
+          const train = wh.events.find((e) => e.id === "train-1")!;
+          const cw = session.worldHazards.events.find((e) => e.id === "train-1")!;
+          const tick = srv.debug.snapshot().tick;
+          const t = tick * TUNING.sim.fixedDt;
+          const a = newCrossingState();
+          const b = newCrossingState();
+          crossingState(train, 0, wh.worldSeed, t, null, a);
+          crossingState(cw, 0, session.worldHazards.worldSeed, t, null, b);
+          F.phaseChecks++;
+          if (a.phase !== b.phase || Math.abs(a.toOpenS - b.toOpenS) > 1e-9) F.phaseMismatch++;
+          if (phase === "wait" && frame > 60 && a.phase === "warn" && a.toOpenS > 2 && a.toOpenS < 5) {
+            const s = srv.track.spotAt(train.crossings[0]!.distance, 0);
+            srv.debug.teleportCar(me, s.position.x, s.position.z, s.heading, 0, true);
+            F.placed = true;
+            phase = "placed";
+            placedAt = performance.now();
+          } else if (phase === "placed") {
+            F.srvWrecked ||= sc.wrecked;
+            F.cliWrecked ||= car.wrecked;
+            F.hitSeen ||= (tap.events["worldHit"] ?? 0) > 0;
+            if (!sc.wrecked) {
+              // the autopilot keeps pushing the throttle: hold the car on the crossing until the train arrives
+              const s = srv.track.spotAt(train.crossings[0]!.distance, 0);
+              srv.debug.teleportCar(me, s.position.x, s.position.z, s.heading, 0, true);
+            }
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen) || performance.now() - placedAt > 14000) phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      c.check(`worldEvents ${rttMs}: the client's world seed is the server's`, F.seedsEqual, "");
+      c.check(
+        `worldEvents ${rttMs}: client and server agree on the crossing's phase at every tick (${F.phaseChecks} frames)`,
+        F.phaseChecks > 100 && F.phaseMismatch === 0,
+        String(F.phaseMismatch),
+      );
+      c.check(`worldEvents ${rttMs}: the car was parked on the crossing`, F.placed, "");
+      c.check(`worldEvents ${rttMs}: the server's train wrecked it`, F.srvWrecked, "");
+      c.check(`worldEvents ${rttMs}: the wire carried a worldHit event`, F.hitSeen, "");
+      c.check(`worldEvents ${rttMs}: the client's car is wrecked too`, F.cliWrecked, "");
+    });
+  }
+};
+
+/**
+ * v31 `rockfallNet`: a blast-triggered (here forced) fall travels as the snapshot's `rocks` list; the client rebuilds the
+ * same boulders from it and sees the same fall, and the car under the first boulder is wrecked (`worldHit`, `s` 1).
+ */
+const rockfallNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      const tap = new WireTap();
+      const F = { forced: false, listed: false, same: false, srvWrecked: false, cliWrecked: false, hitSeen: false };
+      let phase = "wait" as "wait" | "forced" | "done";
+      let at = 0;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "events-test",
+        laps: 5,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame) => {
+          tap.scan(net);
+          const srv = rig.server.game.currentRace?.session;
+          const me = net.myIndex;
+          if (!srv || me < 0 || !srv.worldHazards?.rocks || !session.worldHazards?.rocks) return;
+          const sc = srv.racers[me]!;
+          const car = session.racers[me]!;
+          const srvRocks = srv.worldHazards.rocks;
+          const cliRocks = session.worldHazards.rocks;
+          if (phase === "wait" && frame > 90) {
+            const plan = srvRocks.force(0, srv.debug.snapshot().tick + 90);
+            F.forced = !!plan;
+            if (plan) {
+              const b = plan.boulders[0]!;
+              srv.debug.teleportCar(me, b.x1, b.z1, 0, 0, true);
+            }
+            phase = "forced";
+            at = performance.now();
+          } else if (phase === "forced") {
+            const sf = srvRocks.falls[0];
+            const cf = cliRocks.falls.find((f) => sf && f.startTick === sf.startTick);
+            if (cf) {
+              F.listed = true;
+              F.same ||= JSON.stringify(cf.boulders) === JSON.stringify(sf!.boulders);
+            }
+            F.srvWrecked ||= sc.wrecked;
+            F.cliWrecked ||= car.wrecked;
+            F.hitSeen ||= (tap.events["worldHit"] ?? 0) > 0;
+            if (!sc.wrecked && sf) {
+              const b0 = sf.boulders[0]!;
+              srv.debug.teleportCar(me, b0.x1, b0.z1, 0, 0, true); // hold the car under the first boulder
+            }
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000) phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      c.check(`rockfall ${rttMs}: a fall was started on the server`, F.forced, "");
+      c.check(`rockfall ${rttMs}: the client received it (snapshot rocks list)`, F.listed, "");
+      c.check(`rockfall ${rttMs}: ... with the very same boulders`, F.same, "");
+      c.check(`rockfall ${rttMs}: the server's boulder wrecked the car under it`, F.srvWrecked, "");
+      c.check(`rockfall ${rttMs}: the wire carried a worldHit event`, F.hitSeen, "");
+      c.check(`rockfall ${rttMs}: the client's car is wrecked too`, F.cliWrecked, "");
+    });
+  }
+};
+
 const wasWrecked = { srv: false, cli: false };
 
 // ------------------------------------------------------------------ course phases and route branches (v31 WP4)
@@ -6667,6 +6819,8 @@ const jumpNet: ScenarioFn = async (env, c) => {
 };
 
 const SCENARIOS: Record<string, ScenarioFn> = {
+  worldEventsNet,
+  rockfallNet,
   phaseNet,
   branchNet,
   jumpNet,
