@@ -10,6 +10,10 @@ import { racingLineGen } from "../ai/RacingLine";
 import { ALL_MAPS, MAPS, getMap } from "../maps";
 import { generateLoop } from "../maps/longLoop";
 import { LONG_TEST, LONG_TEST_LENGTH, LONG_TEST_LOOP } from "../maps/longTest";
+import { LONG_HAUL, LONG_HAUL_ANCHORS, LONG_HAUL_REGIONS, LONG_HAUL_SECTOR_BOUNDS } from "../maps/longHaul";
+import { sunAt, elevationDeg } from "../effects/timeOfDay";
+import { inAnyRect } from "../scenery/Placement";
+import { sectorFractions } from "../maps/scale";
 import { PINEWOOD_RIDGE } from "../maps/pinewoodRidge";
 import { controlPolylineLength, isGrand, mapScale, scaleDefaults, scaleOfLength, sectorCount } from "../maps/scale";
 import type { TerrainSpec } from "../maps/types";
@@ -39,7 +43,7 @@ function scaleChecks(r: UnitRecorder): void {
   ]);
   r.eq("scale: 9.99 km is still a circuit", scaleOfLength(9999), "circuit");
   r.eq("scale: a named scale wins over the length", mapScale({ ...PINEWOOD_RIDGE, scale: "grand" }), "grand");
-  for (const m of MAPS) {
+  for (const m of MAPS.filter((x) => x.id !== LONG_HAUL.id)) {
     r.eq(
       `scale: ${m.id} (${(controlPolylineLength(m.controlPoints) / 1000).toFixed(1)} km) is not a grand map`,
       isGrand(m),
@@ -51,6 +55,43 @@ function scaleChecks(r: UnitRecorder): void {
       0,
     );
   }
+  // The Long Haul: a menu grand map with four region sectors
+  r.eq(
+    "long-haul: grand, 1 lap, four sectors",
+    [mapScale(LONG_HAUL), LONG_HAUL.defaultLaps, sectorCount(LONG_HAUL)],
+    ["grand", 1, 4],
+  );
+  r.ok(
+    "long-haul: sector bounds ascend inside the lap",
+    LONG_HAUL_SECTOR_BOUNDS.every((b, i, a) => b > (a[i - 1] ?? 0)) && LONG_HAUL_SECTOR_BOUNDS[2]! < 15300,
+  );
+  const fr = sectorFractions(LONG_HAUL, 15233)!;
+  r.ok("long-haul: sector fractions in (0, 1)", fr.length === 3 && fr.every((f) => f > 0 && f < 1));
+  r.ok(
+    "long-haul: the regions' rects are disjoint (a point is in one region)",
+    [
+      [-2000, -800],
+      [1800, -500],
+      [900, 1500],
+      [-300, 1700],
+      [1500, -1700],
+    ].every(([x, z]) => Object.values(LONG_HAUL_REGIONS).filter((rects) => inAnyRect(rects, x!, z!)).length === 1),
+  );
+  r.ok(
+    "long-haul: the anchors are in lap order",
+    LONG_HAUL_ANCHORS.crossing < LONG_HAUL_ANCHORS.rockfall &&
+      LONG_HAUL_ANCHORS.rockfall < LONG_HAUL_ANCHORS.iceFrom &&
+      LONG_HAUL_ANCHORS.tunnelTo < LONG_HAUL_ANCHORS.jumpLip &&
+      LONG_HAUL_ANCHORS.jumpLip < LONG_HAUL_ANCHORS.dam,
+  );
+  const sun0 = sunAt(LONG_HAUL.theme, 0, 0)!;
+  const sun1 = sunAt(LONG_HAUL.theme, 400, 0)!;
+  r.range("long-haul: the sun sinks about 20 degrees over the lap", elevationDeg(sun0) - elevationDeg(sun1), 12, 28);
+  r.ok(
+    "long-haul: the sun dims and the rain dims it more",
+    sun1.intensity < sun0.intensity && sunAt(LONG_HAUL.theme, 0, 1)!.intensity < sun0.intensity,
+  );
+  r.eq("long-haul: no sweep, no sun state", sunAt(PINEWOOD_RIDGE.theme, 100), null);
   r.eq("scale: long-test is grand with 6 sectors", [mapScale(LONG_TEST), sectorCount(LONG_TEST)], ["grand", 6]);
   r.eq(
     "scale: grand defaults to one lap and the radar",
@@ -309,7 +350,10 @@ async function builtChecks(r: UnitRecorder, ctx: UnitContext): Promise<void> {
     while (!gen.next().done) steps++;
     r.ok(`racing line: sliced into ${steps} safe points`, steps > 50);
     const track2 = new Track(scene, LONG_TEST, { lite: true, colliders: false });
-    r.ok("racing line: a second Track of the map reuses the shared line", runSync(racingLineGen(track2, shared)) === runSync(racingLineGen(track, shared)) && shared.size === 1);
+    r.ok(
+      "racing line: a second Track of the map reuses the shared line",
+      runSync(racingLineGen(track2, shared)) === runSync(racingLineGen(track, shared)) && shared.size === 1,
+    );
     track2.dispose();
     const near = track.terrain.tiled!.all().filter((t) => t.near).length;
     r.eq("built: no single-mesh terrain on a tiled map", [track.terrain.mesh, track.terrain.heights.length], [null, 0]);

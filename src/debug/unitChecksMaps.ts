@@ -743,11 +743,11 @@ function debugModeChecks(r: UnitRecorder): void {
 
 function menuMapChecks(r: UnitRecorder): void {
   r.eq(
-    "menuMaps: players get the six real maps",
+    "menuMaps: players get the real maps",
     menuMaps(false).map((m) => m.id),
     MAPS.map((m) => m.id),
   );
-  r.eq("menuMaps: seven real maps (the six and Container Port)", MAPS.length, 7);
+  r.eq("menuMaps: nine real maps", MAPS.length, 9);
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),

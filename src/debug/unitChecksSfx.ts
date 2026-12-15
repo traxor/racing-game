@@ -461,6 +461,8 @@ function ambienceChecks(r: UnitRecorder): void {
       ["frostline-pass", "alpine"],
       ["stockholm", "cityDay"],
       ["container-port", "cityDay"],
+      ["long-haul", "forest"],
+      ["meridian-international", "cityDay"],
       ["test-oval", "test"],
       ["city-test", "cityDay"],
       ["city-test-night", "cityNight"],

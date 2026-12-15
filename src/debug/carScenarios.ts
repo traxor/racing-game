@@ -423,6 +423,7 @@ export const BALANCE_MAPS = [
   "stockholm",
   "container-port",
   "thames-reach",
+  "meridian-international",
 ] as const;
 /** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
 type BalanceMap = (typeof BALANCE_MAPS)[number] | "rain-test";
@@ -440,6 +441,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   stockholm: 80,
   "container-port": 51,
   "thames-reach": 182,
+  "meridian-international": 131,
   "rain-test": 60,
 };
 /** The cross-map class order uses the menu maps only: Thames Reach is a 3 min city lap of tight London corners that favours the

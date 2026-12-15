@@ -39,6 +39,7 @@ import { tiledHeightsGen } from "./TerrainTiles";
 import type { TiledHeights } from "./TerrainTiles";
 import { TrackBuilder } from "./TrackBuilder";
 import { TunnelBuilder } from "./TunnelBuilder";
+import { airportSolids } from "./airportSolids";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
@@ -176,7 +177,14 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     // tiled terrain: the tiles' heights stand in for the single grid
     tiled = (opts.dataCache?.get(heightsKey) as TiledHeights | undefined) ?? null;
     if (!tiled) {
-      tiled = yield* scaled(tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id)), 0.02, 0.3);
+      tiled = yield* scaled(
+        tiledHeightsGen(map.terrain, spline, bridges, hashString(map.id), {
+          tunnels: map.tunnels,
+          net: branches.length > 0 ? net : undefined,
+        }),
+        0.02,
+        0.3,
+      );
       opts.dataCache?.set(heightsKey, tiled);
     }
     heights = new Float32Array(0);
@@ -396,7 +404,7 @@ export class Track implements TrackLayout {
     this.shadowCasters.push(...this.builder.shadowCasters);
     this.iceSheet = this.buildIceSheet(scene, map, opts);
     this.noScenery = tunnelExclusion(sp, this.tunnels, this.terrain.cell);
-    const capGround = tunnelGround(map.terrain, pre.heights);
+    const capGround = pre.tiled ? pre.tiled.uncarved : tunnelGround(map.terrain, pre.heights);
     if (this.tunnels.length > 0 && capGround) {
       this.tunnelBuilder = new TunnelBuilder(scene, sp, this.tunnels, this.terrain, capGround, {
         lite: opts.lite,
@@ -482,6 +490,8 @@ export class Track implements TrackLayout {
       for (const f of layout.fountains)
         this.obstacles.push({ kind: "rock", x: f.x, y: f.y, z: f.z, radius: f.radius, height: FOUNTAIN_RIM_HEIGHT });
     }
+    // an airport map's buildings, parked airliners and container yards (MapDefinition.airport)
+    if (map.airport) this.obstacles.push(...airportSolids(map.airport, map.terrain.baseHeight ?? 0));
     // marked posts (MapDefinition.posts): solid poles the Grapple can hook, painted unless headless
     const postObstacles = (map.posts ?? []).map((p) => {
       const at = this.spotAt(p.distance, p.lateral);

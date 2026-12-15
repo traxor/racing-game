@@ -59,6 +59,9 @@ export const TUNING = {
       capCover: 1.5, // m: minimum ground over the arch (the cap is raised to this where the terrain is lower)
       cuttingLength: 40, // m before and after each portal where the mountain eases back to the ordinary terrain
       cameraMargin: 0.5, // m: the chase camera stays this far inside the walls and below the arch
+      buildingRoundM: 0.5, // m: a building tunnel's (hangar, terminal deck) ceiling rises this much over the wall tops (nearly flat)
+      buildingOverhangM: 0.6, // m: the outer shell's roof edge overhangs the walls
+      buildingRoofM: 0.9, // m: roof slab thickness over the ceiling
     },
     // Route branches (MapDefinition.branches, v31 WP4b, src/track/branches.ts).
     branch: {
@@ -2408,7 +2411,10 @@ export const TUNING = {
       cullDistance: 3000,
     },
     /** Per-km budget of a grand map: scenery instances placed over the whole lap per km (measured x 1.05), medium / high. */
-    perKm: { "long-test": { medium: 10340, high: 13950 } } as Record<string, { medium: number; high: number }>,
+    perKm: { "long-test": { medium: 10340, high: 13950 }, "long-haul": { medium: 6000, high: 10720 } } as Record<
+      string,
+      { medium: number; high: number }
+    >,
     /** The road, lines and curbs are built in pieces of about this many metres (frustum culling) on tiled maps. */
     roadChunkM: 250,
     scenery: {
@@ -2468,8 +2474,10 @@ export const TUNING = {
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
+    "meridian-international": { medium: [1820, 7, 0, 0, 525000, 16], high: [4600, 8, 0, 0, 525000, 16] }, // v31 airport: measured x 1.05 (the airport meshes are 14 draws + 3 tunnel shells, outside this model)
     "thames-reach": { medium: [0, 0, 105, 328, 1213000, 93], high: [0, 0, 126, 368, 1213000, 95] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
+    "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };
 
