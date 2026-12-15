@@ -1,0 +1,546 @@
+// Five Boroughs: Manhattan and DUMBO at 0.9 scale at dusk, traced from OpenStreetMap (© OpenStreetMap contributors, ODbL; the
+// data is generated into ./fiveBoroughsData.ts by `node scripts/city-osm.mjs newyork build`, config scripts/cities/newyork.mjs).
+// Real streets, real building footprints, the real East River; the famous buildings are hand-modelled landmarks
+// (plan v31, map 9: docs/PLAN-v31-maps.md).
+//
+// Route (clockwise): Grand Army Plaza and Central Park South, south down 5th Avenue (St Patrick's, Rockefeller Center, the
+// Library, the Empire State Building) to Madison Square, where the lap forks (5th Avenue and 8th Street to the Washington
+// Square Arch, or the diagonal of Broadway, narrower, with steam stacks), down Broadway to Chambers Street, over the Brooklyn
+// Bridge, the cobbles of DUMBO past Jane's Carousel, back over the Manhattan Bridge through its arch at Canal Street, up
+// the elevated FDR Drive (a construction gap to jump) past the United Nations, west along the 42nd Street viaduct over 5th
+// Avenue past the Chrysler Building and Grand Central, then Times Square, where the lap forks again (7th Avenue or
+// Broadway), and north to Central Park South.
+//
+// The strip cuts of the plan are not used: 5th Avenue runs along the avenue axis (29 degrees) and the FDR 3 to 30 degrees, so a
+// band across both kinks one of them. The lap is the real one at 0.9 (about 21 km): a grand map.
+import { buildRoad, filletPolyline, roadLength, roadPoseAt } from "./roadDsl";
+import type { RoadSpec, WidthSection } from "./roadDsl";
+import {
+  NYC_BRANCHES,
+  NYC_BRIDGES,
+  NYC_FOOTPRINTS,
+  NYC_FOOTPRINT_STYLES,
+  NYC_HALF,
+  NYC_HEIGHT_SCALE,
+  NYC_LAND,
+  NYC_LANDMARKS,
+  NYC_ROUTE,
+} from "./fiveBoroughsData";
+import { BROOKLYN, MANHATTAN } from "../track/landmarksNewYork";
+import type {
+  ArcRange,
+  BridgeSpec,
+  CityFootprint,
+  ControlPoint,
+  ForceZoneSpec,
+  ItemRow,
+  LandmarkSpec,
+  MapDefinition,
+  RampSpec,
+  RoadLookRange,
+  RouteBranchSpec,
+  TrackPlacement,
+} from "./types";
+
+const N = NYC_ROUTE.length;
+/** The city scale of the generated data (the height scale is the same number). */
+const SCALE = NYC_HEIGHT_SCALE;
+
+/** Index of the `occ`-th waypoint with this name (the lap passes 42nd Street and 5th Avenue's "f42" twice). */
+function wp(name: string, occ = 0): number {
+  let seen = 0;
+  for (let i = 0; i < N; i++)
+    if (NYC_ROUTE[i]![2] === name && seen++ === occ) return i;
+  throw new Error(`fiveBoroughs: no waypoint ${name}`);
+}
+
+/** Kinks under this (degrees) are OSM digitising noise along a straight street: moved onto the chord of their neighbours. */
+const NOISE_KINK_DEG = 4;
+function straightenNoise(pts: [number, number][], keep: ReadonlySet<number>): [number, number][] {
+  const out = pts.map((p) => [p[0], p[1]] as [number, number]);
+  const n = out.length;
+  for (let i = 0; i < n; i++) {
+    if (keep.has(i)) continue;
+    const a = out[(i - 1 + n) % n]!,
+      b = out[i]!,
+      c = out[(i + 1) % n]!;
+    const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
+    const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
+    if (deg >= NOISE_KINK_DEG) continue;
+    const dx = c[0] - a[0],
+      dz = c[1] - a[1];
+    const u = ((b[0] - a[0]) * dx + (b[1] - a[1]) * dz) / (dx * dx + dz * dz);
+    out[i] = [a[0] + u * dx, a[1] + u * dz];
+  }
+  return out;
+}
+
+/** Douglas-Peucker on an open polyline: drops points within `tol` metres of the chord. */
+function simplify(pts: [number, number][], tol: number): [number, number][] {
+  if (pts.length < 3) return pts;
+  const a = pts[0]!;
+  const b = pts[pts.length - 1]!;
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const len = Math.hypot(dx, dz) || 1;
+  let worst = 0;
+  let at = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.abs((pts[i]![0] - a[0]) * dz - (pts[i]![1] - a[1]) * dx) / len;
+    if (d > worst) {
+      worst = d;
+      at = i;
+    }
+  }
+  if (worst <= tol) return [a, b];
+  const left = simplify(pts.slice(0, at + 1), tol);
+  return [...left.slice(0, -1), ...simplify(pts.slice(at), tol)];
+}
+
+/** Legs that are forced straight (a chord between two waypoints): the jump's run-up, gap and landing. */
+const STRAIGHT_LEGS: Record<string, number> = { fdr4: 90 };
+
+/** Simplified between the named waypoints (they stay exactly where the generator put them: landmarks are fitted to them). */
+function simplifyRoute(tol: number): { pts: [number, number][]; named: Map<number, string> } {
+  const out: [number, number][] = [];
+  const named = new Map<number, string>();
+  let from = 0;
+  for (let i = 1; i <= N; i++) {
+    const end = i === N;
+    if (!end && !NYC_ROUTE[i]![2]) continue;
+    const part = NYC_ROUTE.slice(from, Math.min(i + 1, N)).map(([x, z]) => [x, z] as [number, number]);
+    const s = simplify(part, STRAIGHT_LEGS[NYC_ROUTE[from]![2]] ?? tol);
+    out.push(...(from === 0 ? s : s.slice(1)));
+    from = i;
+  }
+  for (const [i, p] of NYC_ROUTE.entries())
+    if (p[2]) {
+      const k = out.findIndex((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.02);
+      if (k >= 0) named.set(k, p[2]);
+      void i;
+    }
+  return { pts: out, named };
+}
+
+const SIMPLE = simplifyRoute(4);
+const PTS = straightenNoise(SIMPLE.pts, new Set(SIMPLE.named.keys()));
+const M = PTS.length;
+
+/** Corner fillet radius from the turn angle at each point: gentle kinks of the street line sweep wide, junction corners are
+ *  tight (a radius bigger than its legs allow is shrunk to fit: NYC_FILLET_WARNINGS). */
+function radiusAt(i: number): number {
+  const a = PTS[(i - 1 + M) % M]!,
+    b = PTS[i]!,
+    c = PTS[(i + 1) % M]!;
+  const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
+  const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
+  return deg < 12 ? 220 : deg < 30 ? 90 : deg < 60 ? 45 : 22;
+}
+
+const FILLET = filletPolyline(
+  PTS,
+  PTS.map((_, i) => radiusAt(i)),
+);
+const SEGMENTS = FILLET.segments;
+const LENGTH = roadLength(SEGMENTS);
+
+const BASE: RoadSpec = { x: FILLET.x, z: FILLET.z, heading: FILLET.heading, segments: SEGMENTS };
+
+// ------------------------------------------------------------------ arc lookup (windowed: the lap crosses itself at 5th Avenue / 42nd Street)
+
+const SAMPLE_STEP = 3;
+const SAMPLES: { s: number; x: number; z: number }[] = [];
+for (let s = 0; s < LENGTH; s += SAMPLE_STEP) {
+  const p = roadPoseAt(BASE, s);
+  SAMPLES.push({ s, x: p.x, z: p.z });
+}
+/** Arc length of the road point nearest (x, z); with `near`, only within `window` metres of that arc. */
+function arcAt(x: number, z: number, near?: number, window = 600): number {
+  let best = Infinity;
+  let at = 0;
+  for (const p of SAMPLES) {
+    if (near !== undefined) {
+      const d = Math.abs(p.s - near);
+      if (Math.min(d, LENGTH - d) > window) continue;
+    }
+    const d = Math.hypot(p.x - x, p.z - z);
+    if (d < best) {
+      best = d;
+      at = p.s;
+    }
+  }
+  return at;
+}
+
+/** Cumulative route length to each waypoint (the generator's polyline), to guess a waypoint's arc before the window search. */
+const CUM: number[] = [0];
+for (let i = 1; i <= N; i++) {
+  const a = NYC_ROUTE[i - 1]!;
+  const b = NYC_ROUTE[i % N]!;
+  CUM.push(CUM[i - 1]! + Math.hypot(b[0] - a[0], b[1] - a[1]));
+}
+const POLY_TOTAL = CUM[N]!;
+/** DSL arc length of waypoint `name` (occurrence `occ`). */
+function wpArc(name: string, occ = 0): number {
+  const i = wp(name, occ);
+  const p = NYC_ROUTE[i]!;
+  const leg0 = CUM[1]!;
+  const guess = (((((CUM[i]! - leg0 / 2) / POLY_TOTAL) * LENGTH) % LENGTH) + LENGTH) % LENGTH;
+  return arcAt(p[0], p[1], guess, 700);
+}
+/** DSL arc length `m` metres of road past waypoint `name` (negative: before it). */
+function arcAfter(name: string, m: number, occ = 0): number {
+  return (((wpArc(name, occ) + m) % LENGTH) + LENGTH) % LENGTH;
+}
+
+/** Start line: on Central Park South, 40 m past the first waypoint (the Plaza Hotel on the right, the park on the left). */
+const START_S = arcAfter("start", 40);
+const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
+const at = (s: number, lateral = 0): TrackPlacement => ({ distance: lap(s), lateral });
+const span = (s0: number, s1: number): ArcRange => ({ from: lap(s0), to: lap(s1) });
+
+// ------------------------------------------------------------------ elevation: the bridges, the elevated FDR and the 42nd Street viaduct
+
+/** Deck height of the two bridges above the water (x the city scale: the models' own `deckY`). */
+const BRIDGE_DECK_Y = BROOKLYN.deckY * SCALE;
+/** Elevated FDR Drive deck height above the street. */
+const FDR_DECK_Y = 9;
+
+/** The bridge data ranges (named in the generated data) as DSL arcs, ascending. */
+function bridgeArcs(name: string): [number, number] {
+  const b = NYC_BRIDGES.find((q) => q[4] === name);
+  if (!b) throw new Error(`fiveBoroughs: no bridge ${name}`);
+  return [arcAt(b[0], b[1]), arcAt(b[2], b[3])];
+}
+const BB = ((): [number, number] => {
+  const b = NYC_BRIDGES.find((q) => q[4] === "bridge")!;
+  return [arcAt(b[0], b[1]), arcAt(b[2], b[3])];
+})();
+const MB = bridgeArcs("Manhattan Bridge");
+const landmark = (kind: string): (typeof NYC_LANDMARKS)[number] => NYC_LANDMARKS.find((l) => l.kind === kind)!;
+const BB_C = arcAt(landmark("brooklynBridge").x, landmark("brooklynBridge").z);
+const MB_C = arcAt(landmark("manhattanBridge").x, landmark("manhattanBridge").z);
+const BB_HALF = BROOKLYN.halfLength * SCALE;
+const MB_HALF = MANHATTAN.halfLength * SCALE;
+
+/** The elevated route from the FDR's start to 42nd Street at 5th Avenue (the crossing over 5th Avenue), then down. */
+const FDR_FROM = arcAfter("grand2", 330);
+const FDR_RAMP_UP = 280;
+const VIADUCT_CROSS = wpArc("f42", 1);
+const VIADUCT_TO = VIADUCT_CROSS + 70 + 360;
+
+/** Road height keyframes [s, y]: smoothstep ramps and 100 m plateau keys (the periodic spline must not wander between far-apart keys). */
+function elevation(): [number, number][] {
+  const keys: [number, number][] = [];
+  const add = (s: number, y: number): void => {
+    if (!keys.some((k) => Math.abs(k[0] - s) < 1)) keys.push([s, y]);
+  };
+  const ramp = (s0: number, s1: number, y0: number, y1: number): void => {
+    const n = Math.max(2, Math.ceil((s1 - s0) / 50));
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      add(s0 + (s1 - s0) * u, y0 + (y1 - y0) * u * u * (3 - 2 * u));
+    }
+  };
+  const plateau = (s0: number, s1: number, y: number): void => {
+    const n = Math.max(1, Math.ceil((s1 - s0) / 100));
+    for (let i = 0; i <= n; i++) add(s0 + ((s1 - s0) * i) / n, y);
+  };
+  // a bridge: up to the deck before the model's towers, along it, down after
+  const bridge = (r: [number, number], c: number, half: number): void => {
+    ramp(r[0], c - half, 0, BRIDGE_DECK_Y);
+    plateau(c - half, c + half, BRIDGE_DECK_Y);
+    ramp(c + half, r[1], BRIDGE_DECK_Y, 0);
+  };
+  bridge(BB, BB_C, BB_HALF);
+  bridge(MB, MB_C, MB_HALF);
+  // the FDR: up in FDR_RAMP_UP m, along (level over the jump), over 5th Avenue on the 42nd Street viaduct, down
+  ramp(FDR_FROM, FDR_FROM + FDR_RAMP_UP, 0, FDR_DECK_Y);
+  plateau(FDR_FROM + FDR_RAMP_UP, VIADUCT_CROSS + 70, FDR_DECK_Y);
+  ramp(VIADUCT_CROSS + 70, VIADUCT_TO, FDR_DECK_Y, 0);
+  // level keys (y = 0) every 100 m outside the raised ranges
+  const raised: [number, number][] = [
+    [BB[0] - 100, BB[1] + 100],
+    [MB[0] - 100, MB[1] + 100],
+    [FDR_FROM - 100, VIADUCT_TO + 100],
+  ];
+  for (let s = 0; s < LENGTH; s += 100) if (!raised.some(([lo, hi]) => s > lo && s < hi)) add(s, 0);
+  keys.sort((x, y) => x[0] - y[0]);
+  return keys;
+}
+
+// ------------------------------------------------------------------ road widths
+
+/** Half-widths (default 8 m): the wide 5th Avenue and the bridges. */
+const FIFTH_FROM = arcAfter("cpsEast", 40);
+const FIFTH_TO = arcAfter("flatiron", -60);
+const WIDTHS: WidthSection[] = [
+  { from: FIFTH_FROM, to: FIFTH_TO, ramp: 30, halfWidth: 9.5 },
+  // the Brooklyn Bridge model's tower arches are 9 m wide and the deck structure 23 m: the road is narrow over the model
+  { from: BB_C - BB_HALF, to: BB_C + BB_HALF, ramp: 40, halfWidth: 4 },
+  { from: MB[0] + 60, to: MB[1] - 60, ramp: 40, halfWidth: 9 },
+].sort((a, b) => a.from - b.from);
+
+export const NYC_ROAD_SPEC: RoadSpec = {
+  x: FILLET.x,
+  z: FILLET.z,
+  heading: FILLET.heading,
+  segments: SEGMENTS,
+  startAt: START_S,
+  elevation: elevation(),
+  halfWidth: 8,
+  widths: WIDTHS,
+};
+
+const BRIDGES: BridgeSpec[] = [
+  { ...span(BB[0], BB[1]), flare: 1.5, lineMargin: 1 },
+  { ...span(MB[0], MB[1]), flare: 1.5, lineMargin: 1 },
+  { ...span(FDR_FROM + 20, VIADUCT_TO - 40), flare: 6.5 },
+];
+/** Named ranges (lap distances) for the checks and the world events. */
+export const NYC_BRIDGE_ARCS = {
+  brooklyn: span(BB[0], BB[1]),
+  manhattan: span(MB[0], MB[1]),
+  viaduct: span(FDR_FROM, VIADUCT_TO),
+};
+
+// ------------------------------------------------------------------ branches
+
+/** Chaikin corner cutting on an open polyline (ends kept), then resampled to roughly `step` metres. */
+function smoothBranch(pts: [number, number][], rounds: number, step: number): [number, number][] {
+  let p = pts;
+  for (let r = 0; r < rounds; r++) {
+    const q: [number, number][] = [p[0]!];
+    for (let i = 0; i + 1 < p.length; i++) {
+      const a = p[i]!;
+      const b = p[i + 1]!;
+      q.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]], [0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
+    }
+    q.push(p[p.length - 1]!);
+    p = q;
+  }
+  const out: [number, number][] = [p[0]!];
+  let acc = 0;
+  for (let i = 1; i < p.length; i++) {
+    acc += Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]);
+    if (acc >= step || i === p.length - 1) {
+      out.push(p[i]!);
+      acc = 0;
+    }
+  }
+  return out;
+}
+
+const BRANCH_STYLE: Record<string, { halfWidth: number; junction: number }> = {
+  broadway: { halfWidth: 5.5, junction: 24 },
+  timesSq: { halfWidth: 8, junction: 24 },
+};
+const BRANCHES: RouteBranchSpec[] = NYC_BRANCHES.map((b) => {
+  const style = BRANCH_STYLE[b.id]!;
+  const pts = smoothBranch(b.points.map(([x, z]) => [x, z] as [number, number]), 2, 10);
+  const interior: ControlPoint[] = pts.slice(1, -1).map(([x, z]) => ({ x, y: 0, z }));
+  const fromWp = NYC_ROUTE[wp(b.from, b.from === "f42" ? 1 : 0)]!;
+  const toWp = NYC_ROUTE[wp(b.to)]!;
+  return {
+    id: b.id,
+    from: lap(arcAt(fromWp[0], fromWp[1], wpArc(b.from))),
+    to: lap(arcAt(toWp[0], toWp[1], wpArc(b.to))),
+    points: interior,
+    halfWidth: style.halfWidth,
+    junction: style.junction,
+  };
+});
+export const NYC_BRANCH_IDS = BRANCHES.map((b) => b.id);
+
+// ------------------------------------------------------------------ mandatory jump: the construction gap on the FDR
+
+/** Lip of the kicker: past the straight chord fdr4 -> fdr5 start, so the run-up (220 m) and the landing lie on the chord. */
+const JUMP_LIP_S = arcAfter("fdr4", 280);
+const JUMP_GAP = 26;
+const JUMP_RUN_UP = 220;
+const RAMPS: RampSpec[] = [
+  { distance: lap(JUMP_LIP_S), lateral: 0, width: 2 * 8 - 2, length: 10, height: 1.6, kind: "kicker" },
+];
+
+// ------------------------------------------------------------------ pickups
+
+/** Item rows about every 400 m along the lap (lap distances), off the bridge decks, the jump's run-up and the branch forks. */
+function itemRows(): ItemRow[] {
+  const out: ItemRow[] = [];
+  const avoid: [number, number][] = [
+    [lap(JUMP_LIP_S) - JUMP_RUN_UP - 40, lap(JUMP_LIP_S) + JUMP_GAP + 80],
+    [lap(BB_C) - BB_HALF - 60, lap(BB_C) + BB_HALF + 60],
+    [lap(MB_C) - MB_HALF - 60, lap(MB_C) + MB_HALF + 60],
+  ];
+  for (const b of BRANCHES) avoid.push([b.from - 40, b.from + 60], [b.to - 60, b.to + 40]);
+  for (let d = 260, k = 0; d < LENGTH - 200; d += 400, k++) {
+    let a = d;
+    for (const [d0, d1] of avoid) if (a > d0 && a < d1) a = d1 + 30;
+    out.push({ distance: a, count: 3 + (k % 3), spacing: 3 });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ steam stacks (short upward force zones, along Broadway)
+
+function steamStacks(): ForceZoneSpec[] {
+  const out: ForceZoneSpec[] = [];
+  const places: [string, number, number][] = [
+    ["bw3", 120, 4],
+    ["bw3", 380, -4],
+    ["bwCanal", -120, 4],
+    ["bwCanal", 160, -4],
+    ["e42a", 90, 5],
+    ["w42b", -140, -5],
+  ];
+  places.forEach(([name, m, lateral], k) =>
+    out.push({
+      id: `steam${k}`,
+      distance: lap(arcAfter(name, m)),
+      lateral,
+      y: 2.5,
+      shape: "box",
+      size: [2.5, 2.5, 2.5],
+      direction: [0, 0, 1],
+      strength: 9000,
+      duty: { period: 6, offset: k, onFraction: 0.4 },
+      look: "steam",
+    }),
+  );
+  return out;
+}
+
+// ------------------------------------------------------------------ road looks (the DUMBO cobbles)
+
+const ROAD_LOOKS: RoadLookRange[] = [
+  { ...span(wpArc("dAdams"), wpArc("dWater")), look: "cobble" },
+  { ...span(wpArc("dWater") + 20, wpArc("dWash2")), look: "cobbleRail" },
+  { ...span(wpArc("dWash2") + 20, wpArc("dJay") - 20), look: "cobble" },
+];
+
+// ------------------------------------------------------------------ city
+
+const FOOTPRINTS: CityFootprint[] = [];
+for (let i = 0; i < NYC_FOOTPRINTS.length; i += 7) {
+  const f = NYC_FOOTPRINTS;
+  FOOTPRINTS.push({
+    x: f[i]!,
+    z: f[i + 1]!,
+    halfWidth: f[i + 2]!,
+    halfDepth: f[i + 3]!,
+    heading: f[i + 4]!,
+    height: f[i + 5]!,
+    style: NYC_FOOTPRINT_STYLES[f[i + 6]!]!,
+  });
+}
+
+/** Lateral offset (m) of the Brooklyn Bridge model so that the road runs through the right-hand arch of each tower. */
+const BB_SHIFT = -BROOKLYN.archCentre * SCALE;
+const shifted = (l: (typeof NYC_LANDMARKS)[number], d: number): { x: number; z: number } => ({
+  x: l.x + d * Math.cos(l.heading),
+  z: l.z - d * Math.sin(l.heading),
+});
+const LANDMARKS: LandmarkSpec[] = NYC_LANDMARKS.map((l) => {
+  const p = l.kind === "brooklynBridge" || l.kind === "brooklynDeck" ? shifted(l, BB_SHIFT) : { x: l.x, z: l.z };
+  return {
+    kind: l.kind,
+    x: p.x,
+    z: p.z,
+    heading: l.heading,
+    halfWidth: l.halfWidth,
+    halfDepth: l.halfDepth,
+    heightScale: SCALE,
+    ...("passage" in l ? { passage: l.passage } : {}),
+  };
+});
+
+export const FIVE_BOROUGHS: MapDefinition = {
+  id: "five-boroughs",
+  name: "Five Boroughs",
+  blurb:
+    "New York at dusk: Fifth Avenue past the Empire State Building, a fork at the Flatiron, the Brooklyn Bridge, the cobbles of DUMBO, the Manhattan Bridge and the elevated FDR Drive with a construction gap to jump, then Times Square. Real streets at 0.9 scale.",
+  credit: "Map data © OpenStreetMap contributors",
+  difficulty: "hard",
+  defaultLaps: 1,
+  scale: "grand",
+  halfWidth: 8,
+  controlPoints: buildRoad(NYC_ROAD_SPEC),
+  spawn: { distance: LENGTH - 5, lateral: 0 },
+  dummies: [at(arcAfter("f50", 150), 4.5), at(arcAfter("dWash", 60), 4.5), at(arcAfter("fdr2", 200), 4.5)],
+  pickups: [at(arcAfter("f34", 120)), at(arcAfter("bwCanal", 200)), at(arcAfter("ts52", 80))],
+  itemRows: itemRows(),
+  boostPads: [
+    at(arcAfter("start", 120)),
+    at(arcAfter("f42", 120)),
+    at(arcAfter("bw3", 200)),
+    at(arcAfter("fdr1", 100)),
+    at(arcAfter("fdr5", 150)),
+    at(arcAfter("ts47", 120)),
+  ],
+  repairKits: [
+    at(arcAfter("f59", 300), 4),
+    at(arcAfter("bwDuane", 40), -4),
+    at(arcAfter("dProspect", 60), 4),
+    at(arcAfter("fdr3", 150), -4),
+    at(arcAfter("w42a", 60), 4),
+  ],
+  ramps: RAMPS,
+  jumps: [{ id: "construction", kicker: 0, gap: JUMP_GAP, runUp: JUMP_RUN_UP }],
+  forceZones: steamStacks(),
+  barriers: false,
+  bridges: BRIDGES,
+  roadLooks: ROAD_LOOKS,
+  branches: BRANCHES,
+  boundary: { distance: 5, wallWater: true },
+  city: {
+    grid: { originX: 0, originZ: 0, angle: (29 * Math.PI) / 180, cell: 80 },
+    sidewalk: 3,
+    districts: [],
+    footprints: FOOTPRINTS,
+    landmarks: LANDMARKS,
+    palette: "newyork",
+    reach: 80,
+    streetStubs: false,
+  },
+  theme: {
+    // golden dusk down the avenues, windows and lamps already lit (the night look; the sky and sun do not change over the race)
+    sunDirection: [0.947, -0.198, -0.254],
+    sunColor: [1.0, 0.62, 0.34],
+    sunIntensity: 1.6,
+    skyZenith: [0.12, 0.17, 0.34],
+    skyHorizon: [0.78, 0.45, 0.32],
+    haze: [0.6, 0.38, 0.32],
+    fogDensity: 0.0014,
+    fillIntensity: 0.25,
+    saturation: 1.08,
+    contrast: 1.1,
+    envFile: "/assets/env/kloppenheim_07_puresky_2k.hdr",
+    night: {
+      moonIntensity: 0.25,
+      ambient: 0.12,
+      lampColor: [1.0, 0.66, 0.36],
+      windowLitShare: 0.55,
+    },
+  },
+  terrain: {
+    size: NYC_HALF * 2,
+    resolution: 1201,
+    hillAmplitude: 0,
+    hillWavelength: 100,
+    flatMargin: 0,
+    blendWidth: 1,
+    baseHeight: -0.06,
+    waterLevel: -1.6,
+    bridgeFloor: -0.06,
+    land: { polygons: NYC_LAND.map((l) => l.ring), bedDepth: 4 },
+    surface: "city",
+  },
+  scenery: [],
+};
+
+/** Fillet warnings (radii shrunk to fit their legs). */
+export const NYC_FILLET_WARNINGS: readonly string[] = FILLET.warnings;
+export const NYC_LENGTH = LENGTH;
+export const NYC_START_S = START_S;
+export const NYC_JUMP = { lip: lap(JUMP_LIP_S), gap: JUMP_GAP, runUp: JUMP_RUN_UP };
+export { N as NYC_ROUTE_POINTS, lap as nycLap, wpArc as nycWpArc };

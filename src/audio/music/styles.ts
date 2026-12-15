@@ -559,6 +559,7 @@ export function trackIdForMap(mapId: string): TrackId {
       return "canal-quarter";
     case "skyline-loop":
     case "city-test-night":
+    case "five-boroughs":
       return "skyline-loop";
     case "frostline-pass":
       return "frostline-pass";
