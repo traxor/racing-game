@@ -40,6 +40,7 @@ import type { CityBlockade, CityLayout, CityProp } from "../track/City";
 import { cityLampLightMap, lampSources, LED_LAMP_COLOR } from "../track/lampLightMap";
 import type { TrackLayout } from "../track/TrackLayout";
 import { CityFacadePlugin } from "./CityFacadePlugin";
+import { buildContainerYard } from "./ContainerYard";
 import { buildLandmarks } from "./Landmarks";
 import type { LandmarkRender } from "./Landmarks";
 import {
@@ -47,6 +48,19 @@ import {
   aviationMastTemplate,
   bollardTemplate,
   benchTemplate,
+  carriageTemplate,
+  hotdogCartTemplate,
+  busTemplate,
+  blackCabTemplate,
+  phoneBoxTemplate,
+  pillarBoxTemplate,
+  dolphinLampTemplate,
+  belishaTemplate,
+  hydrantTemplate,
+  steamStackTemplate,
+  streetSignTemplate,
+  subwayGlobeTemplate,
+  taxiTemplate,
   buildBuilding,
   buildingIdRaster,
   facadeOf,
@@ -181,7 +195,8 @@ export async function buildCity(
       layout.streets.length +
       layout.props.length +
       layout.parks.length +
-      layout.fountains.length ===
+      layout.fountains.length +
+      (layout.containers?.length ?? 0) ===
       0 &&
       channels.length === 0 &&
       !map.terrain.land)
@@ -271,6 +286,8 @@ export async function buildCity(
 
   // ---------------------------------------------------------------- facade materials + building id raster
   const stockholm = map.city?.palette === "stockholm";
+  const newyork = map.city?.palette === "newyork";
+  const london = map.city?.palette === "london";
   await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
   await pause();
@@ -331,8 +348,11 @@ export async function buildCity(
   const stubTex = layout.streets.length ? triple(ASPHALT) : null;
   const stubMat = pbr("cityStubMat", [1, 1, 1], 0.88);
   stubMat.environmentIntensity = 0.8;
+  // rain on a day map (v31 WP5): the side-street stubs share the track's wet look (the hub stays at level 0: no lamp light)
+  const rainHub = !hub && map.theme?.weather?.rain ? nightLightHub(scene) : null;
   const night = <P extends TrackShadingPlugin>(p: P, wet = false): P => {
     if (hub) p.attachNight(hub, wet && wetLook);
+    else if (rainHub && wet) p.attachNight(rainHub, true);
     return p;
   };
   if (stubTex) night(new TrackShadingPlugin(stubMat, "road"), true).setRoad(stubTex);
@@ -491,7 +511,12 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style, stockholm, b.seed) === "brick" ? g.brick : g.plaster, b, !low);
+    buildBuilding(
+      facadeOf(b.style, stockholm, b.seed, newyork, london) === "brick" ? g.brick : g.plaster,
+      b,
+      !low,
+      newyork,
+    );
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
@@ -524,6 +549,24 @@ export async function buildCity(
       register,
     });
     progress(0.55);
+  }
+
+  // ---------------------------------------------------------------- container yard (CitySpec.containers, scenery/ContainerYard.ts)
+  if (map.city?.containers && (layout.containers?.length ?? 0) > 0) {
+    await pause();
+    await buildContainerYard({
+      scene,
+      bays: layout.containers!,
+      spec: map.city.containers,
+      ground,
+      waterLevel: map.terrain.waterLevel,
+      pause,
+      pbr,
+      ownTexture: (t) => textures.push(t),
+      register,
+      low,
+      progress: (f) => progress(0.55 * f),
+    });
   }
 
   const nightMats = {
@@ -720,6 +763,19 @@ export async function buildCity(
     bollard: { soup: bollardTemplate, visible: VISIBLE.small },
     bench: { soup: benchTemplate, visible: VISIBLE.small },
     treePit: { soup: treeGrateTemplate, visible: VISIBLE.small },
+    taxi: { soup: taxiTemplate, visible: VISIBLE.small },
+    steamStack: { soup: steamStackTemplate, visible: VISIBLE.small },
+    subwayGlobe: { soup: subwayGlobeTemplate, visible: VISIBLE.small },
+    streetSign: { soup: streetSignTemplate, visible: VISIBLE.small },
+    hydrant: { soup: hydrantTemplate, visible: VISIBLE.small },
+    hotdogCart: { soup: hotdogCartTemplate, visible: VISIBLE.small },
+    carriage: { soup: carriageTemplate, visible: VISIBLE.small },
+    bus: { soup: busTemplate, visible: VISIBLE.small },
+    blackCab: { soup: blackCabTemplate, visible: VISIBLE.small },
+    phoneBox: { soup: phoneBoxTemplate, visible: VISIBLE.small },
+    pillarBox: { soup: pillarBoxTemplate, visible: VISIBLE.small },
+    dolphinLamp: { soup: dolphinLampTemplate, visible: VISIBLE.small },
+    belisha: { soup: belishaTemplate, visible: VISIBLE.small },
   };
   progress(0.7);
   for (const [kind, per] of propBuckets) {
@@ -1075,6 +1131,12 @@ export async function buildCity(
           const g0 = ground(x0 + out[0] * 1.5, z0 + out[2] * 1.5);
           const g1 = ground(x1 + out[0] * 1.5, z1 + out[2] * 1.5);
           if (g0 < waterLevel && g1 < waterLevel) continue; // no land behind it (a sliver polygon)
+          // no water in front of it: the terrain keeps a quayside sidewalk of land along every road edge (QUAY_SETBACK),
+          // so where the raw coastline runs under or along the road the wall stood on the asphalt as a white zigzag
+          const w0 = ground(x0 - out[0] * 1.5, z0 - out[2] * 1.5);
+          const w1 = ground(x1 - out[0] * 1.5, z1 - out[2] * 1.5);
+          if (w0 >= waterLevel && w1 >= waterLevel) continue;
+          if (track.distanceToRoad((x0 + x1) / 2, (z0 + z1) / 2) < 0.5) continue;
           const id = chunkId((x0 + x1) / 2, (z0 + z1) / 2);
           chunkSet.add(id);
           let q = quay.get(id);

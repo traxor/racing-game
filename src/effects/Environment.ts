@@ -35,6 +35,9 @@ export interface Environment {
   sun: DirectionalLight;
   shadows: ShadowGenerator | null;
   addShadowCasters(meshes: AbstractMesh[]): void;
+  /** Moves the sun light (direction it travels, colour, intensity): the time-of-day sweep (effects/timeOfDay.ts). No material or
+   *  post-process changes, so nothing recompiles; the sky image and the sun sprite stay. Not used on night maps. */
+  setSun(direction: readonly [number, number, number], color: readonly [number, number, number], intensity: number): void;
   /** Rebuilds the shadow generator at another quality (live settings change): the old one is disposed, every
    *  caster added so far is re-added, `shadows` / `shadowCasterRange` are updated. Callers holding the old
    *  generator (scenery) must release it first and re-bind the new one. */
@@ -603,6 +606,14 @@ export function createEnvironment(
         if (!(m.metadata as { noShadowCaster?: boolean } | null)?.noShadowCaster) shadows.addShadowCaster(m, true);
         m.receiveShadows = true; // cars/walls also receive; ground must be set by Track
       }
+    },
+    setSun(direction, color, intensity): void {
+      if (night || disposed) return;
+      sun.direction.set(direction[0], direction[1], direction[2]);
+      sun.position.set(-direction[0] * 300, -direction[1] * 300, -direction[2] * 300);
+      sun.diffuse.set(color[0], color[1], color[2]);
+      sun.specular.set(color[0] * 0.22, color[1] * 0.22, color[2] * 0.22);
+      sun.intensity = intensity;
     },
     setShadowQuality(quality: ShadowQuality): void {
       shadows?.dispose();

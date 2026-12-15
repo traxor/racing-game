@@ -4,7 +4,7 @@
 import { TUNING } from "../../config/tuning";
 
 export type DamageSide = "dealt" | "taken";
-export type DamageKind = "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water";
+export type DamageKind = "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water" | "fall" | "world";
 export type DamageTier = "small" | "normal" | "big" | "wreck" | "blocked" | "immune";
 
 /** One damage event as the pool takes it: `target` identifies the car (the HUD uses its index in the race's car list). */

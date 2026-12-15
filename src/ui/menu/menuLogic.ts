@@ -384,6 +384,7 @@ export function newItemsDue(tutorialDone: boolean, seenVersion: number, currentV
 export const NEW_ITEM_NAMES: Readonly<Record<number, readonly string[]>> = {
   2: ["Grapple", "Chain shot", "Smoke"],
   3: ["Skyhammer"],
+  4: ["World hazards"],
 };
 
 /** The items the card lists for a player who has seen `seenVersion`: those added since, as "A, B and C". */

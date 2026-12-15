@@ -175,6 +175,7 @@ export function objectiveProgress(
     case "boostSeconds":
       return { progress: s.boostS, target: spec.seconds };
     case "repaired":
+    case "reach":
     case "finish":
       return { progress: 0, target: 1 };
   }
@@ -217,6 +218,9 @@ export function tickObjective(rule: ObjectiveRule, s: ObjState, p: ObjSample, dt
     case "speedBelowAt":
       if (missed) return p.speedKmh < spec.kmh ? "done" : "failed";
       return verdictTimeout(rule, s);
+    case "reach":
+      // v31: reaching the deadline zone alive is the whole objective
+      return missed ? "done" : verdictTimeout(rule, s);
     case "driftSeconds":
       done = s.driftBest >= spec.seconds;
       break;

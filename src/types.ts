@@ -136,6 +136,12 @@ export interface GameContext {
    * session draws tracers, sparks and dust (no-op headless) and batches the hits into a NetEvent for replicas.
    */
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void;
+  /**
+   * v31: a blast of `radius` / `hp` went off at `at` (sim event, weapons/blast.ts detonate): near a cliff of a rockfall zone with
+   * `triggerByBlast` it starts a fall credited to `owner` (car index), and it damages resting boulders. Optional: absent on hosts
+   * without world hazards.
+   */
+  worldBlast?(at: Vector3, radius: number, hp: number, owner: number): void;
   /** `car` fired flares (sim event: the burst behind it is presentation; replicas get it as a NetEvent). */
   flareAt(car: Car): void;
   /** 1-based race position of a car (slice: by track progress). */
@@ -197,6 +203,9 @@ export interface RacerSpec {
   autopilotSpeedKmh?: number;
   /** autopilot only: cornering limit (m/s^2) of its speed profile. Default TUNING.autopilot.lateralAccel. */
   autopilotLateralAccel?: number;
+  /** autopilot only, maps with route branches (v31 WP4b): the route it drives: a branch id, or "main" for the main road
+   *  through every branch's range. Default: the nearest road (the main road unless it starts on a branch). */
+  autopilotRoute?: string;
   /** Car class (vehicle/CarClass.ts). Default striker. */
   carClass?: CarClassId;
   /** ai only: the bot's difficulty. Default "medium". */
@@ -261,7 +270,7 @@ export interface CarSnapshot {
   waterDepth: number;
   /** Breakable ice (frozen-lake maps): the car's chassis ignores ice while "falling" through a hole, "sunk" once under it. */
   iceState?: "none" | "falling" | "sunk";
-  /** "drowned" while the car is wrecked by a sunk wreck, else null/absent. */
+  /** "drowned" / "fell" while the car is wrecked by a sunk wreck / a chasm fall, else null/absent. */
   wreckCause?: string | null;
   /** The car's class. */
   carClass: CarClassId;
@@ -289,8 +298,22 @@ export interface DamageNumberTestSpec {
   car?: number;
   lost?: number;
   absorbed?: number;
-  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water";
+  kind?: "missile" | "rocket" | "crash" | "bullet" | "spikes" | "water" | "fall" | "world";
   wrecked?: boolean;
+}
+
+/** One row of `DebugApi.worldEvents()`. */
+export interface WorldEventDebug {
+  id: string;
+  kind: "train" | "aircraft" | "bascule" | "crane" | "rockfall";
+  phase: "idle" | "warn" | "active" | "clear";
+  /** The cycle index (-2 = forced, -1 = none; rockfall: live falls). */
+  cycle: number;
+  /** Seconds since the cycle started (negative: warning lead). */
+  u: number;
+  /** Seconds until the next occupied window of the first crossing opens (negative: open now; Infinity: none). */
+  nextOpenS: number;
+  detail: string;
 }
 
 export interface DebugSnapshot {
@@ -440,8 +463,40 @@ export interface DebugApi {
   spectate(on: boolean | "auto"): boolean;
   /** Next (1) / previous (-1) spectated car, as the spectate keys do; false when not spectating or inside the cooldown. */
   spectateCycle(dir: 1 | -1): boolean;
+  /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
+  setRain(intensity: number | null): number;
   /** Spectator mode now: on, the watched racer (null = the own car) and the cars still racing (by position). */
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  /** Debug (v31): starts world event / rockfall zone `id` (map `events` / `rockfall`) now: an event's next cycle begins in 0.2 s,
+   *  a rockfall's rumble in 0.2 s. False for an unknown id or a map without world hazards. Offline / sandbox only (not replicated). */
+  forceEvent(id: string): boolean;
+  /** Debug (v31): the state of every world event and rockfall zone now (phase, cycle, seconds into it, next opening). [] on maps without any. */
+  worldEvents(): WorldEventDebug[];
+  /** Course phases (v31 WP4a): the map's phase ids, the ones that started (in order), the closed branches and the closed lane spans. */
+  coursePhases(): { phases: string[]; active: string[]; closedBranches: string[]; closures: { ref: string; from: number; to: number; piece: number }[] };
+  /** Debug (v31 WP4a): starts the phases an event id triggers (or the phase of that id). Returns the phase ids started. */
+  firePhase(id: string): string[];
+  /** Mandatory jumps (v31, race/Jumps.ts): id, enabled, lip / gap / run-up metres, design speeds, falls, assist ticks. */
+  jumps(): {
+    id: string;
+    enabled: boolean;
+    lip: number;
+    gap: number;
+    far: number;
+    runUp: number;
+    vReqKmh: number;
+    vDesignKmh: number;
+    landingTo: number;
+    falls: number;
+    assistTicks: number;
+    maxLipSpeed: number;
+  }[];
+  /** Switches a conditional jump on / off by id (the hook a world event uses); false for an unknown id. */
+  setJumpEnabled(id: string, on: boolean): boolean;
+  /** Force zones (v31, race/ForceZones.ts): id, current duty level 0..1, strength (N/m^2), look. */
+  forceZones(): { id: string; level: number; strength: number; look: string }[];
+  /** Sets the level of an `external` force zone (0..1); false for an unknown id. */
+  setForceLevel(id: string, level: number): boolean;
   /** Debug (v23): ties car `a` to car `b` (kind "harpoon": a's front bumper to b's rear bumper) or to a world point
    *  (kind "anchor"). `opts` overrides the tether numbers (rest length, stiffness, reel, break limits, TTL ...). Returns the
    *  tether id, or -1 when the pool is full. */

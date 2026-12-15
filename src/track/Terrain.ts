@@ -21,11 +21,14 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
-import type { TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
+import type { TerrainCut, TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
 import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
+import type { RoadNet } from "./RoadNet";
 import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
+import { skirtDepthFor, tileMeshData, tiledHeightsGen } from "./TerrainTiles";
+import type { Tile, TiledHeights } from "./TerrainTiles";
 
 export interface BridgeRange {
   from: number;
@@ -44,6 +47,10 @@ export interface TerrainOptions {
   heights?: Float32Array;
   /** The map's tunnels (MapDefinition.tunnels), for the heights this Terrain generates itself (ignored with `heights`). */
   tunnels?: readonly TunnelSpec[];
+  /** Tiled terrain (TerrainSpec.tiles): the tiles' heights, already computed by `tiledHeightsGen` (read-only, shareable). */
+  tiled?: TiledHeights;
+  /** Tiled terrain: the finest render LOD built (a phone's reduced profile skips LOD 0). Default 0. */
+  minLod?: number;
 }
 
 /** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
@@ -129,6 +136,12 @@ class ValueNoise {
   }
 }
 
+/** The terrain's fractal hill noise for `seed` as a function (what `terrainHeightsGen` samples; shared with the tiled path). */
+export function terrainNoise(seed: number): (x: number, z: number) => number {
+  const n = new ValueNoise(seed);
+  return (x, z) => n.fbm(x, z);
+}
+
 export function hashString(s: string): number {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -145,6 +158,29 @@ export function moundHeight(mounds: readonly TerrainMound[], x: number, z: numbe
     if (e < 12) h += m.height * Math.exp(-e);
   }
   return h;
+}
+
+/** The ground's ceiling under the map's cuttings at (x, z) (TerrainSpec.cuts): Infinity away from every cutting. */
+export function cutCeiling(cuts: readonly TerrainCut[], x: number, z: number): number {
+  let cap = Infinity;
+  for (const c of cuts) {
+    const p = c.points;
+    let d2 = Infinity;
+    for (let i = 1; i < p.length; i++) {
+      const ax = p[i - 1]![0];
+      const az = p[i - 1]![1];
+      const dx = p[i]![0] - ax;
+      const dz = p[i]![1] - az;
+      const l2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+      const ex = x - (ax + dx * t);
+      const ez = z - (az + dz * t);
+      d2 = Math.min(d2, ex * ex + ez * ez);
+    }
+    const y = c.floor + Math.max(0, Math.sqrt(d2) - c.halfWidth) * c.slope;
+    if (y < cap) cap = y;
+  }
+  return cap;
 }
 
 /** Frozen maps: outside the lake outline the ground stays at least this far above the water level. */
@@ -283,7 +319,14 @@ export function* terrainHeightsGen(
   bridges: readonly BridgeRange[],
   seed: number,
   tunnels: readonly TunnelSpec[] = [],
+  /** Route branches (v31 WP4b): their roads flatten and pull the terrain like the main road. */
+  net?: RoadNet,
 ): Sliced<Float32Array> {
+  const roads: {
+    roadHits(x: number, z: number, maxDist: number, out: RoadHit[]): number;
+    readonly maxHalfWidth: number;
+  } = net ?? spline;
+  const roadSplines = net ? net.splines : [spline];
   const N = Math.max(2, Math.round(spec.resolution));
   const half = spec.size / 2;
   const cell = spec.size / (N - 1);
@@ -296,7 +339,9 @@ export function* terrainHeightsGen(
   const wavelength = Math.max(1, spec.hillWavelength);
   const flat = spec.flatMargin;
   const blend = Math.max(0.01, spec.blendWidth);
-  const reach = spline.maxHalfWidth + flat + blend;
+  const reach = roads.maxHalfWidth + flat + blend;
+  const capReach = spec.roadCap === false ? 0 : roads.maxHalfWidth + cell; // TerrainSpec.roadCap: on unless the map opts out
+  const capHits: RoadHit[] = [];
   const wallRise = spec.wallRise ?? 0;
   const wallStart = spec.wallRiseStart ?? 0;
   const wallRamp = Math.max(8, wallRise * 1.1);
@@ -304,6 +349,7 @@ export function* terrainHeightsGen(
   const channels = spec.channels ?? [];
   const bridgeFloor = spec.bridgeFloor ?? -Infinity;
   const mounds = spec.mounds ?? [];
+  const cuts = spec.cuts ?? [];
   const frozen = spec.frozen;
   const waterLevel = spec.waterLevel ?? 0;
   // coastline polygons (Stockholm): the land factor per vertex, the water bed below
@@ -327,14 +373,16 @@ export function* terrainHeightsGen(
         const x = -half + gx * trendCell;
         let sw = 0;
         let swy = 0;
-        for (let k = 0; k < spline.count; k += step) {
-          const dx = spline.px[k]! - x;
-          const dz = spline.pz[k]! - z;
-          const d2 = dx * dx + dz * dz;
-          if (d2 > cut * cut) continue;
-          const w = Math.exp(-d2 * inv);
-          sw += w;
-          swy += w * (spline.py[k]! - base);
+        for (const sp of roadSplines) {
+          for (let k = 0; k < sp.count; k += step) {
+            const dx = sp.px[k]! - x;
+            const dz = sp.pz[k]! - z;
+            const d2 = dx * dx + dz * dz;
+            if (d2 > cut * cut) continue;
+            const w = Math.exp(-d2 * inv);
+            sw += w;
+            swy += w * (sp.py[k]! - base);
+          }
         }
         trend[gz * trendN + gx] = (T.trendStrength * swy) / (sw + eps);
       }
@@ -360,7 +408,7 @@ export function* terrainHeightsGen(
   const exact = new Uint8Array(N * N);
   const hits: RoadHit[] = [];
   const landHits: RoadHit[] = [];
-  const landReach = spline.maxHalfWidth + QUAY_SETBACK + 2 * QUAY_HALF;
+  const landReach = roads.maxHalfWidth + QUAY_SETBACK + 2 * QUAY_HALF;
   const bridgeAt = (s: number): BridgeRange | null => {
     for (const b of bridges) if (s >= b.from && s <= b.to) return b;
     return null;
@@ -374,10 +422,11 @@ export function* terrainHeightsGen(
       let h = base;
       if (amp > 0) h += amp * noise.fbm(x / wavelength, z / wavelength) + trendAt(x, z);
       h += moundHeight(mounds, x, z);
+      if (cuts.length > 0) h = Math.min(h, cutCeiling(cuts, x, z));
       const uncarved = h;
       if (tunnels.length > 0) heights[N * N + iz * N + ix] = h;
 
-      const n = spline.roadHits(x, z, reach, hits);
+      const n = roads.roadHits(x, z, reach, hits);
       let nearestEdge = Infinity;
       // road pull
       let wSum = 0;
@@ -405,10 +454,10 @@ export function* terrainHeightsGen(
         const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
         const surface = roadSurfaceHeight(hit, lat);
         const target = surface - TERRAIN_BELOW_ROAD;
-        const br = bridgeAt(hit.s);
+        const br = bridgeAt(hit.lap);
         if (br) {
           // bridge: the terrain meets the deck at the ends and is cut away underneath
-          const e = Math.min(hit.s - br.from, br.to - hit.s);
+          const e = Math.min(hit.lap - br.from, br.to - hit.lap);
           const ramp = smoothstep(e / T.bridgeRamp);
           carve.push({ b, cap: Math.max(bridgeFloor, surface - TERRAIN_BELOW_ROAD - T.bridgeClearance * ramp) });
           b *= 1 - ramp;
@@ -420,13 +469,26 @@ export function* terrainHeightsGen(
       }
       if (wSum > 0) h += (wTarget / wSum - h) * wMax;
       for (const c of carve) if (h > c.cap) h -= c.b * (h - c.cap);
+      if (capReach > reach) {
+        // coarse grid (a city map at ~7 m cells, flatMargin 0): a vertex up to one cell outside a road edge spans the
+        // road with its triangles, so it may not stand above that road's surface (it poked through the asphalt where the
+        // road dips below the ground: Thames Reach, ~20 cm). Lowers only; bridges have their own carve
+        const m = roads.roadHits(x, z, capReach, capHits);
+        for (let q = 0; q < m; q++) {
+          const hit = capHits[q]!;
+          if (Math.abs(hit.lateral) - hit.hw >= cell || bridgeAt(hit.lap)) continue;
+          const lat = Math.max(-hit.hw, Math.min(hit.hw, hit.lateral));
+          const cap = roadSurfaceHeight(hit, lat) - TERRAIN_BELOW_ROAD;
+          if (h > cap) h = cap;
+        }
+      }
       if (tunnels.length > 0) {
         // tunnel trench: the pass whose arc is deepest in a tunnel zone decides
         let zw = 0;
         let zq = -1;
         let zi = 0;
         for (let q = 0; q < n; q++) {
-          const z = tunnelZone(tunnels, hits[q]!.s, spline.length);
+          const z = tunnelZone(tunnels, hits[q]!.lap, spline.length);
           if (z.w > zw) {
             zw = z.w;
             zq = q;
@@ -475,10 +537,10 @@ export function* terrainHeightsGen(
           // a quayside sidewalk: never water within QUAY_SETBACK of a road edge off the bridges (the shore, and the
           // walled-water boundary, stay clear of the asphalt)
           let edge = Infinity;
-          const nl = spline.roadHits(x, z, landReach, landHits);
+          const nl = roads.roadHits(x, z, landReach, landHits);
           for (let q = 0; q < nl; q++) {
             const hit = landHits[q]!;
-            if (!bridgeAt(hit.s)) edge = Math.min(edge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
+            if (!bridgeAt(hit.lap)) edge = Math.min(edge, Math.max(0, Math.abs(hit.lateral) - hit.hw));
           }
           if (edge < Infinity) lf = Math.max(lf, 1 - smoothstep((edge - QUAY_SETBACK) / (2 * QUAY_HALF)));
           h = landBed + (h - landBed) * lf;
@@ -547,12 +609,18 @@ export class Terrain {
   /** Row-major heights: heights[iz * resolution + ix], x = -size/2 + ix * cell, z likewise. */
   readonly heights: Float32Array;
   mesh: Mesh | null = null;
+  /** Tiled terrain: every tile's render meshes (the LOD levels of a tile are linked with addLODLevel, only the master of
+   *  each tile is in the active list), else empty. */
+  readonly meshes: Mesh[] = [];
+  /** Tiled terrain: the heights, else null. */
+  readonly tiled: TiledHeights | null = null;
   water: Mesh | null = null;
 
   private readonly half: number;
   private body: PhysicsBody | null = null;
   private shape: PhysicsShapeHeightField | null = null;
   private node: TransformNode | null = null;
+  private readonly tileBodies: { body: PhysicsBody; shape: PhysicsShapeHeightField; node: TransformNode }[] = [];
   private readonly materials: StandardMaterial[] = [];
   private readonly parks: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
 
@@ -566,10 +634,24 @@ export class Terrain {
   ) {
     this.spec = spec;
     this.size = spec.size;
-    this.resolution = Math.max(2, Math.round(spec.resolution));
     this.half = spec.size / 2;
-    this.cell = spec.size / (this.resolution - 1);
     this.parks = opts.parks ?? [];
+    if (spec.tiles) {
+      // tiled: one heightfield and a set of LOD meshes per tile (src/track/TerrainTiles.ts)
+      const tiled = opts.tiled ?? runSync(tiledHeightsGen(spec, spline, bridges, seed, { tunnels: opts.tunnels }));
+      this.tiled = tiled;
+      this.resolution = 0;
+      this.cell = tiled.nearCell;
+      this.heights = new Float32Array(0);
+      if (opts.colliders !== false) this.buildTileColliders(tiled);
+      if (!opts.lite) {
+        this.buildTileMeshes(tiled, Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0)));
+        this.buildTileWater(tiled);
+      }
+      return;
+    }
+    this.resolution = Math.max(2, Math.round(spec.resolution));
+    this.cell = spec.size / (this.resolution - 1);
     this.heights = opts.heights ?? runSync(terrainHeightsGen(spec, spline, bridges, seed, opts.tunnels));
     if (opts.colliders !== false) this.buildCollider();
     if (!opts.lite) {
@@ -580,6 +662,7 @@ export class Terrain {
 
   /** Terrain height at (x, z): the same triangulation as the mesh. Clamped at the map edge. */
   terrainHeight(x: number, z: number): number {
+    if (this.tiled) return this.tiled.sample(x, z);
     return sampleTerrainHeights(this.heights, this.resolution, this.half, this.cell, x, z);
   }
 
@@ -736,6 +819,78 @@ export class Terrain {
     this.water = water;
   }
 
+  /** Render-only sea of a tiled map: the cells of every tile that are near or below the water level (plus a ring), at each
+   *  tile's own vertex spacing (near tiles 6 m, far tiles 24 m: waves are shader displacement, so a coarse grid is enough). One
+   *  mesh at the origin, y = level, like `buildWater`. */
+  private buildTileWater(tiled: TiledHeights): void {
+    const level = this.spec.waterLevel;
+    if (level === undefined) return;
+    const SHORE_MARGIN = 0.6;
+    const positions: number[] = [];
+    const indices: number[] = [];
+    for (const t of tiled.all()) {
+      const n = t.n;
+      const cells = n - 1;
+      let low = Infinity;
+      for (let i = 0; i < t.heights.length; i++) low = Math.min(low, t.heights[i]!);
+      if (low >= level + SHORE_MARGIN) continue;
+      const wet = new Uint8Array(cells * cells);
+      for (let iz = 0; iz < cells; iz++) {
+        for (let ix = 0; ix < cells; ix++) {
+          const i = iz * n + ix;
+          const lo = Math.min(t.heights[i]!, t.heights[i + 1]!, t.heights[i + n]!, t.heights[i + n + 1]!);
+          if (lo >= level + SHORE_MARGIN) continue;
+          for (let dz = -1; dz <= 1; dz++)
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = ix + dx;
+              const z = iz + dz;
+              if (x >= 0 && z >= 0 && x < cells && z < cells) wet[z * cells + x] = 1;
+            }
+        }
+      }
+      const vert = new Map<number, number>();
+      const vertex = (gx: number, gz: number): number => {
+        const key = gz * n + gx;
+        let id = vert.get(key);
+        if (id === undefined) {
+          id = positions.length / 3;
+          positions.push(t.x0 + gx * t.cell, 0, t.z0 + gz * t.cell);
+          vert.set(key, id);
+        }
+        return id;
+      };
+      for (let iz = 0; iz < cells; iz++)
+        for (let ix = 0; ix < cells; ix++) {
+          if (!wet[iz * cells + ix]) continue;
+          const a = vertex(ix, iz);
+          const b = vertex(ix + 1, iz);
+          const c = vertex(ix, iz + 1);
+          const d = vertex(ix + 1, iz + 1);
+          indices.push(a, b, c, b, d, c);
+        }
+    }
+    if (indices.length === 0) return;
+    const water = new Mesh("water", this.scene);
+    const normals = new Array<number>(positions.length).fill(0);
+    for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+    const vd = new VertexData();
+    vd.positions = positions;
+    vd.normals = normals;
+    vd.indices = indices;
+    vd.applyToMesh(water);
+    water.position.y = level;
+    const mat = new StandardMaterial("waterMat", this.scene);
+    mat.diffuseColor = new Color3(0.06, 0.18, 0.24);
+    mat.specularColor = new Color3(0.8, 0.85, 0.9);
+    mat.specularPower = 128;
+    mat.alpha = 0.85;
+    mat.backFaceCulling = false;
+    water.material = mat;
+    water.isPickable = false;
+    this.materials.push(mat);
+    this.water = water;
+  }
+
   private buildCollider(): void {
     const N = this.resolution;
     // Havok heightfield layout (verified with a ray probe, scripts/probes/hf-probe.ts): the samples are
@@ -761,7 +916,87 @@ export class Terrain {
     this.shape = shape;
   }
 
+  // ------------------------------------------------------------------ tiles
+
+  /** One static Havok heightfield per near tile (far tiles are out of reach behind the boundary wall: no collider). */
+  private buildTileColliders(tiled: TiledHeights): void {
+    const size = tiled.layout.tileSize;
+    for (const t of tiled.all()) {
+      if (!t.near) continue;
+      const n = t.n;
+      const data = new Float32Array(n * n);
+      for (let iz = 0; iz < n; iz++)
+        for (let ix = 0; ix < n; ix++) data[(n - 1 - iz) * n + ix] = t.heights[iz * n + ix]!;
+      const node = new TransformNode(`terrainBody${t.tx}_${t.tz}`, this.scene);
+      node.position.set(t.x0 + size / 2, 0, t.z0 + size / 2);
+      const body = new PhysicsBody(node, PhysicsMotionType.STATIC, false, this.scene);
+      const shape = new PhysicsShapeHeightField(size, size, n, n, data, this.scene);
+      shape.material = { friction: 0.8, restitution: 0 };
+      shape.filterMembershipMask = CollisionGroup.GROUND;
+      shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+      body.shape = shape;
+      this.tileBodies.push({ body, shape, node });
+    }
+  }
+
+  /** The render meshes: per tile one mesh per LOD from `minLod` up (a far tile only has its coarsest), linked with
+   *  addLODLevel (Babylon picks by the camera's distance to the tile, no per-frame code); all built here, none later. */
+  private buildTileMeshes(tiled: TiledHeights, minLod: number): void {
+    const L = tiled.layout;
+    const dists = this.spec.tiles!.lodDistances ?? TUNING.longMap.terrain.lodDistances;
+    const cull = this.spec.tiles!.cullDistance ?? TUNING.longMap.terrain.cullDistance;
+    const mat = new StandardMaterial("terrainMat", this.scene);
+    const palette = {
+      forest: new Color3(0.18, 0.3, 0.14),
+      canyon: new Color3(0.55, 0.32, 0.2),
+      grassland: new Color3(0.2, 0.3, 0.17),
+      city: new Color3(0.42, 0.41, 0.4),
+      alpine: new Color3(0.85, 0.87, 0.9),
+    };
+    mat.diffuseColor = palette[this.spec.surface];
+    mat.specularColor = new Color3(0.03, 0.03, 0.03);
+    this.materials.push(mat);
+    const build = (t: Tile, lod: number): Mesh => {
+      const stride = Math.max(1, Math.round(L.lods[lod]! / t.cell));
+      const data = tileMeshData(tiled, t, stride, skirtDepthFor(t.cell * stride));
+      const mesh = new Mesh(`terrain${t.tx}_${t.tz}_${lod}`, this.scene);
+      const vd = new VertexData();
+      vd.positions = data.positions;
+      vd.normals = data.normals;
+      vd.uvs = data.uvs;
+      vd.indices = data.indices;
+      vd.applyToMesh(mesh);
+      mesh.material = mat;
+      mesh.receiveShadows = true;
+      mesh.isPickable = false;
+      mesh.freezeWorldMatrix();
+      this.meshes.push(mesh);
+      return mesh;
+    };
+    for (const t of tiled.all()) {
+      if (!t.near) {
+        build(t, L.lods.length - 1).addLODLevel(cull, null); // far: the data is the coarsest spacing already
+        continue;
+      }
+      let master: Mesh | null = null;
+      for (let lod = minLod; lod < L.lods.length; lod++) {
+        const m = build(t, lod);
+        if (!master) master = m;
+        else master.addLODLevel(dists[lod - 1] ?? dists[dists.length - 1]!, m);
+      }
+      master?.addLODLevel(cull, null);
+    }
+  }
+
   dispose(): void {
+    for (const tb of this.tileBodies) {
+      tb.body.dispose();
+      tb.shape.dispose();
+      tb.node.dispose();
+    }
+    this.tileBodies.length = 0;
+    for (const m of this.meshes) m.dispose();
+    this.meshes.length = 0;
     this.body?.dispose();
     this.shape?.dispose();
     this.node?.dispose();

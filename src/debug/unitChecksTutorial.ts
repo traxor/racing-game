@@ -1912,9 +1912,9 @@ function v24Playground(r: UnitRecorder): void {
   r.eq("playground: skipping the playground step enters the mode", w2.dir.view.playground, true);
   // not in the old step list's other steps
   r.eq(
-    "playground: the script's playground step sits between scoreboard and finish",
+    "playground: the script's playground step sits between the last world hazard (rockfall, v31) and finish",
     TUTORIAL_STEPS.map((s) => s.id).slice(-3),
-    ["scoreboard", PLAYGROUND_STEP_ID, "finish"],
+    ["rockfall", PLAYGROUND_STEP_ID, "finish"],
   );
   r.eq("playground: the zone is the last one", TUTORIAL_ZONE_IDS[TUTORIAL_ZONE_IDS.length - 1], "playground");
 }

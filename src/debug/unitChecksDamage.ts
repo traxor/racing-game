@@ -244,7 +244,7 @@ function netDmgSuite(r: UnitRecorder): void {
   r.eq(
     "kind code order is the wire contract",
     [...DMG_KINDS],
-    ["missile", "rocket", "crash", "bullet", "spikes", "water"],
+    ["missile", "rocket", "crash", "bullet", "spikes", "water", "fall", "world"],
   );
   r.eq(
     "unknown kind codes map to null",

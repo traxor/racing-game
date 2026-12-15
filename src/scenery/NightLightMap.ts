@@ -25,6 +25,11 @@ export class NightLightHub {
   readonly frame: NightLightFrame = { originX: 0, originZ: 0, invWidth: 1, invHeight: 1 };
   /** 0 = day .. 1 = night; scales the lamp pools and the lit windows. */
   level = 0;
+  /** Rain (v31 WP5): the road's visual wetness 0..1 (the wet look's strength with `level`), the puddle threshold shift
+   *  (TrackShadingPlugin `trackRain.y`: 0 = the night look's puddles, below it none) and the ripple clock (s). */
+  rain = 0;
+  puddle = 0;
+  rainTime = 0;
   /** A day map's tunnel light map is installed (src/track/tunnelLightMap.ts: R sky, G lamp, B outdoor shade, A road height). */
   tunnelReady = false;
   /** The tunnel map's road-height decode: y = heightMin + A * heightRange. */

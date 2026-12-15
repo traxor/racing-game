@@ -102,6 +102,8 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:dumbFireSlopeSkyline",
   "weapons:dumbFireRear",
   "weapons:dumbFireAfterFlares",
+  "weapons:seekerOverCrest",
+  "weapons:hornetOverCrest",
   "weapons:gatlingHitsAhead",
   "weapons:gatlingBlockedByScenery",
   "weapons:gatlingRearWithLookBack",
@@ -369,6 +371,64 @@ async function dumbFire(
   );
 }
 
+const CREST_MAP = "iron-gorge"; // the most convex nearly straight stretch of the menu maps: a 1.3 m crest over the line
+
+/**
+ * A locked homing missile fired at a car beyond a crest: the straight line between them runs through the road. The missile keeps
+ * off the road (terrain floor, HomingMissile.keepOffTerrain) and still hits. Pinewood's most convex nearly straight stretch.
+ */
+async function overCrest(ctx: Ctx, r: Rec, item: "missile" | "hornet"): Promise<void> {
+  await withScene(
+    ctx,
+    2,
+    ({ d, session }) => {
+      const track = session.track;
+      const L = track.length;
+      const at = (a: number) => track.spotAt(((a % L) + L) % L, 0, 0);
+      const BACK = 45;
+      const AHEAD = 35;
+      let best = 0;
+      let bestBulge = -Infinity;
+      for (let a = 0; a < L; a += 5) {
+        const p0 = at(a - BACK);
+        const p1 = at(a + AHEAD);
+        let turn = Math.abs(p1.heading - p0.heading);
+        turn = Math.min(turn, 2 * Math.PI - turn);
+        if (turn > 0.15) continue;
+        // how far the crest stands above the chord from the shooter to the target
+        const t = BACK / (BACK + AHEAD);
+        const bulge = at(a).position.y - (p0.position.y + (p1.position.y - p0.position.y) * t);
+        if (bulge > bestBulge) {
+          bestBulge = bulge;
+          best = a;
+        }
+      }
+      r.range("the crest stands above the shooter-target line (m)", bestBulge, 1, 50);
+      const sp = at(best - BACK);
+      const tp = at(best + AHEAD);
+      d.teleportCar(0, sp.position.x, sp.position.z, sp.heading, 0);
+      d.teleportCar(1, tp.position.x, tp.position.z, tp.heading, 0);
+      d.advance(0.8);
+      d.giveItemTo(0, item);
+      press(d, 0);
+      const ms = session.liveMissiles();
+      r.ok("missiles in the air", ms.length > 0);
+      r.ok("locked on the car beyond the crest", ms.length > 0 && ms.every((m) => m.targetCar === session.racers[1]));
+      let minAbove = Infinity;
+      for (let t = 0; t < 3 && session.liveMissiles().length > 0; t += DT) {
+        d.advance(DT);
+        for (const m of session.liveMissiles()) {
+          const p = m.position;
+          minAbove = Math.min(minAbove, p.y - track.heightAt(p.x, p.z, p.y));
+        }
+      }
+      r.range("lowest height over the road on the way (m)", minAbove, 0.15, 5);
+      r.ok("the car beyond the crest was hit", hits(d, 1) >= 1, String(hits(d, 1)), ">= 1");
+    },
+    CREST_MAP,
+  );
+}
+
 /** Runs the weapons scenarios whose names match `filter`. */
 export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
@@ -391,6 +451,9 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
   await run("weapons:dumbFireSlopeSkyline", (r) => dumbFire(ctx, r, "skyline-loop", "high"));
   await run("weapons:dumbFireRear", (r) => dumbFire(ctx, r, "pinewood-ridge", "slope", { back: true }));
   await run("weapons:dumbFireAfterFlares", (r) => dumbFire(ctx, r, "test-oval", "slope", { flares: true }));
+  // a locked Seeker / Hornet swarm over a crest keeps off the road and still hits
+  await run("weapons:seekerOverCrest", (r) => overCrest(ctx, r, "missile"));
+  await run("weapons:hornetOverCrest", (r) => overCrest(ctx, r, "hornet"));
 
   // A dart hits a car straight ahead for about 15 HP, three of them for about 45.
   await run("weapons:dartHitsAhead", async (r) => {

@@ -202,7 +202,9 @@ export class NightLights {
   setActive(on: boolean): void {
     if (!this.tunnelMode || this.disposed || this.active === on) return;
     this.active = on;
-    for (const l of this.ownLights) l.setEnabled(on);
+    // The lights stay enabled: Light.setEnabled re-syncs every mesh's light list and marks all of them light-dirty
+    // (~9600 marks, a ~50 ms frame at each tunnel approach on Thames Reach). Off = intensity 0 and the pools hidden
+    // (below), so the shader variant never changes (measured: no fps cost for the idle lights).
     if (on) this.particles?.setFlashSink(this.sink);
     else {
       this.particles?.setFlashSink(null);

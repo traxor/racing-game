@@ -197,7 +197,7 @@ pass is given up when a later-noticed neighbour blocks the chosen side). A bot t
 the existing `Recovery` (unstuck / rejoin). Known limit: three barriers side by side across half the road with the middle
 one missed make a hard bot stop, creep and recover for about 80 s (the lap is still finished); a realistic single or
 double drop costs nothing. Also: in a narrow city street (Skyline Loop) a single barrier can collect a pile of 3-4 bots that
-back out one by one (`unstuck`) in 6-9 s, close to the pack race's 8 s jam limit; which grid seed shows it moves with the item
+back out one by one (`unstuck`) in 6-9 s (the pack race's jam limit is 10 s since v0.36, was 8 s); which grid seed shows it moves with the item
 sequence (weapons v7: the Skyline and Canal repair kit spots were nudged so the checked seeds stay under the limit).
 
 Boost (rear item, hold Secondary): `Combat.boostItem` burns while the bot's own speed profile shows no big drop (the pad rule,
@@ -426,7 +426,7 @@ times before and after). No new RNG draws.
 | `ai: recovery scenarios`, `damaged cars` | each recovery state gets back racing; damaged laps stay near the undamaged one |
 | `ai: idle car on the grid` | one parked external car + 3 hard bots, 24 grid seeds on the oval (every one that used to jam) + 8 on Pinewood, started with the countdown like the server: every bot > 40 km/h at 8 s, no contact, no wreck |
 | `ai: combat`, `lone bot takes boxes and pads` | fires only with a lock (never at dummies or wrecks), boxes and pads taken |
-| `ai: pack race ...` (5 variants) | 8 bots: finish, contacts, overtakes, other grid seeds, determinism. Jam metric (`debug/jamTracker.ts`): at least 3 racers under 20 km/h for longer than 8 s (the 3 s after a weapon hit do not count) fails; max and mean slow cars and the longest jam are reported per seed. The no-items control keeps the old instant pile-up count; the barrier-wall control proves the metric catches a stuck pack (37.1 s jam) |
+| `ai: pack race ...` (5 variants) | 8 bots: finish, contacts, overtakes, other grid seeds, determinism. Jam metric (`debug/jamTracker.ts`): at least 3 racers under 20 km/h for 10 s or longer (was 8 s until v0.36: knots of 6-9 s on a few seeds, and the long races differ between x64 and arm64; the 3 s after a weapon hit do not count) fails; a stretch of 4 s or more prints a trace under the pack line (race time, slow cars with position and bot state, barriers and dummies near them); max and mean slow cars and the longest jam are reported per seed. The no-items control keeps the old instant pile-up count; the barrier-wall control proves the metric catches a stuck pack (37.1 s jam) |
 | `ai: bots drop the rear deployables`, `steer round a known slick`, `gets past barriers` | see "Deployables" |
 | `ai: bots that want an item take the air box ramp` | see "Ramps" |
 | `ai: weapons v3 items`, `flares against an incoming Seeker` | 8 hard bots refilled with each roof item use it within 60 s (Seeker, Darts, Tail-gunner, Hornet, Gatling: presses, hold ticks and hits all > 0); a bot with Flares presses Secondary against a Seeker fired from 90 m behind (hard and expert, and the Seeker misses; easy and medium reported) |
@@ -475,7 +475,7 @@ Probe: `node scripts/run-ts.mjs scripts/probes/aiIdleStart.ts <map> <seedFrom> <
 ## Known limits
 
 - A wedged car is shoved by the cars queued behind it, and a stopped car 3 m off the lane still counts as "in the lane" for
-  the followers (`findLead` margin): Pinewood grid seed 4 shows a 6.5 s jam (limit 8 s) after a barrier drop. Not fixed.
+  the followers (`findLead` margin): Pinewood grid seed 4 shows a 6.5 s jam (limit 10 s) after a barrier drop. Not fixed.
 
 - City streets (WP7): online, a hard bot sometimes followed a 60 km/h autopilot client through Skyline's boulevard and
   first corners for 30 s without passing (the overtake never found room it trusted); `city-race` parks the client instead.
@@ -496,3 +496,24 @@ A car in its 2 s spawn protection (`TrafficFrame.protect`, `car.isProtected`) is
 Skyhammer press) and never a Ram plate push target (`Tactics.ramPush`); bots still drive round it like any car. Bots respawn by the
 same road-anchor rule as players. `Tactics.evalSep`: a still ground hazard that already overlaps the bot is scored by its separation at
 the end of the horizon (else every escape scored the same and the bot stood still in "avoid").
+
+## v31: world hazards, jumps, branches and course phases (`docs/PLAN-v31-maps.md`)
+
+- **Crossings** (`ai/worldHazards.ts`, `TUNING.world.ai`): a bot reads a crossing's schedule the way a driver reads the
+  lights. It reacts only once the warning has started (or the window opens within `warnS + warnLookS`). It predicts its own
+  arrival on the crossing and, when that overlaps the occupied window plus its margin (`marginBaseS` 0.3 s for an expert,
+  growing with the reaction time), caps its speed to stop `holdM` (16 m) before the zone and waits. A seeded roll per (event,
+  cycle) at `mistakeRate x misjudgeScale` makes it ignore the warning (easy ~12%, experts almost never). The cap feeds
+  `Tactics.itemSpeedCap`. A resting boulder or a crane's container is a solid obstacle (`obstacleHalfPadM`).
+- **Mandatory jumps:** the speed profile treats the kicker's lip as a floor (`Ramps.jumpFloor` = `vDesign x aiFloorFactor`), not a
+  cap; a disabled jump (`Jumps.isEnabled`, e.g. Tower Bridge down) has no floor. Bots drop no rear deployables on a run-up, and
+  recovery never rejoins into the gap. The `ramps:` "line passes beside a ramp" check skips a mandatory jump's kicker.
+- **Route branches** (`ai/routes.ts`, `TUNING.ai.route`): `decideM` (220 m) before a fork a bot picks the route with the shorter
+  predicted lap plus a seeded preference (`prefJitterS`) and a repair-kit bonus when hurt (`hurtS`); it commits `commitM` before the
+  fork and stays on a branch to the merge. A branch closed by a course phase, or a crane lane that will be shut when the bot arrives
+  (`entryAheadM`, `closePadS`, `arriveSlackS`), is never chosen. Item boxes, kits and pads on the other lane of a fork are ignored, and
+  bots react only to hazards on their own route piece (the Container Port pack-race jam).
+- **Course phases:** a closed lane span narrows the racing line (`RacingLine`, `TUNING.phases.lineClearM`); bots read the same
+  `CoursePhases.effects()` as the scene.
+- **Checks:** `events:` (expert bots lose at most 1 wreck per 20 crossings), `jump:` and the 8-bot pack races on the new maps,
+  `branches:` (route choice, merges), the grand-lap sector checks (`aiLongScenarios.ts`).

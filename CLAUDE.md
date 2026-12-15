@@ -4,7 +4,7 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v30, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v31, `docs/PLAN-v*.md`) are done:
 - **UI v30 (`docs/PLAN-v30-ui.md`):** name **Lane War: Hostile Overtake** (`ui/theme.ts` `GAME_NAME` / `GAME_TAGLINE`; earlier pick Tyre Fire); self-hosted OFL fonts (`public/assets/fonts/`: Saira Stencil One display,
   Saira Condensed UI), tokens `--tf-*` in `src/ui/theme.css` mirrored for Babylon GUI in `src/ui/theme.ts` (the HUD loads the
   faces before it is built: `ui/hud/hudFontReady.ts`). Single player and the online lobby are ONE race-setup screen
@@ -16,11 +16,61 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   track voting (additive protocol: `chat` / `chatHistory`, `vote`, `LobbyPlayer.vote`; `server/chat.ts` cleaning, rate limit,
   history; netsim `chatNet`, `voteNet`); a local chat mute per player (row menu, by id and name: kept over a rejoin, `ChatFeed.syncMuted`). Online results return to the lobby by themselves after `TUNING.race.resultsToLobbySeconds` (8 s). Debug fixtures `?debug&uifixture=<name>` (`ui/menu/uiFixtures.ts`) and the screenshot
   harness `npm run ui-shots` (needs `npm run dev`; `scripts/ui-shots.mjs`, playwright-core, SwiftShader WebGL).
+- **Maps v31 (`docs/PLAN-v31-maps.md`): live hazards and long laps.** Six more menu maps and the systems behind them:
+  - **World events** (`MapDefinition.events`: `TrainEventSpec`, `AircraftEventSpec`, `BasculeEventSpec`, `CraneEventSpec`): a pure
+    schedule from the world seed and the tick (`race/worldEventMath.ts`: period, jitter, warning and occupied windows), run by
+    `race/WorldHazards.ts` (one ANIMATED Havok body per moving part, posed before the physics step; a lethal contact above
+    `TUNING.world.lethalSpeedMs` wrecks the car, `HitKind` "world", spawn protection still saves it). Crossings have lights and
+    barriers, a horn / jet cue and a HUD warning (`race/hazardWarnings.ts`, `ui/hud/HazardWarning.ts`: `TRAIN 4s`, `AIRCRAFT`,
+    `CRANE 2s`). **Rockfall** (`MapDefinition.rockfall`, `race/Rockfall.ts`, pure): rumble + landing reticle, ballistic boulders
+    that wreck, then rest as shatterable obstacles; a blast near the cliff (`triggerByBlast`) starts a fall credited to the shooter.
+    Nothing is replicated but `worldHit`, `rockfall` and the snapshot `rocks` list. Bots read the schedule like the lights
+    (`ai/worldHazards.ts`). Effects `WorldEventFx`, `RockfallFx`, models `effects/worldModels.ts`.
+  - **Mandatory jumps** (`MapDefinition.jumps`, `track/jumps.ts` + `race/Jumps.ts`): a kicker and a landing over a gap with a
+    fall zone ("fell" wreck, respawn before the run-up); `vDesign` clears the gap for the slowest drivable car (Bulwark, damaged
+    engine) with a launch assist on the run-up; bots take the lip as a speed floor; `RampSpec.whileJump` = a ramp that exists only
+    while its jump is enabled (Tower Bridge half raised). **Force zones** (`race/ForceZones.ts`: jet blast, wake, crosswind, spray).
+    **Rain** (`theme.weather.rain`, `effects/Rainfall.ts` overlay + lens drops `GraphicsConfig.rainLens`, `RainWorld`, wet grip and
+    aquaplaning in puddles `vehicle/wetGrip.ts`). **Course phases** (`MapDefinition.phases`, `race/CoursePhases.ts` pure +
+    `PhaseRuntime`: lane closures, surface changes and closed branches by leader lap / time / event; net `phase` event + snapshot
+    `phases`). **Route branches** (`MapDefinition.branches`, `track/branches.ts`, `RoadNet`, `routeViews`: a second road between two
+    lap distances, mapped lap distance so gates / standings / anchors work; bots choose per pass, `ai/routes.ts`; a respawn on a
+    closed lane takes the open one, `roadAnchor.openRoute`).
+  - **Long maps** (WP7): tiled terrain with per-tile LOD and colliders only near the road (`TerrainSpec.tiles`,
+    `track/TerrainTiles.ts`), HUD sectors and an overview (`ui/hud/sectorModel.ts`, `overviewModel.ts`), a sun that sinks over the race
+    (`theme.sunSweep`) and a dusk-to-night blend (`effects/nightBlend.ts`); warm-up dedupes by shader variant (`warmVariantKey`).
+    Grand maps default to 1 lap; phones use the reduced-detail profile.
+  - **Maps:** **Container Port** (~1.6 km, ~55 s, 6 laps: container canyons as two-lane branches, gantry cranes that drop a
+    container across a lane, straddle carriers, a figure eight over a container bridge with a half-width kicker);
+    **Iron Gorge** (~4.6 km, ~1:57: three level crossings, quarry rockfall and a lap-2 blast that closes a lane (a boulder pile with straight tapers: `"debris"` closures draw as rubble,
+    `closeLane.innerEnd` slants the edge), a rock tunnel and a
+    mandatory jump over the collapsed bridge; the railway runs level through crossing 3 in cuttings (`TerrainSpec.cuts`) and two
+    tunnels whose lit mouths end in a solid dark wall); **Meridian International** (airport, 5.4 km, ~2:11: taxiway crossings with
+    airliners, a lethal landing that rolls out along the runway straight (`AircraftEventSpec.rollout`, bots move beside it), jet
+    blast and wake zones, open run-off without barriers (`barriers: false`) and hand-placed gates, hangar and terminal sections); **Thames Reach** (London in the
+    rain from OSM at 0.85 scale with four strip cuts, ~3:02, 2 laps: Westminster, Trafalgar, the Embankment, Tower Bridge as a
+    bascule with a half-raised mandatory jump, Blackfriars branch B, Tooley Street viaducts; 12+ landmark models,
+    `scenery/LandmarkModelsLondon.ts`); **Five Boroughs** (Manhattan and DUMBO at dusk from OSM at 0.9 scale, six strip cuts,
+    16.7 km, ~6:50, 1 lap: two forks (Madison Square, Times Square), Brooklyn and Manhattan bridges, DUMBO freight crossings, the
+    FDR construction-gap jump, night falls over the race; `scenery/landmarks/newYork*.ts`); **The Long Haul** (grand, ~15 km,
+    ~5:00-5:10, 1 lap: coast with a flooding road and a headland branch, forest climb into rain, snowy summit with rockfall, ice,
+    a tunnel and a gorge jump, valley descent). City data: `node scripts/city-osm.mjs <london|newyork> fetch|build` (configs in
+    `scripts/cities/`, ODbL credit).
+  - Checks: `unit:` world / events / rain / branches / long map / per-map suites, `events:`, `rockfall:`, `jump:`, `branches:`, `phases:`, `thames:`,
+    `meridian:`, `gorge:` scenarios, grand-lap sector checks (`aiLongScenarios.ts`), `balance:` on every menu map (the under-fire
+    model counts 3 hits per minute, so long laps weigh like short ones), netsim per map (`worldEventsNet`, `branchNet`,
+    `ironGorgeNet`, `longHaulNet`, `container-port-race`, ...). Dev maps `events-test`, `jump-test`, `rain-test`, `branch-test`,
+    `long-test`, `nyc-landmarks`.
+  - **WP14:** menu map cards show size (Sprint / Circuit / Grand), lap time and hazard icons, and the track rail lists them in a fixed mixed order of sizes and settings (`maps/index.ts` `MAPS`, dev maps last)
+    (`ui/menu/mapCard.ts`, `hazardIcons.ts`); tutorial chapter 7 "World hazards" on Training Grounds (a timed level crossing, a
+    puddle, a 28 m mandatory jump, a rockfall; `TUTORIAL_VERSION` 4, objective `reach`); `PROTOCOL_VERSION` 13 (the v31 wire
+    additions). Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep
+    does not move the sky image; Tower Bridge only lowers / half raises; no dedicated granite river wall in London.
 - **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
   `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
-- **Six maps** in the menu (plus the flat test oval, a dev map since v13: debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
+- **Twelve maps** in the menu: the six below plus the six v31 maps (next entry; dev maps: the flat test oval since v13 and the v31 test maps, debug mode only); Pinewood Ridge (hills, banked hairpin, bridge crossover, lake); Sunset Canyon (sweepers, canyon walls);
   Canal Quarter (city, golden hour: squared corners, old-town alleys, a fountain loop, a plaza chicane, the harbour
   sweeper and a drawbridge jump over a canal: `maps/canalQuarter.ts`, a kicker with a deck gap, `RampSpec.gap`);
   Skyline Loop (city at night, hard: `maps/skylineLoop.ts`, a cloverleaf figure eight: a banked 270 degree spiral climbs
@@ -124,7 +174,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   unlocked homing missile flies straight and holds its height over the terrain (`weapons/dumbFire.ts`); Chain shot span 5 m with a launch
   cue and a clearer look; the Grapple is a harpoon on a cable (no trail); explosions add opaque black smoke and visual debris
   (`effects/Debris.ts`, pure `debrisMath.ts`, `violentScale` floor for small blasts; presentation only).
-- **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six menu maps 2 each, the dev and
+- **Repair kits (weapons v7 step 6, `docs/WEAPONS.md`):** `MapDefinition.repairKits` (the six pre-v31 menu maps 2 each, the dev and
   tutorial maps 1, hand placed, off the racing line, never in item rows / flight zones / on pads): single pickups, much sparser than item boxes,
   that FULLY repair the car (HP to the class max, all part damage 0; `CarHealth.repairKit()`, `pickups/RepairKit.ts`,
   respawn `TUNING.repair.respawnS` 45 s). A full-HP undamaged or wrecked car drives through. HUD green flash + "+REPAIR",
@@ -302,11 +352,11 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `damageCompleteness`), `npm run netsim` (`damageNet`, `latencyNet`).
 - **Tutorial (v16, `docs/PLAN-v16-tutorial.md`):** Main menu > Tutorial (also a one-time "New here?" card on Single Player,
   Settings > Controls > Play tutorial, `?tutorial`). An offline `RaceSetup.mode "tutorial"` on the hidden map Training Grounds
-  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 40 steps in 6 chapters
+  (`maps/trainingGrounds.ts`: in `ALL_MAPS` via `TUTORIAL_MAPS`, in neither menu list; `MapDefinition.tutorialZones`). The 45 steps in 7 chapters
   (chapter 4 = front items: Front fire, harpoon, break free, anchor on a marked post `MapDefinition.posts`, Ram plate)
   live in `src/tutorial/script.ts` as data. They teach driving, handling, all 17 items on parked dummies, and survival. A player who finished it
   earlier sees a one-time "New items" card on the main menu (`UserSettings.tutorialSeenVersion` < `TUTORIAL_VERSION`) that starts the short
-  `RaceSetup.tutorialRun "newItems"` (only the steps added since the version the player has seen: `TutorialStep.since`, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`; v23 steps = 2, Skyhammer = 3). Rear items
+  `RaceSetup.tutorialRun "newItems"` (only the steps added since the version the player has seen: `TutorialStep.since`, `newItemSteps(seenVersion)`, `RaceSetup.tutorialSince`; v23 steps = 2, Skyhammer = 3, v31 World hazards = 4). Rear items
   are used on the Rookie, an unarmed sparring car (racer 1, `RacerSpec.noPickups`, `tutorial/rookieDriver.ts`) that follows the
   player's own path.
   `tutorial/TutorialDirector.ts` runs in the sim tick. A freeze (`RaceSession.setFrozen`, separate from pause; eased time scale

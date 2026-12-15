@@ -18,6 +18,7 @@ import {
   isNetEventV23,
   isNetHazard,
   isNetHole,
+  isNetRock,
   isNetMe,
   isNetSmoke,
   isNetChain,
@@ -139,6 +140,7 @@ export class NetClient implements ReplicaSource {
   private _racers: readonly NetRacer[] = [];
   private _myIndex = -1;
   private _mapId = "";
+  private _worldSeed: number | undefined = undefined;
   private _laps = 0;
   private _result: RaceResult | null = null;
   private _racing = false;
@@ -211,6 +213,10 @@ export class NetClient implements ReplicaSource {
   }
   get mapId(): string {
     return this._mapId;
+  }
+  /** v31: the race's world seed from `raceStart` (undefined: an older server). */
+  get worldSeed(): number | undefined {
+    return this._worldSeed;
   }
   get laps(): number {
     return this._laps;
@@ -584,6 +590,7 @@ export class NetClient implements ReplicaSource {
     this.watchStopped = false;
     this._myIndex = this._spectating ? -1 : msg.racers.findIndex((r) => r.playerId === this._playerId);
     this._mapId = msg.mapId;
+    this._worldSeed = msg.worldSeed;
     this._laps = msg.laps;
     this._result = null;
     this.snaps = [];
@@ -630,6 +637,11 @@ export class NetClient implements ReplicaSource {
     // hazards come from our own server; still never trust the shape of a list the replica indexes into
     s.hazards = Array.isArray(s.hazards) ? s.hazards.filter(isNetHazard) : [];
     s.holes = Array.isArray(s.holes) ? s.holes.filter(isNetHole) : [];
+    if (s.rocks !== undefined) {
+      const ok = Array.isArray(s.rocks) ? s.rocks.filter(isNetRock) : [];
+      if (ok.length > 0) s.rocks = ok;
+      else delete s.rocks;
+    }
     // v23 lists (additive: absent while empty, and from a server that predates them): malformed entries are dropped, never indexed
     if (s.tethers !== undefined) {
       const ok = Array.isArray(s.tethers) ? s.tethers.filter(isNetTether) : [];
@@ -640,6 +652,11 @@ export class NetClient implements ReplicaSource {
       const ok = Array.isArray(s.smoke) ? s.smoke.filter(isNetSmoke) : [];
       if (ok.length > 0) s.smoke = ok;
       else delete s.smoke;
+    }
+    if (s.phases !== undefined) {
+      const ok = Array.isArray(s.phases) ? s.phases.filter((p): p is string => typeof p === "string" && p.length < 64) : [];
+      if (ok.length > 0) s.phases = ok.slice(0, 32);
+      else delete s.phases;
     }
     if (s.chains !== undefined) {
       const ok = Array.isArray(s.chains) ? s.chains.filter(isNetChain) : [];

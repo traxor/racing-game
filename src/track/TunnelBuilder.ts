@@ -159,7 +159,8 @@ export class TunnelBuilder {
         this.buildTube(i0, i1, dims);
         this.buildLamps(sp, t, dims);
         this.buildNiches(i0, i1, dims);
-        this.buildCap(i0, i1, dims);
+        if (dims.building) this.buildShell(i0, i1, dims);
+        else this.buildCap(i0, i1, dims);
       }
     }
     if (this.shape && this.body) this.body.shape = this.shape;
@@ -183,6 +184,12 @@ export class TunnelBuilder {
     const sp = this.sp;
     const k = sp.wrap(i);
     return [sp.rx[k]! * dl + sp.ux[k]! * dlift, sp.ry[k]! * dl + sp.uy[k]! * dlift, sp.rz[k]! * dl + sp.uz[k]! * dlift];
+  }
+
+  private upOf(i: number): V3 {
+    const sp = this.sp;
+    const k = sp.wrap(i);
+    return [sp.ux[k]!, sp.uy[k]!, sp.uz[k]!];
   }
 
   private tangent(i: number): V3 {
@@ -399,6 +406,130 @@ export class TunnelBuilder {
     const mesh = this.keep(g.build("tunnelNiches", this.scene), false);
     mesh.metadata = { noSunShadow: true };
     this.concrete.push(mesh);
+  }
+
+  // ------------------------------------------------------------------ building shell (TunnelSpec.build "building")
+
+  /** Wall bands of a building's outer face: [lift from, lift to, colour], bottom to the roof edge. */
+  private shellBands(d: TunnelDims, edge: number): [number, number, V3][] {
+    if (d.look === "terminal") {
+      return [
+        [-0.4, 1.1, [0.5, 0.5, 0.5]],
+        [1.1, d.height - 1.4, [0.16, 0.24, 0.32]], // the glass front
+        [d.height - 1.4, edge, [0.9, 0.9, 0.88]],
+      ];
+    }
+    if (d.look === "arcade") {
+      return [
+        [-0.4, 0.9, [0.42, 0.42, 0.44]],
+        [0.9, d.height - 0.8, [0.22, 0.34, 0.5]],
+        [d.height - 0.8, edge, [0.7, 0.7, 0.72]],
+      ];
+    }
+    // hangar: pale cladding with a dark skirt and a red stripe
+    return [
+      [-0.4, 1.0, [0.38, 0.38, 0.4]],
+      [1.0, d.height * 0.55, [0.8, 0.82, 0.84]],
+      [d.height * 0.55, d.height * 0.55 + 0.35, [0.62, 0.2, 0.18]],
+      [d.height * 0.55 + 0.35, edge, [0.84, 0.86, 0.88]],
+    ];
+  }
+
+  /** The outer shell of a building tunnel: two outer walls in colour bands, a roof slab with a small overhang and the
+   *  two end faces (the wall columns beside the opening and the header over it). One merged vertex-coloured mesh. */
+  private buildShell(i0: number, i1: number, d: TunnelDims): void {
+    const sp = this.sp;
+    const T = TUNING.track.tunnel;
+    const g = new Geo();
+    const roofTop = d.height + T.buildingRoofM;
+    const edgeTop = roofTop - 0.45;
+    const over = T.buildingOverhangM;
+    const rows: number[] = [];
+    for (let i = i0; i < i1; i += 4) rows.push(i);
+    rows.push(i1);
+    const bands = this.shellBands(d, edgeTop);
+    const roofCol: V3 = d.look === "terminal" ? [0.78, 0.78, 0.8] : [0.6, 0.62, 0.64];
+    const under: V3 = [0.5, 0.5, 0.5];
+    const strip = (
+      ia: number,
+      ib: number,
+      la: number,
+      lb: number,
+      ya: number,
+      yb: number,
+      n: V3,
+      col: V3,
+      sa: number,
+      sb: number,
+    ): void => {
+      const a = g.vertex(this.pt(ia, la, ya), n, [sa / 4, ya / 4], col);
+      const b = g.vertex(this.pt(ia, la, yb), n, [sa / 4, yb / 4], col);
+      const c = g.vertex(this.pt(ib, lb, ya), n, [sb / 4, ya / 4], col);
+      const e = g.vertex(this.pt(ib, lb, yb), n, [sb / 4, yb / 4], col);
+      g.quad(a, b, c, e, n);
+    };
+    let sAcc = 0;
+    for (let r = 0; r + 1 < rows.length; r++) {
+      const ia = rows[r]!;
+      const ib = rows[r + 1]!;
+      const sNext = sAcc + (ib - ia) * sp.ds;
+      const Wa = tunnelHalfWidth(sp.hw[sp.wrap(ia)]!, d) + d.thickness;
+      const Wb = tunnelHalfWidth(sp.hw[sp.wrap(ib)]!, d) + d.thickness;
+      const up = this.upOf(ia);
+      const down: V3 = [-up[0], -up[1], -up[2]];
+      for (const side of [-1, 1]) {
+        const out = this.dirAt(ia, side, 0);
+        for (const [y0, y1, col] of bands) strip(ia, ib, side * Wa, side * Wb, y0, y1, out, col, sAcc, sNext);
+        // the underside of the overhang (faces down) and its edge face
+        const a0 = g.vertex(this.pt(ia, side * Wa, edgeTop), down, [0, 0], under);
+        const a1 = g.vertex(this.pt(ia, side * (Wa + over), edgeTop), down, [0, 1], under);
+        const b0 = g.vertex(this.pt(ib, side * Wb, edgeTop), down, [1, 0], under);
+        const b1 = g.vertex(this.pt(ib, side * (Wb + over), edgeTop), down, [1, 1], under);
+        g.quad(a0, a1, b0, b1, down);
+        strip(ia, ib, side * (Wa + over), side * (Wb + over), edgeTop, roofTop, out, [0.86, 0.86, 0.86], sAcc, sNext);
+      }
+      const r0 = g.vertex(this.pt(ia, -(Wa + over), roofTop), up, [0, 0], roofCol);
+      const r1 = g.vertex(this.pt(ia, Wa + over, roofTop), up, [1, 0], roofCol);
+      const r2 = g.vertex(this.pt(ib, -(Wb + over), roofTop), up, [0, 1], roofCol);
+      const r3 = g.vertex(this.pt(ib, Wb + over, roofTop), up, [1, 1], roofCol);
+      g.quad(r0, r1, r2, r3, up);
+      sAcc = sNext;
+    }
+    // end faces
+    const wallCol: V3 = [0.78, 0.8, 0.82];
+    const lintel: V3 =
+      d.look === "hangar" ? [0.22, 0.22, 0.25] : d.look === "terminal" ? [0.2, 0.28, 0.36] : [0.3, 0.38, 0.5];
+    // the lintel band stops at the roof edge: above edgeTop it would poke through the roof and its wall face would fold back
+    // over it in the same plane (z-fighting)
+    const lintelTop = Math.min(d.height + 1.4, edgeTop);
+    for (const [i, sign] of [
+      [i0, -1],
+      [i1, 1],
+    ] as const) {
+      const t = this.tangent(i);
+      const n: V3 = [t[0] * sign, t[1] * sign, t[2] * sign];
+      const W = tunnelHalfWidth(sp.hw[sp.wrap(i)]!, d);
+      const WO = W + d.thickness;
+      const face = (la: number, lb: number, ya: number, yb: number, yc: number, yd: number, col: V3): void => {
+        // a quad between lateral la (lifts ya..yb) and lateral lb (lifts yc..yd)
+        const a = g.vertex(this.pt(i, la, ya), n, [0, 0], col);
+        const b = g.vertex(this.pt(i, la, yb), n, [0, 1], col);
+        const c = g.vertex(this.pt(i, lb, yc), n, [1, 0], col);
+        const e = g.vertex(this.pt(i, lb, yd), n, [1, 1], col);
+        g.quad(a, b, c, e, n);
+      };
+      for (const side of [-1, 1]) face(side * W, side * WO, -0.4, edgeTop, -0.4, edgeTop, wallCol);
+      const arch = tunnelProfile(W, d, ARCH_VISUAL).filter((p) => p.lift >= d.wallH - 1e-6);
+      for (let k = 0; k + 1 < arch.length; k++) {
+        const p = arch[k]!;
+        const q = arch[k + 1]!;
+        face(p.l, q.l, p.lift, lintelTop, q.lift, lintelTop, lintel);
+        if (edgeTop - lintelTop > 0.01) face(p.l, q.l, lintelTop, edgeTop, lintelTop, edgeTop, wallCol);
+      }
+    }
+    const mesh = this.keep(g.build("buildingShell", this.scene));
+    this.concrete.push(mesh);
+    this.shadowCasters.push(mesh);
   }
 
   // ------------------------------------------------------------------ cap and portals

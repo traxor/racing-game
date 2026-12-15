@@ -8,9 +8,56 @@
 import type { LandmarkKind, LandmarkSpec } from "../maps/types";
 import { DEFAULT_PASSAGE, LANDMARK_NOMINAL, SLOTTET_ARC, modelFrame, slottetArcPoints } from "../track/landmarks";
 import { Soup } from "./CityGeometry";
+import { buildNewYorkModel, isNewYorkKind } from "./landmarks/newYork";
 import type { V3 } from "./CityGeometry";
+import {
+  countyHall,
+  gherkin,
+  somersetHouse,
+  cleopatrasNeedle,
+  hmsBelfast,
+  towerOfLondon,
+  horseGuards,
+  admiraltyArch,
+  brickViaduct,
+  millenniumBridge,
+  cenotaph,
+  walkieTalkie,
+  cheesegrater,
+  btTower,
+  londonEye,
+  monument,
+  nationalGallery,
+  nelsonsColumn,
+  palaceOfWestminster,
+  shard,
+  stPauls,
+  tateModern,
+  towerBridge,
+  westminsterAbbey,
+} from "./LandmarkModelsLondon";
 
-export const LANDMARK_MATS = ["brick", "red", "sand", "cream", "grey", "copper", "tin", "gold", "glass"] as const;
+// New York adds steel (stainless / bare metal), blue (painted bridge steel), curtain (modern glass walls, no lit windows),
+// lit (warm emissive: floodlit crowns, lit signs) and three LED screen colours (red, blue, green), see src/scenery/Landmarks.ts.
+export const LANDMARK_MATS = [
+  "brick",
+  "red",
+  "sand",
+  "cream",
+  "grey",
+  "copper",
+  "tin",
+  "gold",
+  "glass",
+  "steel",
+  "blue",
+  "curtain",
+  "lit",
+  "ledR",
+  "ledB",
+  "ledG",
+  "white",
+] as const;
 export type LandmarkMat = (typeof LANDMARK_MATS)[number];
 export type ModelSoups = Record<LandmarkMat, Soup>;
 
@@ -53,7 +100,7 @@ interface Row {
 const wallLen = (w: Wall): number => Math.hypot(w.x1 - w.x0, w.z1 - w.z0);
 
 /** The four walls of an axis-aligned rectangle: front (-v), back (+v), right (+u), left (-u). */
-function rect(cx: number, cz: number, hu: number, hv: number): { front: Wall; back: Wall; right: Wall; left: Wall } {
+export function rect(cx: number, cz: number, hu: number, hv: number): { front: Wall; back: Wall; right: Wall; left: Wall } {
   return {
     front: { x0: cx - hu, z0: cz - hv, x1: cx + hu, z1: cz - hv, nx: 0, nz: -1 },
     back: { x0: cx + hu, z0: cz + hv, x1: cx - hu, z1: cz + hv, nx: 0, nz: 1 },
@@ -67,7 +114,7 @@ function bays(len: number, count: number, margin: number): { step: number } {
   return { step: (len - 2 * margin) / count };
 }
 
-class M {
+export class M {
   readonly s: ModelSoups;
   constructor(readonly opt: ModelOptions) {
     const s = {} as ModelSoups;
@@ -1296,6 +1343,80 @@ export function buildModel(kind: LandmarkKind, opt: ModelOptions): ModelSoups {
     case "klaraKyrka":
       klaraKyrka(m);
       break;
+    case "palaceOfWestminster":
+      palaceOfWestminster(m);
+      break;
+    case "towerBridge":
+      towerBridge(m);
+      break;
+    case "londonEye":
+      londonEye(m);
+      break;
+    case "nelsonsColumn":
+      nelsonsColumn(m);
+      break;
+    case "westminsterAbbey":
+      westminsterAbbey(m);
+      break;
+    case "stPauls":
+      stPauls(m);
+      break;
+    case "monument":
+      monument(m);
+      break;
+    case "countyHall":
+      countyHall(m);
+      break;
+    case "nationalGallery":
+      nationalGallery(m);
+      break;
+    case "tateModern":
+      tateModern(m);
+      break;
+    case "shard":
+      shard(m);
+      break;
+    case "gherkin":
+      gherkin(m);
+      break;
+    case "somersetHouse":
+      somersetHouse(m);
+      break;
+    case "cleopatrasNeedle":
+      cleopatrasNeedle(m);
+      break;
+    case "hmsBelfast":
+      hmsBelfast(m);
+      break;
+    case "towerOfLondon":
+      towerOfLondon(m);
+      break;
+    case "horseGuards":
+      horseGuards(m);
+      break;
+    case "admiraltyArch":
+      admiraltyArch(m);
+      break;
+    case "brickViaduct":
+      brickViaduct(m);
+      break;
+    case "millenniumBridge":
+      millenniumBridge(m);
+      break;
+    case "cenotaph":
+      cenotaph(m);
+      break;
+    case "walkieTalkie":
+      walkieTalkie(m);
+      break;
+    case "cheesegrater":
+      cheesegrater(m);
+      break;
+    case "btTower":
+      btTower(m);
+      break;
+    default:
+      if (isNewYorkKind(kind)) buildNewYorkModel(kind, m, opt.passage, opt.archY);
   }
   return m.s;
 }

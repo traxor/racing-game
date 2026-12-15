@@ -12,7 +12,14 @@ import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition, RampSpec } from "../maps/types";
 import { CollisionGroup } from "../types";
-import { generateCheckpoints, rampFlightZones, shiftOutOfZones } from "../track/Checkpoints";
+import {
+  FORK_CLEAR_M,
+  gateCrossing,
+  generateCheckpoints,
+  openSkyGates,
+  rampFlightZones,
+  shiftOutOfZones,
+} from "../track/Checkpoints";
 import { allPickupPlacements, expandItemRows } from "../track/placements";
 import {
   airBoxPlacement,
@@ -460,6 +467,47 @@ function airBoxBands(r: UnitRecorder): void {
 /** Lap-wrapped: does arc distance d lie in [from, to] (not wrapped)? */
 const inRange = (d: number, from: number, to: number, L: number): boolean => (((d - from) % L) + L) % L <= to - from;
 
+/** The gate height window: a car thrown over an open-sky gate still passes it; under another road level it does not. */
+function gateHeights(r: UnitRecorder): void {
+  const W = TUNING.race.checkpoints.heightWindow;
+  const gate = { index: 1, distance: 0, x: 0, y: 10, z: 0, heading: 0, halfSpan: 15 };
+  const cross = (y: number, above?: number): number =>
+    gateCrossing({ x: 0, y, z: -1 }, { x: 0, y, z: 1 }, above === undefined ? gate : { ...gate, above });
+  r.eq("plain gate: a car on the road passes", cross(10.5), 1);
+  r.eq("plain gate: 1 m past the window above: missed (another deck)", cross(10 + W + 1), 0);
+  r.eq("open-sky gate: a car blown 6 m up still passes", cross(16, TUNING.race.checkpoints.openSkyAbove), 1);
+  r.eq("open-sky gate: below the window is still missed", cross(10 - W - 1, TUNING.race.checkpoints.openSkyAbove), 0);
+  // Skyline Loop: the feeder street runs under its own expressway; a gate there stays plain, most others are open sky
+  const map = ALL_MAPS.find((m) => m.id === "skyline-loop")!;
+  const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+  const gates = generateCheckpoints(sp, map);
+  openSkyGates(gates, [sp]);
+  const open = gates.filter((g) => g.above !== undefined).length;
+  r.ok("skyline-loop: most gates are open sky", open >= gates.length / 2, `${open} of ${gates.length}`, ">= half");
+  const flat = ALL_MAPS.find((m) => m.id === "test-oval")!;
+  const sp2 = new TrackSpline(flat.controlPoints, flat.halfWidth);
+  const g2 = generateCheckpoints(sp2, flat);
+  openSkyGates(g2, [sp2]);
+  r.ok(
+    "test-oval: every gate but the line is open sky",
+    g2.every((g) => g.index === 0 || g.above !== undefined),
+  );
+  r.ok("test-oval: the line stays plain", g2[0]!.above === undefined);
+}
+
+/** Per map with route branches and generated gates: no gate within FORK_CLEAR_M of a fork or a merge (the roads part there). */
+function gatesOffForks(r: UnitRecorder, map: MapDefinition): void {
+  if (!map.branches?.length || map.checkpoints?.length) return;
+  const sp = new TrackSpline(map.controlPoints, map.halfWidth);
+  const near: string[] = [];
+  for (const g of generateCheckpoints(sp, map))
+    for (const b of map.branches)
+      for (const d of [b.from, b.to])
+        if (g.index > 0 && Math.abs(g.distance - d) < FORK_CLEAR_M)
+          near.push(`gate ${g.index} at ${g.distance.toFixed(0)}`);
+  r.eq(`${map.id}: gates at least ${FORK_CLEAR_M} m from a fork / merge`, near, []);
+}
+
 /** Per map with ramps: flight zones clear (gates, pads, boxes, other ramps), straight, flat or downhill. */
 function rampZones(r: UnitRecorder, map: MapDefinition): void {
   const ramps = map.ramps ?? [];
@@ -556,6 +604,7 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
       r.eq(`${map.id}: one frame per ramp`, track.rampFrames.length, map.ramps.length);
       track.rampFrames.forEach((fr, i) => {
         const spec = fr.spec;
+        track.setRampActive(i, true); // a `whileJump` kicker is checked as it stands while its jump is on
         const [a0, a1] = rampExtent(spec);
         let topErr = 0;
         let rayErr = 0;
@@ -743,11 +792,11 @@ function debugModeChecks(r: UnitRecorder): void {
 
 function menuMapChecks(r: UnitRecorder): void {
   r.eq(
-    "menuMaps: players get the six real maps",
+    "menuMaps: players get the real maps",
     menuMaps(false).map((m) => m.id),
     MAPS.map((m) => m.id),
   );
-  r.eq("menuMaps: six real maps", MAPS.length, 6);
+  r.eq("menuMaps: twelve real maps", MAPS.length, 12);
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),
@@ -783,6 +832,7 @@ export function mapSuites(): UnitSuite[] {
           "skyline-loop": 2,
           "frostline-pass": 2,
           stockholm: 2,
+          "iron-gorge": 2,
         };
         for (const [id, n] of Object.entries(counts))
           r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);
@@ -793,6 +843,11 @@ export function mapSuites(): UnitSuite[] {
     { name: "unit: ramp deck gaps", run: rampGaps },
     { name: "unit: ramp air box speed bands", run: airBoxBands },
     { name: "unit: ramp landing zones", run: (r) => ALL_MAPS.forEach((m) => rampZones(r, m)) },
+    {
+      name: "unit: generated gates keep clear of branch forks",
+      run: (r) => ALL_MAPS.forEach((m) => gatesOffForks(r, m)),
+    },
+    { name: "unit: gate height window (open sky above, crossovers kept apart)", run: gateHeights },
     { name: "unit: ramp heights and colliders", run: rampHeights },
     { name: "unit: teleport height at road crossovers", run: crossoverPlacement },
   ];

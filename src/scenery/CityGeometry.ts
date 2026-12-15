@@ -267,7 +267,19 @@ type Style = CityBuilding["style"];
 const STYLE_INDEX: Record<Style, number> = { towers: 0, midrise: 1, warehouse: 2, oldtown: 3 };
 
 /** Brick facade (old town, warehouses) or plaster / concrete facade (towers, mid-rise). */
-export function facadeOf(style: Style, stockholm = false, seed = 0): "brick" | "plaster" {
+export function facadeOf(style: Style, stockholm = false, seed = 0, newyork = false, london = false): "brick" | "plaster" {
+  if (london) {
+    // London palette: red / yellow stock brick for the old streets and warehouses, Portland stone (plaster) for mid-rises and towers
+    if (style === "oldtown" || style === "warehouse") return "brick";
+    if (style === "midrise") return ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) % 1 < 0.45 ? "brick" : "plaster";
+    return "plaster";
+  }
+  if (newyork) {
+    // New York palette: tenements and cast-iron warehouses are brick, three mid-rises in five too; Midtown towers stay glass and stone
+    if (style === "oldtown" || style === "warehouse") return "brick";
+    if (style === "midrise") return ((Math.imul(seed, 2654435761) >>> 0) / 4294967296) % 1 < 0.6 ? "brick" : "plaster";
+    return "plaster";
+  }
   if (stockholm) {
     // Stockholm palette: the old town is plaster (Gamla Stan), about one mid-rise in five is red brick
     if (style === "warehouse") return "brick";
@@ -278,11 +290,83 @@ export function facadeOf(style: Style, stockholm = false, seed = 0): "brick" | "
 }
 
 /**
+ * New York facade geometry (own RNG, geometry only: no shader change, no varyings): fire escapes and stoops on the brick
+ * tenements ('oldtown'), pilasters on the cast-iron warehouses (DUMBO, 'warehouse').
+ */
+function buildNewYorkFacade(soup: Soup, b: CityBuilding, at: (u: number, v: number) => [number, number]): void {
+  const r = makeRng(b.seed ^ 0x3c6ef372);
+  const hw = b.halfWidth;
+  const hd = b.halfDepth;
+  const y0 = b.y;
+  const iron: V3 = [0.1, 0.1, 0.11];
+  const face = r() < 0.5 ? 1 : -1;
+  if (b.style === "oldtown" && b.height >= 9) {
+    if (b.height < 20 && r() < 0.6) {
+      // brownstone stoop: three steps up to the parlour floor and a landing
+      const u = (r() * 2 - 1) * Math.max(0, hw - 2.5);
+      for (let i = 0; i < 4; i++)
+        soup.box(
+          ...at(u, face * (hd + 0.25 + (3 - i) * 0.3)),
+          y0,
+          y0 + 0.4 + i * 0.4,
+          1.0,
+          0.18,
+          b.heading,
+          [0.6, 0.55, 0.5],
+        );
+    } else if (hw > 3) {
+      // fire escape: a platform and a railing per floor, a ladder run between them
+      const u = (r() * 2 - 1) * Math.max(0, hw - 2);
+      const floors = Math.min(5, Math.floor((b.height - 3) / 3.2));
+      for (let i = 1; i <= floors; i++) {
+        const y = y0 + 3.2 * i;
+        soup.box(...at(u, face * (hd + 0.55)), y, y + 0.08, 1.1, 0.55, b.heading, iron);
+        soup.box(...at(u, face * (hd + 1.08)), y + 0.08, y + 0.95, 1.1, 0.03, b.heading, iron, false);
+        if (i < floors)
+          soup.box(...at(u + 0.8, face * (hd + 0.55)), y + 0.08, y + 3.2, 0.06, 0.5, b.heading, iron, false);
+      }
+    }
+  } else if (b.style === "warehouse" && hw > 4) {
+    // cast-iron pilasters between the window bays on both long faces
+    for (const f of [1, -1])
+      for (let u = -hw + 2; u < hw - 1; u += 5)
+        soup.box(...at(u, f * (hd + 0.12)), y0, y0 + b.height - 0.4, 0.2, 0.14, b.heading, [0.55, 0.55, 0.55], false);
+  }
+}
+
+/** Wooden rooftop water tank on a steel frame (New York palette). Its own RNG: other palettes' output is untouched. */
+function buildWaterTower(
+  soup: Soup,
+  b: CityBuilding,
+  top: number,
+  rx: number,
+  rz: number,
+  at: (u: number, v: number) => [number, number],
+): void {
+  const r = makeRng(b.seed ^ 0x7a3b19);
+  if (r() > 0.55) return;
+  const u = (r() * 2 - 1) * rx * 0.6;
+  const v = (r() * 2 - 1) * rz * 0.6;
+  const wood: V3 = [0.42, 0.28, 0.18];
+  const steel: V3 = [0.2, 0.2, 0.22];
+  for (const [lu, lv] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ] as const)
+    soup.box(...at(u + lu * 1.1, v + lv * 1.1), top, top + 3.2, 0.12, 0.12, b.heading, steel);
+  soup.box(...at(u, v), top + 3.2, top + 3.4, 1.4, 1.4, b.heading, steel);
+  soup.box(...at(u, v), top + 3.4, top + 6.2, 1.25, 1.25, b.heading, wood);
+  soup.box(...at(u, v), top + 6.2, top + 7.0, 0.7, 0.7, b.heading, wood);
+}
+
+/**
  * One building into `soup`: walls + roof (+ podium / setbacks for towers, a cornice, a parapet lip and rooftop boxes).
  * No UVs and no colours: the facade shader derives everything from the world position, the face normal and the
  * building id raster. `lod` < 1 drops the small rooftop details (low graphics).
  */
-export function buildBuilding(soup: Soup, b: CityBuilding, detail = true): void {
+export function buildBuilding(soup: Soup, b: CityBuilding, detail = true, newyork = false): void {
   const rnd = makeRng(b.seed ^ 0x5bd1e995);
   const y0 = b.y - WALL_SKIRT;
   const top = b.y + b.height;
@@ -348,6 +432,8 @@ export function buildBuilding(soup: Soup, b: CityBuilding, detail = true): void 
     const h = big ? 2.4 + rnd() * 0.6 : 0.8 + rnd() * 0.7;
     soup.box(...at(u, v), top, top + h, w, d, b.heading, white);
   }
+  if (newyork && plain && b.height > 10) buildWaterTower(soup, b, top, rx, rz, at);
+  if (newyork && plain) buildNewYorkFacade(soup, b, at);
   if (!plain) {
     // tower crown: a mechanical box on the top tier
     const u = (rnd() * 2 - 1) * 2;
@@ -672,6 +758,167 @@ export function benchTemplate(): Soup {
     s.box(x, 0, 0, 0.44, 0.04, 0.2, 0, STEEL);
     s.box(x, -0.2, 0.44, 0.9, 0.04, 0.025, 0, STEEL);
   }
+  return s;
+}
+
+// ------------------------------------------------------------------------------------------------ New York street props
+// Local frame: +z is the direction the prop faces (toward the road for sidewalk furniture), the base sits at y = 0.
+
+/** A generic yellow cab (no logos), 4.6 m long along local z. */
+export function taxiTemplate(): Soup {
+  const s = new Soup();
+  const yellow: V3 = [0.95, 0.72, 0.04];
+  const glass: V3 = [0.08, 0.1, 0.12];
+  const dark: V3 = [0.06, 0.06, 0.07];
+  s.box(0, 0, 0.3, 0.95, 0.9, 2.3, 0, yellow);
+  s.box(0, -0.2, 0.95, 1.4, 0.78, 1.1, 0, glass);
+  s.box(0, -0.2, 1.38, 1.44, 0.8, 1.05, 0, yellow);
+  s.box(0, -0.2, 1.44, 1.56, 0.22, 0.1, 0, [0.95, 0.95, 0.9]);
+  for (const x of [-0.82, 0.82]) for (const z of [-1.45, 1.45]) s.box(x, z, 0, 0.6, 0.12, 0.32, 0, dark);
+  return s;
+}
+
+/** Orange-and-white striped steam stack, 4 m tall. */
+export function steamStackTemplate(): Soup {
+  const s = new Soup();
+  const orange: V3 = [0.95, 0.4, 0.05];
+  const white: V3 = [0.95, 0.95, 0.92];
+  s.box(0, 0, 0, 0.3, 0.55, 0.55, 0, [0.35, 0.35, 0.36]);
+  for (let i = 0; i < 8; i++)
+    s.tube([0, 0.3 + i * 0.45, 0], [0, 0.3 + (i + 1) * 0.45, 0], 0.22, 0.22, 8, i % 2 ? white : orange, false, i === 7);
+  s.tube([0, 3.9, 0], [0, 4.1, 0], 0.3, 0.3, 8, orange, false, true);
+  return s;
+}
+
+/** Subway entrance: railings round a stair opening and green globe lamps on posts. */
+export function subwayGlobeTemplate(): Soup {
+  const s = new Soup();
+  const green: V3 = [0.05, 0.36, 0.16];
+  const rail: V3 = [0.04, 0.2, 0.1];
+  s.box(0, 0, 0, 0.02, 1.3, 1.1, 0, [0.04, 0.04, 0.05]);
+  for (const x of [-1.25, 1.25]) s.box(x, 0, 0, 1.0, 0.05, 1.05, 0, rail);
+  s.box(0, -1.0, 0, 1.0, 1.25, 0.05, 0, rail);
+  for (const x of [-1.25, 1.25]) {
+    s.tube([x, 1.0, -1.05], [x, 2.7, -1.05], 0.05, 0.05, 6, green, false, true);
+    s.tube([x, 2.7, -1.05], [x, 3.05, -1.05], 0.2, 0.2, 8, [0.2, 0.85, 0.4], false, true);
+  }
+  return s;
+}
+
+/** Green street sign on a post, blade facing local z. */
+export function streetSignTemplate(): Soup {
+  const s = new Soup();
+  s.tube([0, 0, 0], [0, 3.0, 0], 0.045, 0.045, 6, [0.3, 0.3, 0.32], false, true);
+  s.box(0, 0.06, 2.75, 3.0, 0.5, 0.02, 0, [0.04, 0.4, 0.2]);
+  s.box(0, 0.09, 2.8, 2.95, 0.45, 0.02, 0, [0.9, 0.95, 0.9], false);
+  return s;
+}
+
+/** Red hydrant, 0.75 m. */
+export function hydrantTemplate(): Soup {
+  const s = new Soup();
+  const red: V3 = [0.75, 0.08, 0.06];
+  s.tube([0, 0, 0], [0, 0.65, 0], 0.15, 0.13, 8, red, false, true);
+  s.tube([0, 0.65, 0], [0, 0.78, 0], 0.17, 0.1, 8, red, false, true);
+  s.box(0, 0, 0.38, 0.5, 0.3, 0.07, 0, red);
+  return s;
+}
+
+/** Hot-dog cart with a yellow umbrella. */
+export function hotdogCartTemplate(): Soup {
+  const s = new Soup();
+  s.box(0, 0, 0.2, 0.95, 0.5, 0.45, 0, [0.7, 0.7, 0.72]);
+  s.box(0, 0, 0.95, 1.05, 0.55, 0.5, 0, [0.5, 0.5, 0.52]);
+  s.tube([0.35, 0.95, -0.3], [0.35, 2.3, -0.3], 0.025, 0.025, 6, [0.4, 0.4, 0.42], false, true);
+  s.tube([0.35, 2.3, -0.3], [0.35, 2.55, -0.3], 0.95, 0.05, 8, [0.9, 0.78, 0.1], false, true);
+  return s;
+}
+
+/** A horse carriage (cab, wheels, a horse) 4.8 m long along local z. */
+export function carriageTemplate(): Soup {
+  const s = new Soup();
+  const black: V3 = [0.07, 0.07, 0.08];
+  const horse: V3 = [0.4, 0.26, 0.15];
+  s.box(0, -1.1, 0.55, 1.3, 0.65, 0.9, 0, black);
+  s.box(0, -1.1, 1.3, 1.45, 0.7, 0.95, 0, [0.4, 0.05, 0.05]);
+  for (const x of [-0.7, 0.7]) for (const z of [-1.4, -0.8]) s.box(x, z, 0, 0.8, 0.05, 0.4, 0, black);
+  s.box(0, 1.2, 0.75, 1.5, 0.26, 0.9, 0, horse);
+  s.box(0, 2.05, 1.2, 1.9, 0.2, 0.3, 0, horse);
+  for (const x of [-0.14, 0.14]) for (const z of [0.5, 1.8]) s.box(x, z, 0, 0.78, 0.05, 0.05, 0, horse);
+  return s;
+}
+
+const LONDON_RED: V3 = [0.72, 0.06, 0.05];
+
+/** Double-decker bus (Routemaster-like), 9.5 m along local z, 4.4 m tall: red body, cream band between the decks, black window
+ *  strips on both decks (each side), a stepped rounded roof, a dark front screen and four wheels. */
+export function busTemplate(): Soup {
+  const s = new Soup();
+  const glass: V3 = [0.03, 0.04, 0.05];
+  const dark: V3 = [0.05, 0.05, 0.06];
+  const cream: V3 = [0.86, 0.82, 0.7];
+  s.box(0, 0, 0.45, 3.05, 1.25, 4.7, 0, LONDON_RED); // the red body (the ends stay red)
+  s.box(0, 0, 1.55, 0.75, 1.3, 4.45, 0, glass); // lower window strips (the sides)
+  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 1.55, 0.75, 1.34, 0.12, 0, LONDON_RED); // window pillars
+  s.box(0, 0, 2.3, 0.35, 1.3, 4.5, 0, cream); // the band between the decks
+  s.box(0, 0, 2.65, 0.8, 1.28, 4.45, 0, glass); // upper window strips
+  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 2.65, 0.8, 1.32, 0.12, 0, LONDON_RED);
+  s.box(0, 0, 3.95, 0.3, 1.05, 4.5, 0, LONDON_RED); // the rounded roof, stepped in
+  s.box(0, 0, 4.2, 0.12, 0.7, 4.2, 0, [0.5, 0.12, 0.1]);
+  s.box(0, 4.7, 1.0, 1.4, 0.9, 0.06, 0, glass); // the front screen
+  for (const x of [-1.15, 1.15]) for (const z of [-3.1, 3.2]) s.box(x, z, 0, 0.95, 0.14, 0.55, 0, dark); // wheels
+  return s;
+}
+
+/** London black cab, 4.6 m along local z: a tall rounded body, the high roof, the TAXI sign and a dark cabin. */
+export function blackCabTemplate(): Soup {
+  const s = new Soup();
+  const black: V3 = [0.03, 0.03, 0.04];
+  const glass: V3 = [0.09, 0.11, 0.13];
+  s.box(0, 0, 0.3, 0.8, 0.9, 2.3, 0, black); // the lower body
+  s.box(0, -0.35, 1.1, 0.75, 0.82, 1.45, 0, glass); // the tall cabin glass
+  s.box(0, -0.35, 1.8, 0.1, 0.85, 1.5, 0, black); // the roof
+  s.box(0, 1.55, 1.1, 0.4, 0.8, 0.8, 0, black); // the bonnet block (the cab nose)
+  s.box(0, -0.35, 1.9, 0.14, 0.32, 0.12, 0, [0.95, 0.95, 0.85]); // the roof sign
+  s.box(0, 2.3, 0.5, 0.2, 0.7, 0.06, 0, [0.95, 0.95, 0.85]); // the grille
+  for (const x of [-0.82, 0.82]) for (const z of [-1.5, 1.5]) s.box(x, z, 0, 0.62, 0.13, 0.34, 0, [0.05, 0.05, 0.06]);
+  return s;
+}
+
+/** K6 phone box, 2.5 m. */
+export function phoneBoxTemplate(): Soup {
+  const s = new Soup();
+  s.box(0, 0, 0, 2.3, 0.45, 0.45, 0, LONDON_RED);
+  s.box(0, 0, 2.3, 2.5, 0.5, 0.5, 0, LONDON_RED);
+  s.box(0, 0.05, 0.4, 1.9, 0.38, 0.38, 0, [0.7, 0.8, 0.85], false);
+  return s;
+}
+
+/** Pillar box, 1.5 m. */
+export function pillarBoxTemplate(): Soup {
+  const s = new Soup();
+  s.tube([0, 0, 0], [0, 1.35, 0], 0.32, 0.3, 10, LONDON_RED, false, true);
+  s.tube([0, 1.35, 0], [0, 1.5, 0], 0.34, 0.1, 10, LONDON_RED, false, true);
+  return s;
+}
+
+/** Dolphin lamp post, 6 m: a fluted black column with dolphins at the foot and a lantern on a scroll arm. */
+export function dolphinLampTemplate(): Soup {
+  const s = new Soup();
+  const iron: V3 = [0.04, 0.07, 0.05];
+  s.tube([0, 0, 0], [0, 0.9, 0], 0.26, 0.2, 8, iron, false, true);
+  s.tube([0, 0.9, 0], [0, 5.4, 0], 0.11, 0.07, 8, iron, false, true);
+  s.tube([0, 5.4, 0], [0, 6.1, 0], 0.2, 0.12, 8, [0.95, 0.92, 0.75], false, true);
+  s.box(0, 0.3, 0.4, 0.5, 0.12, 0.3, 0, iron);
+  return s;
+}
+
+/** Belisha beacon: black-and-white striped post with an amber globe, 3 m. */
+export function belishaTemplate(): Soup {
+  const s = new Soup();
+  for (let i = 0; i < 6; i++)
+    s.tube([0, i * 0.4, 0], [0, (i + 1) * 0.4, 0], 0.07, 0.07, 8, i % 2 ? [0.05, 0.05, 0.05] : [0.93, 0.93, 0.9], false, i === 5);
+  s.tube([0, 2.4, 0], [0, 3.0, 0], 0.2, 0.2, 10, [0.98, 0.7, 0.1], false, true);
   return s;
 }
 

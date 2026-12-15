@@ -15,6 +15,10 @@ export interface CarEnvironment {
   surface?: string;
   /** Ground height at (x, z). `nearY` picks the surface nearest to that height on a crossover. */
   groundHeight(x: number, z: number, nearY?: number): number;
+  /** Rain maps (v31 WP5): the road's wetness 0..1 at the car's tick (a pure function of the map and the race time). Absent: dry. */
+  wetness?(): number;
+  /** v31 WP4a: the surface a course phase set under (x, z) (grip side: ice / wet / puddle / asphalt), null = what the ray hit. */
+  phaseSurface?(x: number, z: number): "asphalt" | "ice" | "wet" | "puddle" | null;
   /** Frozen-lake maps: the session's ice holes (docs/PLAN-v8-snow.md WP2b). Absent: nothing here ever breaks. */
   ice?: {
     holes: IceHoles;
@@ -286,7 +290,8 @@ export interface HealthSpec {
 
 /** What kind of hit: drives the extras the car adds (a missile knocks the car about and starts the crash grace). */
 /** "missile": big blast (knock-up, crash-damage grace); "rocket": small blast (dart, hornet: an impulse only); "bullet": a gatling round (a nudge); "crash". */
-export type HitKind = "missile" | "rocket" | "crash" | "bullet";
+export type HitKind = "missile" | "rocket" | "crash" | "bullet" | "world";
+/** "world" (v31): a train, aircraft, falling boulder ... (race/WorldEvents.ts): wrecks the car, no shield sector applies; credited only for a blast-triggered boulder (the shooter). Only the wreck rule below reads it. */
 
 /** One hit on a car, from any source (the single entry point: CarHealth.applyHit / Car.applyHit). */
 export interface HitSpec {
@@ -320,7 +325,7 @@ export interface DamageEvent {
   item?: ItemId;
   lost: number;
   absorbed: number;
-  kind: HitKind | "spikes" | "water";
+  kind: HitKind | "spikes" | "water" | "fall";
   /** This event took the car to a wreck (0 HP or a destroyed engine). */
   wrecked: boolean;
   /** The target was spawn-protected (v28): nothing was lost (`lost` and `absorbed` are 0). No ledger credit, no KO; the damage numbers may show IMMUNE. */
@@ -570,7 +575,7 @@ export class CarHealth implements RampGraceState {
     }
     let hp = h.hp;
     let absorbed = 0;
-    if (!h.below && !h.fromAbove && this.absorb !== null) {
+    if (!h.below && !h.fromAbove && h.kind !== "world" && this.absorb !== null) {
       hp = this.absorb(h.fromAngleDeg, hp);
       absorbed = Math.max(0, h.hp - hp);
     }
@@ -787,6 +792,15 @@ export class CarHealth implements RampGraceState {
   /** Per tick after impact(): ramp flight / landing grace bookkeeping (stepRampGrace). */
   rampTick(grounded: number, onRamp: boolean, dt: number): void {
     stepRampGrace(this, grounded, onRamp, dt, this.grace.landingGraceSeconds);
+  }
+
+  /** Fell into a chasm (mandatory jump): all health gone at once, protection or not (it would never get out). */
+  fall(): void {
+    if (this.wrecked) return;
+    const lost = this.health;
+    this.health = 0;
+    this.record(-1, undefined, "fall", lost, 0, true);
+    this.checkWreck();
   }
 
   /** Engine flooding while deep in water. */

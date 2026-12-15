@@ -23,6 +23,9 @@ import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
+import { getDeviceFormFactor, grandPhoneProfile } from "../app/mobilePerf";
+import { TUNING } from "../config/tuning";
+import { mapScale } from "../maps/scale";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, SceneryKind } from "../maps/types";
@@ -65,6 +68,15 @@ const TREE_SUPER = 3;
 const FAR_BIAS = 80;
 /** Beyond this horizontal distance (times graphics.drawDistance) a chunk's trees switch to the impostor mesh. */
 export const LOD_FAR = 250;
+
+/** Where a map's trees switch to the far impostor at drawDistance 1: LOD_FAR, except on a grand map (never later than
+ *  TUNING.longMap.scenery.impostorFrom) and a grand map on a phone (from the reduced profile's distance, earlier). */
+export function lodFarBase(map: Pick<MapDefinition, "scale" | "controlPoints">, formFactor = getDeviceFormFactor()): number {
+  const scale = mapScale(map);
+  if (scale !== "grand") return LOD_FAR;
+  const phone = grandPhoneProfile(formFactor, scale);
+  return Math.min(LOD_FAR, TUNING.longMap.scenery.impostorFrom, phone?.impostorFrom ?? Infinity);
+}
 /** Low plants (grass, flowers, ...) are visible out to this distance at drawDistance 1 / grassDensity 1. */
 const GRASS_VISIBLE = 85;
 const UPDATE_EVERY = 8; // frames
@@ -236,6 +248,79 @@ interface Chunk {
  * stats, dispose), so RaceSession and the menu backdrop need no city code.
  */
 export async function buildScenery(
+  scene: Scene,
+  track: TrackLayout,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  assets: AssetLibrary,
+  terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
+): Promise<Scenery> {
+  const base = await buildSceneryBase(scene, track, map, graphics, assets, terrainHeight, pacing);
+  if (!map.setPieces || map.setPieces.length === 0 || scene.isDisposed) return base;
+  // hand-placed props (MapDefinition.setPieces): merged meshes, disposed with the scenery
+  try {
+    const { buildSetPieces } = await import("./SetPieces");
+    const sp = buildSetPieces(scene, map, terrainHeight ?? ((x, z) => track.heightAt(x, z)));
+    if (sp) {
+      const dispose = base.dispose.bind(base);
+      base.dispose = (): void => {
+        sp.dispose();
+        dispose();
+      };
+    }
+  } catch (e) {
+    console.error("[Scenery] set pieces failed; continuing without them", e);
+  }
+  return base;
+}
+
+async function buildSceneryBase(
+  scene: Scene,
+  track: TrackLayout,
+  map: MapDefinition,
+  graphics: GraphicsConfig,
+  assets: AssetLibrary,
+  terrainHeight?: (x: number, z: number) => number,
+  pacing?: BuildPacing,
+): Promise<Scenery> {
+  const base = await buildCityAndVegetation(scene, track, map, graphics, assets, terrainHeight, pacing);
+  if (!map.airport || scene.isDisposed) return base;
+  // airport maps (Meridian): the terminal, hangars, aircraft, markings and lights (AirportRender.ts)
+  const { buildAirport } = await import("./AirportRender");
+  const airport = buildAirport(scene, track, map, graphics, terrainHeight);
+  const airStats = airport.stats();
+  return {
+    casters: base.casters,
+    reflectChunks: [...base.reflectChunks, ...airport.reflectChunks],
+    chunkRadius: base.chunkRadius,
+    setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
+      base.setShadowGenerator(sg, casterRange);
+      airport.setShadowGenerator(sg, casterRange);
+    },
+    setCameraFade: (focus, camera) => base.setCameraFade(focus, camera),
+    setNight: (level) => {
+      base.setNight(level);
+      airport.setNight(level);
+    },
+    setSnowCover: (on) => base.setSnowCover(on),
+    stats: () => {
+      const v = base.stats();
+      return {
+        ...v,
+        chunks: v.chunks + airStats.chunks,
+        meshes: v.meshes + airStats.meshes,
+        fullDetailTriangles: v.fullDetailTriangles + airStats.triangles,
+      };
+    },
+    dispose(): void {
+      airport.dispose();
+      base.dispose();
+    },
+  };
+}
+
+async function buildCityAndVegetation(
   scene: Scene,
   track: TrackLayout,
   map: MapDefinition,
@@ -878,7 +963,7 @@ async function buildVegetation(
   };
 
   let shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
-  const lodFar = LOD_FAR * dd;
+  const lodFar = lodFarBase(map) * dd;
   const visibleOf = (kind: SceneryKind): number =>
     LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd;
   const camPos = new Vector3();
@@ -1041,10 +1126,11 @@ export function scenerySample(
   camX: number,
   camZ: number,
   graphics: Pick<GraphicsConfig, "drawDistance" | "grassDensity" | "shadows">,
+  lodFarM = LOD_FAR,
 ): SceneryView {
   const dd = graphics.drawDistance;
   const grassVisible = GRASS_VISIBLE * dd * Math.min(1.15, 0.7 + 0.3 * graphics.grassDensity);
-  const lodFar = LOD_FAR * dd;
+  const lodFar = lodFarM * dd;
   const shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
   const v: SceneryView = { instances: 0, groups: 0, casterInstances: 0, casterGroups: 0 };
   for (const g of groups) {

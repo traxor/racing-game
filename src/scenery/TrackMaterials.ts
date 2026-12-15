@@ -15,6 +15,7 @@ import type { MapDefinition, TerrainSpec } from "../maps/types";
 import type { IceLaneSegment } from "../track/iceLane";
 import type { TaperMark } from "../track/taperMarks";
 import type { TunnelLightMap } from "../track/tunnelLightMap";
+import { puddleShift } from "../effects/rainMath";
 import { nightLightHub } from "./NightLightMap";
 import { TrackShadingPlugin } from "./TrackShadingPlugin";
 import { createWater } from "./Water";
@@ -34,6 +35,9 @@ export interface TrackVisuals {
   /** Jump ramp tops (src/track/Ramps.ts): asphalt like the road. */
   ramps?: MeshOrMeshes;
   terrain?: MeshOrMeshes;
+  /** Long maps (TerrainSpec.tiles / TrackBuilder chunkM): the terrain tiles' meshes and the road ribbon's extra pieces. */
+  terrainTiles?: MeshOrMeshes;
+  roadChunks?: MeshOrMeshes;
   /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts): the terrain's material, so the cap blends in. */
   tunnelRock?: MeshOrMeshes;
   water?: MeshOrMeshes;
@@ -45,6 +49,8 @@ export interface TrackVisuals {
   tunnelLight?: TunnelLightMap | null;
   /** The ploughed ice lane as world-xz segments (src/track/iceLane.ts): the road shader draws clear ice over them. */
   iceLane?: readonly IceLaneSegment[];
+  /** The `puddle` ranges (rain maps) as world-xz segments: the road shader draws pools over them. */
+  puddleLane?: readonly IceLaneSegment[];
 }
 
 const list = (m: MeshOrMeshes): AbstractMesh[] =>
@@ -84,11 +90,20 @@ const SURFACES: Record<
 
 export async function dressTrack(
   scene: Scene,
-  visuals: TrackVisuals,
+  trackVisuals: TrackVisuals,
   map: MapDefinition,
   graphics: GraphicsConfig,
   assets: AssetLibrary,
 ): Promise<TrackDressing> {
+  // long maps (v31 WP7): the road in pieces and the terrain tiles are dressed like the single road / terrain mesh
+  const visuals: TrackVisuals =
+    list(trackVisuals.roadChunks).length || list(trackVisuals.terrainTiles).length
+      ? {
+          ...trackVisuals,
+          road: [...list(trackVisuals.road), ...list(trackVisuals.roadChunks)],
+          terrain: [...list(trackVisuals.terrain), ...list(trackVisuals.terrainTiles)],
+        }
+      : trackVisuals;
   const materials: Material[] = [];
   let water: Water | null = null;
   const aniso = ANISOTROPY[graphics.textureQuality];
@@ -97,7 +112,13 @@ export async function dressTrack(
   // scenery bakes and installs it later. Wet look (darker, glossier asphalt with puddles) when the preset has reflections.
   const night = map.theme?.night ? nightLightHub(scene) : null;
   if (night) night.level = 1;
-  const wet = night !== null && graphics.reflections !== "low";
+  // rain maps (theme.weather.rain, v31 WP5): the same hub carries the wet look (a day map keeps level 0: no lamp light),
+  // driven by hub.rain from effects/RainWorld.ts. A day map with rain AND tunnels (The Long Haul) keeps its tunnel light map in the hub and the wet look rides on it (TrackShadingPlugin attachTunnel wet).
+  const rain = map.theme?.weather?.rain ?? null;
+  const rainHub = !night && rain ? nightLightHub(scene) : null;
+  const wetHub = night ?? rainHub;
+  if (wetHub && rain) wetHub.puddle = puddleShift(rain);
+  const wet = (night !== null && graphics.reflections !== "low") || rainHub !== null;
   // day maps with tunnels: the same hub carries the tunnel light map (sky visibility, ceiling lamps); the track meshes
   // then leave the scene's hemispheric fill to the shader, which scales it inside the tunnel (TrackShadingPlugin header)
   const tunnelHub = !night && visuals.tunnelLight ? nightLightHub(scene) : null;
@@ -116,11 +137,11 @@ export async function dressTrack(
   }
   const tunnelMats = new Set<Material>();
   const lamps = <P extends TrackShadingPlugin>(p: P, wetLook = false): P => {
-    if (night) p.attachNight(night, wetLook && wet);
-    else if (tunnelHub && fillLight) {
-      p.attachTunnel(tunnelHub);
+    if (tunnelHub && fillLight) {
+      // a day map with tunnels (and maybe rain: the same hub also carries the wet look)
+      p.attachTunnel(tunnelHub, wetLook && wet && rainHub !== null);
       tunnelMats.add(p.owner);
-    }
+    } else if (wetHub) p.attachNight(wetHub, wetLook && wet);
     return p;
   };
   const fillExcluded: AbstractMesh[] = [];
@@ -159,6 +180,7 @@ export async function dressTrack(
       plugin.setRoad({ diffuse: d, normal: n, arm: a });
       plugin.setTaperMarks(visuals.tapers ?? []);
       plugin.setIceLane(visuals.iceLane ?? []);
+      if (wetHub && rain) plugin.setPuddleLanes(visuals.puddleLane ?? []);
       m.roughness = 0.88;
     } else {
       m.albedoColor = new Color3(0.07, 0.07, 0.075);
@@ -203,6 +225,9 @@ export async function dressTrack(
   // ---------------------------------------------------------------- terrain
   if (list(visuals.terrain).length) {
     const m = pbr("terrainMat", surface.fallback, 0.92);
+    // pushed back a few depth units: within the road's flat margin the terrain is only ~6 cm under the road and kerbs (and
+    // between its grid points it can come closer), so far away the two would z-fight; render only, the physics is unchanged
+    m.zOffsetUnits = 4;
     const a = set(surface.a);
     const b = set(surface.b);
     const ta = [tex(a.d), tex(a.n), tex(a.a)];
@@ -214,6 +239,7 @@ export async function dressTrack(
         { diffuse: ta[0]!, normal: ta[1]!, arm: ta[2]! } as TerrainLayerTextures,
         { diffuse: tb[0]!, normal: tb[1]!, arm: tb[2]! } as TerrainLayerTextures,
       );
+      plugin.setAltBlend(map.terrain.altBlend);
     } else {
       console.warn(`[TrackMaterials] terrain textures for "${map.terrain.surface}" missing; flat colour used`);
     }
@@ -277,6 +303,7 @@ export async function dressTrack(
         graphics,
         scene.activeCamera,
         !!map.terrain.frozen,
+        map.terrain.waterMirror === false,
       );
     } catch (e) {
       console.warn("[TrackMaterials] water shader failed; placeholder water kept", e);

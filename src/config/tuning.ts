@@ -59,6 +59,18 @@ export const TUNING = {
       capCover: 1.5, // m: minimum ground over the arch (the cap is raised to this where the terrain is lower)
       cuttingLength: 40, // m before and after each portal where the mountain eases back to the ordinary terrain
       cameraMargin: 0.5, // m: the chase camera stays this far inside the walls and below the arch
+      buildingRoundM: 0.5, // m: a building tunnel's (hangar, terminal deck) ceiling rises this much over the wall tops (nearly flat)
+      buildingOverhangM: 0.6, // m: the outer shell's roof edge overhangs the walls
+      buildingRoofM: 0.9, // m: roof slab thickness over the ceiling
+    },
+    // Route branches (MapDefinition.branches, v31 WP4b, src/track/branches.ts).
+    branch: {
+      junctionM: 12, // m of the main road's tangent kept at the fork and before the merge (the branch is the main road's width and heading there)
+      lift: 0.012, // m: the branch road ribbon rides this far above a coincident main road (no z-fighting at the junction)
+      nearM: 40, // m: a branch is only searched for a point within this distance of its bounding box
+      barrierOpenM: 45, // m: no road-edge barrier on the main road this far past a fork / before a merge, and none on the branch's first / last stretch (the mouth stays open)
+      barrierBackM: 10, // m: the main road's barrier gap starts this far before a fork and ends this far after a merge
+      minLenRatio: 0.55, // a branch shorter than this share of the main road it replaces (or longer than 1 / this) is a map bug (unit check)
     },
   },
 
@@ -85,6 +97,7 @@ export const TUNING = {
     reverseForce: 7000,
     rollingResistance: 0.012,
     airDrag: 0.42,
+    frontalArea: 2.2, // m^2: what a force zone pushes on (acceleration = pressure x this / mass)
     // steering
     maxSteerAngle: 0.52, // rad at low speed
     steerAngleAtTopSpeed: 0.09, // rad at maxSpeed (speed-sensitive steering)
@@ -217,6 +230,21 @@ export const TUNING = {
       steerReturnScale: 0.7, // x steering return speed
       floor: 0.22, // the lowest combined grip multiplier (ice x oil x knocks), so a car stays steerable
     },
+    // Wet roads (v31 WP5, docs/PLAN-v31-maps.md section 5; src/vehicle/wetGrip.ts). A map with `weather.rain` makes every asphalt
+    // wheel wet (scaled by the rain's wetness 0..1), `wet` surface ranges are wet always, `puddle` ranges are pools: above
+    // `aquaplaneKmh` the tyres float. Per wheel, blended like the ice. [spec] per class.
+    wet: {
+      gripFactor: 0.85, // x lateral grip / mu on fully wet asphalt
+      tractionFactor: 0.9, // x drive and brake force on fully wet asphalt
+      driftAngleScale: 1.08, // x the powerslide's target angle (the car breaks away a little easier)
+      driftScrubScale: 0.9, // x the sliding-friction speed loss
+      puddleGripFactor: 0.78, // x lateral grip in a puddle below the aquaplane speed (replaces gripFactor there)
+      aquaplaneKmh: 110, // km/h where the tyres start to float in a puddle
+      aquaplaneSpanKmh: 45, // km/h over which the float is complete (smooth)
+      aquaplaneGrip: 0.3, // x lateral grip when fully floating
+      aquaplaneTraction: 0.55, // x drive / brake force when fully floating
+      floor: 0.2, // the lowest combined grip multiplier
+    },
     // Off-road on alpine maps (terrain.surface "alpine"): deep snow. Multipliers on offRoad. [spec] per class.
     snow: {
       speedScale: 0.85, // x offRoad.maxSpeedKmh
@@ -337,6 +365,7 @@ export const TUNING = {
       trackHalf: 0.88,
       wheelRadius: 0.37,
       mass: 1500,
+      frontalArea: 2.2, // v31: acceleration under a force zone = pressure x area / mass: the heaviest moves least (1.47e-3 per Pa)
       centerOfMassY: -0.38,
       springStiffness: 75000,
       springDamping: 6500,
@@ -367,6 +396,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.75, maxSpeedKmh: 118 }, // v29: 118 (was 115) so the Wasp's 135 leaves a gap above it
       // ice: stable and heavy (a little more grip), but the long brake: the lowest traction; small drift angles open up the most
       ice: { gripFactor: 0.44, tractionFactor: 0.44, driftAngleScale: 1.25 },
+      // wet: the heavy car presses the water out (a little above the Striker), the long brake still shows
+      wet: { gripFactor: 0.86, tractionFactor: 0.88, aquaplaneKmh: 118, aquaplaneGrip: 0.34 },
       boostForce: 20000,
       boostMaxSpeedKmh: 236,
       // automatic gearbox (src/vehicle/gearbox.ts): drives the HUD and the engine sound only, never the forces. Top gear puts
@@ -398,6 +429,7 @@ export const TUNING = {
       trackHalf: 0.78,
       wheelRadius: 0.32,
       mass: 950,
+      frontalArea: 1.8, // v31 (1.89e-3 per Pa: the lightest is pushed most)
       centerOfMassY: -0.32,
       springStiffness: 50000,
       springDamping: 4300,
@@ -428,6 +460,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.9, maxSpeedKmh: 135, wobble: 0.03, driftScrub: 0.22 },
       // ice (and snow): the light off-road car copes best: most grip and traction; its drift angles are already big
       ice: { gripFactor: 0.47, tractionFactor: 0.54, driftAngleScale: 1.08 },
+      // wet: light, narrow and off-road shod: the best in a puddle
+      wet: { gripFactor: 0.88, tractionFactor: 0.92, aquaplaneKmh: 128, aquaplaneSpanKmh: 50, aquaplaneGrip: 0.4 },
       snow: { speedScale: 0.9, gripScale: 0.95 },
       boostForce: 13500,
       boostMaxSpeedKmh: 238,
@@ -460,6 +494,7 @@ export const TUNING = {
       trackHalf: 0.86,
       wheelRadius: 0.35,
       mass: 1100,
+      frontalArea: 1.7, // v31 (1.55e-3 per Pa)
       centerOfMassY: -0.4,
       springStiffness: 62000,
       springDamping: 5600,
@@ -488,6 +523,8 @@ export const TUNING = {
       offRoad: { gripFactor: 0.6, maxSpeedKmh: 95 },
       // ice (and snow): the worst; its downforce still helps at speed (it is in the lateral g limit already)
       ice: { gripFactor: 0.38, tractionFactor: 0.47 },
+      // wet: wide low-profile tyres, and the downforce does not help at the float: the worst in a puddle
+      wet: { gripFactor: 0.82, tractionFactor: 0.88, aquaplaneKmh: 98, aquaplaneSpanKmh: 40, aquaplaneGrip: 0.24 },
       snow: { gripScale: 0.85 },
       boostForce: 15000,
       boostMaxSpeedKmh: 266,
@@ -564,6 +601,129 @@ export const TUNING = {
     tableTop: 8, // m: default flat top of a "table" ramp
     airTriggerHeight: 4, // m: an air box's trigger height (centred on the cube), tall enough for every class's flight band
     airBoxMinHeight: 1.5, // m: lowest air box placement height (the trigger then clears a car driving on the road under it)
+  },
+
+  // v31 world features (docs/PLAN-v31-maps.md); other work packages add their own keys here (events, rockfall, rain ...)
+  world: {
+    // Mandatory jumps (track/jumps.ts, race/Jumps.ts)
+    jump: {
+      minRunUpM: 200, // m of straight run-up before the kicker (no item rows, no drops, a launch assist)
+      speedMargin: 0.15, // vDesign = (1 + this) x the speed that just clears the gap + landingBufferM
+      landingBufferM: 4, // m the flight must carry past the gap's far edge (the rear axle clears it)
+      landingMinFactor: 0.9, // x vDesign: the slowest lip speed the landing is sized for (still clears the gap)
+      landingMaxFactor: 1.4, // x vDesign: the fastest lip speed the landing zone covers (flight zone, gates, items)
+      slowestClass: "bulwark" as const, // the slowest drivable car the design guarantee is made for ...
+      slowestEnginePart: 0.5, // ... with the engine part at this damage (DAMAGE_PARTS "engine", 0..1)
+      assistAccel: 8, // m/s^2: the most the launch assist adds on the run-up (a forward force on the car)
+      assistGain: 1.2, // 1/s: assist acceleration per m/s a car is below vDesign
+      assistFromM: 150, // m before the lip at which the assist starts (the run-up beyond it is free acceleration)
+      fallTopM: 1.5, // m below the deck at which the fall zone starts (a car on a deck never touches it)
+      fallPadM: 60, // m the fall zone reaches beside the road (a car that left the road over the chasm)
+      padChevrons: 4, // visible chevron pads along the assist stretch
+      hazardPadM: 12, // m: ground hazards are refused this far before the run-up and past the landing zone
+      aiFloorFactor: 1.0, // x vDesign: the bot speed profile floor at the lip
+    },
+    // Force zones (race/ForceZones.ts)
+    force: {
+      fadeFraction: 0.3, // share of the half extent over which the push fades to 0 at the volume's edge
+      rampS: 0.25, // s: the on / off edges of a duty cycle are smoothed over this
+      projectileFactor: 1, // x acceleration on missiles and darts (strength x ref area / ref mass)
+      projectileArea: 0.05, // m^2 of a missile
+      projectileMass: 40, // kg of a missile (a heavy one: it bends, it is not swept away)
+      smokeDrift: 0.35, // x the zone's acceleration on a smoke sphere's centre (m/s^2 per unit)
+      shakeAmp: 0.02, // rad: the camera shake at full push (browser only)
+      shakeHz: 17,
+    },
+
+    // World events and rockfall (WP1 + WP3: race/worldEventMath.ts, WorldHazards.ts, Rockfall.ts)
+    lethalSpeedMs: 8, // m/s: relative speed above which touching a lethal event / a falling boulder wrecks a car
+    zonePadM: 5, // m: a crossing's hazard zone reaches this far beyond the road's half width (respawn finder, warnings)
+    clearS: 1.0, // s an event stays "clear" (just left) after its transit before it is idle again
+    hudRangeM: 400, // m: a warning shows when the view car is within this of the crossing (and driving toward it)
+    hitContactPadM: 0.4, // m: the car's footprint is grown by this for the lethal overlap test
+    killHp: 100000, // HP of the hit a lethal world event deals (a wreck whatever the armour)
+    bellLeadS: 5, // s before a crossing opens that its bell starts (and keeps ringing while it is warned or occupied)
+    bellEveryTicks: 30, // ticks between two bell strikes of the view car's warning
+    respawnLeadS: 3, // s: the respawn finder also avoids a crossing that will warn within this
+    respawnPadM: 4, // m: extra clearance the respawn spot finder keeps from a crossing / a container / a boulder
+    train: {
+      speedMs: 28, // m/s (~100 km/h)
+      locoLengthM: 19,
+      freightLengthM: 14.5,
+      coachLengthM: 24,
+      couplerGapM: 0.9,
+      widthM: 3.1,
+      heightM: 4.3,
+      locomotives: 1,
+      wagons: 8,
+    },
+    carrier: {
+      lengthM: 9, // a straddle carrier (Container Port): one slow vehicle, a solid box from the ground to the top of the carried container
+      widthM: 4.9,
+      heightM: 3.5,
+    },
+    aircraft: {
+      lengthM: 64,
+      spanM: 60,
+      fuselageRadiusM: 3.1, // m: the fuselage is a box of this half width / height
+      wheelToCentreM: 3.6, // m from the wheels' contact to the fuselage centre line
+      wingY: [-1.4, 0.3], // wing box: centre height relative to the fuselage centre line, half thickness (the model's low wing: its
+      // underside ~1.9 m above the ground, over a car's roof; the box only pushes, `engine` is what hits)
+      engine: { lateralM: 11, forwardM: -0.85, y: -2.3, radiusM: 1.15, lengthM: 8.3 }, // nacelle boxes (lethal like the fuselage)
+      wingChordM: 10, // m: the wing box's length along the fuselage
+      overheadClearM: 8, // m: wheels higher than this above the road = a flight overhead (not a hazard, no warning)
+      taxiMs: 12,
+      takeoffMs: [6, 70],
+      landingMs: [70, 8],
+      pitchMaxDeg: 14, // nose-up limit when climbing
+    },
+    bascule: {
+      riseS: 5,
+      holdS: 6,
+      halfDeg: 11, // leaf angle of a half opening (the tips form a jump)
+      upDeg: 78, // leaf angle of a full opening (the road is closed)
+      widthM: 14,
+      thickM: 0.9,
+    },
+    crane: {
+      liftS: 2,
+      travelS: 3,
+      dropS: 0.9,
+      carryHeightM: 12, // m above the road while carried (overhead: harmless)
+      length: 12,
+      width: 2.5,
+      height: 2.6,
+      restBodyDisc: 1.2, // m: how far past the container's half extent a bot / the respawn finder keeps clear
+    },
+    rockfall: {
+      rumbleS: 1.5,
+      count: 4, // boulders per fall
+      sizeM: [1.1, 2.1], // boulder radius range
+      restS: 18, // s a landed boulder stays
+      fallMinS: 1.0, // s: shortest flight (a low cliff); the flight time is sqrt(2 x drop / g), clamped to [fallMinS, maxFlightS]
+      maxFlightS: 3.5,
+      staggerS: 0.35, // s between boulders leaving the cliff
+      sinkS: 1.5, // s a "clear" boulder takes to sink / crumble away (look only)
+      blastHpDefault: 45, // HP a blast with no explicit direct-hit damage does to a resting boulder (the Seeker's)
+      bulletHp: 6, // HP a gatling round that ends on a resting boulder does to it
+      boulderHp: 150, // weapons can shatter a landed boulder
+      blastRadiusM: 28, // m: a blast this close to the cliff line triggers a fall (triggerByBlast zones)
+      retriggerS: 25, // s after a fall begins before a blast can trigger the zone again
+      roadSpreadFrac: 0.8, // landing points spread over this share of the road's width
+      hitPadM: 0.5, // m added to a boulder's radius for the wreck test
+    },
+    ai: {
+      marginBaseS: 0.3, // s: an expert bot's margin round a crossing's occupied window
+      marginPerReactionS: 3.5, // margin grows with the bot's reaction time above `reactionFloorMs`
+      reactionFloorMs: 100,
+      misjudgeScale: 1.5, // a mistake roll (skill.mistakeRate x this) per event cycle: the bot ignores the window (easy: ~12%)
+      holdM: 16, // m before the crossing's zone the bot stops to wait
+      brakeDecel: 9, // m/s^2 used for the stop-before-the-zone speed cap
+      horizonM: 500, // m ahead to look for a crossing
+      warnLookS: 1.0, // s: the bot only reacts to a window that opens within warnS + this
+      obstacleHalfPadM: 0.8,
+      zoneHalfM: 8, // m: half the stretch of road a crossing's event occupies (a bot keeps out of it while it is occupied)
+    },
   },
 
   missile: {
@@ -1073,6 +1233,18 @@ export const TUNING = {
     // Skidpad lateral acceleration per class (m/s^2), from the measurement table in `carClasses` below. A `cars:`
     // check will verify these against a fresh measurement (step 2).
     classGrip: { striker: 22.7, bulwark: 21.8, wasp: 22.9, lance: 19.9 },
+    // Route choice at a fork (src/ai/routes.ts, v31 WP4b): the bot weighs the estimated time of each route.
+    route: {
+      decideM: 220, // m before a fork at which a bot picks its route
+      prefJitterS: 4, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
+      hurtS: 4, // s a route with a repair kit is worth to a bot below half health
+      commitM: 90, // m before the fork: from here on the route is kept (the bot needs the room to slow for the branch)
+      entryAheadM: 70, // m past the fork where a crane's container may lie (a bot's arrival time there decides if the lane is open)
+      arriveSpeedMs: 12, // m/s: the speed floor of the arrival-time estimate
+      closePadS: 0.5, // s: a crane's container counts as in the lane this long before / after it is (lifting, dropping)
+      arriveSlackS: 1.5, // s: a lane also counts as closed when it is within this much after the estimate (a slower arrival)
+      mouthM: 40, // m past a fork / before a merge (x2): the roads overlap there (nearest road is a toss-up), so the route chosen stands
+    },
     // Racing line (src/ai/RacingLine.ts): a minimum-curvature elastic band over the waypoints.
     line: {
       margin: 1.6, // m kept between the line and the road edge (Bulwark half width 1.0 plus room)
@@ -1146,6 +1318,14 @@ export const TUNING = {
       exitThrottleScale: 1.6, // x control.exitThrottle (the throttle cap while steering) on ice
       brakeJitterScale: 1.6, // x the braking point error (jitter, mistake sizes) of corners that start on or just after ice
       mistakeRateScale: 1.5, // x the mistake chance of such corners
+    },
+    // Rain (v31 WP5): puddle ranges. The speed profile caps the speed through a puddle at the class's aquaplane onset minus
+    // `marginKmh` (the grip drops from there), plus the difficulty's margin; the hands are gentler on wet asphalt.
+    rain: {
+      marginKmh: 6, // km/h under spec.wet.aquaplaneKmh a bot aims for in a puddle
+      fearMarginKmh: 18, // km/h more per unit of the bot's fear (the cautious bots slow more); the backward pass brakes before the puddle
+      minKmh: 45, // km/h: the cap never goes below this
+      steerRateScale: 0.85, // x the skill's steering rate limit in a puddle
     },
     // Human model (src/ai/HumanModel.ts): shared parameters; the per-level numbers are in `difficulty`.
     human: {
@@ -1430,6 +1610,7 @@ export const TUNING = {
       openRate: 0.08, // m of lateral room the line regains per metre along the road beyond that (a smooth lane change)
       lineMinSpeed: 0.8, // x designSpeed: a ramp the line goes over is taken at least this fast (clears the landing zone) ...
       lineMaxSpeed: 1.2, // ... and at most this fast (the landing zones are sized for 1.3x)
+      jumpMaxFactor: 1.0, // x vDesign: a mandatory jump's floor speed is raised to the free profile up to this (a light class lands hard above ~1.1)
       takeChance: [0.35, 0.85], // chance (seeded hash per bot and approach) that a bot wanting an item takes an air box ramp, at aggression 0 and 1 ...
       takeOtherMounts: 0.5, // ... times this when the roof mount is full (only a shield or rear mount is empty)
       decideM: 200, // m before the lip at which the bot decides about the ramp, plus the run the lateral move takes at the line speed
@@ -1487,7 +1668,7 @@ export const TUNING = {
       reverseMaxKmh: 14, // the brake pedal is released above this reverse speed
       cooldownSeconds: 1, // no stuck detection this long after an attempt
       attempts: 3, // failed attempts within attemptWindowS, then the reset button
-      attemptWindowS: 15,
+      attemptWindowS: 20, // a drive-back-into-it cycle of ~5.3 s (nose in to a container stack, Container Port) still ends in a reset
       giveUpSeconds: 25, // s in a row out of the racing state (rejoin / wrong way / unstuck cycling): press reset (v22)
       resetPressSeconds: 0.12, // the reset button is held this long (a person's press)
       // --- flipped, water, wrecked
@@ -1611,6 +1792,7 @@ export const TUNING = {
   },
 
   autopilot: {
+    puddleKmh: 88, // km/h: the autopilot's speed through a puddle range, the same for every class (under the lowest aquaplane onset)
     lookAhead: 14,
     targetSpeedKmh: 120,
     steerGain: 2.2, // steer per radian of heading error
@@ -1850,6 +2032,7 @@ export const TUNING = {
     scoreboard: {
       pingTiers: { good: 60, ok: 120, poor: 200 }, // ms: below good = 4 bars, below ok = 3, below poor = 2, else 1
       refreshHz: 5, // rows are rebuilt at most this often while the board is open
+      overviewPx: 320, // grand maps: the full-map overview canvas (square, px)
     },
   },
 
@@ -1945,6 +2128,14 @@ export const TUNING = {
   },
 
   // Wreck respawn on the road and spawn protection (docs/PLAN-v28-respawn.md). Sim data: track/roadAnchor.ts.
+  // Course phases (MapDefinition.phases, v31 WP4a, src/race/CoursePhases.ts).
+  phases: {
+    blockadeHeight: 1.1, // m: the blockade collider (cones / barriers / debris) stands this high
+    blockadeDepth: 2.2, // m: its extent along the road
+    clearM: 1.0, // m the bots keep from a closed lane's edge
+    lineClearM: 1.8, // m the racing line keeps from a closed lane's edge (a car's half width plus a gap)
+  },
+
   respawn: {
     edgeMarginM: 1.5, // m kept from the road edge: an anchor needs this much road beside it, a respawn is clamped inside it
     backM: 8, // m a respawn is moved back along the road from the anchor (out of the blast / fire that wrecked it)
@@ -1998,6 +2189,56 @@ export const TUNING = {
       shutterS: 0.05, // s of motion a full-speed streak covers
       maxStreakCells: 2, // the streak is clipped to this many cells (the shader samples 3 cells along it)
     },
+    // Rain (v31 WP5, effects/Rainfall.ts, rainMath.ts): the same layered overlay as the snow, with thin fast streaks, plus lens droplets.
+    rain: {
+      layers: { off: 0, low: 3, medium: 5, high: 7 }, // depth layers per graphics setting
+      zNear: 1.2, // m
+      zFar: 32, // m
+      fadeNear: 2, // m
+      fadeFar: 8, // m
+      cell: 0.9, // m, streak grid cell
+      presence: 0.5, // share of the cells holding a drop at intensity 1 and the high layer count
+      dropRadius: 0.0065, // m, streak half-width (a thin line)
+      fallSpeed: 9, // m/s
+      swayMps: 0.2, // m/s, gust drift per layer
+      shutterS: 0.035, // s of motion a full-speed streak covers
+      minShutterShare: 0.5, // share of shutterS at rest
+      maxStreakCells: 2.5,
+      alpha: 0.42, // peak streak opacity (before the layer and fog fades)
+      lens: {
+        buildPerSec: 0.12, // x intensity: lens wetness gained per second at rest
+        blowKmh: 90, // km/h at which the airflow blows the droplets off
+        blowPerSec: 0.45, // lens wetness lost per second at blowKmh (scales with speed)
+        refract: 0.022, // refraction offset of a droplet (fraction of the screen height)
+        sizeMin: 0.012, // droplet radius, fraction of the screen height
+        sizeMax: 0.034,
+        dryPerSec: 1.5, // wetness lost per second inside a tunnel (it dries off)
+      },
+    },
+    // wet-road look: the hub's `rain` (0..1) darkens and glosses the asphalt, puddles appear (scenery/TrackShadingPlugin.ts)
+    wet: {
+      puddleAmount: 0.5, // default share of the open road under water (weather.rain.puddleDensity)
+      rippleCell: 1.1, // m, ripple grid
+      rippleSpeed: 1.1, // ring growth per second (in cells)
+      rippleStrength: 0.55, // normal tilt of a ring
+      riseS: 6, // s, the hub's wetness follows the rain this fast (a front arrives gradually)
+    },
+    // Effects: tyre spray rooster tails, a mist veil behind cars, wet skid marks
+    spray: {
+      minKmh: 40, // km/h under which a wet car throws no spray
+      fullKmh: 170, // km/h of full spray
+      rate: 70, // particles/s at full speed and wetness on the high setting
+      lowShare: 0.45, // x the rate on the low setting
+      mediumShare: 0.75,
+      lifeS: 0.9,
+      size: 0.55, // m at birth
+      growth: 3.2, // x size at death
+      up: 1.7, // m/s upward kick
+      back: 0.18, // x speed thrown backward
+      mistDistM: 35, // m: a car this close ahead of the camera gets the mist veil
+      mistAlpha: 0.28, // peak mist opacity at full wetness and speed
+    },
+    skidWetFadeScale: 0.45, // x the fade-out time of skid marks laid on wet asphalt (they wash away sooner)
   },
 
   // Online own-car prediction (v20, docs/PLAN-v20-netcode-prediction.md; src/net/Prediction.ts, correctionSmoothing.ts).
@@ -2112,15 +2353,16 @@ export const TUNING = {
     botSpeedStep: 0.04, // browser ?racers=N: each further bot targets this fraction less autopilot speed
     // Checkpoint gates (src/race/Checkpoints.ts)
     checkpoints: {
-      // A handful of gates per lap besides the start/finish line: round(length / metresPerGate), clamped to
-      // [minGates, maxGates]. Evenly spread, each snapped to the sharpest corner nearby (corner cuts).
+      // Gates per lap besides the start/finish line: round(length / metresPerGate), clamped to [minGates, maxGates]
+      // (a circuit gets a handful, a grand map one every ~700 m). Evenly spread, each snapped to the sharpest corner nearby (corner cuts).
       metresPerGate: 700,
       minGates: 3,
-      maxGates: 5,
+      maxGates: 30, // was 5: a long lap (Five Boroughs 16.7 km) then had ~2.8 km between gates, and Reset goes to the last one
       apexSnap: 0.3, // a gate may move up to this fraction of the even spacing toward a corner apex
       apexCurvature: 1 / 90, // 1/m, only corners tighter than this attract a gate
       margin: 8, // m beyond the road edge on each side
       heightWindow: 4, // m above/below the road height (separates the decks of a crossover)
+      openSkyAbove: 12, // m above a gate with no other road level over it (a car thrown up by a blast still passes it)
       wrongWaySeconds: 1.5,
     },
   },
@@ -2159,6 +2401,61 @@ export const TUNING = {
   },
 
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
+  /** Long maps (plan v31 WP7): size classes, tiled terrain, chunked road, scenery and phone profile, sectors and gaps,
+   *  the radar zoom, the grand-map pace checks. */
+  longMap: {
+    /** Lap length classes (m): below `sprintMaxM` sprint, below `circuitMaxM` circuit, else grand (maps/scale.ts). */
+    scale: { sprintMaxM: 4000, circuitMaxM: 10000 },
+    /** Per scale: default laps for a map without its own, the minimap mode "auto" resolves to on desktop, sectors per lap. */
+    scaleDefaults: {
+      sprint: { laps: 3, minimap: "fixed", sectors: 0 },
+      circuit: { laps: 2, minimap: "fixed", sectors: 3 },
+      grand: { laps: 1, minimap: "rotating", sectors: 6 },
+    } as Record<"sprint" | "circuit" | "grand", { laps: number; minimap: "fixed" | "rotating"; sectors: number }>,
+    terrain: {
+      /** Default TerrainTilesSpec.corridor (m) and lodDistances (m, tile centre at drawDistance 1). */
+      corridor: 300,
+      lodDistances: [800, 1800],
+      /** Skirt depth under a tile LOD's edge: this many metres plus this share of the LOD's vertex spacing. */
+      skirtBase: 1.5,
+      skirtPerCell: 0.35,
+      /** Largest trend grid side of a tiled terrain (the single grid caps at 96). */
+      trendMaxN: 256,
+      /** A tile is not drawn from this camera distance (tile centre, m): the haze hides it. The budget counts tiles to it. */
+      cullDistance: 3000,
+    },
+    /** Per-km budget of a grand map: scenery instances placed over the whole lap per km (measured x 1.05), medium / high. */
+    perKm: { "long-test": { medium: 10340, high: 13950 }, "long-haul": { medium: 6000, high: 10720 } } as Record<
+      string,
+      { medium: number; high: number }
+    >,
+    /** The road, lines and curbs are built in pieces of about this many metres (frustum culling) on tiled maps. */
+    roadChunkM: 250,
+    scenery: {
+      /** On a grand map no scenery rule reaches further than this from the road (m). */
+      maxRoadDistance: 170,
+      /** Trees switch to the far impostor beyond this distance on a grand map at drawDistance 1 (Scenery LOD_FAR is 250). */
+      impostorFrom: 400,
+    },
+    /** Reduced-detail profile of a grand map on a phone (app/mobilePerf.ts `grandPhoneProfile`). */
+    phone: {
+      foliageScale: 0.5,
+      terrainMinLod: 1,
+      impostorFrom: 200,
+      skylineShare: 0.5,
+      rain: "low" as const,
+    },
+    /** Sector times (ui/hud/sectorModel.ts): seconds the split delta stays on screen after a sector line, and the
+     *  gap readout (ui/hud/gapModel.ts): the speed floor (m/s) a gap is computed at, and the longest gap shown (s). */
+    hud: { sectorShowS: 4, gapMinSpeed: 8, gapMaxS: 99.9 },
+    /** The rotating radar's zoom by speed: radius shown (m) at standstill and at `fullSpeed` (m/s), smoothed by `rate` (1/s). */
+    radar: { radiusSlow: 140, radiusFast: 420, fullSpeed: 70, rate: 1.2 },
+    /** The Tab scoreboard's full-map overview (ui/hud/overviewModel.ts): the drawn lap polyline's point count. */
+    overview: { points: 200 },
+    /** Sim pace checks on a grand map (debug/aiScenarios): the band per sector against the predicted time. */
+    pace: { sectorM: 2500, bandLow: 0.95, bandHigh: 1.15 },
+  },
+
   perfBudget: {
     // WP4: the max over the six maps x 1.05 after the data tuning (the per-map table below is tighter)
     medium: {
@@ -2187,9 +2484,16 @@ export const TUNING = {
     "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
     "canal-quarter": { medium: [0, 0, 88, 577, 525000, 125], high: [0, 0, 88, 577, 525000, 134] },
     "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
-    "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
+    "training-grounds": { medium: [1794, 116, 0, 0, 3, 56], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6); v31 WP14: medium shadow casters 45 -> 56 (measured 55: the world-hazards rails and bluff)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
+    "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
+    "five-boroughs": { medium: [0, 0, 112, 463, 1213000, 141], high: [0, 0, 143, 580, 1213000, 141] }, // v31: measured x 1.05 with the strip cuts (terrain: the 761 grid over 7.4 km)
     stockholm: { medium: [0, 0, 49, 354, 525000, 113], high: [0, 0, 49, 354, 525000, 124] },
+    "thames-reach": { medium: [0, 0, 172, 1190, 1213000, 106], high: [0, 0, 205, 1390, 1213000, 114] }, // v31 dev map: measured x 1.05 (terrain: the 761 grid over 3 km)
+    "meridian-international": { medium: [1820, 7, 0, 0, 525000, 16], high: [4600, 8, 0, 0, 525000, 16] }, // v31 airport: measured x 1.05 (the airport meshes are 14 draws + 3 tunnel shells, outside this model)
+    "iron-gorge": { medium: [5460, 146, 0, 0, 243000, 504], high: [9320, 191, 0, 0, 243000, 782] }, // v31: measured x 1.05
+    "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
+    "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 };
 

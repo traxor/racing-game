@@ -229,6 +229,8 @@ export class Tactics {
   rampTake = -1;
   /** Speed limit (m/s) of the ramp take (ai/Combat), Infinity = none. */
   itemSpeedCap = Infinity;
+  /** The route piece the bot drives (0 = the main road; BotDriver sets it each tick): hazards on another piece are not its business. */
+  routePiece = 0;
   // the lateral band (m from the line) that keeps clear of the ramps ahead (ai/Ramps), refreshed by rampBand
   private bandLo = -Infinity;
   private bandHi = Infinity;
@@ -865,6 +867,7 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
+      if (w.hPiece[k] !== this.routePiece && w.hKind[k] !== HZ_SKY) continue; // lies on the other route of a fork
       if (w.hKind[k] === HZ_SKY) {
         // a Skyhammer's reticle: only expert bystanders steer round it, the car it falls on never (it would run from itself)
         if (this.skill.push < TUNING.ai.combat.skyBystanderMinPush || w.hOwner[k] === this.selfIndex) continue;

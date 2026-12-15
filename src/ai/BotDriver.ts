@@ -14,6 +14,9 @@ import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
+import { rolloutLane, rolloutThreat, worldSpeedCap } from "./worldHazards";
+import { RouteChooser } from "./routes";
+import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
 
@@ -32,6 +35,9 @@ export class BotDriver {
   private readonly humanModel: HumanModel;
   private readonly tactics: Tactics;
   private readonly recovery = new Recovery();
+  private routes: RouteChooser;
+  /** The route piece the car physically stands on (0 = the main road), from the last `input`. */
+  private physPiece = 0;
   private readonly combatMind: Combat;
   /** Test option: the bot ignores pickup boxes and boost pads and never fires (clean pace measurements). Off by default. */
   combatOff = false;
@@ -55,6 +61,7 @@ export class BotDriver {
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);
+    this.routes = new RouteChooser(this.routeSeed(), this.spec);
     this.tactics = new Tactics(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind = new Combat(this.skillValue, racerIndex, this.spec, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
@@ -62,6 +69,27 @@ export class BotDriver {
 
   private seedFor(): number {
     return (this.seed ^ hashIndex(this.racerIndex)) >>> 0;
+  }
+
+  /** The race's item seed (RaceSession rngSeed); only the route preference reads it (see routeSeed). */
+  private raceSeed: number = TUNING.sim.rngSeed;
+
+  /** The route preference's seed: the bot's own, mixed with the race's seed, so a grid slot does not prefer the same branch in
+   *  every race (a menu or server race draws a fresh seed). At the default seed it is the bot's own: the sim is unchanged. */
+  private routeSeed(): number {
+    return (this.seedFor() ^ (this.raceSeed ^ TUNING.sim.rngSeed)) >>> 0;
+  }
+
+  /** Sets the race's seed (the session, before each race's reset) and rebuilds the route preference from it. */
+  setRaceSeed(seed: number): void {
+    if (seed === this.raceSeed) return;
+    this.raceSeed = seed;
+    this.routes = new RouteChooser(this.routeSeed(), this.spec);
+  }
+
+  /** The route piece this bot is driving (0 = the main road; debug / scenarios). */
+  get routePiece(): number {
+    return this.routes.piece;
   }
 
   /** The resolved spec of this bot's car (the plain class, or the assisted one). */
@@ -91,6 +119,7 @@ export class BotDriver {
     this.humanModel.reset(this.rng, this.skillValue);
     this.tactics.reset(this.skillValue, TUNING.sim.fixedDt);
     this.recovery.reset();
+    this.routes.reset();
     this.combatMind.reset(this.skillValue, TUNING.sim.fixedDt);
     this.combatMind.seed = this.seedFor();
     this.tactics.itemOffset = 0;
@@ -118,6 +147,21 @@ export class BotDriver {
    */
   input(car: Car, track: TrackLayout, traffic: Traffic | null = null, race: BotRaceView | null = null): InputState {
     const dt = TUNING.sim.fixedDt;
+    if (hasBranches(track)) {
+      const n = track.nearest(car.position);
+      const hp = car.health / car.spec.damage.maxHealth;
+      this.routes.view(
+        track,
+        n.progress * track.length,
+        (this.physPiece = n.piece ?? 0),
+        this.aLatBase,
+        race?.closedPieces,
+        hp < 0.5,
+        race?.routeClosedAt,
+        car.forwardSpeed,
+      );
+      track = routeView(track, this.routes.piece, race?.closures, race?.closureKey);
+    } else if (race?.closures && race.closures.length > 0) track = routeView(track, 0, race.closures, race.closureKey);
     const rec = this.recovery;
     if (rec.begin(car)) {
       resetControlMemory(this.mem);
@@ -160,11 +204,34 @@ export class BotDriver {
       return rec.out;
     }
     if (rec.state === "racing") {
+      this.combatMind.routePiece = this.routes.piece;
       if (this.combatOff) this.combatMind.idle();
       else this.combatMind.step(car, track, this.mem, traffic, race, aLatBase, dt);
       this.tactics.itemOffset = this.combatMind.itemOffset;
+      this.tactics.routePiece = this.routes.piece;
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
+      if (race?.world) {
+        race.world.carPiece = this.physPiece !== 0 ? this.physPiece : this.routes.piece; // the road it stands on wins: a bot shoved into the other lane
+        const wcap = worldSpeedCap(
+          race.world,
+          car.forwardSpeed,
+          this.skillValue.reactionMs,
+          this.skillValue.mistakeRate,
+          this.seedFor(),
+        );
+        this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, wcap);
+        // a landing rolling along the road (Meridian): a lane beside its fuselage, clear of the engines, before it arrives
+        const plane = rolloutThreat(race.world, car.forwardSpeed);
+        if (plane) {
+          const nr = track.nearest(car.position);
+          const rx = Math.cos(nr.heading);
+          const rz = -Math.sin(nr.heading);
+          const planeLat = nr.lateral + (plane.x - car.position.x) * rx + (plane.z - car.position.z) * rz;
+          const lane = rolloutLane(planeLat, nr.lateral, track.halfWidthAt(nr.index), car.spec.width / 2);
+          if (lane !== null) this.tactics.itemOffset = lane - this.mem.lineOffset;
+        }
+      }
       this.tactics.step(car, track, this.mem, traffic, mods, dt);
       this.combatMind.passing = this.tactics.overtaking;
       // lining up for a ramp on a clear road: follow the road at the ramp's centre line (Combat moves that lateral)

@@ -34,8 +34,10 @@ import {
 import * as car from "./recipes/car";
 import * as exp from "./recipes/explosions";
 import * as ice from "./recipes/ice";
+import * as rain from "./recipes/rain";
 import * as ui from "./recipes/ui";
 import * as wp from "./recipes/weapons";
+import * as world from "./recipes/world";
 
 export type SfxBus = "sfx" | "ui" | "ambience";
 export type Rendered = Float32Array | Float32Array[];
@@ -120,6 +122,10 @@ const defs = {
   rollSnow: loop(ice.rollSnow, { gain: 0.5, ref: 5, max: 80, priority: 2 }),
   iceHiss: loop(ice.iceHiss, { gain: 0.8, ref: 6, max: 140, priority: 4, air: 1.2 }),
   wind: loop(car.wind, { gain: 0.5, ref: 5, max: 60, priority: 2 }),
+  // rain maps (v31 WP5): the rain on the world and on the roof (the view car only, flat) and the wet tyre hiss (per car)
+  rainBed: loop(rain.rainBed, { gain: 0.5, ref: 5, max: 60, priority: 2, maxInstances: 1 }),
+  rainRoof: loop(rain.rainRoof, { gain: 0.45, ref: 5, max: 60, priority: 2, maxInstances: 1 }),
+  wetHiss: loop(rain.wetHiss, { gain: 0.6, ref: 6, max: 110, priority: 3, air: 1.1 }),
   suspensionThump: cue(car.suspensionThump, {
     variants: 3,
     gain: 0.7,
@@ -384,6 +390,13 @@ const defs = {
   tetherSnap: cue(wp.tetherSnap, { variants: 2, gain: 0.8, priority: 8, ref: 10, max: 260, cooldown: 0.08 }),
   tetherWhine: loop(wp.tetherWhine, { gain: 0.4, priority: 5, maxInstances: 1 }),
   mineChirp: cue(wp.mineChirp, { gain: 0.6, priority: 8, ref: 6, max: 90, cooldown: 0.2, pitchJitter: 0 }),
+  // world hazards (v31): trains, aircraft, level-crossing bells, rockfalls
+  trainHorn: cue(world.trainHorn, { variants: 2, gain: 0.9, priority: 8, ref: 30, max: 600, cooldown: 2 }),
+  crossingBell: cue(world.crossingBell, { gain: 0.55, priority: 5, ref: 12, max: 260, cooldown: 0.4, pitchJitter: 0, gainJitter: 0 }),
+  jetPass: cue(world.jetPass, { gain: 0.9, priority: 7, ref: 40, max: 700, cooldown: 3 }),
+  rockRumble: cue(world.rockRumble, { gain: 0.9, priority: 8, ref: 30, max: 500, cooldown: 1 }),
+  rockThud: cue(world.rockThud, { variants: 2, gain: 0.9, priority: 7, ref: 15, max: 400, cooldown: 0.1 }),
+  rockShatter: cue(world.rockShatter, { variants: 2, gain: 0.85, priority: 7, ref: 12, max: 300, cooldown: 0.1 }),
   // ------------------------------------------------------------ race flow
   countdownBeep: flat(ui.countdownBeep, { gain: 0.65, priority: 10, pitchJitter: 0, gainJitter: 0 }),
   countdownGo: flat(ui.countdownGo, { gain: 0.75, priority: 10, pitchJitter: 0, gainJitter: 0 }),

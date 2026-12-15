@@ -1,4 +1,6 @@
 // AI bot contracts: difficulty ids, the resolved per-bot skill and the debug view. Pure data, DOM-free.
+import type { WorldAwareness } from "./worldHazards";
+import type { LaneClosure } from "../track/TrackLayout";
 import type { CarAssist } from "../vehicle/CarClass";
 
 export const BOT_DIFFICULTIES = ["easy", "medium", "hard", "expert"] as const;
@@ -75,4 +77,13 @@ export interface BotRaceView {
   missed: boolean;
   /** The race's wrong-way warning. */
   wrongWay: boolean;
+  /** v31: the world events' schedule and this bot's lap distance (race/worldEventMath.ts); absent on maps without events. */
+  world?: WorldAwareness | null;
+  /** Route pieces a course phase has closed (v31 WP4b): bots never choose them. */
+  closedPieces?: ReadonlySet<number>;
+  /** Will route piece `piece` be blocked by a crane's container `aheadS` seconds from now (v31 Container Port)? The route choice at a fork asks it for the moment the bot reaches the lane (ai/routes.ts); from / to: the fork's lap range. */
+  routeClosedAt?: (piece: number, aheadS: number, from: number, to: number) => boolean;
+  /** Lane spans a course phase has closed, and their key (v31 WP4a): the bot drives the racing-line variant that avoids them. */
+  closures?: readonly LaneClosure[];
+  closureKey?: string;
 }

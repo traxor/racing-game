@@ -20,6 +20,9 @@ export type WaterQuality = "low" | "high";
 export type TextureQuality = "low" | "high";
 /** Snow maps (theme.weather.snow): screen-space snow overlay (effects/Snowfall.ts), layer counts in TUNING.weather.snow.layers. */
 export type SnowfallQuality = "off" | "low" | "high";
+/** Rain maps (theme.weather.rain, v31 WP5): the rain overlay (effects/Rainfall.ts, layer counts in TUNING.weather.rain.layers) and the
+ *  tyre spray. low: light streaks, light spray, no lens; medium / high: more layers and spray (the lens droplets are `rainLens`). */
+export type RainQuality = "off" | "low" | "medium" | "high";
 
 export interface GraphicsConfig {
   preset: GraphicsPreset;
@@ -57,6 +60,10 @@ export interface GraphicsConfig {
   snowfall: SnowfallQuality;
   /** Snow maps only: whitens the upward faces of trees, rocks and logs (scenery/SnowCoverPlugin.ts). Live toggle. */
   snowCover: boolean;
+  /** Rain maps only: the rain overlay, tyre spray and mist ("off" builds no pass; the wet road look stays). */
+  rain: RainQuality;
+  /** Rain maps only: droplets on the lens that build up at low speed and blow off at speed (needs `rain` above "low"). */
+  rainLens: boolean;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
@@ -84,6 +91,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     nightCarLights: 0,
     snowfall: "low",
     snowCover: false,
+    rain: "low",
+    rainLens: false,
     post: true,
   },
   medium: {
@@ -108,6 +117,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     nightCarLights: 2,
     snowfall: "high",
     snowCover: true,
+    rain: "medium",
+    rainLens: true,
     post: true,
   },
   high: {
@@ -132,6 +143,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     nightCarLights: 3,
     snowfall: "high",
     snowCover: true,
+    rain: "high",
+    rainLens: true,
     post: true,
   },
   ultra: {
@@ -156,6 +169,8 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     nightCarLights: 3,
     snowfall: "high",
     snowCover: true,
+    rain: "high",
+    rainLens: true,
     post: true,
   },
 };
@@ -168,6 +183,7 @@ export const GRAPHICS_ENUMS = {
   waterQuality: ["low", "high"],
   textureQuality: ["low", "high"],
   snowfall: ["off", "low", "high"],
+  rain: ["off", "low", "medium", "high"],
 } as const satisfies Partial<Record<keyof GraphicsConfig, readonly string[]>>;
 
 /** Ranges of the numeric keys (Settings clamps stored values into them; the menu sliders use them). */
@@ -239,6 +255,7 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     else if (key === "nightCarLights" || key === "carLights") out.nightCarLights = 0;
     else if (key === "dynres") out.dynamicResolution = false;
     else if (key === "snow" || key === "snowfall") out.snowfall = "off";
+    else if (key === "rain") out.rain = "off";
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;
     }
@@ -260,4 +277,6 @@ export const HEADLESS_GRAPHICS: GraphicsConfig = {
   nightCarLights: 0,
   snowfall: "off",
   snowCover: false,
+  rain: "off",
+  rainLens: false,
 };

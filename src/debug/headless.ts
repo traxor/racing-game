@@ -19,6 +19,12 @@ import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
+import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
+import { runMeridianScenarios } from "./meridianScenarios";
+import { runThamesScenarios } from "./thamesScenarios";
+import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
+import { runJumpScenarios } from "./jumpScenarios";
+import { runGorgeScenarios } from "./gorgeScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -123,6 +129,20 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["repair", runRepairScenarios],
     // Wreck respawn on the road and spawn protection ("respawn:").
     ["respawn", runRespawnScenarios],
+    // World events (train, aircraft, crane) and rockfall on the dev map events-test ("events:", "rockfall:").
+    ["events", runEventsScenarios],
+    ["rockfall", runRockfallScenarios],
+    // Meridian International: aircraft crossings, take-off / landing pass, jet blast and wake zones ("meridian:").
+    ["meridian", runMeridianScenarios],
+    // Thames Reach: the Tower Bridge bascule, the Blackfriars A / B branches and the tide ("thames:").
+    ["thames", runThamesScenarios],
+    // Route branches and course phases on the dev map branch-test ("branches:", "phases:").
+    ["branches", runBranchScenarios],
+    ["phases", runPhaseScenarios],
+    // Mandatory jumps and force zones on the dev map jump-test ("jump:", "forces:").
+    ["jump", runJumpScenarios],
+    // Iron Gorge: the broken bridge, the lap-2 quarry blast, trains and rockfall ("gorge:").
+    ["gorge", runGorgeScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
   ];

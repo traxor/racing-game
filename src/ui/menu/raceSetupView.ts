@@ -29,6 +29,8 @@ import {
 } from "./raceSetupModel";
 import type { FieldPlayerRow, SetupCar, SetupModel } from "./raceSetupModel";
 import { segmented, stepper } from "./widgets";
+import { HAZARD_ICON_INNER } from "./hazardIcons";
+import { MAP_HAZARD_LABEL, type MapHazard } from "./mapCard";
 import "./raceSetup.css";
 
 /** The rail keeps at least the header, the selected row and three compact rows (the fallback when nothing is measurable, em). */
@@ -150,6 +152,34 @@ function outlineSvg(o: { d: string; start: [number, number] } | null, cls: strin
   return s;
 }
 
+/** The hazard icons of a map card (v31 WP14): one small svg per hazard, the label as its title. With `max`, a longer list
+ *  shows `max - 1` icons and a "+N" count (the folded rows of the rail: the map's name keeps the room). */
+function hazardStrip(hazards: readonly MapHazard[], cls: string, max = Infinity): HTMLElement | null {
+  if (hazards.length === 0) return null;
+  const strip = h("span", {
+    class: cls,
+    role: "img",
+    "aria-label": hazards.map((k) => MAP_HAZARD_LABEL[k]).join(", "),
+  });
+  const shown = hazards.length > max ? hazards.slice(0, max - 1) : hazards;
+  for (const k of shown) {
+    const s = svg("svg", {
+      viewBox: "0 0 24 24",
+      class: `rs-hz rs-hz--${k}`,
+      "aria-hidden": "true",
+      focusable: "false",
+    });
+    s.innerHTML = HAZARD_ICON_INNER[k];
+    const t = svg("title", {});
+    t.textContent = MAP_HAZARD_LABEL[k];
+    s.prepend(t);
+    strip.append(s);
+  }
+  if (shown.length < hazards.length)
+    strip.append(h("span", { class: "rs-hz-more" }, `+${hazards.length - shown.length}`));
+  return strip;
+}
+
 function lockIcon(): SVGElement {
   const s = svg("svg", { viewBox: "0 0 16 16", class: "rs-lock", "aria-hidden": "true", focusable: "false" });
   s.append(
@@ -232,9 +262,15 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           h(
             "span",
             { class: "rs-sel-meta" },
-            h("span", { class: "rs-sel-meta-text" }, `${r.lengthText} per lap · Best `, h("b", {}, r.bestText)),
+            h(
+              "span",
+              { class: "rs-sel-meta-text" },
+              `${r.sizeLabel} · ${r.lengthText} · ${r.lapText} per lap · Best `,
+              h("b", {}, r.bestText),
+            ),
             tag,
           ),
+          hazardStrip(r.hazards, "rs-hazards rs-hazards--sel"),
           h("span", { class: "rs-sel-blurb" }, r.blurb),
           r.credit ? h("span", { class: "rs-sel-credit" }, r.credit) : null,
         )
@@ -242,7 +278,13 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           "span",
           { class: "rs-row-main" },
           h("span", { class: "rs-row-name", title: r.name }, r.name),
-          tag ?? h("span", { class: "rs-row-len" }, r.lengthText),
+          hazardStrip(r.hazards, "rs-hazards", 3),
+          tag ??
+            h(
+              "span",
+              { class: "rs-row-len", title: `${r.sizeLabel} · ${r.lapText} per lap` },
+              `${r.sizeLabel} ·${r.lengthText}`,
+            ),
           dots,
           badge,
         );

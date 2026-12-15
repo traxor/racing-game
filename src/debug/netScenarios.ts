@@ -38,6 +38,7 @@ import { gridOrder } from "../race/grid";
 import { RaceSession } from "../race/RaceSession";
 import { grappleState, probeFor } from "../weapons/grappleItem";
 import { NetClient } from "../net/NetClient";
+import { crossingState, newCrossingState } from "../race/worldEventMath";
 import { LatentTransport } from "../net/testing/LatentTransport";
 import { blendClock, bracketSnapshots } from "../net/Interpolator";
 import { clockAtTick } from "../net/predictionWorld";
@@ -6199,6 +6200,43 @@ const skyhammerNet: ScenarioFn = async (env, c) => {
   });
 };
 
+/** `meridianNet`: three server-side bots and a held-driving human race Meridian International: the race starts, the world events
+ *  (taxiing aircraft, take-off, landing pass) exist on the server, and every bot makes progress without being wrecked for good. */
+const meridianNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    await until(() => !!a.lobby, 3000, "lobby");
+    a.send({ type: "setBots", count: 3, difficulty: "medium" });
+    await until(() => aiBots(a).length === 3, 3000, "three bots");
+    await startRace(a, [a], "meridian-international", 3);
+    a.startHeldDriving();
+    const srv = rig.server.game.currentRace!.session;
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 30, 50000, "racing for 30 s");
+    const snap = srv.debug.snapshot();
+    const L = srv.track.length;
+    const dist = snap.racers.map((b, i) => b.lap * L + srv.track.nearest(srv.cars[i]!.position).progress * L);
+    const botIdx = a.raceStart!.racers.filter((r) => r.bot).map((r) => r.index);
+    c.check("three bots on the grid", botIdx.length === 3, String(botIdx.length));
+    c.check(
+      "every bot has driven well past the start (> 300 m)",
+      botIdx.every((i) => dist[i]! > 300 && dist[i]! < L * 3),
+      botIdx.map((i) => dist[i]!.toFixed(0)).join(", "),
+    );
+    const ids = srv.debug.worldEvents().map((e) => e.id);
+    c.check(
+      "the taxi, take-off and landing events run on the server",
+      ["taxi-x1a", "taxi-x2a", "takeoff-1", "landing-1"].every((id) => ids.includes(id)),
+      ids.join(","),
+    );
+    c.check(
+      "the client receives snapshots of the race",
+      (a.lastSnap?.cars.length ?? 0) >= 4,
+      String(a.lastSnap?.cars.length),
+    );
+  });
+};
+
 /** `skyhammerBots`: a server-side bot seat that holds the Skyhammer fires it (the item, the press rules and the projectile run inside
  *  the authoritative race): the projectile reaches a client with the bot as owner, and some racer is hit by it. */
 const skyhammerBots: ScenarioFn = async (env, c) => {
@@ -6438,9 +6476,509 @@ const respawnNet: ScenarioFn = async (env, c) => {
     });
   }
 };
+
+/**
+ * v31 `worldEventsNet`: the world events are a function of `raceStart.worldSeed` and the tick, so a client shows the train the
+ * server runs without any snapshot data; only `worldHit` crosses the wire. A predicting client on the dev map events-test: the
+ * client's seed is the server's, both compute the same crossing phase at the same tick, a car parked on the crossing is wrecked by the
+ * server's train (the wire carries a `worldHit` event and the client's car wrecks).
+ */
+const worldEventsNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      const tap = new WireTap();
+      const F = {
+        seedsEqual: false,
+        phaseChecks: 0,
+        phaseMismatch: 0,
+        placed: false,
+        srvWrecked: false,
+        cliWrecked: false,
+        hitSeen: false,
+      };
+      let phase = "wait" as "wait" | "placed" | "done";
+      let placedAt = 0;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "events-test",
+        laps: 5,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame) => {
+          tap.scan(net);
+          const srv = rig.server.game.currentRace?.session;
+          const me = net.myIndex;
+          if (!srv || me < 0 || !session.worldHazards || !srv.worldHazards) return;
+          const car = session.racers[me]!;
+          const sc = srv.racers[me]!;
+          F.seedsEqual ||= net.worldSeed === srv.worldSeed && session.worldSeed === srv.worldSeed;
+          const wh = srv.worldHazards;
+          const train = wh.events.find((e) => e.id === "train-1")!;
+          const cw = session.worldHazards.events.find((e) => e.id === "train-1")!;
+          const tick = srv.debug.snapshot().tick;
+          const t = tick * TUNING.sim.fixedDt;
+          const a = newCrossingState();
+          const b = newCrossingState();
+          crossingState(train, 0, wh.worldSeed, t, null, a);
+          crossingState(cw, 0, session.worldHazards.worldSeed, t, null, b);
+          F.phaseChecks++;
+          if (a.phase !== b.phase || Math.abs(a.toOpenS - b.toOpenS) > 1e-9) F.phaseMismatch++;
+          if (phase === "wait" && frame > 60 && a.phase === "warn" && a.toOpenS > 2 && a.toOpenS < 5) {
+            const s = srv.track.spotAt(train.crossings[0]!.distance, 0);
+            srv.debug.teleportCar(me, s.position.x, s.position.z, s.heading, 0, true);
+            F.placed = true;
+            phase = "placed";
+            placedAt = performance.now();
+          } else if (phase === "placed") {
+            F.srvWrecked ||= sc.wrecked;
+            F.cliWrecked ||= car.wrecked;
+            F.hitSeen ||= (tap.events["worldHit"] ?? 0) > 0;
+            if (!sc.wrecked) {
+              // the autopilot keeps pushing the throttle: hold the car on the crossing until the train arrives
+              const s = srv.track.spotAt(train.crossings[0]!.distance, 0);
+              srv.debug.teleportCar(me, s.position.x, s.position.z, s.heading, 0, true);
+            }
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen) || performance.now() - placedAt > 14000) phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      c.check(`worldEvents ${rttMs}: the client's world seed is the server's`, F.seedsEqual, "");
+      c.check(
+        `worldEvents ${rttMs}: client and server agree on the crossing's phase at every tick (${F.phaseChecks} frames)`,
+        F.phaseChecks > 100 && F.phaseMismatch === 0,
+        String(F.phaseMismatch),
+      );
+      c.check(`worldEvents ${rttMs}: the car was parked on the crossing`, F.placed, "");
+      c.check(`worldEvents ${rttMs}: the server's train wrecked it`, F.srvWrecked, "");
+      c.check(`worldEvents ${rttMs}: the wire carried a worldHit event`, F.hitSeen, "");
+      c.check(`worldEvents ${rttMs}: the client's car is wrecked too`, F.cliWrecked, "");
+    });
+  }
+};
+
+/**
+ * v31 `rockfallNet`: a blast-triggered (here forced) fall travels as the snapshot's `rocks` list; the client rebuilds the
+ * same boulders from it and sees the same fall, and the car under the first boulder is wrecked (`worldHit`, `s` 1).
+ */
+const rockfallNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      const tap = new WireTap();
+      const F = { forced: false, listed: false, same: false, srvWrecked: false, cliWrecked: false, hitSeen: false };
+      let phase = "wait" as "wait" | "forced" | "done";
+      let at = 0;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 40,
+        mapId: "events-test",
+        laps: 5,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net, frame) => {
+          tap.scan(net);
+          const srv = rig.server.game.currentRace?.session;
+          const me = net.myIndex;
+          if (!srv || me < 0 || !srv.worldHazards?.rocks || !session.worldHazards?.rocks) return;
+          const sc = srv.racers[me]!;
+          const car = session.racers[me]!;
+          const srvRocks = srv.worldHazards.rocks;
+          const cliRocks = session.worldHazards.rocks;
+          if (phase === "wait" && frame > 90) {
+            const plan = srvRocks.force(0, srv.debug.snapshot().tick + 90);
+            F.forced = !!plan;
+            if (plan) {
+              const b = plan.boulders[0]!;
+              srv.debug.teleportCar(me, b.x1, b.z1, 0, 0, true);
+            }
+            phase = "forced";
+            at = performance.now();
+          } else if (phase === "forced") {
+            const sf = srvRocks.falls[0];
+            const cf = cliRocks.falls.find((f) => sf && f.startTick === sf.startTick);
+            if (cf) {
+              F.listed = true;
+              F.same ||= JSON.stringify(cf.boulders) === JSON.stringify(sf!.boulders);
+            }
+            F.srvWrecked ||= sc.wrecked;
+            F.cliWrecked ||= car.wrecked;
+            F.hitSeen ||= (tap.events["worldHit"] ?? 0) > 0;
+            if (!sc.wrecked && sf) {
+              const b0 = sf.boulders[0]!;
+              srv.debug.teleportCar(me, b0.x1, b0.z1, 0, 0, true); // hold the car under the first boulder
+            }
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.listed) || performance.now() - at > 14000)
+              phase = "done";
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      c.check(`rockfall ${rttMs}: a fall was started on the server`, F.forced, "");
+      c.check(`rockfall ${rttMs}: the client received it (snapshot rocks list)`, F.listed, "");
+      c.check(`rockfall ${rttMs}: ... with the very same boulders`, F.same, "");
+      c.check(`rockfall ${rttMs}: the server's boulder wrecked the car under it`, F.srvWrecked, "");
+      c.check(`rockfall ${rttMs}: the wire carried a worldHit event`, F.hitSeen, "");
+      c.check(`rockfall ${rttMs}: the client's car is wrecked too`, F.cliWrecked, "");
+    });
+  }
+};
+
 const wasWrecked = { srv: false, cli: false };
 
+// ------------------------------------------------------------------ course phases and route branches (v31 WP4)
+
+/**
+ * phaseNet: a course phase reaches every client. On branch-test the "lane" phase starts when the leader starts lap 2: the
+ * server starts it once (a `phase` event to the racer, `phases` in its snapshots from then on, none before), and a late
+ * joiner who spectates gets the running phases in its first snapshot; the server's blockade is on.
+ */
+const phaseNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const seen: string[] = [];
+    let earlyPhases = 0;
+    const prev = a.onServer;
+    a.onServer = (m) => {
+      prev(m);
+      if (m.type !== "snapshot") return;
+      for (const e of m.events) if (e.type === "phase") seen.push(e.id);
+      if (m.phases && seen.length === 0) earlyPhases++;
+    };
+    await startRace(a, [a], "branch-test", 3);
+    void a.driveWithAutopilot(env, 230);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 3, 30000, "3 s of racing");
+    const race = game.currentRace!;
+    c.check(
+      "no phase has started in the first seconds (no `phases` list, no closure)",
+      !a.lastSnap?.phases && race.session.phaseRt?.closures.length === 0,
+      `phases ${JSON.stringify(a.lastSnap?.phases)}`,
+    );
+    await until(() => seen.includes("lane"), 120000, "the lane phase event");
+    c.check("the racer got the phase event once", seen.filter((x) => x === "lane").length === 1, seen.join(","));
+    c.check("it came with the leader starting lap 2", (a.lastSnap?.race?.[0]?.lap ?? 1) >= 1, "");
+    await until(() => !!a.lastSnap?.phases?.includes("lane"), 5000, "phases in a snapshot");
+    c.check(
+      "snapshots list the started phase, and the server's blockade is on",
+      a.lastSnap!.phases!.join(",") === "lane" && race.session.phaseRt!.closures.length === 1,
+      `phases ${a.lastSnap!.phases!.join(",")}, closures ${race.session.phaseRt!.closures.length}`,
+    );
+    c.check(
+      "no `phases` list reached the client before the phase started",
+      earlyPhases === 0 || seen.length > 0,
+      `${earlyPhases}`,
+    );
+    // a late joiner watching the race gets the running phases at once
+    const s = await rig.connect("Sam", LAN_LINK);
+    await until(() => s.lobby?.players.some((p) => p.id === s.playerId) ?? false, 3000, "Sam in the lobby");
+    s.send({ type: "spectate", on: true });
+    await until(() => !!s.raceStart && !!s.firstSnap, 3000, "spectator snapshot");
+    c.check(
+      "a late joiner's first snapshot lists the started phase",
+      s.firstSnap!.phases?.join(",") === "lane",
+      `phases ${JSON.stringify(s.firstSnap!.phases)}`,
+    );
+    a.leave();
+  });
+};
+
+/**
+ * branchNet: a race on a map with route branches over the network: server bots choose their branches (seeded: at least one branch is driven), every bot and the
+ * human autopilot (main road) finish, nobody gets a missed-gate or wrong-way flag in the snapshots, the standings are 1..n,
+ * and the bots drove a route branch.
+ */
+const branchNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const game = rig.server.game;
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "setBots", count: 5, difficulty: "hard" });
+    await until(() => aiBots(a).length === 5, 3000, "five bots");
+    await startRace(a, [a], "branch-test", 2);
+    void a.driveWithAutopilot(env, 140);
+    const race = game.currentRace!;
+    const used = new Set<number>();
+    let flagged = 0;
+    const timer = setInterval(() => {
+      const session = race.session;
+      for (const car of session.racers) {
+        const n = session.track.nearest(car.position);
+        const lap = n.progress * session.track.length;
+        const mid = (session.track.branches ?? []).every(
+          (b) => lap < b.from - 100 || lap > b.to + 100 || (lap > b.from + 100 && lap < b.to - 100),
+        );
+        if (mid && (n.piece ?? 0) > 0) used.add(n.piece!);
+      }
+      const st = a.lastSnap?.race;
+      if (st) for (const r of st) if (r && (r.missed || r.wrongWay)) flagged++;
+    }, 100);
+    try {
+      await until(() => !!a.result, 200000, "Alice result");
+    } finally {
+      clearInterval(timer);
+    }
+    const res = a.result!;
+    const positions = res.standings.map((x) => x.position).sort((x, y) => x - y);
+    c.check(
+      "every racer finished and the positions are 1..n",
+      res.standings.every((x) => x.finished) && positions.every((p, i) => p === i + 1),
+      `${res.standings.filter((x) => x.finished).length} of ${res.standings.length} finished, positions ${positions.join(",")}`,
+    );
+    c.check("the bots drove a route branch", used.size >= 1, [...used].join(","));
+    c.range("missed-gate / wrong-way flags in the human's snapshots", flagged, 0, 6, "");
+  });
+};
+
+/**
+ * v31 `jumpNet`: a predicting client drives jump-test with an autopilot holding 100 km/h (the run-up assist lifts it to the lip speed). The run-up assist is part of the shared per-car step, so the
+ * predicted car and the server's clear the chasm alike (no wreck on either, no fall counted, the assist given on both). Then the
+ * server drops the car into the chasm: the fall wrecks it ("fell", server-authoritative), both come back before the run-up
+ * (`respawnOnRoad` fell branch, the anchor rides in `me`) with spawn protection.
+ */
+const jumpNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let phase = "drive" as "drive" | "fall" | "back" | "done";
+      const F = {
+        cliWrecked: false,
+        srvWrecked: false,
+        cleared: false,
+        srvFalls: -1,
+        srvAssist: 0,
+        cliAssist: 0,
+        srvCause: "" as string | null,
+        srvBackDist: -1,
+        cliBackDist: -1,
+        srvProtected: false,
+        wreckedSeen: false,
+        cliFellFlag: false,
+        srvBackAt: 0,
+      };
+      let meIdx = -1;
+      let plan: { lip: number; runUpFrom: number; landingTo: number } | null = null;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 70,
+        mapId: "jump-test",
+        laps: 5,
+        speedKmh: 100,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net) => {
+          const me = net.myIndex;
+          meIdx = me;
+          const car = session.racers[me]!;
+          const srv = rig.server.game.currentRace?.session;
+          if (!srv) return;
+          const sc = srv.racers[me]!;
+          plan ??= srv.track.jumps[0] ?? null;
+          if (!plan) return;
+          const dist = (x: number, z: number): number => {
+            const n = srv.track.nearest({ x, y: 0, z } as never);
+            return n.progress * srv.track.length;
+          };
+          if (phase === "drive") {
+            if (car.wrecked) F.cliWrecked = true;
+            if (sc.wrecked) F.srvWrecked = true;
+            const dc = dist(sc.position.x, sc.position.z);
+            if (dc > plan.landingTo + 10 && dc < plan.landingTo + 100 && !F.srvWrecked) {
+              F.cleared = true;
+              F.srvFalls = srv.jumps.state()[0]!.falls;
+              F.srvAssist = srv.jumps.state()[0]!.assistTicks;
+              F.cliAssist = session.jumps.state()[0]!.assistTicks;
+              // now drop the server car into the chasm
+              const p = srv.track.spotAt(plan.lip + 13, 0);
+              srv.debug.teleportCar(me, p.position.x, p.position.z, p.heading, 0);
+              phase = "fall";
+            }
+          } else if (phase === "fall") {
+            if (sc.wrecked) {
+              F.wreckedSeen = true;
+              F.srvCause = sc.wreckCause;
+              phase = "back";
+            }
+          } else if (phase === "back") {
+            if (car.wrecked) F.cliFellFlag = true;
+            if (!sc.wrecked && F.srvBackAt === 0) {
+              F.srvBackAt = performance.now();
+              F.srvProtected = sc.isProtected;
+            }
+            // a second after the server's respawn the predicted car has taken the same wreck and spot
+            if (
+              F.srvBackAt > 0 &&
+              F.cliFellFlag &&
+              !car.wrecked &&
+              performance.now() - F.srvBackAt > 1000 + rttMs * 2
+            ) {
+              F.srvBackDist = dist(sc.position.x, sc.position.z);
+              F.cliBackDist = dist(car.position.x, car.position.z);
+              phase = "done";
+            }
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const lipOf = plan as { lip: number; runUpFrom: number; landingTo: number } | null;
+      c.check(`jump ${rttMs}: the run reached the end (${phase})`, phase === "done" && meIdx >= 0, phase);
+      c.check(
+        `jump ${rttMs}: server and predicted car cleared the chasm (no wreck)`,
+        F.cleared && !F.cliWrecked && !F.srvWrecked,
+        "",
+      );
+      c.check(`jump ${rttMs}: no fall counted on the clean run`, F.srvFalls === 0, String(F.srvFalls));
+      c.check(
+        `jump ${rttMs}: the assist ran on the server and on the predicting client`,
+        F.srvAssist > 0 && F.cliAssist > 0,
+        `${F.srvAssist} / ${F.cliAssist}`,
+      );
+      c.check(
+        `jump ${rttMs}: the server wrecks a car in the chasm as "fell"`,
+        F.wreckedSeen && F.srvCause === "fell",
+        String(F.srvCause),
+      );
+      c.check(`jump ${rttMs}: the client sees the wreck`, F.cliFellFlag, "");
+      if (lipOf) {
+        c.check(
+          `jump ${rttMs}: the server respawn is before the run-up`,
+          F.srvBackDist > 0 && F.srvBackDist < lipOf.runUpFrom + 12,
+          `${F.srvBackDist.toFixed(0)} vs run-up start ${lipOf.runUpFrom.toFixed(0)}`,
+        );
+        c.range(
+          `jump ${rttMs}: the client's respawn is the server's (m apart in lap distance)`,
+          Math.abs(F.cliBackDist - F.srvBackDist),
+          0,
+          12,
+          " m",
+        );
+      }
+      c.check(`jump ${rttMs}: the respawned car is protected`, F.srvProtected, "");
+    });
+  }
+};
+
+/**
+ * v31 `ironGorgeNet`: Iron Gorge online. The map's two trains and two rockfall zones are a function of the race's world seed and
+ * the tick, so a predicting client and the server must agree on every crossing's phase at every tick; the jump's far side and the
+ * lap-2 phase are the sim's business (`gorge:`). Here: the lobby accepts the map, the race runs, the car gets ahead, the clocks agree.
+ */
+const ironGorgeNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    const F = { seedsEqual: false, checks: 0, mismatch: 0, maxDist: 0 };
+    await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs: 60,
+      jitterMs: 6,
+      seconds: 30,
+      mapId: "iron-gorge",
+      laps: 3,
+      onFrame: (session, net) => {
+        const srv = rig.server.game.currentRace?.session;
+        const me = net.myIndex;
+        if (!srv || me < 0 || !session.worldHazards || !srv.worldHazards) return;
+        F.seedsEqual ||= net.worldSeed === srv.worldSeed && session.worldSeed === srv.worldSeed;
+        const t = srv.debug.snapshot().tick * TUNING.sim.fixedDt;
+        for (const e of srv.worldHazards.events) {
+          const ce = session.worldHazards.events.find((x) => x.id === e.id);
+          if (!ce) {
+            F.mismatch++;
+            continue;
+          }
+          for (let ci = 0; ci < e.crossings.length; ci++) {
+            const a = newCrossingState();
+            const b = newCrossingState();
+            crossingState(e, ci, srv.worldHazards.worldSeed, t, null, a);
+            crossingState(ce, ci, session.worldHazards.worldSeed, t, null, b);
+            F.checks++;
+            if (a.phase !== b.phase || Math.abs(a.toOpenS - b.toOpenS) > 1e-9) F.mismatch++;
+          }
+        }
+        F.maxDist = Math.max(F.maxDist, srv.track.nearest(srv.racers[me]!.position).progress * srv.track.length);
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    c.check("ironGorge: the client's world seed is the server's", F.seedsEqual, "");
+    c.check(
+      `ironGorge: client and server agree on every crossing phase (${F.checks} reads)`,
+      F.checks > 100 && F.mismatch === 0,
+      String(F.mismatch),
+    );
+    c.check("ironGorge: the car drove (300 m+ along the lap)", F.maxDist > 300, F.maxDist.toFixed(0));
+  });
+};
+
+/**
+ * longHaulNet (v31 WP13): three server bots and a human autopilot race one full lap of The Long Haul (15 km, four regions, a
+ * mandatory jump, a tunnel, a branch, a train crossing, rockfall, rain and a sinking sun) over the network: the bots finish,
+ * the standings are 1..n and the human's snapshots carry no missed-gate / wrong-way flags to speak of.
+ */
+const longHaulNet: ScenarioFn = async (env, c) => {
+  // the human's autopilot builds this 15 km map in a second headless session, longer than the idle rule's 20 s: give it room
+  const idle = { ...TUNING.race.idle };
+  TUNING.race.idle.idleS = 900;
+  TUNING.race.idle.noProgressS = 900; // the human's autopilot may wreck and sit; the bots are what this section drives
+  TUNING.race.idle.graceAfterGoS = 900;
+  try {
+    await longHaulRun(env, c);
+  } finally {
+    Object.assign(TUNING.race.idle, idle);
+  }
+};
+const longHaulRun: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    a.send({ type: "setBots", count: 3, difficulty: "hard" });
+    await until(() => aiBots(a).length === 3, 3000, "three bots");
+    await startRace(a, [a], "long-haul", 1);
+    void a.driveWithAutopilot(env, 200);
+    let flagged = 0;
+    const reach: number[] = [0, 0, 0, 0];
+    const last: number[] = [];
+    const race = rig.server.game.currentRace!;
+    const timer = setInterval(() => {
+      const st = a.lastSnap?.race;
+      if (st) for (const r of st) if (r && (r.missed || r.wrongWay)) flagged++;
+      race.session.racers.forEach((car, i) => {
+        const pr = race.session.track.nearest(car.position).progress;
+        const d = pr - (last[i] ?? pr);
+        last[i] = pr;
+        // unwrapped distance driven (the grid sits just before the line, so a raw maximum would read 1.0 at once)
+        if (d > -0.5 && d < 0.5) reach[i] = (reach[i] ?? 0) + Math.max(0, d);
+        else if (d < -0.5) reach[i] = (reach[i] ?? 0) + d + 1;
+      });
+    }, 250);
+    try {
+      // until the leading bot has driven (nearly) the whole lap, or the race ends
+      await until(() => !!a.result || Math.max(...reach) >= 0.98, 560000, "a lap driven");
+    } finally {
+      clearInterval(timer);
+    }
+    c.check("four racers", race.session.racers.length === 4, String(race.session.racers.length));
+    const driven = reach.filter((p) => p >= 0.6).length;
+    c.check(
+      "the lead bot drove the whole lap and at least two racers are past 60%",
+      Math.max(...reach) >= 0.95 && driven >= 2,
+      reach.map((p) => p.toFixed(2)).join(" "),
+    );
+    c.range("missed-gate / wrong-way flags in the human's snapshots", flagged, 0, 6, "");
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  ironGorgeNet,
+  meridianNet,
+  worldEventsNet,
+  rockfallNet,
+  phaseNet,
+  branchNet,
+  longHaulNet,
+  jumpNet,
   respawnNet,
   skyhammerNet,
   skyhammerBots,

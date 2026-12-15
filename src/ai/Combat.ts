@@ -69,6 +69,7 @@ import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
 import { GAP_ABORT_M, GAP_MIN_LIP, rampPlan } from "./Ramps";
+import { inJumpZone } from "../track/jumps";
 import type { BotRaceView, BotSkill } from "./types";
 
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
@@ -123,6 +124,8 @@ interface Spot {
   kappa: number;
   /** The spot lies on the road with a margin. */
   onRoad: boolean;
+  /** The route piece the spot lies on (0 = the main road; a lane of a branch fork is another piece). */
+  piece: number;
   /** Half length along the road (pads), 0 for boxes. */
   half: number;
   /** Waypoint index. */
@@ -160,6 +163,7 @@ function spotsOf(track: TrackLayout): ItemSpots {
       detour: Math.abs(near.lateral - line.offset[i]!),
       kappa: k,
       onRoad: Math.abs(near.lateral) <= track.halfWidthAt(i) - TUNING.ai.combat.padRoadMarginM,
+      piece: near.piece ?? 0,
       half,
       index: i,
       air,
@@ -190,6 +194,8 @@ export function repairNeed(car: Car): number {
 export type CombatIntent = "none" | "hold" | "aim" | "fire" | "dodge";
 
 export class Combat {
+  /** The route piece the bot drives on (set by the BotDriver): boxes, kits and pads on another lane are not detours. */
+  routePiece = 0;
   /** What the bot is doing about items, for the debug view: nothing, holding an item, aiming at a lock, firing, dodging. */
   intent: CombatIntent = "none";
   /** Counters (tests and tuning read them). */
@@ -1182,6 +1188,11 @@ export class Combat {
     const C = TUNING.ai.combat;
     const me = this.selfIndex;
     const L = track.length;
+    // v31: never on a mandatory jump's run-up, chasm or landing (a slick or a mine there costs a car its jump)
+    if (track.jumps.length > 0 && inJumpZone(track.jumps, f.s[me]!, L, 15)) {
+      this.deploySeen = 0;
+      return;
+    }
     const range = lerp2(C.deployRangeM, this.skill.aggression);
     let chaser = false;
     let farBehind = false;
@@ -1263,6 +1274,7 @@ export class Combat {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
+        if (sp.piece !== this.routePiece) continue; // on the other lane of a fork: a wall between
         if (this.stoppedBesideBox(traffic.frameAt(0), sp, L)) continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), detour);
       }
@@ -1275,7 +1287,7 @@ export class Combat {
       if (traffic.frameAt(0)?.racePos[this.selfIndex] === 1) kitDetour = Math.min(kitDetour, C.kitLeaderDetourM);
       for (let i = 0; i < spots.kits.length; i++) {
         const sp = spots.kits[i]!;
-        if (world.repairActive[i] !== 1 || sp.kappa > C.boxCurvature) continue;
+        if (world.repairActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.piece !== this.routePiece) continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), kitDetour);
       }
     }
@@ -1284,6 +1296,7 @@ export class Combat {
     for (let i = 0; i < spots.pads.length; i++) {
       if (padOk[i] !== 1) continue;
       const sp = spots.pads[i]!;
+      if (sp.piece !== this.routePiece) continue;
       this.consider(sp, wrapLap(sp.s - sMe, L), padDetour);
     }
     // The wanted offset steps (another spot becomes the nearest; the line's offset steps from waypoint to waypoint), and

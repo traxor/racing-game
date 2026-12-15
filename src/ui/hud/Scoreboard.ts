@@ -4,6 +4,8 @@
 // text is written); closed, it does nothing. The look shares the results table's classes (`.standings`, `.stand-you`).
 import { TUNING } from "../../config/tuning";
 import type { ScoreboardRow } from "./scoreboardModel";
+import { drawOverview } from "./overviewModel";
+import type { OverviewFrame } from "./overviewModel";
 
 interface RowView {
   tr: HTMLTableRowElement;
@@ -38,7 +40,14 @@ export class Scoreboard {
   private order = "";
 
   /** `rows` returns the board's current rows (null: no race to show). */
-  constructor(private readonly rows_: () => ScoreboardRow[] | null) {}
+  /** Grand maps: the full-map overview canvas under the table (built on first use). */
+  private overview: HTMLCanvasElement | null = null;
+
+  /** `rows` returns the board's current rows (null: no race to show); `overview` the grand-map frame (null / omitted: none). */
+  constructor(
+    private readonly rows_: () => ScoreboardRow[] | null,
+    private readonly overview_?: () => OverviewFrame | null,
+  ) {}
 
   get isOpen(): boolean {
     return this.open;
@@ -67,6 +76,32 @@ export class Scoreboard {
     const rows = this.rows_();
     if (!rows) return;
     this.render(rows);
+    this.renderOverview();
+  }
+
+  private renderOverview(): void {
+    const frame = this.overview_?.() ?? null;
+    // `display`, not the `hidden` attribute: the canvas's inline `display: block` would override `hidden`, and the board (App
+    // scoped, kept across races) then still showed the last grand map's overview on a map without one
+    if (!frame || !this.root) {
+      if (this.overview) this.overview.style.display = "none";
+      return;
+    }
+    if (!this.overview) {
+      const size = TUNING.hud.scoreboard.overviewPx;
+      const cv = el("canvas", "scoreboard-overview");
+      cv.width = size;
+      cv.height = size;
+      cv.style.width = "100%";
+      cv.style.maxWidth = `${size}px`;
+      cv.style.display = "block";
+      cv.style.margin = "12px auto 0";
+      this.root.querySelector(".scoreboard-panel")?.appendChild(cv);
+      this.overview = cv;
+    }
+    this.overview.style.display = "block";
+    const c = this.overview.getContext("2d");
+    if (c) drawOverview(c, this.overview.width, frame);
   }
 
   dispose(): void {
@@ -74,6 +109,7 @@ export class Scoreboard {
     this.root = null;
     this.table = null;
     this.body = null;
+    this.overview = null;
     this.rows.clear();
     this.open = false;
   }

@@ -208,6 +208,8 @@ export class Ramps {
   private readonly bodies: PhysicsBody[] = [];
   private readonly shapes: PhysicsShapeConvexHull[] = [];
   private readonly materials: StandardMaterial[] = [];
+  /** Per ramp (`RampSpec.whileJump`): its visual meshes and the collider shape's masks, switched by `setActive`. */
+  private readonly switchable: { visuals: Mesh[]; shape: PhysicsShapeConvexHull | null; member: number; collide: number }[] = [];
 
   constructor(
     private readonly scene: Scene,
@@ -216,7 +218,34 @@ export class Ramps {
   ) {
     if (frames.length === 0) return;
     if (opts.colliders !== false) frames.forEach((fr, i) => this.buildCollider(fr, i));
-    if (!opts.lite) this.buildVisuals(frames);
+    // a `whileJump` ramp gets visuals of its own (a merged mesh could not be switched alone) and starts off
+    const fixed = frames.filter((fr) => !fr.spec.whileJump);
+    if (!opts.lite && fixed.length > 0) this.buildVisuals(fixed);
+    frames.forEach((fr, i) => {
+      this.switchable[i] = { visuals: [], shape: null, member: 0, collide: 0 };
+      if (!fr.spec.whileJump) return;
+      const sw = this.switchable[i]!;
+      const before = this.meshes.length;
+      if (!opts.lite) this.buildVisuals([fr]);
+      sw.visuals = this.meshes.slice(before);
+      sw.shape = opts.colliders !== false ? (this.shapes[i] ?? null) : null;
+      if (sw.shape) {
+        sw.member = sw.shape.filterMembershipMask ?? 0;
+        sw.collide = sw.shape.filterCollideMask ?? 0;
+      }
+      this.setActive(i, false);
+    });
+  }
+
+  /** Switches a `RampSpec.whileJump` ramp: collider (no ray, no contact while off) and visuals. Other ramps ignore it. */
+  setActive(i: number, on: boolean): void {
+    const sw = this.switchable[i];
+    if (!sw || !(sw.visuals.length > 0 || sw.shape)) return;
+    if (sw.shape) {
+      sw.shape.filterMembershipMask = on ? sw.member : 0;
+      sw.shape.filterCollideMask = on ? sw.collide : 0;
+    }
+    for (const m of sw.visuals) m.setEnabled(on);
   }
 
   private buildCollider(fr: RampFrame, i: number): void {

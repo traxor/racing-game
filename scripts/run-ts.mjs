@@ -19,6 +19,10 @@ const server = await createServer({
   server: { middlewareMode: true, hmr: false, ws: false },
   appType: "custom",
   logLevel: "error",
+  // Headless runs load modules for Node only: never touch the browser dev server's dependency cache (node_modules/.vite),
+  // or a running `npm run dev` page gets 504 "Outdated Optimize Dep" and draws a flat colour.
+  cacheDir: "node_modules/.vite-headless",
+  optimizeDeps: { noDiscovery: true, include: [] },
 });
 try {
   const wasm = readFileSync("node_modules/@babylonjs/havok/lib/esm/HavokPhysics.wasm");

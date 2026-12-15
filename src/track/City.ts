@@ -15,6 +15,8 @@ import { hashString } from "./Terrain";
 import { snapBuildingFaces } from "./buildingSnap";
 import { landmarkBoxes } from "./landmarks";
 import type { LandmarkBox } from "./landmarks";
+import { bayHeight, buildContainerYardGen } from "./containerYard";
+import type { ContainerBay } from "./containerYard";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
 
@@ -69,7 +71,26 @@ export interface CityStreetStub {
   halfLength: number;
 }
 
-export type CityPropKind = "lamp" | "trafficLight" | "bollard" | "bench" | "treePit" | "parkTree";
+export type CityPropKind =
+  | "lamp"
+  | "trafficLight"
+  | "bollard"
+  | "bench"
+  | "treePit"
+  | "parkTree"
+  | "taxi"
+  | "steamStack"
+  | "subwayGlobe"
+  | "streetSign"
+  | "hydrant"
+  | "hotdogCart"
+  | "carriage"
+  | "bus"
+  | "blackCab"
+  | "phoneBox"
+  | "pillarBox"
+  | "dolphinLamp"
+  | "belisha";
 
 /** Decorative street furniture (no collider). */
 export interface CityProp {
@@ -118,6 +139,9 @@ export interface CityLayout {
   landmarks: LandmarkSpec[];
   /** The collider boxes of every landmark (`landmarkBoxes(spec)`) with their ground height. */
   landmarkBoxes: CityLandmarkBox[];
+  /** CitySpec.containers: the bays of stacked shipping containers (src/track/containerYard.ts; solid boxes, drawn by
+   *  src/scenery/ContainerYard.ts). Absent on maps without containers. */
+  containers?: ContainerBay[];
   /** Maps with explicit footprints: how many were given, kept and dropped (diagnostics). */
   footprintStats?: {
     total: number;
@@ -147,6 +171,9 @@ export interface CityQueries {
   length: number;
   /** Road frame at an arc distance from the start line (wraps): centreline point, driving heading, half-width. */
   frameAt(distance: number): { x: number; y: number; z: number; heading: number; halfWidth: number };
+  /** Where no street furniture or side-street asphalt may stand: the tunnel corridors (Track.noScenery's tunnel part),
+   *  else the street above the tunnel (trees, lamps, benches, stubs) showed inside the tube. */
+  noProps?: (x: number, z: number) => boolean;
 }
 
 // ------------------------------------------------------------------ box geometry (shared with the AI hazards)
@@ -443,6 +470,15 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     for (const b of landmarkBoxes(spec)) layout.landmarkBoxes.push({ ...b, y: dryGround(b) });
   const landmarkGround: GroundBox[] = layout.landmarkBoxes;
 
+  // ---------------------------------------------------------------- container stacks (CitySpec.containers)
+  if (city.containers && city.containers.blocks.length > 0) {
+    layout.containers = yield* buildContainerYardGen(
+      city.containers,
+      { distanceToRoad: (x, z) => q.distanceToRoad(x, z), groundHeight: (x, z) => q.groundHeight(x, z), wet },
+      seed ^ 0x2c1b3c6d,
+    );
+  }
+
   // ---------------------------------------------------------------- buildings
   const rngB = stage(0);
   const half = q.size / 2;
@@ -535,6 +571,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
 
   const accept = (l: Lot): boolean => {
     const box = lotBox(l);
+    if (city.lotsDry && (wet(box.x, box.z) || boxCorners(box).some(([x, z]) => wet(x, z)))) return false;
     for (const o of opens) if (boxRectGap(box, o.rect) <= 0) return false;
     for (const lb of landmarkGround) if (boxGap(box, lb) <= LANDMARK_GAP) return false;
     if (channels.length > 0) {
@@ -851,6 +888,17 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       heading: b.heading,
       height: b.height,
       style: "midrise" as const,
+      seed: 0,
+    })),
+    ...(layout.containers ?? []).map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      halfWidth: b.halfWidth,
+      halfDepth: b.halfDepth,
+      heading: b.heading,
+      height: bayHeight(b),
+      style: "warehouse" as const,
       seed: 0,
     })),
   ];
@@ -1290,10 +1338,113 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
           pushProp("parkTree", jx, jz, rngP() * Math.PI * 2, rngP);
       }
   }
+  // New York palette: cabs, steam stacks, subway entrances, street signs, hydrants, hot-dog carts and park-edge carriages
+  // (their own stage, so other palettes' props are untouched)
+  if (city.palette === "newyork") {
+    const rngN = stage(11);
+    yield 0.96;
+    const kinds: (CityPropKind | null)[] = [
+      "taxi",
+      "taxi",
+      "steamStack",
+      "subwayGlobe",
+      "streetSign",
+      "streetSign",
+      "hydrant",
+      "hydrant",
+      "hotdogCart",
+      null,
+    ];
+    for (let s = 30; s < q.length; s += 22) {
+      if (s % 256 < 22) yield undefined;
+      const side = rngN() < 0.5 ? 1 : -1;
+      const kind = kinds[Math.floor(rngN() * kinds.length)]!;
+      const jitter = rngN() * 8;
+      if (!kind) continue;
+      const f = q.frameAt(s + jitter);
+      const off = kind === "taxi" ? 1.3 : kind === "steamStack" ? 0.4 : Math.max(1.4, sidewalk * 0.5);
+      const spot = roadSpot(s + jitter, side * (f.halfWidth + off), 1.5);
+      if (!spot) continue;
+      // a taxi parks along the kerb: its length runs along the road
+      pushProp(kind, spot.x, spot.z, kind === "taxi" ? spot.heading + Math.PI / 2 : spot.heading, rngN);
+    }
+    for (const p of layout.parks) {
+      for (const [x0, z0, x1, z1] of [
+        [p[0], p[1] - 4, p[2], p[1] - 4],
+        [p[0], p[3] + 4, p[2], p[3] + 4],
+      ] as const) {
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        for (let d = 14; d < len - 8; d += 38 + rngN() * 20) {
+          const x = x0 + ((x1 - x0) * d) / len;
+          const z = z0 + ((z1 - z0) * d) / len;
+          if (q.distanceToRoad(x, z) > 7 && !wet(x, z) && clear(x, z, 1)) pushProp("carriage", x, z, Math.PI / 2, rngN);
+        }
+      }
+    }
+  }
+  // London palette: double-deckers and black cabs parked at the kerb, red phone boxes, pillar boxes, Belisha beacons, and
+  // dolphin lamp posts (their own stage, so other palettes' props are untouched)
+  if (city.palette === "london") {
+    const rngO = stage(12);
+    yield 0.96;
+    const kinds: (CityPropKind | null)[] = [
+      "bus",
+      "blackCab",
+      "blackCab",
+      "phoneBox",
+      "pillarBox",
+      "belisha",
+      "dolphinLamp",
+      "dolphinLamp",
+      "parkTree",
+      "parkTree",
+      "parkTree",
+      null,
+    ];
+    for (let s = 26; s < q.length; s += 20) {
+      if (s % 256 < 20) yield undefined;
+      const side = rngO() < 0.5 ? 1 : -1;
+      const kind = kinds[Math.floor(rngO() * kinds.length)]!;
+      const jitter = rngO() * 8;
+      if (!kind) continue;
+      const f = q.frameAt(s + jitter);
+      const vehicle = kind === "bus" || kind === "blackCab";
+      const off = vehicle ? (kind === "bus" ? 1.6 : 1.3) : Math.max(1.3, sidewalk * 0.5);
+      const spot = roadSpot(s + jitter, side * (f.halfWidth + off), 1.5);
+      if (!spot) continue;
+      pushProp(kind, spot.x, spot.z, vehicle ? spot.heading + Math.PI / 2 : spot.heading, rngO);
+    }
+  }
+  // London palette: rows of plane trees along named arc ranges (CitySpec.treeRows; their own stage)
+  if (city.palette === "london" && city.treeRows) {
+    const rngR = stage(13);
+    for (const row of city.treeRows) {
+      const step = row.spacing ?? 14;
+      for (let s = row.from; s < row.to; s += step) {
+        const f = q.frameAt(s);
+        const spot = roadSpot(s, row.side * (f.halfWidth + Math.max(1.4, sidewalk * 0.6)), 1.5);
+        if (spot) pushProp("parkTree", spot.x, spot.z, rngR() * Math.PI * 2, rngR);
+        else {
+          rngR();
+          rngR();
+        }
+      }
+    }
+  }
   // no street furniture inside or right at a fountain's basin
   if (layout.fountains.length > 0)
     layout.props = layout.props.filter((p) =>
       layout.fountains.every((f) => Math.hypot(p.x - f.x, p.z - f.z) > f.radius + 1),
     );
+  const noProps = q.noProps;
+  if (noProps) {
+    layout.props = layout.props.filter((p) => !noProps(p.x, p.z));
+    // a side street of the grid above ends at the tube wall: none of its asphalt inside (both ends and the middle)
+    layout.streets = layout.streets.filter((st) => {
+      const ax = Math.sin(st.heading) * st.halfLength;
+      const az = Math.cos(st.heading) * st.halfLength;
+      return !noProps(st.x, st.z) && !noProps(st.x + ax, st.z + az) && !noProps(st.x - ax, st.z - az);
+    });
+  }
   return layout;
 }

@@ -144,8 +144,10 @@ export class WorldView {
   readonly hExtA = new Float64Array(WORLD_HAZARDS);
   readonly hExtL = new Float64Array(WORLD_HAZARDS);
   readonly hAge = new Float64Array(WORLD_HAZARDS);
+  /** The route piece each hazard lies on (0 = the main road): a bot on another piece does not see it (its track frame is another road's). */
+  readonly hPiece = new Uint8Array(WORLD_HAZARDS);
   /** Static hazards do not move: their track coordinates are computed once (by id). */
-  private readonly hazardCache = new Map<number, { s: number; d: number; extA: number; extL: number }>();
+  private readonly hazardCache = new Map<number, { s: number; d: number; extA: number; extL: number; piece: number }>();
   private readonly hazardSeen = new Set<number>();
 
   beginHazards(): void {
@@ -171,6 +173,7 @@ export class WorldView {
         d: near.lateral,
         extA: cr * h.halfAlong + sr * h.halfAcross,
         extL: sr * h.halfAlong + cr * h.halfAcross,
+        piece: near.piece ?? 0,
       };
       if (!moving) this.hazardCache.set(h.id, c);
     }
@@ -186,6 +189,7 @@ export class WorldView {
     this.hExtA[k] = c.extA;
     this.hExtL[k] = c.extL;
     this.hAge[k] = h.age;
+    this.hPiece[k] = c.piece;
     if (moving) {
       const sh = Math.sin(heading);
       const ch = Math.cos(heading);

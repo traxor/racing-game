@@ -4,12 +4,15 @@
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import type { RoadSurfaceKind } from "../maps/types";
 
-/** What a wheel ray hit: asphalt, the ploughed ice lane, or off-road (terrain, snow, the lake's ice sheet). */
-export type WheelSurface = "asphalt" | "ice" | "offroad";
+/** What a wheel ray hit: asphalt, the ploughed ice lane, wet asphalt or a puddle range (v31 WP5), or off-road (terrain, snow,
+ *  the lake's ice sheet). */
+export type WheelSurface = "asphalt" | "ice" | "wet" | "puddle" | "offroad";
 
 const roadBodies = new WeakSet<object>();
 const iceBodies = new WeakSet<object>();
 const iceSheetBodies = new WeakSet<object>();
+const wetBodies = new WeakSet<object>();
+const puddleBodies = new WeakSet<object>();
 
 export function markRoadBody(body: PhysicsBody): void {
   roadBodies.add(body);
@@ -18,6 +21,8 @@ export function markRoadBody(body: PhysicsBody): void {
 /** A road ribbon run of surface `kind` (docs/PLAN-v8-snow.md WP1): asphalt = markRoadBody, ice = the ploughed ice lane. */
 export function markSurfaceBody(body: PhysicsBody, kind: RoadSurfaceKind): void {
   if (kind === "ice") iceBodies.add(body);
+  else if (kind === "wet") wetBodies.add(body);
+  else if (kind === "puddle") puddleBodies.add(body);
   else roadBodies.add(body);
 }
 
@@ -63,6 +68,8 @@ export function surfaceOfHit(body: PhysicsBody | undefined, x: number, z: number
   if (body === undefined) return "offroad";
   if (roadBodies.has(body)) return "asphalt";
   if (iceBodies.has(body)) return "ice";
+  if (puddleBodies.has(body)) return "puddle";
+  if (wetBodies.has(body)) return "wet";
   return pavedHit(body, x, z) ? "asphalt" : "offroad";
 }
 

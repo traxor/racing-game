@@ -257,6 +257,7 @@ export class ServerRace {
       racers: this.racers,
       startTick: this.session.currentTick,
       gridSeed: this.opts.gridSeed,
+      worldSeed: this.session.worldSeed,
     };
     this.opts.log?.(`race: ${this.racers.length} racers, ${this.botCount} bots, grid seed ${this.opts.gridSeed}`);
     for (const s of this.slots) if (!s.gone) s.player.send?.(msg);
@@ -366,6 +367,7 @@ export class ServerRace {
       racers: this.racers,
       startTick: this.session.currentTick,
       gridSeed: this.opts.gridSeed,
+      worldSeed: this.session.worldSeed,
       spectate: true,
     });
     const w = this.lastWorld;
@@ -383,9 +385,11 @@ export class ServerRace {
         projectiles: w.projectiles,
         hazards: w.hazards,
         holes: w.holes,
+        ...(w.rocks ? { rocks: w.rocks } : {}),
         ...(w.tethers ? { tethers: w.tethers } : {}),
         ...(w.smoke ? { smoke: w.smoke } : {}),
         ...(w.chains ? { chains: w.chains } : {}),
+        ...(w.phases ? { phases: w.phases } : {}),
         events: [],
         stats: this.liveStats(),
         lat: this.latencies(),
@@ -571,6 +575,8 @@ export class ServerRace {
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
       if (world.chains) snap.chains = world.chains;
+      if (world.rocks) snap.rocks = world.rocks;
+      if (world.phases) snap.phases = world.phases;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;
@@ -595,6 +601,8 @@ export class ServerRace {
       if (world.tethers) snap.tethers = world.tethers;
       if (world.smoke) snap.smoke = world.smoke;
       if (world.chains) snap.chains = world.chains;
+      if (world.rocks) snap.rocks = world.rocks;
+      if (world.phases) snap.phases = world.phases;
       if (hasRace) snap.race = race;
       if (stats) snap.stats = stats;
       if (lat) snap.lat = lat;

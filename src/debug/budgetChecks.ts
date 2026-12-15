@@ -8,12 +8,16 @@ import { TUNING } from "../config/tuning";
 import type { PerfBudgetMetric } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { MAPS } from "../maps";
+import { NYC_LANDMARKS } from "../maps/nycLandmarks";
 import { TEST_OVAL } from "../maps/testOval";
+import { LONG_TEST } from "../maps/longTest";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
+import { isGrand } from "../maps/scale";
+import { visibleTileTriangles } from "../track/TerrainTiles";
 import type { MapDefinition } from "../maps/types";
 import { facadeOf } from "../scenery/CityGeometry";
 import { placeScenery } from "../scenery/Placement";
-import { sceneryGroups, scenerySample } from "../scenery/Scenery";
+import { lodFarBase, sceneryGroups, scenerySample } from "../scenery/Scenery";
 import type { SceneryGroupInfo } from "../scenery/Scenery";
 import type { CityBuilding } from "../track/City";
 import { Track } from "../track/Track";
@@ -119,17 +123,21 @@ export function measureMap(map: MapDefinition, input: MapBudgetInput, preset: Bu
   const g = GRAPHICS_PRESETS[preset];
   const len = input.track.length;
   const res = map.terrain.resolution;
+  const tiled = input.track.terrain.tiled;
   const samples: BudgetMetrics[] = [];
   for (let i = 0; i < BUDGET_CAMERA_POINTS; i++) {
     const f = input.track.spline.frame((len * i) / BUDGET_CAMERA_POINTS);
-    const s = scenerySample(input.groups[preset], f.x, f.z, g);
+    const s = scenerySample(input.groups[preset], f.x, f.z, g, lodFarBase(map, "desktop"));
     const c = citySample(input.city, f.x, f.z, g);
     samples.push({
       sceneryInstances: s.instances,
       sceneryGroups: s.groups,
       cityMeshes: c.meshes,
       cityBuildings: c.buildings,
-      terrainTriangles: (res - 1) * (res - 1) * 2,
+      // a tiled terrain draws the tiles in view range, each at its LOD (a single-grid map draws its one mesh)
+      terrainTriangles: tiled
+        ? visibleTileTriangles(tiled, map.terrain.tiles!, f.x, f.z, TUNING.longMap.terrain.cullDistance)
+        : (res - 1) * (res - 1) * 2,
       shadowCasters: s.casterInstances + c.casters,
     });
   }
@@ -152,6 +160,9 @@ async function buildInput(
   return { input: { track, groups, city: cityChunks(track.city?.buildings ?? []) }, dispose: () => scene.dispose() };
 }
 
+/** Placed scenery instances per km per `mapId:preset` (grand maps); filled by the suites. */
+export const measuredPerKm = new Map<string, number>();
+
 /** Measured maxima per `mapId:preset`; filled by the suites. */
 export const measured = new Map<string, BudgetMetrics>();
 
@@ -170,6 +181,20 @@ function mapSuite(map: MapDefinition): UnitSuite {
             : TUNING.perfBudget[preset];
           for (const k of METRICS)
             r.ok(`${preset} ${k} = ${m[k]} <= ${budget[k]}`, m[k] <= budget[k], String(m[k]), `<= ${budget[k]}`);
+          // a grand map is also budgeted per km: the placed instances over the whole lap (plan v31 WP7)
+          const perKm = TUNING.longMap.perKm[map.id]?.[preset];
+          if (isGrand(map) && perKm !== undefined) {
+            let total = 0;
+            for (const g of input.groups[preset]) total += g.instances;
+            const per = total / (input.track.length / 1000);
+            measuredPerKm.set(`${map.id}:${preset}`, per);
+            r.ok(
+              `${preset} placed instances per km = ${per.toFixed(0)} <= ${perKm}`,
+              per <= perKm,
+              per.toFixed(0),
+              `<= ${perKm}`,
+            );
+          }
         }
       } finally {
         dispose();
@@ -247,5 +272,8 @@ function helperSuite(): UnitSuite {
 }
 
 export function budgetSuites(): UnitSuite[] {
-  return [helperSuite(), ...[TEST_OVAL, ...MAPS, TRAINING_GROUNDS].map(mapSuite)];
+  return [
+    helperSuite(),
+    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
+  ];
 }

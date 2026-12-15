@@ -48,7 +48,7 @@ import { Nametags } from "./Nametags";
 import type { TagRaceInfo } from "./Nametags";
 import { nametagsVisible } from "./nametagMode";
 import { TOUCH, touchPoses } from "./hudLayout";
-import { effectiveMinimapMode, minimapSetting } from "./minimapMode";
+import { effectiveMinimapModeFor, minimapSetting, radarRadiusFor, stepRadarRadius } from "./minimapMode";
 import type { Pose, PoseKey } from "./hudLayout";
 import { NO_SAFE_AREA, measureSafeAreaHud } from "./safeArea";
 import type { SafeArea } from "./safeArea";
@@ -106,6 +106,8 @@ export interface HudState {
   totalLaps: number;
   position: number;
   totalCars: number;
+  /** Grand maps: the sector time line and the gaps, newline separated; absent / empty = nothing shown. */
+  grandText?: string;
   fps: number;
   /** Race flow (see RacePhase in src/types.ts). */
   phase: RacePhase;
@@ -181,6 +183,10 @@ export interface HudOptions {
   tunnels?: readonly { from: number; to: number }[];
   /** Spacing of `waypoints` along the arc, metres (track.length / waypoints.length). */
   waypointStep: number;
+  /** Route branches (v31 WP4b): each branch's centreline polyline, drawn beside the main road. */
+  branches?: readonly (readonly Vector3[])[];
+  /** A grand-scale map (maps/scale.ts): the radar is the default and zooms by speed; sector and gap readout. */
+  grand?: boolean;
   roadHalfWidth: number;
   /** Closed boundary contours (x, z): drawn as a thin outline on the minimap. */
   boundary: readonly (readonly { x: number; z: number }[])[];
@@ -433,6 +439,12 @@ export class Hud {
   private readonly miniSlots: MiniSlot[] = [];
   private readonly minimap: Minimap;
   private lastMinimapSetting = minimapSetting();
+  /** Grand map (plan v31 WP7): radar by default with a speed zoom, plus the sector / gap readout. */
+  private readonly grand: boolean;
+  private radarRadius: number = TUNING.longMap.radar.radiusSlow;
+  private grandBox: TextBlock | null = null;
+  private lastGrandText = "";
+  private lastGrandMs = 0;
 
   // countdown / banners
   private readonly lamps: Ellipse[] = [];
@@ -513,6 +525,7 @@ export class Hud {
   constructor(scene: Scene, opts: HudOptions) {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
     this.adt = adt;
+    this.grand = !!opts.grand;
     adt.idealHeight = 1080; // everything below is authored in 1080p pixels and scales with the canvas
     adt.renderAtIdealSize = true; // rasterise at 1080p whatever the canvas size (the GPU scales the texture)
     if (adt.layer) adt.layer.applyPostProcess = false; // keep the HUD out of bloom/tone mapping
@@ -898,6 +911,11 @@ export class Hud {
 
     this.posOf = text("/ 4", 36, { h: R, top: 118, color: DIM, width: "110px", height: "46px" });
     topRight.addControl(this.posOf);
+    if (this.grand) {
+      this.grandBox = text("", 26, { h: R, top: 170, color: DIM, width: "320px", height: "70px" });
+      this.grandBox.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+      topRight.addControl(this.grandBox);
+    }
 
     // ---------------- minimap (bottom-left) ----------------
     this.minimap = new Minimap(TUNING.hud.minimapSizePx, opts);
@@ -1350,7 +1368,7 @@ export class Hud {
     const touch = layout === "touch";
     this.layoutMode = layout;
     this.lastMinimapSetting = minimapSetting();
-    const mode = effectiveMinimapMode(this.lastMinimapSetting, touch);
+    const mode = effectiveMinimapModeFor(this.lastMinimapSetting, touch, this.grand);
     this.minimap.setMode(mode);
     this.nametags?.setScale(touch ? TUNING.hud.nametags.touchScale : 1);
     this.damageNumbers.setScale(touch ? TUNING.hud.damageNumbers.touchScale : 1);
@@ -1527,6 +1545,20 @@ export class Hud {
     }
   }
 
+  /** Grand maps: the sector / gap text and the radar zoom by speed. */
+  private updateGrand(s: HudState): void {
+    const t = s.grandText ?? "";
+    if (this.grandBox && t !== this.lastGrandText) {
+      this.lastGrandText = t;
+      this.grandBox.text = t;
+    }
+    const nowMs = performance.now();
+    const dt = Math.min(0.1, (nowMs - this.lastGrandMs) / 1000);
+    this.lastGrandMs = nowMs;
+    this.radarRadius = stepRadarRadius(this.radarRadius, radarRadiusFor(s.speedKmh / 3.6), dt);
+    this.minimap.setRadarRadius(this.radarRadius);
+  }
+
   update(s: HudState): void {
     // speed number; boosting turns the digits and the unit to the accent colour
     const speed = Math.max(0, Math.round(s.speedKmh));
@@ -1572,6 +1604,7 @@ export class Hud {
     this.updateRaceFlow(s);
     this.updateWarnings(s);
     if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
+    if (this.grand) this.updateGrand(s);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
     const nowMs = performance.now();
     const tagDt = Math.min(0.1, (nowMs - this.lastTagMs) / 1000);

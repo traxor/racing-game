@@ -7,12 +7,26 @@
 //   4 front items  (v23) the Grapple: a harpoon on a dummy, the Rookie's harpoon to break free of, a painted post to swing
 //                  round in a hairpin pair; then the Ram plate on a dummy
 //   5 rear items   the Rookie follows; drops, flares, smoke, rear guard, a long boost straight
-//   6 survival     damage, the repair kit, reset, the scoreboard, the finish
+//   6 survival     damage, the repair kit, reset, the scoreboard
+//   7 hazards      (v31, tutorial version 4) a level crossing with a train on a timetable, a puddle at speed, a mandatory jump
+//                  over a gap, a rockfall under a bluff: all four on the closing straight, then the playground and the finish
 // Everything is placed from the zone distances below (lap metres from the start line), so moving a zone moves its
 // props. The script names the zones by id (TUTORIAL_ZONE_IDS); `tutorialZones` lists them in that order, ascending.
-import { buildRoad, closureError, roadLength } from "./roadDsl";
+import { buildRoad, closureError, roadLength, roadPoseAt } from "./roadDsl";
 import type { RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
-import type { ItemRow, MapDefinition, PostSpec, RampSpec, TrackPlacement, TutorialZone } from "./types";
+import type {
+  ItemRow,
+  MandatoryJumpSpec,
+  MapDefinition,
+  PostSpec,
+  RampSpec,
+  RockfallZoneSpec,
+  SetPieceSpec,
+  SurfaceRange,
+  TrackPlacement,
+  TutorialZone,
+  WorldEventSpec,
+} from "./types";
 
 const DEG = Math.PI / 180;
 const arc = (turn: number, radius: number): number => Math.abs(turn) * DEG * radius;
@@ -113,7 +127,10 @@ const REPAIR_KIT = REPAIR_IN + 80;
 const REPAIR_OUT = REPAIR_IN + 150;
 const RESET_ZONE = REPAIR_OUT + 100;
 const SCORE_ZONE = RESET_ZONE + 100;
-const U2_IN = SCORE_ZONE + 120; // the link back to the start straight: a U-turn whose radius closes the loop
+// chapter 7 (v31): the world hazards sit on the closing straight, so the link before the last U-turn is `CH7_LINK` longer: the
+// loop must close, and the closing straight is as long as the southbound run plus a constant
+const CH7_LINK = 170;
+const U2_IN = SCORE_ZONE + 120 + CH7_LINK; // the link back to the start straight: a U-turn whose radius closes the loop
 
 // ------------------------------------------------------------------ road
 /** Curves by lap distance (turn degrees, + = right); straights fill the gaps. Net turn of the lap: -360 (counter-clockwise). */
@@ -184,14 +201,35 @@ const LENGTH = roadLength(SEGMENTS);
 // a flat paved rectangle PG_WIDTH wide and PG_LENGTH long, centred on the road: item boxes, parked dummies, a repair
 // kit and two grapple posts, no scenery near it. A car that just drives on reaches the finish line (no gate in the area).
 const U2_OUT = LENGTH - CLOSE.lfin; // lap distance where the closing straight starts
-const PG_ENTRY = 400; // metres from U2_OUT to the area's south edge (the entrance)
-const PG_LENGTH = 280; // along the road
+const PG_ENTRY = 845; // metres from U2_OUT to the area's south edge (the entrance): chapter 7 comes first
+const PG_LENGTH = 260; // along the road
 const PG_HALF = 90; // half width across the road: 180 m
 const PG_START = U2_OUT + PG_ENTRY; // lap distance of the entrance
 const PLAYGROUND_AT = PG_START - 20; // the zone: 20 m before the entrance
 const PG_ROAD_X = -46; // = the road's x (RoadSpec.x): the closing straight runs along it
+// the start line's z: the lap's bounding box is centred on the flat terrain (the longer lap of chapter 7 moved it north)
+const ROAD_Z0 = -1102;
+
+// ------------------------------------------------------------------ chapter 7: world hazards (lap distances; c = metres after U2_OUT)
+const C7 = U2_OUT;
+const CROSS_IN = C7 + 40; // the crossing card; the rails lie 80 m on
+const CROSS_AT = C7 + 120; // the rails cross the road here
+const CROSS_OUT = C7 + 160;
+const PUDDLE_WARN = C7 + 180; // the puddle card
+const PUDDLE_FROM = C7 + 265; // the puddle (a `puddle` surface range): aquaplaning above ~100 km/h
+const PUDDLE_TO = C7 + 295;
+const PUDDLE_IN = PUDDLE_FROM;
+const JUMP_IN = C7 + 335; // the jump card, in the run-up
+const JUMP_LIP = C7 + 520; // the kicker's lip: its run-up zone starts after the puddle (run-up >= TUNING.world.jump.minRunUpM)
+const JUMP_GAP = 28; // the same kicker and gap as Iron Gorge
+const JUMP_OUT = JUMP_LIP + JUMP_GAP + 55;
+const ROCK_IN = C7 + 625; // the rockfall card: past the jump's landing
+const ROCK_FROM = C7 + 690; // the road range the boulders land on, under a bluff on the left
+const ROCK_TO = C7 + 735;
+const ROCK_OUT = C7 + 750;
+
 /** World rectangle of the paved area (heading +Z: lap distance and z grow together, lateral + = +x). */
-const PG_Z0 = -1187 - CLOSE.lfin + PG_ENTRY;
+const PG_Z0 = ROAD_Z0 - CLOSE.lfin + PG_ENTRY;
 export const PLAYGROUND_RECT = {
   minX: PG_ROAD_X - PG_HALF,
   maxX: PG_ROAD_X + PG_HALF,
@@ -260,6 +298,14 @@ export const TRAINING_ZONES: TutorialZone[] = [
   { id: "repairOut", distance: REPAIR_OUT },
   { id: "resetZone", distance: RESET_ZONE },
   { id: "scoreZone", distance: SCORE_ZONE },
+  { id: "crossIn", distance: CROSS_IN },
+  { id: "crossOut", distance: CROSS_OUT },
+  { id: "puddleWarn", distance: PUDDLE_WARN },
+  { id: "puddleIn", distance: PUDDLE_IN },
+  { id: "jumpIn", distance: JUMP_IN },
+  { id: "jumpOut", distance: JUMP_OUT },
+  { id: "rockIn", distance: ROCK_IN },
+  { id: "rockOut", distance: ROCK_OUT },
   { id: "playground", distance: PLAYGROUND_AT },
 ];
 
@@ -275,7 +321,7 @@ const widths: WidthSection[] = [
  *  bounding box is centred on the (flat, 5 km) terrain. */
 export const TRAINING_GROUNDS_ROAD_SPEC: RoadSpec = {
   x: -46,
-  z: -1187,
+  z: ROAD_Z0,
   heading: 0,
   segments: SEGMENTS,
   startAt: 0,
@@ -361,7 +407,92 @@ const POSTS: PostSpec[] = [
 const RAMPS: RampSpec[] = [
   // a kicker in the middle of the road (6 of 14 m: the sides stay free) with an air box at the apex
   { distance: RAMP_LIP, lateral: 0, width: 6, length: 7, height: 1.2, kind: "kicker", airBox: true },
+  // chapter 7: the kicker of the mandatory jump (Iron Gorge's: 12 of 14 m wide, 11 m long, 1.3 m high); the road has no deck for JUMP_GAP m past its lip
+  { distance: JUMP_LIP, lateral: 0, width: 12, length: 11, height: 1.3, kind: "kicker" },
 ];
+const JUMPS: MandatoryJumpSpec[] = [{ id: "gap", kicker: 1, gap: JUMP_GAP }];
+
+// ------------------------------------------------------------------ chapter 7 props: the railway, the puddle, the bluff
+/** A place `u` metres right of the road at lap distance `d` (the closing straight runs north along x = PG_ROAD_X). */
+const roadAt = (d: number, u = 0): { x: number; z: number } => {
+  const q = roadPoseAt(TRAINING_GROUNDS_ROAD_SPEC, d);
+  return { x: q.x + Math.cos(q.heading) * u, z: q.z - Math.sin(q.heading) * u };
+};
+const CROSS_POINT = roadAt(CROSS_AT);
+/** The rails run across the road, west to east. */
+const RAIL_LINE: [number, number][] = [
+  [CROSS_POINT.x - 90, CROSS_POINT.z],
+  [CROSS_POINT.x + 90, CROSS_POINT.z],
+];
+const railSide = (dz: number): [number, number][] => RAIL_LINE.map(([x, z]) => [x, z + dz]);
+
+const SURFACES: SurfaceRange[] = [{ from: PUDDLE_FROM, to: PUDDLE_TO, kind: "puddle" }];
+
+const EVENTS: WorldEventSpec[] = [
+  // a freight train on a timetable: 6 s of flashing lights, then a ~9 s transit; a free road for ~8 s of every 24 s
+  {
+    id: "freight",
+    kind: "train",
+    path: RAIL_LINE.map(([x, z]) => ({ x, z })),
+    speedMs: 30,
+    consist: { locomotives: 1, wagons: 4, style: "freight" },
+    schedule: { periodS: 24, offsetS: 8, jitterS: 0 },
+    warnS: 6,
+    lethal: true,
+    crossings: [CROSS_AT],
+  },
+];
+
+/** The bluff beside the road under which the boulders fall (left of the road, 8 m back, 9 m high, 75 m long). */
+const BLUFF = { from: ROCK_FROM - 10, to: ROCK_TO + 10, back: 8, depth: 16, height: 9 };
+const ROCKFALL: RockfallZoneSpec[] = [
+  {
+    id: "rocks",
+    cliff: [0, 1, 2, 3, 4].map((i) => {
+      const q = roadAt(BLUFF.from + ((BLUFF.to - BLUFF.from) * i) / 4, -(7 + BLUFF.back));
+      return { x: q.x, z: q.z, y: BLUFF.height };
+    }),
+    road: { from: ROCK_FROM, to: ROCK_TO },
+    schedule: { periodS: 22, offsetS: 5, jitterS: 0 },
+    count: 3,
+    sizeM: [0.9, 1.4],
+    restS: 6,
+  },
+];
+
+function setPieces(): SetPieceSpec[] {
+  const out: SetPieceSpec[] = [];
+  // the railway: a gravel bed, two steel rails and ties, planked where it crosses the road
+  out.push({ kind: "strip", line: RAIL_LINE, width: 4.4, lift: 0.1, mat: "gravel" });
+  out.push({ kind: "ties", line: RAIL_LINE, every: 2.4, len: 2.7, w: 0.3, h: 0.16, lift: 0.05, mat: "darkWood" });
+  for (const side of [-0.72, 0.72])
+    out.push({ kind: "strip", line: railSide(side), width: 0.14, lift: 0.35, mat: "steel" });
+  out.push({
+    kind: "strip",
+    line: [
+      [CROSS_POINT.x - 9, CROSS_POINT.z],
+      [CROSS_POINT.x + 9, CROSS_POINT.z],
+    ],
+    width: 4.6,
+    lift: 0.28, // over the tie tops (0.21), under the rails (0.35): no shared plane
+    mat: "wood",
+  });
+  // the bluff: a solid block of stone, its road side 8 m from the road edge
+  const mid = (BLUFF.from + BLUFF.to) / 2;
+  const c = roadAt(mid, -(7 + BLUFF.back + BLUFF.depth / 2));
+  out.push({
+    kind: "box",
+    x: c.x,
+    z: c.z,
+    w: BLUFF.depth,
+    h: BLUFF.height,
+    d: BLUFF.to - BLUFF.from,
+    heading: roadPoseAt(TRAINING_GROUNDS_ROAD_SPEC, mid).heading,
+    mat: "stone",
+    solid: true,
+  });
+  return out;
+}
 
 /** A gate near the start of every chapter (reset lands in the right one) and one about every 800 m between. */
 const CHECKPOINTS: number[] = [
@@ -381,6 +512,10 @@ const CHECKPOINTS: number[] = [
   SMOKE_ZONE + 120,
   BOOST_ZONE - 60,
   DAMAGE_ZONE - 10,
+  // chapter 7 (no gate in the 500 m before the playground, see unit: tutorial map placements)
+  SCORE_ZONE + 300,
+  U2_IN + 60,
+  C7 + 30,
 ];
 
 export const TRAINING_GROUNDS: MapDefinition = {
@@ -396,6 +531,12 @@ export const TRAINING_GROUNDS: MapDefinition = {
   pickups: PLAYGROUND_BOXES,
   itemRows: ITEM_ROWS,
   ramps: RAMPS,
+  jumps: JUMPS,
+  surfaces: SURFACES,
+  events: EVENTS,
+  rockfall: ROCKFALL,
+  setPieces: setPieces(),
+  sceneryClear: [{ line: RAIL_LINE, halfWidth: 9 }],
   boostPads: [at(BOOST_PAD_AT)],
   repairKits: [at(REPAIR_KIT, 3), pg(145, 9)], // the chapter 6 kit, and one in the playground
   posts: POSTS,
@@ -419,7 +560,7 @@ export const TRAINING_GROUNDS: MapDefinition = {
   },
   // Flat ground (resolution 2 is a single plane, like the test oval), just below the road surface.
   terrain: {
-    size: 5000,
+    size: 5200,
     resolution: 2,
     hillAmplitude: 0,
     hillWavelength: 100,

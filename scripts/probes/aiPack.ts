@@ -21,12 +21,13 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
     racers: DIFFS.map((d, i) => ({ name: `r${i}`, control: "ai" as const, carClass: CAR_CLASSES[i % 4]!, ai: { difficulty: d } })),
   });
   const d = s.debug;
+  if (process.env.ITEMS === "0") for (let i = 0; i < s.racers.length; i++) s.botOf(i)!.combatOff = true;
   d.reset({ laps: 3 });
   const n = Math.round(Number(secs) / Number(every));
   for (let k = 0; k < n; k++) {
     const sn = d.advance(Number(every));
     const line = sn.racers
-      .map((r, i) => `${i}:${r.position}${r.finished ? "F" : ""} ${r.speedKmh.toFixed(0)} ${(r.ai?.state ?? "").slice(0, 5)}${r.wrecked ? "W" : ""}${r.wheelsOffRoad > 0 ? "o" : ""} h${r.health.toFixed(0)}`)
+      .map((r, i) => `${i}:${r.position}${r.finished ? "F" : ""} ${r.speedKmh.toFixed(0)}@${Math.round(r.pos[0])},${Math.round(r.pos[2])} ${(r.ai?.state ?? "").slice(0, 5)}${r.wrecked ? "W" : ""}${r.wheelsOffRoad > 0 ? "o" : ""} h${r.health.toFixed(0)}`)
       .join(" | ");
     console.log(`t ${sn.raceTime.toFixed(0)} ${line}`);
   }

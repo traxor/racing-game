@@ -3,6 +3,7 @@
 import { TUNING } from "../config/tuning";
 import type { MapDefinition, RampSpec } from "../maps/types";
 import { rampFlightZone } from "./rampFlight";
+import { jumpZones, planJumps } from "./jumps";
 import type { Checkpoint } from "./TrackLayout";
 import type { TrackSpline } from "./TrackSpline";
 
@@ -58,9 +59,20 @@ export function shiftOutOfZones(s: number, zones: readonly [number, number][], L
   return s;
 }
 
+/** Metres a generated gate keeps from a route branch's fork and merge: there the roads part, and a car already on the
+ *  branch would pass beside a main-road gate (a twin exists only strictly inside the branch's range). */
+export const FORK_CLEAR_M = 60;
+
+/** The fork and merge of every route branch as zones a generated gate is moved out of. */
+export function forkZones(map: Pick<MapDefinition, "branches">): [number, number][] {
+  const out: [number, number][] = [];
+  for (const b of map.branches ?? []) for (const d of [b.from, b.to]) out.push([d - FORK_CLEAR_M, d + FORK_CLEAR_M]);
+  return out;
+}
+
 /** Gate 0 = start/finish line; then `map.checkpoints` if given, else a handful of gates (gateCountFor)
  *  spread evenly over the lap, each moved to the sharpest corner within `apexSnap` x the spacing (a gate at
- *  an apex catches corner cuts best), then out of any ramp's flight zone (shiftOutOfZones). Explicit lists are
+ *  an apex catches corner cuts best), then out of any ramp's flight zone and away from a branch's fork / merge (shiftOutOfZones). Explicit lists are
  *  kept as given (the unit suite checks them against the zones). */
 export function generateCheckpoints(spline: TrackSpline, map: MapDefinition): Checkpoint[] {
   const L = spline.length;
@@ -88,7 +100,11 @@ export function generateCheckpoints(spline: TrackSpline, map: MapDefinition): Ch
       }
       dists.push(best);
     }
-    const zones = rampFlightZones(spline, map.ramps ?? []);
+    const zones = [
+      ...rampFlightZones(spline, map.ramps ?? []),
+      ...jumpZones(planJumps(map, spline)),
+      ...forkZones(map),
+    ];
     if (zones.length) dists = dists.map((d) => shiftOutOfZones(d, zones, L)).sort((a, b) => a - b);
   }
   return [0, ...dists].map((s, i) => gateAt(spline, i, s));
@@ -123,6 +139,32 @@ export function gateCrossing(
   // right of the heading is (cos h, -sin h)
   const lateral = (x - gate.x) * fz - (z - gate.z) * fx;
   if (Math.abs(lateral) > gate.halfSpan) return 0;
-  if (Math.abs(y - gate.y) > heightWindow) return 0;
+  if (gate.y - y > heightWindow || y - gate.y > (gate.above ?? heightWindow)) return 0;
   return dir;
+}
+
+/**
+ * Gives every gate (and its branch twins) with no other road level over it the taller window above (`openSkyAbove`): a car
+ * thrown over it by a blast or a bump still passes it. A gate under another road (a crossover, a branch over the main road) keeps
+ * `heightWindow`, so a car on the upper deck does not pass the gate below. `splines`: every drivable road (the lap, the branches).
+ */
+export function openSkyGates(gates: readonly Checkpoint[], splines: readonly TrackSpline[]): void {
+  const c = TUNING.race.checkpoints;
+  const covered = (g: Checkpoint): boolean => {
+    const reach = g.halfSpan + 15;
+    const r2 = reach * reach;
+    for (const sp of splines)
+      for (let k = 0; k < sp.count; k++) {
+        if (sp.py[k]! < g.y + 2) continue;
+        const dx = sp.px[k]! - g.x;
+        const dz = sp.pz[k]! - g.z;
+        if (dx * dx + dz * dz < r2) return true;
+      }
+    return false;
+  };
+  for (const g of gates)
+    for (const x of [g, ...(g.alts ?? [])]) {
+      if (x.index === 0) continue; // the line: keep it plain
+      if (!covered(x)) x.above = c.openSkyAbove;
+    }
 }

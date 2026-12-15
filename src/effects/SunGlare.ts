@@ -440,8 +440,24 @@ export class SunGlare {
     layoutGhosts(this.ghosts, this.state, S.glare.ghost * this.glareScale);
     const want = this.state.fade > 0.002 && this.glareScale > 0.001;
     if (this.pass && want !== this.attached) {
-      if (want) this.camera.attachPostProcess(this.pass, this.passIndex);
-      else this.camera.detachPostProcess(this.pass);
+      // Not camera.attachPostProcess / detachPostProcess: both mark the pre-pass renderer dirty, and its rebuild
+      // flips imageProcessingConfiguration.applyByPostProcess off and on and marks every material dirty (~140 ms
+      // on Thames Reach, each time the sun came into or left the view). The glare pass uses no pre-pass texture
+      // and no image processing, so its own slot in the chain is swapped and the framebuffers invalidated.
+      const cam = this.camera as unknown as {
+        _postProcesses: (PostProcess | null)[];
+        _cascadePostProcessesToRigCams(): void;
+      };
+      const list = cam._postProcesses;
+      if (want && this.passIndex >= 0 && this.passIndex < list.length && list[this.passIndex] === null)
+        list[this.passIndex] = this.pass;
+      else if (want)
+        this.camera.attachPostProcess(this.pass, this.passIndex); // slot taken: the safe (slow) path
+      else {
+        const at = list.indexOf(this.pass);
+        if (at !== -1) list[at] = null;
+      }
+      cam._cascadePostProcessesToRigCams();
       this.attached = want;
     }
     // exposure dip: the eye adapts to a bright sun in view (CPU: facing and the on-screen fade, not the GPU visibility)

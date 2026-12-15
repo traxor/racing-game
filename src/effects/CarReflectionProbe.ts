@@ -246,9 +246,16 @@ export class CarReflectionProbe {
     standIn.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE;
     this.standIn = standIn;
     // HDR half-float, linear, with mips (rough surfaces sample the blurrier levels through the PBR LOD lookup)
-    const probe = new ReflectionProbe("carProbe", opts.size, scene, true, true, true);
+    // linearSpace false on purpose: with true, Babylon's probe sets scene.imageProcessingConfiguration.applyByPostProcess
+    // before every refresh and restores it after. Without the HDR post pipeline (post off: the low preset, phones, a GPU
+    // workaround) the value really changes, and each change marks every material in the scene image-processing dirty:
+    // ~70 ms each way on a grand map, so every refresh was a ~150 ms frame (measured on Five Boroughs: 16 -> 62 fps).
+    // The main pass never applies image processing in the material (the pipeline does it, or nothing does), so the cube
+    // holds the same linear colours either way; the texture is linear (gammaSpace false, as linearSpace would set it).
+    const probe = new ReflectionProbe("carProbe", opts.size, scene, true, true, false);
     this.probe = probe;
     const cube = probe.cubeTexture;
+    cube.gammaSpace = false;
     cube.refreshRate = Math.max(1, Math.round(opts.every));
     // PBR picks the mip from the roughness through lodGenerationScale/Offset (a render target defaults to 0 = always
     // the sharp level, the prefiltered HDR uses 0.8): the plain box-filtered chain is blurrier the rougher the paint

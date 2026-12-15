@@ -4,6 +4,7 @@
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
+import { TUNING } from "../config/tuning";
 import { releaseMissileMeshes } from "./MissileVisual";
 import type { MissileMeshes } from "./MissileVisual";
 import type { Weapon } from "./Weapon";
@@ -79,6 +80,15 @@ export abstract class Projectile implements Weapon {
     this.node.position.copyFrom(pos);
     this.node.rotation.y = Math.atan2(dir.x, dir.z);
     this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
+  }
+
+  /** A world push (force zones): bends the heading by acceleration (ax, ay, az) m/s^2 over dt seconds at the missile speed. */
+  nudge(ax: number, ay: number, az: number, dt: number): void {
+    const k = dt / TUNING.missile.speed;
+    this.dir.x += ax * k;
+    this.dir.y += ay * k;
+    this.dir.z += az * k;
+    this.dir.normalize();
   }
 
   /** Subclass hook: stop trails and other effects (called by dispose and by hide()). */

@@ -136,6 +136,10 @@ function spotRules(r: UnitRecorder): void {
     [base?.spot.position.x, base?.spot.position.z],
     [2, 200 - R.backM],
   );
+  // v31 Container Port: a lane shut by a container is left for the open one (the other piece at the same distance)
+  const redirected = respawnSpot({ ...anchor(200), piece: 0 }, { ...ctx(win), openRoute: (piece, d) => (piece === 0 && d > 100 ? 1 : -1) });
+  r.eq("a shut lane: the respawn takes the other piece", redirected?.piece, 1);
+  r.eq("an open lane is kept", respawnSpot({ ...anchor(200), piece: 0 }, { ...ctx(win), openRoute: () => -1 })?.piece, 0);
   r.eq("clamped inside the edge margin", respawnSpot(anchor(200, 7.9), ctx(win))?.lateral, HW - R.edgeMarginM);
   r.eq("clamped on the left too", respawnSpot(anchor(200, -9), ctx(win))?.lateral, -(HW - R.edgeMarginM));
   r.eq("never behind the last passed gate", respawnSpot(anchor(5), ctx(win))?.dist, 0);
