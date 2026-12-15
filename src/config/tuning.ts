@@ -631,6 +631,89 @@ export const TUNING = {
       shakeAmp: 0.02, // rad: the camera shake at full push (browser only)
       shakeHz: 17,
     },
+
+    // World events and rockfall (WP1 + WP3: race/worldEventMath.ts, WorldHazards.ts, Rockfall.ts)
+    lethalSpeedMs: 8, // m/s: relative speed above which touching a lethal event / a falling boulder wrecks a car
+    zonePadM: 5, // m: a crossing's hazard zone reaches this far beyond the road's half width (respawn finder, warnings)
+    clearS: 1.0, // s an event stays "clear" (just left) after its transit before it is idle again
+    hudRangeM: 400, // m: a warning shows when the view car is within this of the crossing (and driving toward it)
+    hitContactPadM: 0.4, // m: the car's footprint is grown by this for the lethal overlap test
+    killHp: 100000, // HP of the hit a lethal world event deals (a wreck whatever the armour)
+    bellLeadS: 5, // s before a crossing opens that its bell starts (and keeps ringing while it is warned or occupied)
+    bellEveryTicks: 30, // ticks between two bell strikes of the view car's warning
+    respawnLeadS: 3, // s: the respawn finder also avoids a crossing that will warn within this
+    respawnPadM: 4, // m: extra clearance the respawn spot finder keeps from a crossing / a container / a boulder
+    train: {
+      speedMs: 28, // m/s (~100 km/h)
+      locoLengthM: 19,
+      freightLengthM: 14.5,
+      coachLengthM: 24,
+      couplerGapM: 0.9,
+      widthM: 3.1,
+      heightM: 4.3,
+      locomotives: 1,
+      wagons: 8,
+    },
+    aircraft: {
+      lengthM: 64,
+      spanM: 60,
+      fuselageRadiusM: 3.1, // m: the fuselage is a box of this half width / height
+      wheelToCentreM: 3.6, // m from the wheels' contact to the fuselage centre line
+      wingY: [-1.0, 1.4], // wing box: centre height relative to the fuselage centre line, half thickness
+      wingChordM: 10, // m: the wing box's length along the fuselage
+      overheadClearM: 8, // m: wheels higher than this above the road = a flight overhead (not a hazard, no warning)
+      taxiMs: 12,
+      takeoffMs: [6, 70],
+      landingMs: [70, 8],
+      pitchMaxDeg: 14, // nose-up limit when climbing
+    },
+    bascule: {
+      riseS: 5,
+      holdS: 6,
+      halfDeg: 11, // leaf angle of a half opening (the tips form a jump)
+      upDeg: 78, // leaf angle of a full opening (the road is closed)
+      widthM: 14,
+      thickM: 0.9,
+    },
+    crane: {
+      liftS: 2,
+      travelS: 3,
+      dropS: 0.9,
+      carryHeightM: 12, // m above the road while carried (overhead: harmless)
+      length: 12,
+      width: 2.5,
+      height: 2.6,
+      restBodyDisc: 1.2, // m: how far past the container's half extent a bot / the respawn finder keeps clear
+    },
+    rockfall: {
+      rumbleS: 1.5,
+      count: 4, // boulders per fall
+      sizeM: [1.1, 2.1], // boulder radius range
+      restS: 18, // s a landed boulder stays
+      fallMinS: 1.0, // s: shortest flight (a low cliff); the flight time is sqrt(2 x drop / g), clamped to [fallMinS, maxFlightS]
+      maxFlightS: 3.5,
+      staggerS: 0.35, // s between boulders leaving the cliff
+      sinkS: 1.5, // s a "clear" boulder takes to sink / crumble away (look only)
+      blastHpDefault: 45, // HP a blast with no explicit direct-hit damage does to a resting boulder (the Seeker's)
+      bulletHp: 6, // HP a gatling round that ends on a resting boulder does to it
+      boulderHp: 150, // weapons can shatter a landed boulder
+      blastRadiusM: 28, // m: a blast this close to the cliff line triggers a fall (triggerByBlast zones)
+      retriggerS: 25, // s after a fall begins before a blast can trigger the zone again
+      roadSpreadFrac: 0.8, // landing points spread over this share of the road's width
+      hitPadM: 0.5, // m added to a boulder's radius for the wreck test
+    },
+    ai: {
+      marginBaseS: 0.3, // s: an expert bot's margin round a crossing's occupied window
+      marginPerReactionS: 3.5, // margin grows with the bot's reaction time above `reactionFloorMs`
+      reactionFloorMs: 100,
+      misjudgeScale: 1.5, // a mistake roll (skill.mistakeRate x this) per event cycle: the bot ignores the window (easy: ~12%)
+      holdM: 16, // m before the crossing's zone the bot stops to wait
+      brakeDecel: 9, // m/s^2 used for the stop-before-the-zone speed cap
+      horizonM: 500, // m ahead to look for a crossing
+      warnLookS: 1.0, // s: the bot only reacts to a window that opens within warnS + this
+      obstacleHalfPadM: 0.8,
+      zoneHalfM: 8, // m: half the stretch of road a crossing's event occupies (a bot keeps out of it while it is occupied)
+    },
   },
 
   missile: {

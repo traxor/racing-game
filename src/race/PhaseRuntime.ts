@@ -206,6 +206,13 @@ export class PhaseRuntime {
     return out;
   }
 
+  /** Ends the phases an event trigger started (a repeating world event: see `CoursePhases.release`). Returns the phase ids ended. */
+  release(id: string): string[] {
+    const out = this.phases.release(id);
+    if (out.length > 0) this.apply();
+    return out;
+  }
+
   /** Race restart: every phase back to not started. */
   reset(): void {
     this.phases.reset();
