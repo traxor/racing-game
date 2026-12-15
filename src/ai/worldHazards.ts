@@ -4,7 +4,7 @@
 // The margin grows with the bot's reaction time; a seeded roll per (event, cycle) with the skill's mistake rate makes it ignore
 // the warning (easy bots do, experts almost never). Pure; the cap feeds `Tactics.itemSpeedCap`.
 import { TUNING } from "../config/tuning";
-import { crossingState, hash01, newCrossingState } from "../race/worldEventMath";
+import { basculeOpening, crossingState, hash01, newCrossingState } from "../race/worldEventMath";
 import type { ResolvedEvent } from "../race/worldEventMath";
 
 /** What a bot may know of the world's events this tick (scratch, owned by the session; `carS` is refilled per bot). */
@@ -49,6 +49,9 @@ export function worldSpeedCap(w: WorldAwareness, speed: number, reactionMs: numb
       if (st.phase === "idle" || st.phase === "clear") continue;
       // only a window the bot can see coming: the warning has begun or it is open
       if (st.toOpenS > re.warnS + A.warnLookS) continue;
+      // a bascule that opens only half (the leaves' tips form a mandatory jump, enabled while they are not all the way up) is no
+      // stop: the bot takes the jump at the speed floor of the speed profile (SpeedProfile jump zones) and the launch assist
+      if (re.bas && basculeOpening(re.bas, w.seed, re.salt, st.window.n).half) continue;
       const roll = hash01(botSeed, re.salt, st.window.n + 3);
       if (roll < mistakeRate * A.misjudgeScale) continue; // misjudged: goes anyway
       const t1 = entry / v;

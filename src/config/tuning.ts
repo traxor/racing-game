@@ -1595,6 +1595,7 @@ export const TUNING = {
       openRate: 0.08, // m of lateral room the line regains per metre along the road beyond that (a smooth lane change)
       lineMinSpeed: 0.8, // x designSpeed: a ramp the line goes over is taken at least this fast (clears the landing zone) ...
       lineMaxSpeed: 1.2, // ... and at most this fast (the landing zones are sized for 1.3x)
+      jumpMaxFactor: 1.0, // x vDesign: a mandatory jump's floor speed is raised to the free profile up to this (a light class lands hard above ~1.1)
       takeChance: [0.35, 0.85], // chance (seeded hash per bot and approach) that a bot wanting an item takes an air box ramp, at aggression 0 and 1 ...
       takeOtherMounts: 0.5, // ... times this when the roof mount is full (only a shield or rear mount is empty)
       decideM: 200, // m before the lip at which the bot decides about the ramp, plus the run the lateral move takes at the line speed
