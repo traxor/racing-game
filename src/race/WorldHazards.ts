@@ -17,7 +17,7 @@ import type { PhysicsShape } from "@babylonjs/core/Physics/v2/physicsShape";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import type { MapDefinition } from "../maps/types";
+import type { BasculeEventSpec, MapDefinition } from "../maps/types";
 import { markRoadBody } from "../track/RoadSurface";
 import { wpIndexAt } from "../track/roadAnchor";
 import type { TrackLayout } from "../track/TrackLayout";
@@ -27,6 +27,7 @@ import { ROCK_BUCKETS, RockfallSim, blastNearCliff, resolveRockZone, rockAt, roc
 import type { FallPlan, NetRockEntry, RockState, RockZone } from "./Rockfall";
 import {
   bodyCount,
+  basculeAt,
   bodyDims,
   evalBodies,
   eventZoneAt,
@@ -38,7 +39,7 @@ import {
   scheduleProblem,
   deriveWorldSeed,
 } from "./worldEventMath";
-import type { BodyPose, ResolvedEvent, RestingObstacle } from "./worldEventMath";
+import type { BasculeState, BodyPose, ResolvedEvent, RestingObstacle } from "./worldEventMath";
 
 const DT = (): number => TUNING.sim.fixedDt;
 const PARK_Y = -300;
@@ -105,7 +106,11 @@ export class WorldHazards {
   private readonly tmpQ = new Quaternion();
   private disposed = false;
   /** Scratch for `forced` lookups. */
-  private readonly forcedFn = (i: number): number | null => this.forcedStart[i] ?? null;
+  /** Set by the session: switches a conditional mandatory jump (`BasculeEventSpec.jump`): on while the bascule's leaves are not up. */
+  onBasculeJump: ((id: string, on: boolean) => void) | null = null;
+  private readonly basculeJumpOn: (boolean | undefined)[] = [];
+  private readonly basc: BasculeState = { angle: 0, state: "down", opening: "half", u: -1 };
+  private readonly forcedFn =(i: number): number | null => this.forcedStart[i] ?? null;
 
   constructor(opts: WorldHazardsOptions) {
     this.scene = opts.scene;
@@ -220,6 +225,16 @@ export class WorldHazards {
       const re = this.events[e]!;
       const poses = this.poses[e]!;
       const on = evalBodies(re, this.worldSeed, t, this.forcedStart[e] ?? null, poses);
+      if (re.kind === "bascule" && this.onBasculeJump) {
+        const id = (re.spec as BasculeEventSpec).jump;
+        if (id) {
+          const open = basculeAt(re, this.worldSeed, t, this.forcedStart[e] ?? null, this.basc).state !== "up";
+          if (this.basculeJumpOn[e] !== open) {
+            this.basculeJumpOn[e] = open;
+            this.onBasculeJump(id, open);
+          }
+        }
+      }
       for (let i = 0; i < bodies.length; i++) {
         if (!on) this.park(bodies[i]!);
         else {

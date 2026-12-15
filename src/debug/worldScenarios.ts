@@ -27,6 +27,7 @@ export const EVENTS_SCENARIO_NAMES = [
   "events: the world is deterministic (same seed, same cycle, same car state)",
   "events: expert bots cross the train and the taxiway with at most 1 wreck per 20 crossings",
   "events: easy bots misjudge crossings more often than expert bots",
+  "events: the bascule jump is on while the leaves are down or half open and off while they are up",
 ];
 
 export const ROCKFALL_SCENARIO_NAMES = [
@@ -196,9 +197,10 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
       const tick = s.debug.snapshot().tick;
       let left = false;
       let right = false;
+      const cx = s.track.spotAt(re.crossings[0]!.distance, 0).position.x;
       wh.obstacles(tick, (kind, id, x, _y, _z) => {
         if (kind !== "box" || id < 3_000_000 || id >= 3_100_000) return;
-        if (x < 0) left = true;
+        if (x < cx) left = true;
         else right = true;
       });
       if (left && right) busyBoth++;
@@ -207,6 +209,28 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     void re;
     r.ok("the container shows up as an obstacle", bothSlots);
     r.ok("never in both lanes at once", busyBoth === 0, String(busyBoth), "0");
+  });
+
+  await run(EVENTS_SCENARIO_NAMES[9]!, 1, 22, (r, s) => {
+    let mismatch = 0;
+    let up = 0;
+    let down = 0;
+    let moved = 0;
+    let prev = "down";
+    for (let t = 0; t < 130; t += DT) {
+      s.debug.advance(DT);
+      const state = row(s, "bascule-1").detail.split(" ")[1] ?? "";
+      const on = s.debug.jumps().find((j) => j.id === "bascule-jump")?.enabled ?? false;
+      // the switch is set before a tick's physics step: it may trail the state read after the step by one tick
+      if (on !== (state !== "up") && on !== (prev !== "up")) mismatch++;
+      prev = state;
+      if (state === "up") up++;
+      else if (state === "down") down++;
+      else moved++;
+    }
+    log(`  down ${down} half ${moved} up ${up} ticks, ${mismatch} mismatches`);
+    r.ok("the jump always follows the leaves", mismatch === 0, String(mismatch), "0");
+    r.ok("the leaves were down and rose at least once", down > 0 && up + moved > 0, `${down} / ${up + moved}`, "> 0");
   });
 
   await run(EVENTS_SCENARIO_NAMES[6]!, 1, 17, (r, s) => {

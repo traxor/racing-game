@@ -614,6 +614,9 @@ export interface BasculeEventSpec extends WorldEventBase {
   riseS?: number;
   /** Seconds the leaves stay open. Default `TUNING.world.bascule.holdS`. */
   holdS?: number;
+  /** Id of a `conditional` mandatory jump (`MapDefinition.jumps`) that is on while the leaves are not raised all the way (down or
+   *  half-open) and off while they are up (a closed road): switched every tick from the event's pure state (`WorldHazards.onBasculeJump`). */
+  jump?: string;
 }
 
 /**

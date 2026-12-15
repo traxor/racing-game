@@ -1012,6 +1012,7 @@ export class RaceSession implements GameContext {
     if (!this.headless)
       this.hazardFx = new HazardFx(scene, (x, z, nearY) => track.heightAt(x, z, nearY), !!this.map.theme?.night);
     this.jumps = new Jumps(track.jumps);
+    if (this.worldHazards) this.worldHazards.onBasculeJump = (id, on) => this.jumps.setEnabled(id, on);
     this.forces = new ForceZones(buildForceZones(this.map.forceZones, track.spline));
     if (!this.headless && (this.jumps.plans.length > 0 || this.forces.count > 0))
       this.worldFx = new WorldFx(scene, track, this.jumps.plans, this.forces);
@@ -1181,11 +1182,13 @@ export class RaceSession implements GameContext {
       this.syncRain(g);
       const casters = [...this.track.shadowCasters];
       for (const c of this.cars) casters.push(...c.meshes);
+      if (this.eventFx) casters.push(...this.eventFx.shadowCasters);
       this.env!.addShadowCasters(casters);
       P?.end("cars");
       await this.paintYield();
       await this.buildScenery(scene, g);
       if (this.disposed) return;
+      this.rockFx?.useSceneryRock();
       await this.paintYield();
       P?.begin("hud");
       this.syncCarProbe();
