@@ -20,6 +20,7 @@ import { mulberry32 } from "../core/rng";
 import { gridOrder } from "./grid";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Effect } from "@babylonjs/core/Materials/effect";
 import type { Material } from "@babylonjs/core/Materials/material";
@@ -471,6 +472,31 @@ function ownerField(w: Weapon, racers: readonly Car[]): { o?: number } {
   if (!owner) return {};
   const idx = racers.indexOf(owner);
   return idx >= 0 ? { o: idx } : {};
+}
+
+/** Everything that changes a mesh's shader variants (material, instancing, vertex streams, lights, shadows, skinning);
+ *  null = never dedupe (no material). Warm-up readiness is checked once per key. */
+function warmVariantKey(m: AbstractMesh, casters: ReadonlySet<AbstractMesh>): string | null {
+  const mat = m.material;
+  if (!mat) return null;
+  const kinds = m instanceof Mesh ? m.getVerticesDataKinds().join(",") : "";
+  return [
+    mat.uniqueId,
+    m.hasThinInstances ? 1 : 0,
+    m.hasInstances ? 1 : 0,
+    m.nonUniformScaling ? 1 : 0,
+    m.useVertexColors ? 1 : 0,
+    m.hasVertexAlpha ? 1 : 0,
+    m.lightSources.length,
+    m.receiveShadows ? 1 : 0,
+    casters.has(m) ? 1 : 0,
+    m.skeleton ? 1 : 0,
+    m instanceof Mesh && m.morphTargetManager ? 1 : 0,
+    m.billboardMode,
+    m.infiniteDistance ? 1 : 0,
+    m.isEnabled() ? 1 : 0,
+    kinds,
+  ].join(":");
 }
 
 export class RaceSession implements GameContext {
@@ -1415,7 +1441,23 @@ export class RaceSession implements GameContext {
       const EFFECTS_PER_SLICE = 2;
       const effects = this.effectSettler(pause);
       let sliceStart = performance.now();
-      const meshes = scene.meshes.slice();
+      // one mesh per shader variant: warm-up cost scales with the distinct variants, not with the chunk / tile count
+      // (long maps have thousands of identical road, terrain and city chunks)
+      const allMeshes = scene.meshes.slice();
+      const casters = new Set<AbstractMesh>();
+      for (const l of scene.lights) {
+        for (const m of l.getShadowGenerator()?.getShadowMap()?.renderList ?? []) casters.add(m);
+      }
+      const variantSeen = new Set<string>();
+      const meshes: AbstractMesh[] = [];
+      for (const m of allMeshes) {
+        const key = warmVariantKey(m, casters);
+        if (key === null) meshes.push(m);
+        else if (!variantSeen.has(key)) {
+          variantSeen.add(key);
+          meshes.push(m);
+        }
+      }
       for (let k = 0; k < meshes.length; k++) {
         this.nightLights?.flushMaterials(); // a material built since (lazily, by a pool) takes the full light count
         try {
