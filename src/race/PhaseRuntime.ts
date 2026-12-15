@@ -34,18 +34,11 @@ const PROP_COLOR: Record<LaneClosure["prop"], [number, number, number]> = {
   cones: [0.95, 0.38, 0.05],
   barrier: [0.82, 0.82, 0.8],
   debris: [0.32, 0.26, 0.2],
-  container: [0.55, 0.16, 0.12],
 };
 
 /** Identity of a blockade: the closure it stands for. */
-const laneKey = (c: {
-  ref: string;
-  from: number;
-  to: number;
-  lateralFrom: number;
-  lateralTo: number;
-  piece: number;
-}): string => `lane:${c.ref}:${c.piece}:${c.from}:${c.to}:${c.lateralFrom}:${c.lateralTo}`;
+const laneKey = (c: { ref: string; from: number; to: number; lateralFrom: number; lateralTo: number; piece: number }): string =>
+  `lane:${c.ref}:${c.piece}:${c.from}:${c.to}:${c.lateralFrom}:${c.lateralTo}`;
 
 export class PhaseRuntime {
   readonly phases: CoursePhases;
@@ -124,22 +117,10 @@ export class PhaseRuntime {
     return this.phases.active;
   }
 
-  private addSegment(
-    b: Blockade,
-    d: number,
-    lateral: number,
-    width: number,
-    depth: number,
-    piece: number,
-    mat: StandardMaterial,
-    H: number = TUNING.phases.blockadeHeight,
-  ): void {
+  private addSegment(b: Blockade, d: number, lateral: number, width: number, depth: number, piece: number, mat: StandardMaterial): void {
+    const H = TUNING.phases.blockadeHeight;
     const spot = this.track.spotAt(d, lateral, 0, piece);
-    const mesh = CreateBox(
-      `blockade${this.blockades.length}_${b.meshes.length}`,
-      { width, height: H, depth },
-      this.scene,
-    );
+    const mesh = CreateBox(`blockade${this.blockades.length}_${b.meshes.length}`, { width, height: H, depth }, this.scene);
     mesh.position.set(spot.position.x, spot.position.y + H / 2, spot.position.z);
     mesh.rotationQuaternion = Quaternion.RotationYawPitchRoll(spot.heading, 0, 0);
     mesh.material = mat;
@@ -163,16 +144,7 @@ export class PhaseRuntime {
     const n = Math.max(1, Math.ceil(span / SEGMENT_M));
     const seg = span / n;
     for (let i = 0; i < n; i++)
-      this.addSegment(
-        b,
-        c.from + seg * (i + 0.5),
-        (c.lateralFrom + c.lateralTo) / 2,
-        c.lateralTo - c.lateralFrom,
-        seg + 0.3,
-        c.piece,
-        mat,
-        c.prop === "container" ? TUNING.phases.containerHeight : undefined,
-      );
+      this.addSegment(b, c.from + seg * (i + 0.5), (c.lateralFrom + c.lateralTo) / 2, c.lateralTo - c.lateralFrom, seg + 0.3, c.piece, mat);
     this.blockades.push(b);
   }
 

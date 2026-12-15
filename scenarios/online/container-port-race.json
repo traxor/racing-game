@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "name": "container-port-race",
+  "description": "An online race on Container Port: one idle client on a 60 ms one-way link plus three server-side AI bots through the container canyons, with the crane and straddle-carrier world events running in the authoritative race. The server keeps its 60 Hz without gaps while it builds and steps the container yard (hundreds of solid bays) and the events, the client's replica of the bots matches the server pose, and the bots pass checkpoints without wrecking.",
+  "mode": "online",
+  "map": "container-port",
+  "laps": 2,
+  "racers": [
+    {
+      "name": "Client",
+      "driver": "idle",
+      "link": {
+        "lagMs": 60,
+        "jitterMs": 10
+      }
+    },
+    { "name": "Bot A", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot B", "driver": "ai", "difficulty": "hard" },
+    { "name": "Bot C", "driver": "ai", "difficulty": "hard" }
+  ],
+  "duration": 75,
+  "steps": [],
+  "checks": [
+    { "name": "client stays parked on the grid", "at": "end", "path": "racers.0.speedKmh", "op": "<", "value": 5 },
+    { "name": "bot 1 finished a lap", "at": "end", "path": "racers.1.lap", "op": ">=", "value": 1 },
+    { "name": "bot 2 finished a lap", "at": "end", "path": "racers.2.lap", "op": ">=", "value": 1 },
+    { "name": "bot 3 finished a lap", "at": "end", "path": "racers.3.lap", "op": ">=", "value": 1 },
+    { "name": "replica error small (m)", "at": "end", "path": "net.0.replicaErrorM", "op": "between", "value": [0, 4] },
+    { "name": "snapshot rate", "at": "end", "path": "net.0.snapshotsPerSec", "op": ">=", "value": 25 },
+    { "name": "not kicked", "at": "end", "path": "net.0.kicked", "op": "==", "value": false },
+    { "name": "server skipped at most 2 ticks", "at": "end", "path": "server.tickGaps", "op": "<=", "value": 2 }
+  ]
+}

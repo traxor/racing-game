@@ -471,7 +471,7 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   if (city.containers && city.containers.blocks.length > 0) {
     layout.containers = yield* buildContainerYardGen(
       city.containers,
-      { distanceToRoad: q.distanceToRoad, groundHeight: q.groundHeight, wet },
+      { distanceToRoad: (x, z) => q.distanceToRoad(x, z), groundHeight: (x, z) => q.groundHeight(x, z), wet },
       seed ^ 0x2c1b3c6d,
     );
   }
@@ -1383,7 +1383,17 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   if (city.palette === "london") {
     const rngO = stage(12);
     yield 0.96;
-    const kinds: (CityPropKind | null)[] = ["bus", "blackCab", "blackCab", "phoneBox", "pillarBox", "belisha", "dolphinLamp", "dolphinLamp", null];
+    const kinds: (CityPropKind | null)[] = [
+      "bus",
+      "blackCab",
+      "blackCab",
+      "phoneBox",
+      "pillarBox",
+      "belisha",
+      "dolphinLamp",
+      "dolphinLamp",
+      null,
+    ];
     for (let s = 26; s < q.length; s += 20) {
       if (s % 256 < 20) yield undefined;
       const side = rngO() < 0.5 ? 1 : -1;

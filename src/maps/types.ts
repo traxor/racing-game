@@ -784,7 +784,7 @@ export type PhaseChange =
       lateralFrom: number;
       lateralTo: number;
       branch?: string;
-      prop?: "cones" | "barrier" | "debris" | "container";
+      prop?: "cones" | "barrier" | "debris";
     }
   /** Re-open the lane an earlier phase closed (`ref` = that phase's id). */
   | { kind: "openLane"; ref: string }

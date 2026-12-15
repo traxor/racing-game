@@ -10,7 +10,7 @@ import type { LaneClosure as LayoutClosure } from "../track/TrackLayout";
 export interface LaneClosure extends LayoutClosure {
   /** The id of the phase that closed it (`openLane` refers to it). */
   ref: string;
-  prop: "cones" | "barrier" | "debris" | "container";
+  prop: "cones" | "barrier" | "debris";
 }
 
 export interface SurfaceChange {

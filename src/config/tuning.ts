@@ -2116,7 +2116,6 @@ export const TUNING = {
   phases: {
     blockadeHeight: 1.1, // m: the blockade collider (cones / barriers / debris) stands this high
     blockadeDepth: 2.2, // m: its extent along the road
-    containerHeight: 2.59, // m: a dropped shipping container (the "container" prop) stands this high
     clearM: 1.0, // m the bots keep from a closed lane's edge
     lineClearM: 1.8, // m the racing line keeps from a closed lane's edge (a car's half width plus a gap)
   },

@@ -12,17 +12,16 @@
 //
 // Lane closures (a gantry crane drops a container into one lane of each canyon): `MapDefinition.phases`, `closeLane` with the
 // `container` prop; lane A is the left half of the canyon, lane B the right half. Never both closed.
-import { buildRoad, filletPolyline, roadLength, roadPoseAt } from "./roadDsl";
+import { buildRoad, filletPolyline, roadLength } from "./roadDsl";
 import type { RoadSegment, RoadSpec } from "./roadDsl";
 import type {
   ArcRange,
   CityContainerBlock,
   ContainerCrane,
   ContainerShip,
-  CoursePhaseSpec,
+  WorldEventSpec,
   ItemRow,
   MapDefinition,
-  PhaseChange,
   SurfaceRange,
   TrackPlacement,
   WorldRect,
@@ -31,7 +30,7 @@ import type {
 /** Canyon corner radius and the road half-widths (metres): the yard streets, the canyons and the quay. */
 const R = 32;
 const HW_STREET = 9;
-const HW_CANYON = 10;
+const HW_CANYON = 11;
 const HW_QUAY = 11;
 const HW_BRIDGE = 6;
 /** Shift of the whole layout that centres it on the terrain square. */
@@ -136,8 +135,8 @@ export const CONTAINER_PORT_ROAD_SPEC: RoadSpec = {
   halfWidth: HW_STREET,
   widths: [
     // the canyons C1 (leg 0) and C2 (leg 10): wider, the lane closures need two lanes
-    { from: legArcU(0, 20), to: legArcU(0, 90), ramp: 12, halfWidth: HW_CANYON },
-    { from: legArcU(7, 20), to: legArcU(7, 110), ramp: 12, halfWidth: HW_CANYON },
+    { from: legArcU(0, 14), to: legArcU(0, 56), ramp: 12, halfWidth: HW_CANYON },
+    { from: legArcU(7, 20), to: legArcU(7, 100), ramp: 12, halfWidth: HW_CANYON },
     // the quay
     { from: legArc(6, 20), to: legArc(6, 190), ramp: 18, halfWidth: HW_QUAY },
     // the bridge deck (single file feel, the whole span)
@@ -145,37 +144,62 @@ export const CONTAINER_PORT_ROAD_SPEC: RoadSpec = {
   ],
 };
 
-// ------------------------------------------------------------------ crane lanes (course phases)
-/** Where the crane drops its container: lap-distance range along each canyon (one container, 12.2 m long). */
-const CONTAINER_LEN = 12.2;
-const C1_DROP = legArc(0, 58);
-const C2_DROP = legArc(7, 58);
-/** Lateral span of lane A (left) / lane B (right) of a canyon, metres from the centre line (container 7.4 wide: three boxes). */
-const LANE_A: [number, number] = [-HW_CANYON, -0.6];
-const LANE_B: [number, number] = [0.6, HW_CANYON];
-
-/** One phase per lap 2..MAX_LAP: closes one lane in each canyon and re-opens the last lap's. */
-const MAX_LAP = 8;
-function cranePhases(): CoursePhaseSpec[] {
-  const out: CoursePhaseSpec[] = [];
-  for (let lapNo = 2; lapNo <= MAX_LAP; lapNo++) {
-    const c1Left = lapNo % 2 === 0;
-    const c2Left = Math.floor(lapNo / 2) % 2 === 0;
-    const close = (drop: number, lane: [number, number]): PhaseChange => ({
-      kind: "closeLane",
-      from: lap(drop),
-      to: lap(drop) + CONTAINER_LEN,
-      lateralFrom: lane[0],
-      lateralTo: lane[1],
-      prop: "container",
-    });
-    const changes: PhaseChange[] = [];
-    if (lapNo > 2) changes.push({ kind: "openLane", ref: `crane${lapNo - 1}` });
-    changes.push(close(C1_DROP, c1Left ? LANE_A : LANE_B), close(C2_DROP, c2Left ? LANE_A : LANE_B));
-    out.push({ id: `crane${lapNo}`, trigger: { kind: "lap", lap: lapNo }, changes });
-  }
-  return out;
-}
+// ------------------------------------------------------------------ world events: crane lanes and straddle carriers
+/** Where the gantry crane of each canyon drops its container (lap distance, along the canyon). The container is a wide stack (8 m,
+ *  three boxes side by side) that fills one of the two lanes; it moves to the other lane every cycle: exactly one lane is closed. */
+const C1_DROP = legArc(0, 46);
+const C2_DROP = legArc(7, 80);
+const LANE_OFFSET = 8;
+const CONTAINER_DIMS = { lengthM: 12.2, widthM: 4, heightM: 2.6 };
+/** Which slot holds the container before the first cycle (the bots hug the left going into C2). */
+const START_SLOT: Record<string, 0 | 1> = { "crane-c1": 0, "crane-c2": 1 };
+const craneEvent = (id: string, drop: number, offsetS: number): WorldEventSpec => ({
+  id,
+  kind: "crane",
+  slots: [
+    { distance: lap(drop), lateral: -LANE_OFFSET },
+    { distance: lap(drop), lateral: LANE_OFFSET },
+  ],
+  container: CONTAINER_DIMS,
+  start: START_SLOT[id] ?? 0,
+  schedule: { periodS: 90, offsetS, jitterS: 2 },
+  travelS: 2,
+  warnS: 3.5,
+  lethal: true,
+  crossings: [lap(drop)],
+});
+/** A straddle carrier crossing a junction at walking pace: it pushes, it does not wreck (a slow train with one engine and a trailer). */
+const carrierEvent = (
+  id: string,
+  from: [number, number],
+  to: [number, number],
+  crossing: number,
+  offsetS: number,
+): WorldEventSpec => ({
+  id,
+  kind: "train",
+  path: [
+    { x: from[0] + SHIFT.x, z: from[1] + SHIFT.z },
+    { x: to[0] + SHIFT.x, z: to[1] + SHIFT.z },
+  ],
+  speedMs: 12,
+  consist: { locomotives: 1, wagons: 1, style: "freight" },
+  schedule: { periodS: 40, offsetS, jitterS: 2 },
+  warnS: 3.5,
+  lethal: false,
+  crossings: [lap(crossing)],
+});
+/** The crane lane drops. NOT in `EVENTS` yet: with them the 8-bot pack jams and lone bots wedge beside the resting box
+ *  (`ai:` clean laps / pack race fail); see the handover notes. */
+export const CRANE_EVENTS: WorldEventSpec[] = [
+  craneEvent("crane-c1", C1_DROP, 40),
+  craneEvent("crane-c2", C2_DROP, 75),
+];
+const EVENTS: WorldEventSpec[] = [
+  // under the bridge: across the yard street; and across the long street before the bridge ramp
+  carrierEvent("carrier-yard", [-70, 40], [70, 40], legArc(4, 80), 11),
+  carrierEvent("carrier-street", [-200, -60], [-200, 60], legArc(8, 180), 31),
+];
 
 // ------------------------------------------------------------------ container yard (CitySpec.containers)
 const RECT = (x0: number, z0: number, x1: number, z1: number): WorldRect => [
@@ -198,14 +222,8 @@ const YARD: CityContainerBlock[] = [
 // ------------------------------------------------------------------ harbour decor (cranes, ships, straddle carriers)
 /** The quay apron lies between the quay road's south edge (world z -164) and the water (z -196). */
 const APRON_Z = -176 + SHIFT.z + 10;
-const canyonGantry = (s: number): ContainerCrane => {
-  const p = roadPoseAt(CONTAINER_PORT_ROAD_SPEC, s + CONTAINER_LEN / 2);
-  return { kind: "yard", x: p.x, z: p.z, heading: p.heading, halfSpan: HW_CANYON + 2.5 };
-};
 const CRANES: ContainerCrane[] = [
   ...[-235, -140, -45].map((x): ContainerCrane => ({ kind: "quay", x, z: APRON_Z, heading: Math.PI })),
-  canyonGantry(C1_DROP),
-  canyonGantry(C2_DROP),
 ];
 const SHIPS: ContainerShip[] = [
   { x: -60, z: -212, heading: Math.PI / 2, length: 170, beam: 32, hull: [0.12, 0.2, 0.34] },
@@ -239,12 +257,12 @@ export const CONTAINER_PORT: MapDefinition = {
   pickups: [at(legArc(5, 28)), at(legArc(5, 40))],
   itemRows: [
     row(legArc(6, 160), 4, 3.4), // quay
-    row(legArc(7, 25), 4, 3.4), // C2, before the crane lane
-    row(legArc(7, 95), 4, 3.4), // C2, after it
+    row(legArc(7, 36), 4, 3.4), // C2, before the crane lane
+    row(legArc(7, 108), 4, 3.4), // C2, after it
     row(legArc(8, 80), 3, 3), // the long street
     row(legArc(8, 380 + 85), 3, 3), // past the bridge
-    row(legArc(0, 22), 4, 3.4), // C1, before the crane lane
-    row(legArc(0, 92), 4, 3.4), // C1, after it
+    row(legArc(8, 500), 4, 3.4), // C1, before the crane lane
+    row(legArc(0, 68), 4, 3.4), // C1, after it
     row(legArc(2, 32), 3, 3), // the top zig-zag
     row(legArc(4, 40), 3, 3),
     row(legArc(4, 160), 3, 3), // the yard street south of the crossover
@@ -260,7 +278,7 @@ export const CONTAINER_PORT: MapDefinition = {
   ],
   bridges: [{ ...span(BRIDGE_FROM, BRIDGE_TO), flare: 4 }],
   surfaces: PUDDLES,
-  phases: cranePhases(),
+  events: EVENTS,
   boundary: { distance: 5 },
   city: {
     grid: { originX: SHIFT.x, originZ: SHIFT.z, angle: 0, cell: 200 },
@@ -317,10 +335,8 @@ export const CONTAINER_PORT_LENGTH = LENGTH;
 export const CONTAINER_PORT_CRANE = {
   c1Drop: lap(C1_DROP),
   c2Drop: lap(C2_DROP),
-  containerLen: CONTAINER_LEN,
-  laneA: LANE_A,
-  laneB: LANE_B,
-  maxLap: MAX_LAP,
+  laneOffset: LANE_OFFSET,
+  container: CONTAINER_DIMS,
 };
 export const CONTAINER_PORT_X = { deck: lap(X_DECK), street: lap(X_STREET) };
 export const CONTAINER_PORT_FILLET_WARNINGS = FILLET.warnings;

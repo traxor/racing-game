@@ -41,5 +41,6 @@ export default async function ({ wasmBinary, args }: { wasmBinary: ArrayBuffer; 
       );
     }
   }
+  console.log("recoveryTicks", s.botOf(0)!.recover.machine.recoveryTicks, JSON.stringify(s.botOf(0)!.recover.machine.entries));
   s.dispose();
 }

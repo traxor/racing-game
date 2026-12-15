@@ -372,7 +372,8 @@ function resolveTrain(re: ResolvedEvent, spec: TrainEventSpec, ctx: ResolveConte
       radius: Math.hypot(zh, T.widthM / 2 + W().zonePadM),
       winA: (pathS - zh) / re.speed,
       winB: (pathS + zh + re.trainLen) / re.speed,
-      hazardous: true,
+      // a non-lethal train (a straddle carrier) only pushes: bots, warnings and respawns ignore it
+      hazardous: re.lethal,
       slot: -1,
     });
   });
