@@ -59,6 +59,9 @@ export const TUNING = {
       capCover: 1.5, // m: minimum ground over the arch (the cap is raised to this where the terrain is lower)
       cuttingLength: 40, // m before and after each portal where the mountain eases back to the ordinary terrain
       cameraMargin: 0.5, // m: the chase camera stays this far inside the walls and below the arch
+      buildingRoundM: 0.5, // m: a building tunnel's (hangar, terminal deck) ceiling rises this much over the wall tops (nearly flat)
+      buildingOverhangM: 0.6, // m: the outer shell's roof edge overhangs the walls
+      buildingRoofM: 0.9, // m: roof slab thickness over the ceiling
     },
     // Route branches (MapDefinition.branches, v31 WP4b, src/track/branches.ts).
     branch: {

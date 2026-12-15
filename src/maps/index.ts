@@ -7,6 +7,7 @@ import { NYC_LANDMARKS } from "./nycLandmarks";
 import { JUMP_TEST } from "./jumpTest";
 import { RAIN_TEST } from "./rainTest";
 import { LONG_TEST } from "./longTest";
+import { MERIDIAN, MERIDIAN_ROAD_SPEC } from "./meridianInternational";
 import { FROSTLINE_PASS, FROSTLINE_ROAD_SPEC } from "./frostlinePass";
 import { SKYLINE_LOOP, SKYLINE_LOOP_ROAD_SPEC } from "./skylineLoop";
 import { STOCKHOLM, STOCKHOLM_ROAD_SPEC } from "./stockholm";
@@ -37,10 +38,11 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [STOCKHOLM.id]: STOCKHOLM_ROAD_SPEC,
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
   [THAMES_REACH.id]: THAMES_ROAD_SPEC,
+  [MERIDIAN.id]: MERIDIAN_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, THAMES_REACH, BRANCH_TEST];
+export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, THAMES_REACH, BRANCH_TEST, MERIDIAN];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
