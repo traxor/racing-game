@@ -65,7 +65,8 @@ export function branchProblem(specs: readonly RouteBranchSpec[], lapLength: numb
   }
   const sorted = [...specs].sort((a, b) => a.from - b.from);
   for (let i = 1; i < sorted.length; i++)
-    if (sorted[i]!.from < sorted[i - 1]!.to) return `branches ${sorted[i - 1]!.id} and ${sorted[i]!.id} overlap (nested)`;
+    if (sorted[i]!.from < sorted[i - 1]!.to)
+      return `branches ${sorted[i - 1]!.id} and ${sorted[i]!.id} overlap (nested)`;
   return null;
 }
 
@@ -188,8 +189,10 @@ export function barriersWithGaps(
   lap: number,
   cuts: readonly { from: number; to: number }[],
 ): boolean | { from: number; to: number }[] {
-  if (barriers === false || cuts.length === 0) return barriers === true || barriers === false ? barriers : [...barriers];
-  let ranges: { from: number; to: number }[] = barriers === true ? [{ from: 0, to: lap }] : barriers.map((r) => ({ ...r }));
+  if (barriers === false || cuts.length === 0)
+    return barriers === true || barriers === false ? barriers : [...barriers];
+  let ranges: { from: number; to: number }[] =
+    barriers === true ? [{ from: 0, to: lap }] : barriers.map((r) => ({ ...r }));
   for (const c of cuts) {
     const next: { from: number; to: number }[] = [];
     for (const r of ranges) {

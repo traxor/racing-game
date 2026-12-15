@@ -87,11 +87,13 @@ const ext = (n: number): RacerSpec[] =>
 const midPiece = (session: RaceSession, i: number): number => {
   const n = session.track.nearest(session.racers[i]!.position);
   const lap = n.progress * session.track.length;
-  for (const b of session.track.branches) if (lap > b.from - 100 && lap < b.to + 100 && (lap < b.from + 100 || lap > b.to - 100)) return -1;
+  for (const b of session.track.branches)
+    if (lap > b.from - 100 && lap < b.to + 100 && (lap < b.from + 100 || lap > b.to - 100)) return -1;
   return n.piece ?? 0;
 };
 
-const piece = (session: RaceSession, i: number): number => session.track.nearest(session.racers[i]!.position).piece ?? 0;
+const piece = (session: RaceSession, i: number): number =>
+  session.track.nearest(session.racers[i]!.position).piece ?? 0;
 
 /** Race-state of racer `i` (lap, p = progress in laps, missed, wrongWay, finishTime). */
 const stateOf = (session: RaceSession, i: number) => session.captureNet().raceStates[i]!;
@@ -109,11 +111,7 @@ const PACK: BotDifficulty[] = ["hard", "hard", "medium", "medium", "expert", "ea
  * The 8-bot pack race on branch-test (the ai: scenario "ai: pack race on the branch map"): everybody finishes, no wrong-way
  * or missed-gate warning, both branches are used, and nobody takes branch B after it closes.
  */
-export async function branchPackScenario(
-  ctx: Ctx,
-  rec: Pick<Rec, "ok" | "range">,
-  verbose = false,
-): Promise<void> {
+export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">, verbose = false): Promise<void> {
   const racers: RacerSpec[] = PACK.map((difficulty, i) => ({
     name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
     control: "ai" as const,
@@ -150,7 +148,10 @@ export async function branchPackScenario(
           if (lastLap[i]! < bi.from + 110 && lap >= bi.from + 110 && lap < bi.from + 300) {
             if (approachClosed[i] && nn.piece === bPiece) {
               enteredBClosed++;
-              if (verbose) console.log(`  entered closed B: racer ${i} t=${t.toFixed(1)} lap ${lap.toFixed(0)} lateral ${nn.lateral.toFixed(1)}`);
+              if (verbose)
+                console.log(
+                  `  entered closed B: racer ${i} t=${t.toFixed(1)} lap ${lap.toFixed(0)} lateral ${nn.lateral.toFixed(1)}`,
+                );
             }
           }
           lastLap[i] = lap;
@@ -165,14 +166,19 @@ export async function branchPackScenario(
               const lap = nn.progress * session.track.length;
               if (session.track.branches.some((b) => lap > b.from - 60 && lap < b.to + 60)) {
                 wrongTicks++;
-                if (verbose) console.log(`  wrong way: racer ${i} t=${t.toFixed(1)} lap ${lap.toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)}`);
+                if (verbose)
+                  console.log(
+                    `  wrong way: racer ${i} t=${t.toFixed(1)} lap ${lap.toFixed(0)} piece ${nn.piece} lateral ${nn.lateral.toFixed(1)}`,
+                  );
               }
             }
             if (st[i]!.missed) {
               missedTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
-                console.log(`  missed: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} next ${st[i]!.next} route ${(session as unknown as { controls: { bot: { routePiece: number } | null }[] }).controls[i]!.bot?.routePiece}`);
+                console.log(
+                  `  missed: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} next ${st[i]!.next} route ${(session as unknown as { controls: { bot: { routePiece: number } | null }[] }).controls[i]!.bot?.routePiece}`,
+                );
               }
             }
           }
@@ -184,7 +190,12 @@ export async function branchPackScenario(
         console.log(
           `  branch pack: ${t.toFixed(0)} s, finished ${snap.racers.filter((r) => r.finished).length}, pieces used ${[...used].join(",")}, wrong ${wrongTicks}, missed ${missedTicks}, entered closed B ${enteredBClosed}`,
         );
-      rec.ok("branch pack: every bot finishes the race", snap.racers.every((r) => r.finished), `${snap.racers.filter((r) => r.finished).length} of ${n}`, `${n}`);
+      rec.ok(
+        "branch pack: every bot finishes the race",
+        snap.racers.every((r) => r.finished),
+        `${snap.racers.filter((r) => r.finished).length} of ${n}`,
+        `${n}`,
+      );
       rec.range("branch pack: wrong-way samples in the branch zones", wrongTicks, 0, 0, 0);
       rec.range("branch pack: missed-gate samples", missedTicks, 0, 0, 0);
       rec.ok("branch pack: bots use both branches", used.has(1) && used.has(2), `${[...used].sort().join(",")}`, "1,2");
@@ -201,7 +212,12 @@ export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = fa
   const run = async (name: string, racers: RacerSpec[], laps: number, fn: Run): Promise<void> => {
     if (!want(name)) return;
     const { rec, error } = await withSession(ctx, racers, laps, fn);
-    results.push({ name, ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok), checks: rec.checks, error });
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
   };
 
   // 1. an autopilot per route: two laps, every gate counted (a lap needs the gates, so a finished race counts them)
@@ -226,7 +242,9 @@ export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = fa
       for (const u of used) u.delete(-1);
       const snap = session.debug.snapshot();
       if (verbose) console.log(`  branches laps: ${t.toFixed(0)} s, pieces ${used.map((u) => [...u]).join(" | ")}`);
-      snap.racers.forEach((x, i) => r.ok(`racer ${i} (${x.name}) finishes 2 laps`, x.finished, String(x.finished), "true"));
+      snap.racers.forEach((x, i) =>
+        r.ok(`racer ${i} (${x.name}) finishes 2 laps`, x.finished, String(x.finished), "true"),
+      );
       r.ok("viaA drove branch A", used[0]!.has(1), [...used[0]!].join(","), "has 1");
       r.ok("viaA never drove branch B", !used[0]!.has(2), [...used[0]!].join(","), "no 2");
       r.ok("viaB drove branch B", used[1]!.has(2), [...used[1]!].join(","), "has 2");
@@ -281,7 +299,9 @@ export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = fa
         for (let i = 0; i < 3; i++) {
           const v = st[i]!.p;
           if (prev[i]! > -Infinity && prev[i]! - v > worstDrop && verbose)
-            console.log(`  drop ${(prev[i]! - v).toFixed(4)} racer ${i} t=${t.toFixed(1)} p ${prev[i]!.toFixed(4)} -> ${v.toFixed(4)} piece ${piece(session, i)} next ${st[i]!.next}`);
+            console.log(
+              `  drop ${(prev[i]! - v).toFixed(4)} racer ${i} t=${t.toFixed(1)} p ${prev[i]!.toFixed(4)} -> ${v.toFixed(4)} piece ${piece(session, i)} next ${st[i]!.next}`,
+            );
           if (prev[i]! > -Infinity) worstDrop = Math.max(worstDrop, prev[i]! - v);
           prev[i] = v;
         }
@@ -310,7 +330,12 @@ export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = fa
       put(session, i, d, 0, 20, b.piece);
       session.debug.setRacerInput(i, { throttle: 0.4 });
       for (let t = 0; t < 1.5; t += DT) session.debug.advance(DT);
-      r.ok(`${id}: driving on the branch before the wreck`, piece(session, i) === b.piece, String(piece(session, i)), String(b.piece));
+      r.ok(
+        `${id}: driving on the branch before the wreck`,
+        piece(session, i) === b.piece,
+        String(piece(session, i)),
+        String(b.piece),
+      );
       session.debug.setCarHealth(i, 0);
       let back = false;
       let wrecked = false;
@@ -335,7 +360,12 @@ export async function runPhaseScenarios(ctx: Ctx, filter?: string, verbose = fal
   const run = async (name: string, racers: RacerSpec[], laps: number, fn: Run): Promise<void> => {
     if (!want(name)) return;
     const { rec, error } = await withSession(ctx, racers, laps, fn);
-    results.push({ name, ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok), checks: rec.checks, error });
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
   };
 
   // 1. the lane closure: not before the leader's lap 2, then a car in the closed lane is stopped, a car in the open lane passes
@@ -351,7 +381,12 @@ export async function runPhaseScenarios(ctx: Ctx, filter?: string, verbose = fal
       // the two external cars wait far from the lane
       put(session, 1, 800, 0, 0);
       put(session, 2, 800, 0, 0);
-      r.ok("no phase at the start", dbg.coursePhases().active.length === 0, dbg.coursePhases().active.join(","), "none");
+      r.ok(
+        "no phase at the start",
+        dbg.coursePhases().active.length === 0,
+        dbg.coursePhases().active.join(","),
+        "none",
+      );
       // drive in the lane before it closes: passes
       put(session, 1, 100, 5, 25);
       dbg.setRacerInput(1, { throttle: 1 });
@@ -419,34 +454,82 @@ export async function runPhaseScenarios(ctx: Ctx, filter?: string, verbose = fal
         if (session.debug.snapshot().racers.every((x) => x.finished)) break;
       }
       r.range("ticks any bot spent on the closed branch B", onB, 0, 0, 0);
-      r.ok("the bots finish the lap", session.debug.snapshot().racers.every((x) => x.finished), "", "true");
+      r.ok(
+        "the bots finish the lap",
+        session.debug.snapshot().racers.every((x) => x.finished),
+        "",
+        "true",
+      );
       void onA;
     },
   );
 
   // 3. a surface phase: the wheels of a car on the range read the new surface (grip side), outside it they keep asphalt
-  await run(PHASE_SCENARIO_NAMES[2]!, [{ name: "leader", control: "autopilot", carClass: "striker", autopilotRoute: "main", autopilotSpeedKmh: 60 }, ...ext(2)], 3, (r, session) => {
-    const dbg = session.debug;
-    const surfaces = (i: number): string => session.racers[i]!.vehicle.wheels.map((w) => w.surface).join(",");
-    const settle = (): void => {
-      for (let t = 0; t < 1; t += DT) dbg.advance(DT);
-    };
-    put(session, 1, 250, 0, 0);
-    put(session, 2, 600, 0, 0);
-    settle();
-    r.ok("before the phase every wheel is on asphalt", surfaces(1).split(",").every((x) => x === "asphalt"), surfaces(1), "asphalt x4");
-    const started = dbg.firePhase("puddles");
-    r.ok("the surface phase starts by its event id", started.join(",") === "puddles", started.join(","), "puddles");
-    settle();
-    r.ok("a car on the range has puddle wheels", surfaces(1).split(",").every((x) => x === "puddle"), surfaces(1), "puddle x4");
-    r.ok("a car outside the range keeps asphalt", surfaces(2).split(",").every((x) => x === "asphalt"), surfaces(2), "asphalt x4");
-    session.track.setSurfaceOverride(100, 400, "wet", -1);
-    settle();
-    r.ok("a wet range gives wet wheels", surfaces(1).split(",").every((x) => x === "wet"), surfaces(1), "wet x4");
-    session.track.setSurfaceOverride(100, 400, "ice", -1);
-    settle();
-    r.ok("an ice range gives ice wheels", surfaces(1).split(",").every((x) => x === "ice"), surfaces(1), "ice x4");
-  });
+  await run(
+    PHASE_SCENARIO_NAMES[2]!,
+    [
+      { name: "leader", control: "autopilot", carClass: "striker", autopilotRoute: "main", autopilotSpeedKmh: 60 },
+      ...ext(2),
+    ],
+    3,
+    (r, session) => {
+      const dbg = session.debug;
+      const surfaces = (i: number): string => session.racers[i]!.vehicle.wheels.map((w) => w.surface).join(",");
+      const settle = (): void => {
+        for (let t = 0; t < 1; t += DT) dbg.advance(DT);
+      };
+      put(session, 1, 250, 0, 0);
+      put(session, 2, 600, 0, 0);
+      settle();
+      r.ok(
+        "before the phase every wheel is on asphalt",
+        surfaces(1)
+          .split(",")
+          .every((x) => x === "asphalt"),
+        surfaces(1),
+        "asphalt x4",
+      );
+      const started = dbg.firePhase("puddles");
+      r.ok("the surface phase starts by its event id", started.join(",") === "puddles", started.join(","), "puddles");
+      settle();
+      r.ok(
+        "a car on the range has puddle wheels",
+        surfaces(1)
+          .split(",")
+          .every((x) => x === "puddle"),
+        surfaces(1),
+        "puddle x4",
+      );
+      r.ok(
+        "a car outside the range keeps asphalt",
+        surfaces(2)
+          .split(",")
+          .every((x) => x === "asphalt"),
+        surfaces(2),
+        "asphalt x4",
+      );
+      session.track.setSurfaceOverride(100, 400, "wet", -1);
+      settle();
+      r.ok(
+        "a wet range gives wet wheels",
+        surfaces(1)
+          .split(",")
+          .every((x) => x === "wet"),
+        surfaces(1),
+        "wet x4",
+      );
+      session.track.setSurfaceOverride(100, 400, "ice", -1);
+      settle();
+      r.ok(
+        "an ice range gives ice wheels",
+        surfaces(1)
+          .split(",")
+          .every((x) => x === "ice"),
+        surfaces(1),
+        "ice x4",
+      );
+    },
+  );
 
   return results;
 }
