@@ -459,6 +459,22 @@ const WORDS: Record<string, WordsFn> = {
     title: "SCOREBOARD",
     body: "Hold the scoreboard button to see the standings. The pause button pauses.",
   }),
+  crossing: () => ({
+    title: "LEVEL CROSSING",
+    body: "Trains run on a timetable. When the lights flash, a train is coming: stop behind the line and cross once it has passed.",
+  }),
+  puddle: () => ({
+    title: "PUDDLE",
+    body: "Standing water ahead. Above about 100 km/h the tyres float and the car slides: ease off before the puddle.",
+  }),
+  jump: () => ({
+    title: "THE GAP",
+    body: "The road has a gap. Keep to the middle and do not brake: the run-up pushes you to the speed that clears it.",
+  }),
+  rockfall: () => ({
+    title: "ROCKFALL",
+    body: "Rocks fall from the bluff on a timetable. A rumble warns you and the reticles show where they land: wait, or pick a clear line.",
+  }),
   playground: () => ({
     title: "PLAYGROUND",
     body: "That's everything. The boxes here give every item: try them on the cars. Cross the finish line when you are done.",
@@ -670,7 +686,14 @@ export function objectiveText(
     case "stayOnRoad":
       return `Stay on the road  off-road ${fixed1(Math.min(p, spec.maxOffRoadS))} / ${secondsText(spec.maxOffRoadS)} s`;
     case "speedBelowAt":
-      return `Slow below ${spec.kmh} km/h before the turn  ${whole(p)} km/h`;
+      return step.id === "puddle"
+        ? `Slow below ${spec.kmh} km/h before the puddle  ${whole(p)} km/h`
+        : `Slow below ${spec.kmh} km/h before the turn  ${whole(p)} km/h`;
+    case "reach":
+      if (step.id === "crossing") return `Cross when the road is clear  ${whole(p)}/1`;
+      if (step.id === "jump") return `Clear the gap  ${whole(p)}/1`;
+      if (step.id === "rockfall") return `Get past the falling rocks  ${whole(p)}/1`;
+      return `Get through  ${whole(p)}/1`;
     case "driftSeconds":
       return `Drift ${fixed1(Math.min(p, spec.seconds))} / ${secondsText(spec.seconds)} s`;
     case "hitDummy": {

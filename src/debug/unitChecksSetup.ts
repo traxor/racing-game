@@ -40,6 +40,9 @@ const map = (id: string, extra: Partial<SetupMap> = {}): SetupMap => ({
   lengthM: 3100,
   blurb: "b",
   defaultLaps: 3,
+  size: "sprint",
+  lapText: "~1:25",
+  hazards: [],
   ...extra,
 });
 const MAPS: SetupMap[] = [map("a"), map("b"), map("c"), map("dev", { dev: true })];

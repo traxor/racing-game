@@ -204,6 +204,36 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* map card hazard icons (v31 WP14): small in the list, labelled by their title; the selected card's are larger */
+.rs-hazards {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  color: var(--tf-accent-2);
+}
+.rs-hz {
+  width: 1.05em;
+  height: 1.05em;
+  flex: none;
+  overflow: visible;
+}
+.rs-hz--rain {
+  color: var(--tf-cyan);
+}
+.rs-hz--rockfall,
+.rs-hz--train,
+.rs-hz--crane {
+  color: var(--tf-warn);
+}
+.rs-hazards--sel {
+  gap: 0.35em;
+  margin-top: 0.1em;
+}
+.rs-hazards--sel .rs-hz {
+  width: 1.45em;
+  height: 1.45em;
+}
 .rs-sel-body {
   flex: 1 1 auto;
   min-width: 0;

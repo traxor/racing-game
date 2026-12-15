@@ -2481,7 +2481,7 @@ export const TUNING = {
     "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
     "canal-quarter": { medium: [0, 0, 88, 577, 525000, 125], high: [0, 0, 88, 577, 525000, 134] },
     "skyline-loop": { medium: [0, 0, 115, 587, 336000, 68], high: [0, 0, 120, 616, 336000, 79] },
-    "training-grounds": { medium: [1794, 116, 0, 0, 3, 45], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6)
+    "training-grounds": { medium: [1794, 116, 0, 0, 3, 56], high: [4652, 147, 0, 0, 3, 82] }, // v23: the longer lap (WP6); v31 WP14: medium shadow casters 45 -> 56 (measured 55: the world-hazards rails and bluff)
     "frostline-pass": { medium: [5522, 156, 0, 0, 164640, 1032], high: [8449, 196, 0, 0, 164640, 1450] },
     "nyc-landmarks": { medium: [0, 0, 103, 810, 756000, 160], high: [0, 0, 120, 931, 756000, 182] }, // v31 dev map: landmark showcase
     "five-boroughs": { medium: [0, 0, 112, 463, 1213000, 141], high: [0, 0, 143, 580, 1213000, 141] }, // v31: measured x 1.05 with the strip cuts (terrain: the 761 grid over 7.4 km)
