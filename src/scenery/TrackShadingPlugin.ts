@@ -34,6 +34,7 @@ import { MAX_TAPER_MARKS, packTaperMarks } from "../track/taperMarks";
 import { LAMP_MAP_RANGE } from "../track/lampLightMap";
 import { TUNNEL_LAMP_COLOR } from "../track/tunnelLightMap";
 import { MAX_ICE_SEGMENTS, packIceLane } from "../track/iceLane";
+import { TUNING } from "../config/tuning";
 import type { IceLaneSegment } from "../track/iceLane";
 import {
   GLSL_HOLES,
@@ -384,19 +385,98 @@ const WGSL_TUNNEL_LIGHT = `
 }
 #endif
 `;
+// ripples of the rain on the puddles (TUNING.weather.wet): the numbers are baked into the shader text
+const RIPPLE_CELL = TUNING.weather.wet.rippleCell.toFixed(3);
+const RIPPLE_SPEED = TUNING.weather.wet.rippleSpeed.toFixed(3);
+const RIPPLE_STRENGTH = TUNING.weather.wet.rippleStrength.toFixed(3);
 const GLSL_WET_ALBEDO = `
 #ifdef TRACK_WET
 {
-  tPud = smoothstep(0.5, 0.64, tFbm(vPositionW.xz * 0.06 + 41.3));
+  tPud = smoothstep(0.5 - trackRain.y, 0.64 - trackRain.y, tFbm(vPositionW.xz * 0.06 + 41.3));
+#ifdef TRACK_PUDDLES
+  {
+    vec2 pp = vPositionW.xz;
+    if (pp.x > trackPudB.x && pp.x < trackPudB.z && pp.y > trackPudB.y && pp.y < trackPudB.w) {
+      float pEdge = -100.0;
+      for (int pi = 0; pi < ${MAX_ICE_SEGMENTS}; pi++) {
+        vec4 sA = trackPud[pi*2];
+        vec4 sB = trackPud[pi*2+1];
+        if (sB.x <= 0.0) { break; }
+        vec2 ab = sA.zw - sA.xy;
+        float l2 = dot(ab, ab);
+        vec2 ap = pp - sA.xy;
+        float t = dot(ap, ab) / l2;
+        if (t < (sB.y > 0.5 ? 0.0 : -0.1) || t > (sB.z > 0.5 ? 1.0 : 1.1)) { continue; }
+        vec2 dir = ab * inversesqrt(l2);
+        pEdge = max(pEdge, sB.x - abs(dot(ap, vec2(dir.y, -dir.x))));
+      }
+      float pool = smoothstep(0.1, 0.3, tFbm(pp * 0.35 + 9.7)) * smoothstep(-0.05, 0.4, pEdge);
+      tPud = max(tPud, pool);
+    }
+  }
+#endif
   surfaceAlbedo *= 1.0 - trackLampB.z * (0.32 + 0.22 * tPud);
+  float rr = trackRain.x * tPud;
+  if (rr > 0.001) {
+    // ripples: one ring per cell, growing and fading, as a normal tilt
+    vec2 rp = vPositionW.xz / ${RIPPLE_CELL};
+    vec2 rc = floor(rp);
+    vec2 rf = fract(rp) - 0.5;
+    float rh = tHash(rc);
+    vec2 ctr = (vec2(tHash(rc + 3.1), tHash(rc + 7.7)) - 0.5) * 0.4;
+    float age = fract(trackRain.z * ${RIPPLE_SPEED} + rh);
+    vec2 dv = rf - ctr;
+    float rd = length(dv);
+    float rad = age * 0.5;
+    float ring = sin((rd - rad) * 38.0) * exp(-abs(rd - rad) * 16.0) * (1.0 - age);
+    vec2 g = dv / max(rd, 1e-3) * ring * ${RIPPLE_STRENGTH} * rr;
+    normalW = normalize(normalW + vec3(g.x, 0.0, g.y));
+  }
 }
 #endif
 `;
 const WGSL_WET_ALBEDO = `
 #ifdef TRACK_WET
 {
-  tPud = smoothstep(0.5, 0.64, tFbm(fragmentInputs.vPositionW.xz * 0.06 + 41.3));
+  tPud = smoothstep(0.5 - uniforms.trackRain.y, 0.64 - uniforms.trackRain.y, tFbm(fragmentInputs.vPositionW.xz * 0.06 + 41.3));
+#ifdef TRACK_PUDDLES
+  {
+    let pp = fragmentInputs.vPositionW.xz;
+    if (pp.x > uniforms.trackPudB.x && pp.x < uniforms.trackPudB.z && pp.y > uniforms.trackPudB.y && pp.y < uniforms.trackPudB.w) {
+      var pEdge = -100.0;
+      for (var pi = 0; pi < ${MAX_ICE_SEGMENTS}; pi++) {
+        let sA = uniforms.trackPud[pi*2];
+        let sB = uniforms.trackPud[pi*2+1];
+        if (sB.x <= 0.0) { break; }
+        let ab = sA.zw - sA.xy;
+        let l2 = dot(ab, ab);
+        let ap = pp - sA.xy;
+        let t = dot(ap, ab) / l2;
+        if (t < select(-0.1, 0.0, sB.y > 0.5) || t > select(1.1, 1.0, sB.z > 0.5)) { continue; }
+        let dir = ab * inverseSqrt(l2);
+        pEdge = max(pEdge, sB.x - abs(dot(ap, vec2f(dir.y, -dir.x))));
+      }
+      let pool = smoothstep(0.1, 0.3, tFbm(pp * 0.35 + 9.7)) * smoothstep(-0.05, 0.4, pEdge);
+      tPud = max(tPud, pool);
+    }
+  }
+#endif
   surfaceAlbedo = surfaceAlbedo * (1.0 - uniforms.trackLampB.z * (0.32 + 0.22 * tPud));
+  let rr = uniforms.trackRain.x * tPud;
+  if (rr > 0.001) {
+    let rp = fragmentInputs.vPositionW.xz / ${RIPPLE_CELL};
+    let rc = floor(rp);
+    let rf = fract(rp) - 0.5;
+    let rh = tHash(rc);
+    let ctr = (vec2f(tHash(rc + 3.1), tHash(rc + 7.7)) - 0.5) * 0.4;
+    let age = fract(uniforms.trackRain.z * ${RIPPLE_SPEED} + rh);
+    let dv = rf - ctr;
+    let rd = length(dv);
+    let rad = age * 0.5;
+    let ring = sin((rd - rad) * 38.0) * exp(-abs(rd - rad) * 16.0) * (1.0 - age);
+    let g = dv / max(rd, 1e-3) * ring * ${RIPPLE_STRENGTH} * rr;
+    normalW = normalize(normalW + vec3f(g.x, 0.0, g.y));
+  }
 }
 #endif
 `;
@@ -414,6 +494,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   private chevrons: Float32Array | null = null;
   private hub: NightLightHub | null = null;
   private wetOn = false;
+  private puddles: { data: Float32Array; bounds: [number, number, number, number] } | null = null;
   private tunnel = false;
   /** The material this plugin belongs to. */
   readonly owner: Material;
@@ -430,6 +511,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       TRACK_CHEVRONS: false,
       TRACK_LAMPS: false,
       TRACK_WET: false,
+      TRACK_PUDDLES: false,
       TRACK_TUNNEL: false,
       TRACK_TUNNEL_TERRAIN: false,
       TRACK_ICE: false,
@@ -455,6 +537,13 @@ export class TrackShadingPlugin extends MaterialPluginBase {
   /** Road mode: the road over these lane segments (src/track/iceLane.ts) is drawn as clear ice (scenery/IceLookShaders.ts). */
   setIceLane(segs: readonly IceLaneSegment[]): void {
     this.ice = segs.length ? packIceLane(segs) : null;
+    this.markAllDefinesAsDirty();
+  }
+
+  /** Road mode, rain maps: the road over these `puddle` range segments (src/track/iceLane.ts, kind "puddle") is drawn as pools
+   *  (TRACK_PUDDLES, needs the wet look: attachNight with wet). */
+  setPuddleLanes(segs: readonly IceLaneSegment[]): void {
+    this.puddles = segs.length ? packIceLane(segs) : null;
     this.markAllDefinesAsDirty();
   }
 
@@ -510,6 +599,7 @@ export class TrackShadingPlugin extends MaterialPluginBase {
       !this.tunnel &&
       this.wetOn &&
       (this.mode === "road" || (this.mode === "terrain" && this.surface === 3));
+    d.TRACK_PUDDLES = d.TRACK_WET === true && this.mode === "road" && this.puddles !== null;
   }
 
   override getUniforms(): {
@@ -532,6 +622,17 @@ export class TrackShadingPlugin extends MaterialPluginBase {
     if (this.wantsHoles()) {
       ubo.push({ name: "trackHoles", size: 4, type: "vec4", arraySize: HOLES_SLOTS * 2 });
       fragment += `#ifdef TRACK_HOLES\nuniform vec4 trackHoles[${HOLES_SLOTS * 2}];\n#endif\n`;
+    }
+    if (this.hub && this.wetOn && !this.tunnel) {
+      ubo.push({ name: "trackRain", size: 4, type: "vec4" });
+      fragment += "#ifdef TRACK_WET\nuniform vec4 trackRain;\n#endif\n";
+      if (this.mode === "road" && this.puddles) {
+        ubo.push(
+          { name: "trackPud", size: 4, type: "vec4", arraySize: MAX_ICE_SEGMENTS * 2 },
+          { name: "trackPudB", size: 4, type: "vec4" },
+        );
+        fragment += `#ifdef TRACK_PUDDLES\nuniform vec4 trackPud[${MAX_ICE_SEGMENTS * 2}];\nuniform vec4 trackPudB;\n#endif\n`;
+      }
     }
     if (this.hub) {
       ubo.push({ name: "trackLampA", size: 4, type: "vec4" }, { name: "trackLampB", size: 4, type: "vec4" });
@@ -606,9 +707,16 @@ export class TrackShadingPlugin extends MaterialPluginBase {
         "trackLampB",
         hub.level,
         this.mode === "lit" ? 0.55 : 1,
-        this.wetOn ? hub.level : 0,
+        this.wetOn ? Math.max(hub.level, hub.rain) : 0,
         0,
       );
+      if (this.wetOn && !this.tunnel) {
+        uniformBuffer.updateFloat4("trackRain", hub.rain, hub.puddle, hub.rainTime % 1000, 0);
+        if (this.mode === "road" && this.puddles) {
+          uniformBuffer.updateFloatArray("trackPud", this.puddles.data);
+          uniformBuffer.updateFloat4("trackPudB", ...this.puddles.bounds);
+        }
+      }
       if (this.tunnel) {
         uniformBuffer.updateFloat4("trackFillA", ...hub.fillSky, 0);
         uniformBuffer.updateFloat4("trackFillB", ...hub.fillGround, 0);

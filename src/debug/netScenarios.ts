@@ -6537,9 +6537,139 @@ const branchNet: ScenarioFn = async (env, c) => {
   });
 };
 
+/**
+ * v31 `jumpNet`: a predicting client drives jump-test with an autopilot holding 100 km/h (the run-up assist lifts it to the lip speed). The run-up assist is part of the shared per-car step, so the
+ * predicted car and the server's clear the chasm alike (no wreck on either, no fall counted, the assist given on both). Then the
+ * server drops the car into the chasm: the fall wrecks it ("fell", server-authoritative), both come back before the run-up
+ * (`respawnOnRoad` fell branch, the anchor rides in `me`) with spawn protection.
+ */
+const jumpNet: ScenarioFn = async (env, c) => {
+  for (const rttMs of [40, 140]) {
+    await withRig(env, { debug: true }, async (rig) => {
+      let phase = "drive" as "drive" | "fall" | "back" | "done";
+      const F = {
+        cliWrecked: false,
+        srvWrecked: false,
+        cleared: false,
+        srvFalls: -1,
+        srvAssist: 0,
+        cliAssist: 0,
+        srvCause: "" as string | null,
+        srvBackDist: -1,
+        cliBackDist: -1,
+        srvProtected: false,
+        wreckedSeen: false,
+        cliFellFlag: false,
+        srvBackAt: 0,
+      };
+      let meIdx = -1;
+      let plan: { lip: number; runUpFrom: number; landingTo: number } | null = null;
+      await runPredictedDrive({
+        url: rig.url,
+        wasmBinary: env.wasmBinary,
+        rttMs,
+        jitterMs: rttMs / 10,
+        seconds: 70,
+        mapId: "jump-test",
+        laps: 5,
+        speedKmh: 100,
+        stopWhen: () => phase === "done",
+        onFrame: (session, net) => {
+          const me = net.myIndex;
+          meIdx = me;
+          const car = session.racers[me]!;
+          const srv = rig.server.game.currentRace?.session;
+          if (!srv) return;
+          const sc = srv.racers[me]!;
+          plan ??= srv.track.jumps[0] ?? null;
+          if (!plan) return;
+          const dist = (x: number, z: number): number => {
+            const n = srv.track.nearest({ x, y: 0, z } as never);
+            return n.progress * srv.track.length;
+          };
+          if (phase === "drive") {
+            if (car.wrecked) F.cliWrecked = true;
+            if (sc.wrecked) F.srvWrecked = true;
+            const dc = dist(sc.position.x, sc.position.z);
+            if (dc > plan.landingTo + 10 && dc < plan.landingTo + 100 && !F.srvWrecked) {
+              F.cleared = true;
+              F.srvFalls = srv.jumps.state()[0]!.falls;
+              F.srvAssist = srv.jumps.state()[0]!.assistTicks;
+              F.cliAssist = session.jumps.state()[0]!.assistTicks;
+              // now drop the server car into the chasm
+              const p = srv.track.spotAt(plan.lip + 13, 0);
+              srv.debug.teleportCar(me, p.position.x, p.position.z, p.heading, 0);
+              phase = "fall";
+            }
+          } else if (phase === "fall") {
+            if (sc.wrecked) {
+              F.wreckedSeen = true;
+              F.srvCause = sc.wreckCause;
+              phase = "back";
+            }
+          } else if (phase === "back") {
+            if (car.wrecked) F.cliFellFlag = true;
+            if (!sc.wrecked && F.srvBackAt === 0) {
+              F.srvBackAt = performance.now();
+              F.srvProtected = sc.isProtected;
+            }
+            // a second after the server's respawn the predicted car has taken the same wreck and spot
+            if (
+              F.srvBackAt > 0 &&
+              F.cliFellFlag &&
+              !car.wrecked &&
+              performance.now() - F.srvBackAt > 1000 + rttMs * 2
+            ) {
+              F.srvBackDist = dist(sc.position.x, sc.position.z);
+              F.cliBackDist = dist(car.position.x, car.position.z);
+              phase = "done";
+            }
+          }
+        },
+        log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+      });
+      const lipOf = plan as { lip: number; runUpFrom: number; landingTo: number } | null;
+      c.check(`jump ${rttMs}: the run reached the end (${phase})`, phase === "done" && meIdx >= 0, phase);
+      c.check(
+        `jump ${rttMs}: server and predicted car cleared the chasm (no wreck)`,
+        F.cleared && !F.cliWrecked && !F.srvWrecked,
+        "",
+      );
+      c.check(`jump ${rttMs}: no fall counted on the clean run`, F.srvFalls === 0, String(F.srvFalls));
+      c.check(
+        `jump ${rttMs}: the assist ran on the server and on the predicting client`,
+        F.srvAssist > 0 && F.cliAssist > 0,
+        `${F.srvAssist} / ${F.cliAssist}`,
+      );
+      c.check(
+        `jump ${rttMs}: the server wrecks a car in the chasm as "fell"`,
+        F.wreckedSeen && F.srvCause === "fell",
+        String(F.srvCause),
+      );
+      c.check(`jump ${rttMs}: the client sees the wreck`, F.cliFellFlag, "");
+      if (lipOf) {
+        c.check(
+          `jump ${rttMs}: the server respawn is before the run-up`,
+          F.srvBackDist > 0 && F.srvBackDist < lipOf.runUpFrom + 12,
+          `${F.srvBackDist.toFixed(0)} vs run-up start ${lipOf.runUpFrom.toFixed(0)}`,
+        );
+        c.range(
+          `jump ${rttMs}: the client's respawn is the server's (m apart in lap distance)`,
+          Math.abs(F.cliBackDist - F.srvBackDist),
+          0,
+          12,
+          " m",
+        );
+      }
+      c.check(`jump ${rttMs}: the respawned car is protected`, F.srvProtected, "");
+    });
+  }
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   phaseNet,
   branchNet,
+  jumpNet,
   respawnNet,
   skyhammerNet,
   skyhammerBots,

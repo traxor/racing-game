@@ -23,6 +23,9 @@ import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
+import { getDeviceFormFactor, grandPhoneProfile } from "../app/mobilePerf";
+import { TUNING } from "../config/tuning";
+import { mapScale } from "../maps/scale";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import type { MapDefinition, SceneryKind } from "../maps/types";
@@ -65,6 +68,15 @@ const TREE_SUPER = 3;
 const FAR_BIAS = 80;
 /** Beyond this horizontal distance (times graphics.drawDistance) a chunk's trees switch to the impostor mesh. */
 export const LOD_FAR = 250;
+
+/** Where a map's trees switch to the far impostor at drawDistance 1: LOD_FAR, except on a grand map (never later than
+ *  TUNING.longMap.scenery.impostorFrom) and a grand map on a phone (from the reduced profile's distance, earlier). */
+export function lodFarBase(map: Pick<MapDefinition, "scale" | "controlPoints">, formFactor = getDeviceFormFactor()): number {
+  const scale = mapScale(map);
+  if (scale !== "grand") return LOD_FAR;
+  const phone = grandPhoneProfile(formFactor, scale);
+  return Math.min(LOD_FAR, TUNING.longMap.scenery.impostorFrom, phone?.impostorFrom ?? Infinity);
+}
 /** Low plants (grass, flowers, ...) are visible out to this distance at drawDistance 1 / grassDensity 1. */
 const GRASS_VISIBLE = 85;
 const UPDATE_EVERY = 8; // frames
@@ -878,7 +890,7 @@ async function buildVegetation(
   };
 
   let shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
-  const lodFar = LOD_FAR * dd;
+  const lodFar = lodFarBase(map) * dd;
   const visibleOf = (kind: SceneryKind): number =>
     LOW_PLANTS.has(kind) ? grassVisible : KIND_RULES[kind].visible * dd;
   const camPos = new Vector3();
@@ -1041,10 +1053,11 @@ export function scenerySample(
   camX: number,
   camZ: number,
   graphics: Pick<GraphicsConfig, "drawDistance" | "grassDensity" | "shadows">,
+  lodFarM = LOD_FAR,
 ): SceneryView {
   const dd = graphics.drawDistance;
   const grassVisible = GRASS_VISIBLE * dd * Math.min(1.15, 0.7 + 0.3 * graphics.grassDensity);
-  const lodFar = LOD_FAR * dd;
+  const lodFar = lodFarM * dd;
   const shadowRange = graphics.shadows === "off" ? 0 : SHADOW_SETTINGS[graphics.shadows].casterRange;
   const v: SceneryView = { instances: 0, groups: 0, casterInstances: 0, casterGroups: 0 };
   for (const g of groups) {

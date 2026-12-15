@@ -60,12 +60,14 @@ import { gpuSuites } from "./unitChecksGpu";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
 import { respawnSuites } from "./unitChecksRespawn";
+import { worldSuites } from "./unitChecksWorld";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
 import { aiSkySuites } from "./unitChecksAiSky";
 import { netV23Suites } from "./unitChecksNetV23";
 import { tunnelSuites } from "./unitChecksTunnel";
 import { tunnelLightSuites } from "./unitChecksTunnelLight";
+import { rainSuites } from "./unitChecksRain";
 import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
 import { slicingSuites } from "./unitChecksSlicing";
@@ -92,8 +94,12 @@ import { deploySuites } from "./unitChecksDeploy";
 import { damageSuites } from "./unitChecksDamage";
 import { tutorialSuites } from "./unitChecksTutorial";
 import { landSuites } from "./unitChecksLand";
+import { longMapSuites } from "./unitChecksLongMap";
+import { longHudSuites } from "./unitChecksLongHud";
 import { barrierRunSuites } from "./unitChecksBarrierRuns";
 import { landmarkSuites } from "./unitChecksLandmarks";
+import { newYorkSuites } from "./unitChecksNewYork";
+import { thamesSuites } from "./unitChecksThames";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
@@ -785,16 +791,21 @@ function rttFilter(r: UnitRecorder): void {
 const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instances: string; trackObstacles: string }> =
   {
     "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
+    "jump-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "pinewood-ridge": { n: 562, obstacles: "f38e88c9", instances: "a1e34a61", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
     "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "canal-quarter": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "40163b1f" },
     "city-test-night": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
     "branch-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
+    "rain-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" }, // the city-test layout (v31 WP5)
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
     "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
     "training-grounds": { n: 184, obstacles: "3318837a", instances: "168aa922", trackObstacles: "b7067ff1" }, // v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
+    "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "b80385a8" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
+    "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
+    "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "369e5638" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
   };
 
 function fnv(s: string): string {
@@ -1080,7 +1091,11 @@ export function unitSuites(): UnitSuite[] {
     ...buildingSnapSuites(),
     ...boundaryWallSuites(),
     ...landSuites(),
+    ...longMapSuites(),
+    ...longHudSuites(),
     ...landmarkSuites(),
+    ...newYorkSuites(),
+    ...thamesSuites(),
     ...barrierRunSuites(),
     ...snowSuites(),
     ...dynResSuites(),
@@ -1088,6 +1103,7 @@ export function unitSuites(): UnitSuite[] {
     ...iceSuites(),
     ...iceHoleSuites(),
     ...respawnSuites(),
+    ...worldSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),
     ...aiSkySuites(),
@@ -1095,6 +1111,7 @@ export function unitSuites(): UnitSuite[] {
     ...tunnelSuites(),
     ...tunnelLightSuites(),
     ...weatherSuites(),
+    ...rainSuites(),
     ...hudSuites(),
     ...hudTouchSuites(),
     ...hudLabelSuites(),

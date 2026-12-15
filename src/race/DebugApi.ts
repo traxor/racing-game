@@ -26,6 +26,7 @@ import type {
 } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { TetherSystem } from "./Tethers";
+import type { JumpState } from "./Jumps";
 import { cloneLoadout } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
 import type { DamagePart } from "../vehicle/Damage";
@@ -87,9 +88,15 @@ export interface DebugHost {
   viewCars(): { own: number; view: number };
   spectate(on: boolean | "auto"): boolean;
   spectateCycle(dir: 1 | -1): boolean;
+  /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
+  setRain(intensity: number | null): number;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
   coursePhases(): ReturnType<DebugApi["coursePhases"]>;
   firePhase(id: string): string[];
+  jumps(): JumpState[];
+  setJumpEnabled(id: string, on: boolean): boolean;
+  forceZones(): { id: string; level: number; strength: number; look: string }[];
+  setForceLevel(id: string, level: number): boolean;
   /** The session's tether pool (debug `tether` / `untether`). */
   readonly tethers: TetherSystem;
 }
@@ -252,9 +259,14 @@ export function createDebugApi(host: DebugHost): DebugApi {
     viewCars: () => host.viewCars(),
     spectate: (on) => host.spectate(on),
     spectateCycle: (dir) => host.spectateCycle(dir),
+    setRain: (intensity) => host.setRain(intensity),
     spectateState: () => host.spectateState(),
     coursePhases: () => host.coursePhases(),
     firePhase: (id) => host.firePhase(id),
+    jumps: () => host.jumps(),
+    setJumpEnabled: (id, on) => host.setJumpEnabled(id, on),
+    forceZones: () => host.forceZones(),
+    setForceLevel: (id, level) => host.setForceLevel(id, level),
     tether: (a, b, opts) => {
       car(a);
       if (typeof b === "number") {

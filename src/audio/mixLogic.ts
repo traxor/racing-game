@@ -189,6 +189,21 @@ export function tyreLoopLevels(
   return out;
 }
 
+/** The rain bed's level 0..1 for a rain intensity 0..1 (a drizzle is already audible, a downpour fills the mix). */
+export function rainBedLevel(intensity: number): number {
+  return Math.pow(clamp01(intensity), 0.8);
+}
+
+/** The roof drumming's level 0..1: rain intensity, loudest parked and swept away by the wind at speed (mostly gone at 200 km/h). */
+export function rainRoofLevel(intensity: number, speedKmh: number): number {
+  return clamp01(intensity) * (1 - 0.8 * smooth(0, 200, speedKmh));
+}
+
+/** Wet-tyre hiss level 0..1 of a car: road wetness x a speed ramp (15 to 120 km/h), on the road, wheels down. */
+export function wetHissLevel(wetness: number, speedMps: number, groundedShare: number, offRoadShare: number): number {
+  return clamp01(wetness) * smooth(15, 120, speedMps * 3.6) * clamp01(groundedShare) * (1 - clamp01(offRoadShare));
+}
+
 /** Wind level 0..1.4 from speed (km/h), stronger in the air. */
 export function windLevel(speedKmh: number, airborne: boolean): number {
   const v = Math.pow(clamp01(speedKmh / 230), 1.6);

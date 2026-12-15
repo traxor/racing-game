@@ -24,13 +24,13 @@ import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { CollisionGroup } from "../types";
 import type { BoundaryContour } from "./Boundary";
-import type { SurfaceRange } from "../maps/types";
+import type { RoadLookRange, SurfaceRange } from "../maps/types";
 import { barrierBoxes, barrierLateral, barrierPieceHull, barrierRuns } from "./barrierRuns";
 import type { BarrierRun } from "./barrierRuns";
 import { iceLaneSegments } from "./iceLane";
 import type { IceLaneSegment } from "./iceLane";
 import { markRoadBody, markSurfaceBody } from "./RoadSurface";
-import { surfaceAtDistance } from "./arcRanges";
+import { inArcRange, surfaceAtDistance } from "./arcRanges";
 import type { Terrain } from "./Terrain";
 import { inGapAlong } from "./rampFlight";
 import type { RampGap } from "./rampFlight";
@@ -52,6 +52,10 @@ export interface TrackVisuals {
   /** Paved terrain areas (TerrainSpec.paved), drawn with the road material. */
   pads: Mesh[];
   terrain: Mesh | null;
+  /** Tiled terrain (TerrainSpec.tiles): every tile's meshes, all LOD levels (empty on a single-mesh map; `terrain` is then null). */
+  terrainTiles: Mesh[];
+  /** With BuilderOptions.chunkM: the road ribbon's pieces after the first (`road` is piece 0), else empty. */
+  roadChunks: Mesh[];
   water: Mesh | null;
   /** Width tapers that get chevron markings in the road shader (empty headless). */
   tapers: TaperMark[];
@@ -61,6 +65,8 @@ export interface TrackVisuals {
   iceSheet: Mesh | null;
   /** The ice lane as world-xz segments for the road shader's ice look (empty without ice ranges and headless). */
   iceLane: IceLaneSegment[];
+  /** The `puddle` surface ranges as world-xz segments for the road shader's pools (rain maps; empty otherwise and headless). */
+  puddleLane: IceLaneSegment[];
   /** Tunnel caps and rock portal faces (src/track/TunnelBuilder.ts, filled by Track): drawn with the terrain material.
    *  The tube and concrete portals are in `barriers`. */
   tunnelRock: Mesh[];
@@ -97,6 +103,11 @@ export interface BuilderOptions {
   /** v31 WP4b: this builder makes a route branch (an open spline): no start line, taper chevrons, paved pads or boundary
    *  wall, and the ribbon rides TUNING.track.branch.lift above a coincident road. */
   branch?: boolean;
+  /** Build the road ribbon (visual and collider), the edge lines and the curbs in pieces of about this many metres, so
+   *  frustum culling works on a long lap (tiled-terrain maps: TUNING.longMap.roadChunkM). Default: one piece. */
+  chunkM?: number;
+  /** Visual road looks (MapDefinition.roadLooks): cobbles and an embedded freight rail, one extra merged mesh. */
+  roadLooks?: readonly RoadLookRange[];
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -196,6 +207,7 @@ export class TrackBuilder {
   private readonly meshes: Mesh[] = [];
   private readonly materials: StandardMaterial[] = [];
   private readonly aggregates: PhysicsAggregate[] = [];
+  private readonly roadExtra: Mesh[] = [];
   private wallNode: TransformNode | null = null;
   private wallBody: PhysicsBody | null = null;
   private wallShape: PhysicsShapeContainer | null = null;
@@ -208,6 +220,8 @@ export class TrackBuilder {
   /** Per frame: extra lateral offset of the bridge parapets (BridgeSpec.flare), metres. */
   private readonly flare: Float32Array;
   private readonly cutEdge: [Float32Array, Float32Array];
+  /** Per frame: 1 = no road at all (a mandatory jump's chasm, RampGap.full): the ribbon, its collider, lines and barriers stop. */
+  private readonly hole: Uint8Array;
 
   constructor(
     private readonly scene: Scene,
@@ -237,7 +251,14 @@ export class TrackBuilder {
     }
     this.cut = [new Uint8Array(sp.count + 1), new Uint8Array(sp.count + 1)];
     this.cutEdge = [new Float32Array(sp.count + 1), new Float32Array(sp.count + 1)];
+    this.hole = new Uint8Array(sp.count + 1);
     for (const g of opts.gaps ?? []) {
+      if (g.full) {
+        // the road ends one frame before the lip (under the kicker's end) and resumes at the first frame past the far edge
+        const early: RampGap = { ...g, from: g.from - sp.ds };
+        for (let i = 0; i <= sp.count; i++) if (inGapAlong(early, i * sp.ds, sp.length)) this.hole[i] = 1;
+        continue;
+      }
       // from one frame before the lip (under the ramp's end, which covers it): the ribbon's diagonal between a full
       // and a cut frame then lies under the ramp, and the deck ends where heightAt's gap starts
       const early: RampGap = { ...g, from: g.from - sp.ds };
@@ -257,11 +278,14 @@ export class TrackBuilder {
       bridges: [],
       pads: [],
       terrain: terrain.mesh,
+      terrainTiles: terrain.meshes,
+      roadChunks: this.roadExtra,
       water: terrain.water,
       tapers: opts.lite || opts.branch ? [] : findTaperMarks(sp),
       ramps: [],
       iceSheet: null,
       iceLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces),
+      puddleLane: opts.lite || !opts.surfaces?.length ? [] : iceLaneSegments(sp, opts.surfaces, 12, "puddle"),
       tunnelRock: [],
     };
     this.buildBarriers(barriers);
@@ -270,6 +294,7 @@ export class TrackBuilder {
     if (!opts.deferWalls) runSync(this.completeWalls(false));
     if (!opts.lite) {
       this.buildLines();
+      if (opts.roadLooks?.length) this.buildRoadLooks(opts.roadLooks);
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
       if (!opts.branch) this.buildPads(terrain);
@@ -340,7 +365,25 @@ export class TrackBuilder {
 
   /** 1 when frame i has a drawbridge gap on `side`. */
   private isCut(i: number, side: number): boolean {
-    return this.cut[side < 0 ? 0 : 1][this.sp.wrap(i)] === 1;
+    const k = this.sp.wrap(i);
+    return this.cut[side < 0 ? 0 : 1][k] === 1 || this.hole[k] === 1;
+  }
+
+  /** Runs [a, b] of frames 0..K that have road (not inside a mandatory jump's chasm). One run without chasms. */
+  private roadRuns(): [number, number][] {
+    const out: [number, number][] = [];
+    let a = 0;
+    while (a <= this.K) {
+      if (this.hole[a]) {
+        a++;
+        continue;
+      }
+      let b = a;
+      while (b < this.K && !this.hole[b + 1]) b++;
+      out.push([a, b]);
+      a = b + 1;
+    }
+    return out;
   }
 
   /** Runs [a, b] of frames 0..K that are not cut on `side`. */
@@ -397,11 +440,16 @@ export class TrackBuilder {
   private buildRoad(): Mesh {
     const sp = this.sp;
     const K = this.K;
-    const md = new MeshData();
     const lift = this.opts.branch ? TUNING.track.branch.lift : 0;
     const left = this.row(0, K, (k) => this.deckEdge(k, -1), lift);
     const right = this.row(0, K, (k) => this.deckEdge(k, 1), lift);
-    md.strip(left, right, this.upOf(0), (k, side) => [side, (k * sp.ds) / ASPHALT_V_METRES]);
+    if (this.opts.chunkM && this.opts.chunkM > 0) return this.buildRoadChunks(left, right);
+    const md = new MeshData();
+    for (const [a, b] of this.roadRuns())
+      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
+        side,
+        ((a + k) * sp.ds) / ASPHALT_V_METRES,
+      ]);
     const road = this.track(md.build("road", this.scene));
     road.material = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
     if (this.opts.colliders === false) return road;
@@ -423,6 +471,50 @@ export class TrackBuilder {
   }
 
   /**
+   * The road ribbon in pieces of about `chunkM` metres (a long lap: frustum culling and a Havok mesh shape per piece
+   * instead of one shape over 15 km). The pieces share their end rows, so there is no seam; uv and normals are the
+   * single ribbon's. The first piece is returned as `visuals.road`, the rest are `visuals.roadChunks`. With surface ranges
+   * the colliders stay one body per surface run (buildSurfaceColliders), the visual is still in pieces.
+   */
+  private buildRoadChunks(left: V3[], right: V3[]): Mesh {
+    const sp = this.sp;
+    const per = Math.max(4, Math.round((this.opts.chunkM ?? 250) / sp.ds));
+    const mat = this.mat("asphalt", new Color3(0.3, 0.3, 0.32));
+    const surfaceColliders = (this.opts.surfaces?.length ?? 0) > 0;
+    let first: Mesh | null = null;
+    let n = 0;
+    // chunks of `per` frames inside each road run (a mandatory jump's chasm splits the road into runs)
+    const pieces: [number, number][] = [];
+    for (const [ra, rb] of this.roadRuns())
+      for (let a = ra; a < rb; a += per) pieces.push([a, Math.min(rb, a + per)]);
+    for (const [a, b] of pieces) {
+      const md = new MeshData();
+      md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
+        side,
+        ((a + k) * sp.ds) / ASPHALT_V_METRES,
+      ]);
+      const piece = this.track(md.build(n === 0 ? "road" : `road${n}`, this.scene));
+      piece.material = mat;
+      if (!first) first = piece;
+      else this.roadExtra.push(piece);
+      n++;
+      if (this.opts.colliders === false || surfaceColliders) continue;
+      const agg = new PhysicsAggregate(
+        piece,
+        PhysicsShapeType.MESH,
+        { mass: 0, friction: 0.8, restitution: 0 },
+        this.scene,
+      );
+      agg.shape.filterMembershipMask = CollisionGroup.GROUND;
+      agg.shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+      markRoadBody(agg.body);
+      this.aggregates.push(agg);
+    }
+    if (surfaceColliders && this.opts.colliders !== false) this.buildSurfaceColliders(left, right);
+    return first!;
+  }
+
+  /**
    * The road collider split by surface: consecutive segments (frame k to k+1, classified at their midpoint) of one
    * surface form a run, built from the same frame rows as the render ribbon (shared vertices at the seams, so no lip).
    * Invisible meshes carry the shapes; ice runs get the ICE group only (a car can fall through it later) and a
@@ -436,9 +528,13 @@ export class TrackBuilder {
     let a = 0;
     let n = 0;
     while (a < K) {
+      if (this.hole[a] || this.hole[a + 1]) {
+        a++; // no road between these frames (a mandatory jump's chasm)
+        continue;
+      }
       const kind = kindOf(a);
       let b = a + 1;
-      while (b < K && kindOf(b) === kind) b++;
+      while (b < K && kindOf(b) === kind && !this.hole[b + 1]) b++;
       const md = new MeshData();
       md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
         side,
@@ -466,17 +562,28 @@ export class TrackBuilder {
   private buildLines(): void {
     const sp = this.sp;
     const white = this.mat("lines", new Color3(0.85, 0.85, 0.82));
+    const per = this.opts.chunkM && this.opts.chunkM > 0 ? Math.max(4, Math.round(this.opts.chunkM / sp.ds)) : Infinity;
     for (const side of [-1, 1]) {
-      const md = new MeshData();
-      // no edge line over a drawbridge gap on this side (no deck there)
-      for (const [i0, i1] of this.withoutIce(this.uncutRuns(side))) {
-        const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
-        const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
-        md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);
+      // no edge line over a drawbridge gap on this side (no deck there); a long lap: one mesh per ~chunkM piece
+      let md = new MeshData();
+      let pieces = 0;
+      const flush = (): void => {
+        const line = this.track(md.build(`edgeLine${side > 0 ? "R" : "L"}${pieces++ || ""}`, this.scene), true);
+        line.material = white;
+        this.visuals.lines.push(line);
+        md = new MeshData();
+      };
+      for (const [r0, r1] of this.withoutIce(this.uncutRuns(side))) {
+        for (let i0 = r0; i0 < r1 || i0 === r0; i0 += per) {
+          const i1 = Math.min(r1, i0 + per);
+          const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
+          const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
+          md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);
+          if (per !== Infinity) flush();
+          if (i1 >= r1) break;
+        }
       }
-      const line = this.track(md.build(`edgeLine${side > 0 ? "R" : "L"}`, this.scene), true);
-      line.material = white;
-      this.visuals.lines.push(line);
+      if (per === Infinity) flush();
     }
     if (this.opts.branch) return;
     // start / finish line: two rows of black and white squares across the road at s = 0
@@ -505,6 +612,57 @@ export class TrackBuilder {
     const start = this.track(md.build("startLine", this.scene));
     start.material = this.mat("startMat", new Color3(1, 1, 1));
     this.visuals.lines.push(start);
+  }
+
+  // ------------------------------------------------------------------ road looks
+
+  /** Cobbles (a strip of per-cell tinted quads just over the road, inside the edge lines) and, for "cobbleRail", two
+   *  steel rails (standard gauge) with a flush groove either side, in one merged vertex-coloured mesh. Visual only. */
+  private buildRoadLooks(looks: readonly RoadLookRange[]): void {
+    const sp = this.sp;
+    const md = new MeshData();
+    const hash = (a: number, b: number): number => {
+      let h = Math.imul(a ^ 0x9e3779b1, 0x85ebca6b) ^ Math.imul(b + 0x27d4eb2f, 0xc2b2ae35);
+      h ^= h >>> 15;
+      return (h >>> 0) / 4294967296;
+    };
+    const RAIL_C = -1.6; // lateral centre of the track, m (left of the line)
+    const GAUGE = 1.435;
+    for (let i = 0; i < this.K; i++) {
+      const d = (i + 0.5) * sp.ds;
+      let look: RoadLookRange["look"] | null = null;
+      for (const r of looks) if (inArcRange(d, r, sp.length)) look = r.look;
+      if (!look || this.isBridge[i]) continue;
+      const up = this.upOf(i);
+      const hw = Math.min(sp.hw[sp.wrap(i)]!, sp.hw[sp.wrap(i + 1)]!) - 0.95;
+      const cells = Math.max(2, Math.round((2 * hw) / 0.9));
+      const quad = (l0: number, l1: number, lift: number, col: V3): void => {
+        md.quad(
+          this.pt(i, l0, lift),
+          this.pt(i, l1, lift),
+          this.pt(i + 1, l0, lift),
+          this.pt(i + 1, l1, lift),
+          up,
+          col,
+        );
+      };
+      for (let c = 0; c < cells; c++) {
+        const t = 0.2 + 0.09 * hash(i, c);
+        quad(-hw + (2 * hw * c) / cells, -hw + (2 * hw * (c + 1)) / cells, 0.03, [t, t * 1.02, t * 1.08]);
+      }
+      if (look === "cobbleRail") {
+        for (const side of [-1, 1]) {
+          const x = RAIL_C + (side * GAUGE) / 2;
+          quad(x - 0.2, x - 0.07, 0.036, [0.06, 0.06, 0.07]); // groove
+          quad(x - 0.07, x + 0.07, 0.05, [0.5, 0.48, 0.46]); // rail head
+          quad(x + 0.07, x + 0.2, 0.036, [0.06, 0.06, 0.07]);
+        }
+      }
+    }
+    if (!md.pos.length) return;
+    const mesh = this.track(md.build("roadLooks", this.scene));
+    mesh.material = this.mat("roadLooks", new Color3(1, 1, 1));
+    this.visuals.lines.push(mesh);
   }
 
   // ------------------------------------------------------------------ kerbs
@@ -633,6 +791,12 @@ export class TrackBuilder {
       const s = i * sp.ds;
       want[i] = barriers === true ? 1 : barriers === false ? 0 : barriers.some((r) => s >= r.from && s <= r.to) ? 1 : 0;
     }
+    // a mandatory jump's guarded stretch always has barriers (no driving round the chasm), whatever the map says
+    for (const g of this.opts.gaps ?? []) {
+      if (!g.guard) continue;
+      for (let i = 0; i <= K; i++)
+        if (inGapAlong({ ...g, from: g.guard[0], to: g.guard[1] }, i * sp.ds, sp.length)) want[i] = 1;
+    }
     const wallH = TUNING.track.wallHeight;
     const t = TUNING.track.wallThickness;
     const concrete = this.mat("barrier", new Color3(0.55, 0.53, 0.5));
@@ -663,7 +827,15 @@ export class TrackBuilder {
     // visual strips, one per run
     if (!this.opts.lite) {
       for (const side of [-1, 1]) {
-        for (const { a, b, kind } of runsOf[side]!) {
+        const piece = this.opts.chunkM && this.opts.chunkM > 0 ? Math.max(4, Math.round(this.opts.chunkM / sp.ds)) : Infinity;
+        const pieces: { a: number; b: number; kind: BarrierRun["kind"] }[] = [];
+        for (const run of runsOf[side]!) {
+          for (let a = run.a; a < run.b || a === run.a; a += piece) {
+            pieces.push({ a, b: Math.min(run.b, a + piece), kind: run.kind });
+            if (a + piece >= run.b) break;
+          }
+        }
+        for (const { a, b, kind } of pieces) {
           const h = kind ? wallH + 0.15 : wallH;
           const inner = (k: number): number => barrierLateral(kind, side, sp.hw[k]!, flareAt(k));
           const outer = (k: number): number => inner(k) + side * t;
@@ -751,7 +923,14 @@ export class TrackBuilder {
       const bottom = lo - WALL_SKIRT;
       const top = hi + b.height;
       if (boxes++ % 12 === 0) yield undefined;
-      this.addWallBox([p.cx, (bottom + top) / 2, p.cz], [p.dx, 0, p.dz], [0, 1, 0], WALL_THICKNESS, top - bottom, p.length + 0.4);
+      this.addWallBox(
+        [p.cx, (bottom + top) / 2, p.cz],
+        [p.dx, 0, p.dz],
+        [0, 1, 0],
+        WALL_THICKNESS,
+        top - bottom,
+        p.length + 0.4,
+      );
     }
   }
 
@@ -914,7 +1093,8 @@ export class TrackBuilder {
   /** A low divider wall along each drawbridge gap's inner edge, on the deck side, from DIVIDER_OVERRUN before the lip to
    *  DIVIDER_OVERRUN past the gap's far end: WALL boxes in the wall compound (like the barriers) plus a concrete body
    *  (TrackVisuals.barriers: the barrier material) with a steel cap rail. */
-  private buildDividers(gaps: readonly RampGap[]): void {
+  private buildDividers(allGaps: readonly RampGap[]): void {
+    const gaps = allGaps.filter((g) => !g.full);
     const sp = this.sp;
     const H = DIVIDER_HEIGHT;
     const T = DIVIDER_THICKNESS;

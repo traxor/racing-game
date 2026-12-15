@@ -58,7 +58,14 @@ const lin = (c: [number, number, number]): [number, number, number] => [
 /** Surface classes: sRGB colour, roughness, metallic; `tex` = which texture the tint multiplies. */
 const SURFACES: Record<
   LandmarkMat,
-  { color: [number, number, number]; rough: number; metal: number; tex?: "brick" | "plaster" }
+  {
+    color: [number, number, number];
+    rough: number;
+    metal: number;
+    tex?: "brick" | "plaster";
+    /** Emissive class: the colour and its intensity by day / at full night (setNight blends). */
+    emissive?: { color: [number, number, number]; day: number; night: number };
+  }
 > = {
   brick: { color: [0.95, 0.66, 0.54], rough: 0.9, metal: 0, tex: "brick" },
   red: { color: [0.64, 0.3, 0.22], rough: 0.85, metal: 0, tex: "plaster" },
@@ -69,6 +76,15 @@ const SURFACES: Record<
   tin: { color: [0.2, 0.2, 0.22], rough: 0.5, metal: 0.45 },
   gold: { color: [0.95, 0.75, 0.3], rough: 0.28, metal: 1 },
   glass: { color: [0.1, 0.12, 0.15], rough: 0.08, metal: 0.1 },
+  // New York: stainless / bare steel, bridge-blue paint, modern curtain wall (no lit windows), lit crowns and signs, LED screens
+  steel: { color: [0.74, 0.76, 0.78], rough: 0.28, metal: 0.9 },
+  blue: { color: [0.14, 0.27, 0.5], rough: 0.5, metal: 0.55 },
+  curtain: { color: [0.22, 0.3, 0.38], rough: 0.1, metal: 0.6 },
+  lit: { color: [0.9, 0.86, 0.74], rough: 0.5, metal: 0, emissive: { color: [1, 0.8, 0.5], day: 0, night: 1.6 } },
+  ledR: { color: [0.8, 0.08, 0.06], rough: 0.4, metal: 0, emissive: { color: [1, 0.12, 0.08], day: 0.35, night: 1.8 } },
+  ledB: { color: [0.08, 0.2, 0.85], rough: 0.4, metal: 0, emissive: { color: [0.15, 0.35, 1], day: 0.35, night: 1.8 } },
+  ledG: { color: [0.08, 0.7, 0.35], rough: 0.4, metal: 0, emissive: { color: [0.2, 1, 0.45], day: 0.35, night: 1.6 } },
+  white: { color: [0.86, 0.87, 0.88], rough: 0.55, metal: 0.05 },
 };
 
 export async function buildLandmarks(ctx: LandmarkBuildContext): Promise<LandmarkRender> {
@@ -90,6 +106,10 @@ export async function buildLandmarks(ctx: LandmarkBuildContext): Promise<Landmar
       m.zOffset = -2;
       m.emissiveColor = new Color3(1, 0.72, 0.4);
       m.emissiveIntensity = 0;
+    }
+    if (d.emissive) {
+      m.emissiveColor = new Color3(...d.emissive.color);
+      m.emissiveIntensity = d.emissive.day;
     }
     mats[k] = m;
   }
@@ -147,6 +167,10 @@ export async function buildLandmarks(ctx: LandmarkBuildContext): Promise<Landmar
       if (n === lastNight) return;
       lastNight = n;
       mats.glass.emissiveIntensity = 1.1 * n;
+      for (const k of LANDMARK_MATS) {
+        const e = SURFACES[k].emissive;
+        if (e) mats[k].emissiveIntensity = e.day + (e.night - e.day) * n;
+      }
     },
     stats: () => stat,
   };

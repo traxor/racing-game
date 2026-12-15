@@ -27,6 +27,8 @@ import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
 import type { RoadNet } from "./RoadNet";
 import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
+import { skirtDepthFor, tileMeshData, tiledHeightsGen } from "./TerrainTiles";
+import type { Tile, TiledHeights } from "./TerrainTiles";
 
 export interface BridgeRange {
   from: number;
@@ -45,6 +47,10 @@ export interface TerrainOptions {
   heights?: Float32Array;
   /** The map's tunnels (MapDefinition.tunnels), for the heights this Terrain generates itself (ignored with `heights`). */
   tunnels?: readonly TunnelSpec[];
+  /** Tiled terrain (TerrainSpec.tiles): the tiles' heights, already computed by `tiledHeightsGen` (read-only, shareable). */
+  tiled?: TiledHeights;
+  /** Tiled terrain: the finest render LOD built (a phone's reduced profile skips LOD 0). Default 0. */
+  minLod?: number;
 }
 
 /** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
@@ -128,6 +134,12 @@ class ValueNoise {
     }
     return sum / norm;
   }
+}
+
+/** The terrain's fractal hill noise for `seed` as a function (what `terrainHeightsGen` samples; shared with the tiled path). */
+export function terrainNoise(seed: number): (x: number, z: number) => number {
+  const n = new ValueNoise(seed);
+  return (x, z) => n.fbm(x, z);
 }
 
 export function hashString(s: string): number {
@@ -555,12 +567,18 @@ export class Terrain {
   /** Row-major heights: heights[iz * resolution + ix], x = -size/2 + ix * cell, z likewise. */
   readonly heights: Float32Array;
   mesh: Mesh | null = null;
+  /** Tiled terrain: every tile's render meshes (the LOD levels of a tile are linked with addLODLevel, only the master of
+   *  each tile is in the active list), else empty. */
+  readonly meshes: Mesh[] = [];
+  /** Tiled terrain: the heights, else null. */
+  readonly tiled: TiledHeights | null = null;
   water: Mesh | null = null;
 
   private readonly half: number;
   private body: PhysicsBody | null = null;
   private shape: PhysicsShapeHeightField | null = null;
   private node: TransformNode | null = null;
+  private readonly tileBodies: { body: PhysicsBody; shape: PhysicsShapeHeightField; node: TransformNode }[] = [];
   private readonly materials: StandardMaterial[] = [];
   private readonly parks: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[];
 
@@ -574,10 +592,21 @@ export class Terrain {
   ) {
     this.spec = spec;
     this.size = spec.size;
-    this.resolution = Math.max(2, Math.round(spec.resolution));
     this.half = spec.size / 2;
-    this.cell = spec.size / (this.resolution - 1);
     this.parks = opts.parks ?? [];
+    if (spec.tiles) {
+      // tiled: one heightfield and a set of LOD meshes per tile (src/track/TerrainTiles.ts)
+      const tiled = opts.tiled ?? runSync(tiledHeightsGen(spec, spline, bridges, seed));
+      this.tiled = tiled;
+      this.resolution = 0;
+      this.cell = tiled.nearCell;
+      this.heights = new Float32Array(0);
+      if (opts.colliders !== false) this.buildTileColliders(tiled);
+      if (!opts.lite) this.buildTileMeshes(tiled, Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0)));
+      return;
+    }
+    this.resolution = Math.max(2, Math.round(spec.resolution));
+    this.cell = spec.size / (this.resolution - 1);
     this.heights = opts.heights ?? runSync(terrainHeightsGen(spec, spline, bridges, seed, opts.tunnels));
     if (opts.colliders !== false) this.buildCollider();
     if (!opts.lite) {
@@ -588,6 +617,7 @@ export class Terrain {
 
   /** Terrain height at (x, z): the same triangulation as the mesh. Clamped at the map edge. */
   terrainHeight(x: number, z: number): number {
+    if (this.tiled) return this.tiled.sample(x, z);
     return sampleTerrainHeights(this.heights, this.resolution, this.half, this.cell, x, z);
   }
 
@@ -769,7 +799,87 @@ export class Terrain {
     this.shape = shape;
   }
 
+  // ------------------------------------------------------------------ tiles
+
+  /** One static Havok heightfield per near tile (far tiles are out of reach behind the boundary wall: no collider). */
+  private buildTileColliders(tiled: TiledHeights): void {
+    const size = tiled.layout.tileSize;
+    for (const t of tiled.all()) {
+      if (!t.near) continue;
+      const n = t.n;
+      const data = new Float32Array(n * n);
+      for (let iz = 0; iz < n; iz++)
+        for (let ix = 0; ix < n; ix++) data[(n - 1 - iz) * n + ix] = t.heights[iz * n + ix]!;
+      const node = new TransformNode(`terrainBody${t.tx}_${t.tz}`, this.scene);
+      node.position.set(t.x0 + size / 2, 0, t.z0 + size / 2);
+      const body = new PhysicsBody(node, PhysicsMotionType.STATIC, false, this.scene);
+      const shape = new PhysicsShapeHeightField(size, size, n, n, data, this.scene);
+      shape.material = { friction: 0.8, restitution: 0 };
+      shape.filterMembershipMask = CollisionGroup.GROUND;
+      shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
+      body.shape = shape;
+      this.tileBodies.push({ body, shape, node });
+    }
+  }
+
+  /** The render meshes: per tile one mesh per LOD from `minLod` up (a far tile only has its coarsest), linked with
+   *  addLODLevel (Babylon picks by the camera's distance to the tile, no per-frame code); all built here, none later. */
+  private buildTileMeshes(tiled: TiledHeights, minLod: number): void {
+    const L = tiled.layout;
+    const dists = this.spec.tiles!.lodDistances ?? TUNING.longMap.terrain.lodDistances;
+    const cull = this.spec.tiles!.cullDistance ?? TUNING.longMap.terrain.cullDistance;
+    const mat = new StandardMaterial("terrainMat", this.scene);
+    const palette = {
+      forest: new Color3(0.18, 0.3, 0.14),
+      canyon: new Color3(0.55, 0.32, 0.2),
+      grassland: new Color3(0.2, 0.3, 0.17),
+      city: new Color3(0.42, 0.41, 0.4),
+      alpine: new Color3(0.85, 0.87, 0.9),
+    };
+    mat.diffuseColor = palette[this.spec.surface];
+    mat.specularColor = new Color3(0.03, 0.03, 0.03);
+    this.materials.push(mat);
+    const build = (t: Tile, lod: number): Mesh => {
+      const stride = Math.max(1, Math.round(L.lods[lod]! / t.cell));
+      const data = tileMeshData(tiled, t, stride, skirtDepthFor(t.cell * stride));
+      const mesh = new Mesh(`terrain${t.tx}_${t.tz}_${lod}`, this.scene);
+      const vd = new VertexData();
+      vd.positions = data.positions;
+      vd.normals = data.normals;
+      vd.uvs = data.uvs;
+      vd.indices = data.indices;
+      vd.applyToMesh(mesh);
+      mesh.material = mat;
+      mesh.receiveShadows = true;
+      mesh.isPickable = false;
+      mesh.freezeWorldMatrix();
+      this.meshes.push(mesh);
+      return mesh;
+    };
+    for (const t of tiled.all()) {
+      if (!t.near) {
+        build(t, L.lods.length - 1).addLODLevel(cull, null); // far: the data is the coarsest spacing already
+        continue;
+      }
+      let master: Mesh | null = null;
+      for (let lod = minLod; lod < L.lods.length; lod++) {
+        const m = build(t, lod);
+        if (!master) master = m;
+        else master.addLODLevel(dists[lod - 1] ?? dists[dists.length - 1]!, m);
+      }
+      master?.addLODLevel(cull, null);
+    }
+  }
+
   dispose(): void {
+    for (const tb of this.tileBodies) {
+      tb.body.dispose();
+      tb.shape.dispose();
+      tb.node.dispose();
+    }
+    this.tileBodies.length = 0;
+    for (const m of this.meshes) m.dispose();
+    this.meshes.length = 0;
     this.body?.dispose();
     this.shape?.dispose();
     this.node?.dispose();

@@ -4,8 +4,11 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TUNING } from "../config/tuning";
 import type { DeployKind, GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
+import { slideDropOut } from "../track/jumps";
 import { detonate } from "./blast";
 import type { BlastSpec } from "./blast";
+
+const dropSlide = { x: 0, z: 0 };
 
 /** Metres behind the rear mount at which each deployable lands (TUNING.weapons.<kind>.dropBackM; oil: dropBackM too). */
 export function dropBackOf(kind: DeployKind): number {
@@ -31,8 +34,15 @@ export function dropPoint(
   const m = owner.mountWorld("rear", new Vector3());
   const yaw = owner.heading;
   const back = dropBackOf(kind);
-  const x = m.x - Math.sin(yaw) * back;
-  const z = m.z - Math.cos(yaw) * back;
+  let x = m.x - Math.sin(yaw) * back;
+  let z = m.z - Math.cos(yaw) * back;
+  // v31: nothing is dropped on a mandatory jump's run-up, chasm or landing: the point slides on past the landing zone
+  for (const plan of ctx.track.jumps) {
+    if (slideDropOut(plan, x, owner.position.y, z, dropSlide) > 0) {
+      x = dropSlide.x;
+      z = dropSlide.z;
+    }
+  }
   const y = ctx.track.heightAt(x, z, owner.position.y - owner.rideHeight);
   return { x, y, z, yaw };
 }

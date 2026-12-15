@@ -47,6 +47,13 @@ import {
   aviationMastTemplate,
   bollardTemplate,
   benchTemplate,
+  carriageTemplate,
+  hotdogCartTemplate,
+  hydrantTemplate,
+  steamStackTemplate,
+  streetSignTemplate,
+  subwayGlobeTemplate,
+  taxiTemplate,
   buildBuilding,
   buildingIdRaster,
   facadeOf,
@@ -271,6 +278,7 @@ export async function buildCity(
 
   // ---------------------------------------------------------------- facade materials + building id raster
   const stockholm = map.city?.palette === "stockholm";
+  const newyork = map.city?.palette === "newyork";
   await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
   await pause();
@@ -331,8 +339,11 @@ export async function buildCity(
   const stubTex = layout.streets.length ? triple(ASPHALT) : null;
   const stubMat = pbr("cityStubMat", [1, 1, 1], 0.88);
   stubMat.environmentIntensity = 0.8;
+  // rain on a day map (v31 WP5): the side-street stubs share the track's wet look (the hub stays at level 0: no lamp light)
+  const rainHub = !hub && map.theme?.weather?.rain ? nightLightHub(scene) : null;
   const night = <P extends TrackShadingPlugin>(p: P, wet = false): P => {
     if (hub) p.attachNight(hub, wet && wetLook);
+    else if (rainHub && wet) p.attachNight(rainHub, true);
     return p;
   };
   if (stubTex) night(new TrackShadingPlugin(stubMat, "road"), true).setRoad(stubTex);
@@ -491,7 +502,7 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style, stockholm, b.seed) === "brick" ? g.brick : g.plaster, b, !low);
+    buildBuilding(facadeOf(b.style, stockholm, b.seed, newyork) === "brick" ? g.brick : g.plaster, b, !low, newyork);
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
@@ -720,6 +731,13 @@ export async function buildCity(
     bollard: { soup: bollardTemplate, visible: VISIBLE.small },
     bench: { soup: benchTemplate, visible: VISIBLE.small },
     treePit: { soup: treeGrateTemplate, visible: VISIBLE.small },
+    taxi: { soup: taxiTemplate, visible: VISIBLE.small },
+    steamStack: { soup: steamStackTemplate, visible: VISIBLE.small },
+    subwayGlobe: { soup: subwayGlobeTemplate, visible: VISIBLE.small },
+    streetSign: { soup: streetSignTemplate, visible: VISIBLE.small },
+    hydrant: { soup: hydrantTemplate, visible: VISIBLE.small },
+    hotdogCart: { soup: hotdogCartTemplate, visible: VISIBLE.small },
+    carriage: { soup: carriageTemplate, visible: VISIBLE.small },
   };
   progress(0.7);
   for (const [kind, per] of propBuckets) {

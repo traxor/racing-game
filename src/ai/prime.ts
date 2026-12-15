@@ -11,7 +11,7 @@ import { wallLimits, cornersOf } from "./HumanModel";
 import { hazardGrid } from "./Hazards";
 import { grappleCorners } from "./GrappleCorners";
 import { rampPlan } from "./Ramps";
-import { racingLine } from "./RacingLine";
+import { racingLineGen } from "./RacingLine";
 import { primeProfileGrid } from "./SpeedProfile";
 import { driftPlan } from "./DriftPlan";
 import { coverMap } from "./coverMap";
@@ -23,19 +23,20 @@ export function* primeBotCaches(
   track: TrackLayout,
   bots: readonly BotDriver[],
   /** v31 WP4a: the lane-closure sets the map's course phases reach: a racing-line variant is primed for each. */
+  shared?: Map<string, unknown>,
   variants: readonly (readonly LaneClosure[])[] = [],
 ): Sliced<void> {
   // v31 WP4b: a map with route branches primes the view of every route (a closed branch only leaves the main view)
   const pieces = hasBranches(track) ? track.branches!.length + 1 : 1;
-  for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p), bots);
+  for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p), bots, shared);
   for (const v of variants) {
     const key = closureKey(v);
-    for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p, v, key), bots);
+    for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p, v, key), bots, shared);
   }
 }
 
-function* primeRoute(track: TrackLayout, bots: readonly BotDriver[]): Sliced<void> {
-  const line = racingLine(track);
+function* primeRoute(track: TrackLayout, bots: readonly BotDriver[], shared?: Map<string, unknown>): Sliced<void> {
+  const line = yield* racingLineGen(track, shared);
   yield 0;
   hazardGrid(track);
   rampPlan(track);

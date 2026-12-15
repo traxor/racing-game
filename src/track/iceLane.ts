@@ -33,10 +33,15 @@ export interface IceLaneSource {
  * Chain of `step`-metre segments over the road's ice ranges (frames classified like the road colliders: by the segment
  * midpoint). A run that is longer than MAX_ICE_SEGMENTS x step is coarsened so the whole run still fits.
  */
-export function iceLaneSegments(src: IceLaneSource, surfaces: readonly SurfaceRange[], step = 12): IceLaneSegment[] {
+export function iceLaneSegments(
+  src: IceLaneSource,
+  surfaces: readonly SurfaceRange[],
+  step = 12,
+  kind: SurfaceRange["kind"] = "ice",
+): IceLaneSegment[] {
   const out: IceLaneSegment[] = [];
   const K = src.count;
-  const iceAt = (k: number): boolean => surfaceAtDistance(surfaces, (k + 0.5) * src.ds, src.length) === "ice";
+  const iceAt = (k: number): boolean => surfaceAtDistance(surfaces, (k + 0.5) * src.ds, src.length) === kind;
   let total = 0;
   for (let k = 0; k < K; k++) if (iceAt(k)) total++;
   const stride = Math.max(1, Math.round(step / src.ds), Math.ceil(total / MAX_ICE_SEGMENTS));

@@ -54,6 +54,9 @@ const SPEC: RoadSpec = {
 const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
 const at = (s: number, lateral = 0): TrackPlacement => ({ distance: lap(s), lateral });
 
+/** Lap distance (from the start line) of DSL arc length s: for the maps built on this layout (rain-test). */
+export const CITY_TEST_LAP = lap;
+
 const WORLD = (x: number, z: number): [number, number] => [x + SHIFT.x, z + SHIFT.z];
 
 export const CITY_TEST: MapDefinition = {

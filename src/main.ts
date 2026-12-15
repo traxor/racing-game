@@ -17,7 +17,7 @@ import { GPU_QUIRK_RULES, resolveQuirks } from "./app/gpuQuirks";
 import type { GpuProfile } from "./app/gpuQuirks";
 import { readWebGlProfile, readWebGpuProfile } from "./app/gpuProfile";
 import { noteGpuError, noteGpuLost, setDebugFault } from "./app/gpuHealth";
-import { dprCappedLevel, firstRunDefaults, nearCarLimit } from "./app/mobilePerf";
+import { dprCappedLevel, firstRunDefaults, nearCarLimit, setDeviceFormFactor } from "./app/mobilePerf";
 import { installImmersive } from "./app/immersive";
 import { Backdrop3D } from "./ui/menu/Backdrop3D";
 import { MenuUi } from "./ui/menu/MenuUi";
@@ -287,6 +287,7 @@ async function main(): Promise<void> {
   setGpuProfile(gpuProfile);
   devLog("[gpu]", gpuProfile ? JSON.stringify(gpuProfile) : "no profile", `renderer=${renderer}`);
   if (params.get("gpufault") === "white") setDebugFault("white");
+  setDeviceFormFactor(touch ? profile.formFactor : "desktop");
   if (touch && profile.formFactor !== "desktop") {
     // Cap the device pixel ratio on phones / tablets. This is the engine's base level: RenderScale.applyRenderScale
     // (renderScale, dynamic resolution, FSR) scales relative to it, and resize() keeps the level.

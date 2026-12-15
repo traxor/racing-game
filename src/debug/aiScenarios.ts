@@ -40,6 +40,7 @@ import type { Check, ScenarioResult } from "./scenarios";
 import { workMs } from "./hostLoad";
 import { runPass, spotsFor } from "./aiRacecraftScenarios";
 import { runSkyCover, runSkyDefend, runSkyPack, runSkySolo } from "./aiSkyScenarios";
+import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./aiLongScenarios";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -1123,6 +1124,7 @@ export const AI_SCENARIO_NAMES = [
   "perf: bot cost with every item kind active (8 bots, pinewood-ridge, 20 s)",
   "perf: bot cost with every item kind active (8 bots, skyline-loop, 20 s)",
   "perf: heap allocation per tick (8 bots, combat, pinewood-ridge, 600 ticks)",
+  ...GRAND_LAP_NAMES,
 ];
 
 /** Scenarios that share cached lone-bot laps (`get`): a parallel `npm run sim` runs each group in one section so no
@@ -2190,6 +2192,18 @@ export async function runAiScenarios(
       0,
     );
   });
+
+  // grand map (plan v31 WP7): one full lap per class, checked per sector; each class is its own section
+  for (const name of GRAND_LAP_NAMES) {
+    await guard(name, async (rec) => {
+      const cls = grandClassOf(name)!;
+      const r = await runGrandLap(ctx, cls);
+      table.push(
+        `  ${cls.padEnd(8)} grand lap ${f(r.lapSeconds, 1)} s  sectors ${r.sectors.map((t, i) => f(t / r.predicted[i]!, 3)).join(" ")} x predicted  (${r.ticks} ticks, ${f(r.wallClockMs / 1000, 1)} s wall)`,
+      );
+      rec.checks.push(...grandLapChecks(r));
+    });
+  }
 
   if (table.length > 0 && (verbose || !filter || results.length > 0)) {
     console.log("ai: bot laps (best of laps 2-3 from a standing start; ref = limit autopilot clean lap)");

@@ -111,7 +111,7 @@ export class Minimap extends Rectangle {
   private wPad = 0;
   private tpm = 1;
   /** Radar units per metre, rim radius, pivot (all in panel units). */
-  private readonly kR: number;
+  private kR: number;
   private readonly rimR: number;
   private readonly pivotX: number;
   private readonly pivotY: number;
@@ -304,6 +304,14 @@ export class Minimap extends Rectangle {
       pads,
       u,
     };
+  }
+
+  /** Radar zoom by speed (grand maps): the visible radius in metres; redraws are throttled like any other change. */
+  setRadarRadius(radiusM: number): void {
+    const k = radarScale(this.rimR, radiusM);
+    if (Math.abs(k - this.kR) < this.kR * 0.01) return;
+    this.kR = k;
+    if (this.rotating) this.pending = true;
   }
 
   /** Switches between the full north-up map and the rotating radar. */

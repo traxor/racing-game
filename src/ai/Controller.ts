@@ -48,6 +48,8 @@ export interface DriveMods {
   centreLat: number;
   /** The car is on the ploughed ice lane (the line's waypoint under it is ice): set by HumanModel.pre, read by drive and post. */
   onIce: boolean;
+  /** The car is in a puddle range (v31 WP5; the line's waypoint under it is `puddle`): set by HumanModel.pre. */
+  onPuddle: boolean;
   /** The launch window (the countdown and `TUNING.ai.launch.launchS` after GO): no exit-throttle cap, no throttle noise, no lift. */
   launch: boolean;
   /** Seconds since GO (0 during the countdown); only meaningful while `launch`. */
@@ -71,6 +73,7 @@ export function newDriveMods(): DriveMods {
     centreActive: false,
     centreLat: 0,
     onIce: false,
+    onPuddle: false,
     launch: false,
     goT: 0,
     driftBlock: false,
@@ -179,7 +182,17 @@ export function resetControlMemory(m: ControlMemory): void {
 
 const models = new WeakMap<CarSpec, LongitudinalModel>();
 const iceModels = new WeakMap<CarSpec, LongitudinalModel>();
-function modelOf(spec: CarSpec, ice = false): LongitudinalModel {
+const wetModels = new WeakMap<CarSpec, Map<number, LongitudinalModel>>();
+/** The brakes the car has: dry, the ice lane's, or (rain maps) the wet asphalt's at the line's planned wetness. */
+function modelOf(spec: CarSpec, ice = false, wet = 0): LongitudinalModel {
+  if (!ice && wet > 0) {
+    let byWet = wetModels.get(spec);
+    if (!byWet) wetModels.set(spec, (byWet = new Map<number, LongitudinalModel>()));
+    const key = Math.round(wet * 100);
+    let w = byWet.get(key);
+    if (!w) byWet.set(key, (w = longitudinalModel(spec, false, key / 100)));
+    return w;
+  }
   const cache = ice ? iceModels : models;
   let m = cache.get(spec);
   if (!m) {
@@ -392,7 +405,7 @@ export function drive(
     : speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.zones?.budget : undefined);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
   const onIce = mods.onIce;
-  const model = modelOf(spec, onIce); // the brakes the car has now (ice: the class's traction factor)
+  const model = modelOf(spec, onIce, line.wet); // the brakes the car has now (ice: the class's traction factor; rain: the wet one)
   const { ds, slope } = lineSteps(line);
 
   let pi = lineIndexAhead(line, idx, Math.max(v * C.previewSeconds, spacing));
