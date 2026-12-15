@@ -18,12 +18,14 @@ import type {
   ItemRow,
   MapDefinition,
   RampSpec,
+  RockfallZoneSpec,
   RouteBranchSpec,
   SceneryRule,
   SurfaceRange,
   TerrainMound,
   TrackPlacement,
   TunnelSpec,
+  WorldEventSpec,
   WorldRect,
 } from "./types";
 import { TrackSpline } from "../track/TrackSpline";
@@ -175,7 +177,7 @@ const forceZones: ForceZoneSpec[] = [
     shape: "box",
     size: [10, 11, 3.2],
     direction: [0, 1, 0.12],
-    strength: 5200,
+    strength: 2800,
     duty: { period: 45, offset: 12, onFraction: 0.45, gust: true },
     look: "steam",
   },
@@ -201,13 +203,19 @@ const phases: CoursePhaseSpec[] = [
     id: "highTide",
     trigger: { kind: "time", t: HIGH_TIDE_AT_S },
     changes: [
-      { kind: "surface", from: HARBOUR_FRONT[0], to: HARBOUR_FRONT[1], surface: "puddle" },
+      { kind: "surface", from: HARBOUR_FRONT[0], to: HARBOUR_FRONT[1], surface: "wet" },
       { kind: "closeLane", from: LAP - 260, to: LAP - 150, lateralFrom: 1.5, lateralTo: 6.5, prop: "debris" },
     ],
   },
 ];
 
 // ------------------------------------------------------------------------------------------------ terrain
+
+/** The pass cliff: its top polyline lies this far left of the road and this far above it (m). */
+const ROCKFALL_CLIFF_LEFT = 44;
+const ROCKFALL_CLIFF_RISE = 34;
+/** Road height at the pass waypoint (m), the cliff top's base. */
+const PASS_Y = 290;
 
 /** Big hills beside the route: the summit ranges, the coast's headland and the sea basin (a negative mound). */
 const mounds: TerrainMound[] = [
@@ -222,6 +230,8 @@ const mounds: TerrainMound[] = [
   { x: -500, z: -3000, height: -64, sigmaX: 4200, sigmaZ: 560 },
   // the cliff-top headland over the low road
   { x: 700, z: -1560, height: 18, sigmaX: 520, sigmaZ: 160 },
+  // the pass cliff over the rockfall stretch (left of the road)
+  { ...roadXZ("pass", 120 + 50, ROCKFALL_CLIFF_LEFT + 8), height: ROCKFALL_CLIFF_RISE, sigmaX: 46, sigmaZ: 62 },
 ];
 function roadXZ(waypoint: string, m: number, left: number): { x: number; z: number } {
   const p = roadPointAt(lapAfter(waypoint, m), left);
@@ -402,6 +412,38 @@ const scenery: SceneryRule[] = [
 
 // ------------------------------------------------------------------------------------------------ the map
 
+// ------------------------------------------------------------------------------------------------ world events
+
+/** The mountain railway: a freight train over the forest road at right angles, every 70 s (warning lights and bell 8 s ahead). */
+const crossingPose = roadPointAt(LONG_HAUL_ANCHORS.crossing, 0);
+const railDir = { x: Math.cos(crossingPose.heading), z: -Math.sin(crossingPose.heading) }; // across the road
+const RAIL_HALF = 260;
+const railway: WorldEventSpec = {
+  id: "mountain-railway",
+  kind: "train",
+  path: [
+    { x: Math.round(crossingPose.x - railDir.x * RAIL_HALF), z: Math.round(crossingPose.z - railDir.z * RAIL_HALF) },
+    { x: Math.round(crossingPose.x + railDir.x * RAIL_HALF), z: Math.round(crossingPose.z + railDir.z * RAIL_HALF) },
+  ],
+  schedule: { periodS: 70, offsetS: 55, jitterS: 4 },
+  warnS: 8,
+  lethal: true,
+  consist: { locomotives: 1, wagons: 10, style: "freight" },
+  crossings: [LONG_HAUL_ANCHORS.crossing],
+};
+
+/** Rockfall under the pass cliffs: boulders drop on the road every 75 s, or when a blast hits the cliff. */
+const rockfall: RockfallZoneSpec = {
+  id: "pass-rockfall",
+  cliff: [10, 50, 90].map((m) => {
+    const p = roadPointAt(LONG_HAUL_ANCHORS.rockfall + m, ROCKFALL_CLIFF_LEFT);
+    return { x: Math.round(p.x), z: Math.round(p.z), y: PASS_Y + ROCKFALL_CLIFF_RISE };
+  }),
+  road: span(LONG_HAUL_ANCHORS.rockfall, LONG_HAUL_ANCHORS.rockfall + 100),
+  schedule: { periodS: 75, offsetS: 120, jitterS: 5 },
+  triggerByBlast: true,
+};
+
 export const LONG_HAUL: MapDefinition = {
   id: "long-haul",
   name: "The Long Haul",
@@ -425,6 +467,8 @@ export const LONG_HAUL: MapDefinition = {
   jumps: [{ id: "gorge", kicker: 0, gap: GORGE_GAP }],
   forceZones,
   boostPads,
+  events: [railway],
+  rockfall: [rockfall],
   repairKits: [...repairKits, { distance: lapAfter("lowRoad", 380), lateral: -3, branch: "A" }],
   barriers: false,
   boundary: {
