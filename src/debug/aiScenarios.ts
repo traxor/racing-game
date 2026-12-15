@@ -46,12 +46,12 @@ import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./ai
 const DT = TUNING.sim.fixedDt;
 
 /** The map as the driving measurements (pace, clean laps, pack races) see it: the world's lethal events (trains, falling rock)
- *  (and course phases such as the lap-2 lane closure) are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
+ *  are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
  *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Maps without such events are unchanged. */
 function drivingMap(id: string): MapDefinition {
   const map = getMap(id)!;
-  if (!map.events && !map.rockfall && !map.phases) return map;
-  return { ...map, events: undefined, rockfall: undefined, phases: undefined };
+  if (!map.events && !map.rockfall) return map;
+  return { ...map, events: undefined, rockfall: undefined };
 }
 
 const MAPS = [
@@ -85,7 +85,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 80.25,
     "frostline-pass": 65.9,
     stockholm: 79.1,
-    "iron-gorge": 116.25,
+    "iron-gorge": 116.65,
     "thames-reach": 180.6,
   },
   bulwark: {
@@ -96,7 +96,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 83.1,
     "frostline-pass": 68.2,
     stockholm: 81.45,
-    "iron-gorge": 120.05,
+    "iron-gorge": 120.5,
     "thames-reach": 186.5,
   },
   wasp: {
@@ -107,7 +107,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 79.6,
     "frostline-pass": 67.9,
     stockholm: 78.15,
-    "iron-gorge": 117.35,
+    "iron-gorge": 117.95,
     "thames-reach": 178.8,
   },
   lance: {
@@ -118,7 +118,7 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "skyline-loop": 82.55,
     "frostline-pass": 64.9,
     stockholm: 81.95,
-    "iron-gorge": 119.05,
+    "iron-gorge": 118.8,
     "thames-reach": 187.35,
   },
 };

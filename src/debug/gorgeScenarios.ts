@@ -212,17 +212,17 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
         "quarryBlast",
       );
       r.ok(
-        "one closure is listed",
-        d.coursePhases().closures.length === 1,
+        "the closure is listed as its tapered steps",
+        d.coursePhases().closures.length === map.phases![0]!.changes.length,
         String(d.coursePhases().closures.length),
-        "1",
+        String(map.phases![0]!.changes.length),
       );
       // a car in the closed (cliff-side, +) lane is stopped by the rock; a car in the open lane gets through
       put(session, 0, session.track.length / 2 + 300, 0, 0);
-      put(session, 1, ch.from - 90, 5, 20);
+      put(session, 1, ch.from - 90, 6.8, 20);
       put(session, 2, ch.from - 90, -5, 20);
       for (let i = 0; i < 6 / DT; i++) {
-        drive(session, 1, 1, 5);
+        drive(session, 1, 1, 6.8);
         drive(session, 2, 1, -5);
         d.advance(DT);
       }

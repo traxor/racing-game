@@ -258,12 +258,12 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { power: 1.0, pad: 0.9, perc: 1.4, master: 0.85 },
     }),
   },
-  // Iron Gorge: late-afternoon mountain rail, A dorian, 118 bpm, a chugging rock shuffle, a low square bass and a
+  // Iron Gorge: late-afternoon mountain rail, A dorian, 136 bpm, a chugging rock shuffle, a low square bass and a
   // sliding lead over wide, rusty pads.
   "iron-gorge": {
     id: "iron-gorge",
     kind: "race",
-    bpm: 118,
+    bpm: 136,
     tonic: 9,
     mode: "dorian",
     seed: 6203,

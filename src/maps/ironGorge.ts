@@ -16,36 +16,36 @@
 // docs/PLAN-v31-maps.md section 1) and scenery.
 import { buildRoad, roadLength, roadPoseAt } from "./roadDsl";
 import type { BankSection, RoadSegment, RoadSpec, WidthSection } from "./roadDsl";
-import type { ItemRow, MapDefinition, RampSpec, SetPieceSpec, TrackPlacement } from "./types";
+import type { ItemRow, MapDefinition, PhaseChange, RampSpec, SetPieceSpec, TrackPlacement } from "./types";
 
 const NAMED: [string, RoadSegment][] = [
   // east leg (heading 90): the town straight, then the valley road along the river
   ["town", { straight: 300 }],
-  ["e1", { turn: -25, radius: 100 }],
+  ["e1", { turn: -25, radius: 150 }],
   ["e2", { straight: 40 }],
-  ["e3", { turn: 25, radius: 100 }],
-  ["cross1", { straight: 291.768 }], // level crossing 1
-  ["e5", { turn: 35, radius: 110 }],
+  ["e3", { turn: 25, radius: 150 }],
+  ["cross1", { straight: 249.119 }], // level crossing 1
+  ["e5", { turn: 35, radius: 150 }],
   ["e6", { straight: 290 }],
-  ["e7", { turn: -35, radius: 110 }],
+  ["e7", { turn: -35, radius: 150 }],
   ["e8", { straight: 160 }],
   ["seCorner", { turn: -90, radius: 90 }],
   // north leg (heading 0)
   ["cross2", { straight: 200 }], // level crossing 2
-  ["n1", { turn: -30, radius: 105 }],
+  ["n1", { turn: -30, radius: 150 }],
   ["n2", { straight: 40 }],
-  ["n3", { turn: 30, radius: 105 }],
-  ["n4", { straight: 136.04 }],
-  ["n5", { turn: 25, radius: 115 }],
+  ["n3", { turn: 30, radius: 150 }],
+  ["n4", { straight: 77.275 }],
+  ["n5", { turn: 25, radius: 150 }],
   ["n6", { straight: 220 }],
-  ["n7", { turn: -25, radius: 115 }],
+  ["n7", { turn: -25, radius: 150 }],
   ["n8", { straight: 100 }],
   ["neCorner", { turn: -90, radius: 85 }],
   // west leg (heading -90): crossing 3, the quarry ledge, the summit tunnel, the jump straight
   ["cross3", { straight: 390 }], // level crossing 3
-  ["w1", { turn: -30, radius: 110 }],
+  ["w1", { turn: -30, radius: 150 }],
   ["w2", { straight: 70 }],
-  ["w3", { turn: 30, radius: 110 }],
+  ["w3", { turn: 30, radius: 150 }],
   ["w4", { straight: 130 }],
   ["sb1", { turn: -160, radius: 40 }], // quarry switchback 1 (left)
   ["sbMid", { straight: 70 }],
@@ -117,6 +117,7 @@ for (const [name, g] of NAMED) {
 const widths: WidthSection[] = [
   { from: segStart("sb1") - 12, to: segEnd("sb2") - 20, ramp: 9, halfWidth: 9.5 }, // the switchbacks
   { from: TUNNEL_FROM - 20, to: JUMP_LIP + JUMP_GAP + 90, ramp: 6, halfWidth: 7 }, // tunnel, run-up and the jump (a 12 m kicker)
+  { from: segStart("neCorner") - 40, to: segEnd("neCorner") + 40, ramp: 30, halfWidth: 9 }, // the NE corner: a fast approach down the valley
   { from: segStart("swCorner") + 30, to: LENGTH + 280, ramp: 12, halfWidth: 10 }, // the SW corner exit and the town straight: grid room, the station platform beside it
 ];
 
@@ -153,7 +154,7 @@ export const IRON_GORGE_ROAD_SPEC: RoadSpec = {
     [LENGTH - 60, 8],
   ],
   banks,
-  halfWidth: 8,
+  halfWidth: 7,
   widths,
 };
 
@@ -519,6 +520,30 @@ function setPieces(): SetPieceSpec[] {
   return out;
 }
 
+/** The quarry blast's closure of the cliff-side lane: a core of the full width of the closed lane with a staircase taper of
+ *  20 m steps at each end, so a pack funnels off the cliff side over 100 m instead of meeting a wall. */
+function quarryClosure(): PhaseChange[] {
+  const a = segStart("w1") + 20;
+  const b = segStart("w4") + 40;
+  const STEP = 20;
+  const NEAR = [6.5, 5.5, 4.5, 3.5, 2.5]; // lateralFrom of the taper steps, from the outside in
+  const CORE = 1.5;
+  const taper = NEAR.length * STEP;
+  const close = (from: number, to: number, lateralFrom: number): PhaseChange => ({
+    kind: "closeLane",
+    from: lap(from),
+    to: lap(to),
+    lateralFrom,
+    lateralTo: 7.5,
+    prop: "debris",
+  });
+  const out: PhaseChange[] = [];
+  NEAR.forEach((lf, i) => out.push(close(a + i * STEP, a + (i + 1) * STEP, lf)));
+  out.push(close(a + taper, b - taper, CORE));
+  NEAR.forEach((lf, i) => out.push(close(b - (i + 1) * STEP, b - i * STEP, lf)));
+  return out;
+}
+
 export const IRON_GORGE: MapDefinition = {
   id: "iron-gorge",
   name: "Iron Gorge",
@@ -527,7 +552,7 @@ export const IRON_GORGE: MapDefinition = {
   difficulty: "hard",
   defaultLaps: 3,
   scale: "circuit",
-  halfWidth: 8,
+  halfWidth: 7,
   controlPoints: buildRoad(spec),
   spawn: { distance: LENGTH - 5, lateral: 0 },
   dummies: [at(250, 4), at(segStart("e6") + 150, -4), at(segStart("n6") + 100, 4)],
@@ -577,16 +602,7 @@ export const IRON_GORGE: MapDefinition = {
     {
       id: "quarryBlast",
       trigger: { kind: "lap", lap: 2 },
-      changes: [
-        {
-          kind: "closeLane",
-          from: lap(segStart("w1") + 20),
-          to: lap(segStart("w4") + 40),
-          lateralFrom: 1.5,
-          lateralTo: 7.5,
-          prop: "debris",
-        },
-      ],
+      changes: quarryClosure(),
     },
   ],
   // trains on the one railway line (freight: long and slow on the first track, passenger: short and fast on the second), which crosses

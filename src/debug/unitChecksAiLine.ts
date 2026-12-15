@@ -44,7 +44,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "skyline-loop": { striker: 80.25, bulwark: 83.1, wasp: 79.6, lance: 82.55 },
   "frostline-pass": { striker: 81.8, bulwark: 84.85, wasp: 81.7, lance: 84.65 },
   stockholm: { striker: 79.1, bulwark: 81.45, wasp: 78.15, lance: 81.95 },
-  "iron-gorge": { striker: 116.25, bulwark: 120.05, wasp: 117.35, lance: 119.05 },
+  "iron-gorge": { striker: 116.65, bulwark: 120.5, wasp: 117.95, lance: 118.8 },
   "thames-reach": { striker: 180.6, bulwark: 186.5, wasp: 178.8, lance: 187.35 },
 };
 
@@ -428,7 +428,7 @@ function profileChecks(r: UnitRecorder, mapId: string, track: Track): void {
     r.range(
       `${mapId} ${cls}: predicted lap ${t.toFixed(2)} s vs limit autopilot ${ref.toFixed(2)} s (ratio)`,
       t / ref,
-      mapId === "iron-gorge" ? 0.82 : 0.85, // iron-gorge: long straights, the lance autopilot lap trails its profile (known gap)
+      0.85,
       1.1,
     );
   }

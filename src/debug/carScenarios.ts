@@ -438,7 +438,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "skyline-loop": 81,
   "frostline-pass": 83,
   stockholm: 80,
-  "iron-gorge": 116.25,
+  "iron-gorge": 116.65,
   "thames-reach": 182,
   "rain-test": 60,
 };
