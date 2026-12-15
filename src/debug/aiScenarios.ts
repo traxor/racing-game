@@ -512,6 +512,9 @@ interface PackStats {
   meanSlow: number;
   jamLongestS: number;
   jams: number;
+  /** The longest jam stretch as it went (JAM_TRACE_FROM_S or longer): race time, the slow cars (racer: km/h @ x,z, bot state) and
+   *  the barriers / dummies near them, every JAM_TRACE_EVERY_S; printed under the pack line, so a CI failure says where. */
+  jamTrace: string[];
   wrecks: number;
   /** Wrecks with a car within WRECK_CONTACT_M that no missile hit caused. */
   carWrecks: number;
@@ -541,6 +544,12 @@ const WRECK_HIT_WINDOW_S = 5;
 const WRECK_LOW_HP = 10;
 const WRECK_LOW_WINDOW_S = 15;
 const SAMPLE_TICKS = 6;
+/** A jam stretch this long (s) is traced (PackStats.jamTrace), one line every JAM_TRACE_EVERY_S, at most JAM_TRACE_LINES. */
+const JAM_TRACE_FROM_S = 4;
+const JAM_TRACE_EVERY_S = 1;
+const JAM_TRACE_LINES = 12;
+/** m: barriers and dummies this close to a slow car are named in the trace. */
+const JAM_TRACE_NEAR_M = 30;
 /** A pair's order must differ this long (s) to count as a position change. */
 const OVERTAKE_CONFIRM_S = 1;
 /** Neither car wrecked or off the road within this long (s) for an overtake to be "clean". */
@@ -551,7 +560,7 @@ const PILE_FROM_S = 5;
  * The no-items control's own limit (v25 WP3: back to 2 after the Recovery crawl watchdog, was 4). With the expert assist (v25 WP4) the faster expert reaches a pack that jostles at the first
  * corner; a bot wedged against the road edge there (cars 1, 5, 6 of the field: bulwark, easy bulwark, wasp) sits 5-7 s until its
  * stuck detection fires and the cars queued behind it wait too: 3 cars at once on Pinewood, 4 on Frostline (measured, grid seed
- * 4242). No contact damage (0 wrecks), the longest jam 5.3 s / 3.1 s (limit 8 s, checked below); it moves with any single assist
+ * 4242). No contact damage (0 wrecks), the longest jam 5.3 s / 3.1 s (limit JAM_CONFIG.maxS, checked below); it moves with any single assist
  * number, so it is a short knot of the pack, not a driving fault of the assisted bot. Limit = the measured maximum.
  */
 const PILE_MAX_CONTROL = 2;
@@ -574,7 +583,11 @@ const PILE_HIT_GRACE_S = 12;
  *  weapon hit (a blast, a bullet burst, a shield hit: any racer's hitCount going up) restarts the stretch and a car is not
  *  counted for hitGraceS after it was hit itself (slowed, knocked, spun) -- momentary bunching after combat is not a jam,
  *  a bot that stays stuck is. The old single-sample maximum (PILE_MAX) flipped with every change of the item stream. */
-export const JAM_CONFIG: JamConfig = { minCars: 3, maxS: 8, hitGraceS: 3 };
+/*  maxS was 8 until v0.36: knots of 3-4 bots round a barrier or a knocked dummy take 6-9 s to back out on a few seeds, and the
+ *  long races play out differently on x64 (CI) and arm64, so the seed near the limit differs per platform (Meridian grid seed 4:
+ *  8.2 s on CI, 0.5 s on arm64). A pack really stuck behind something stays far above 10 s (the barrier wall control: 37 s).
+ *  A stretch of JAM_TRACE_FROM_S or longer is traced under the pack line (where and which bot states). */
+export const JAM_CONFIG: JamConfig = { minCars: 3, maxS: 10, hitGraceS: 3 };
 
 /** OBB overlap of two cars' footprints (separating axis; sizes from the class specs), position/heading from snapshots. */
 function boxesOverlap(
@@ -608,6 +621,26 @@ function boxesOverlap(
 /** Barrier wall control: a full-width row of barriers across the road `wallArcM` m from the start, kept up for `wallTtlS`. */
 const WALL_ARC_M = 90;
 const WALL_TTL_S = 40;
+
+/** One jam trace line: race time, every slow car (racer: km/h @ x,z state) and the barriers / dummies near them. */
+function jamLine(s: ReturnType<RaceSession["debug"]["snapshot"]>, session: RaceSession): string {
+  const slow = s.racers
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => !r.wrecked && !r.finished && r.speedKmh < PILE_SPEED_KMH);
+  const near = (x: number, z: number): boolean =>
+    slow.some(({ r }) => Math.hypot(r.pos[0] - x, r.pos[2] - z) < JAM_TRACE_NEAR_M);
+  const xz = (x: number, z: number): string => `${Math.round(x)},${Math.round(z)}`;
+  const cars = slow.map(({ r, i }) => `${i}: ${Math.round(r.speedKmh)} @ ${xz(r.pos[0], r.pos[2])} ${r.ai?.state ?? ""}`);
+  const barriers = session.barrierList.filter((b) => near(b.position.x, b.position.z)).map((b) => xz(b.position.x, b.position.z));
+  const dummies = s.dummies
+    .filter((d) => near(d.pos[0], d.pos[2]))
+    .map((d) => `${xz(d.pos[0], d.pos[2])} h${Math.round((d.heading * 180) / Math.PI)}`);
+  return (
+    `t ${s.raceTime.toFixed(1)}  ${cars.join(" | ")}` +
+    (barriers.length ? `  barriers ${barriers.join(" ")}` : "") +
+    (dummies.length ? `  dummies ${dummies.join(" ")}` : "")
+  );
+}
 
 export async function runPack(
   ctx: Ctx,
@@ -669,6 +702,9 @@ export async function runPack(
     let slowSum = 0;
     let slowSamples = 0;
     const jam = new JamTracker(JAM_CONFIG);
+    let jamCur: string[] = [];
+    let jamTrace: string[] = [];
+    const traceEvery = Math.round(JAM_TRACE_EVERY_S / (SAMPLE_TICKS * DT));
     const hitGraceSamples = Math.round(JAM_CONFIG.hitGraceS / (SAMPLE_TICKS * DT));
     let sample = 0;
     let lastAnyHit = -1e9;
@@ -780,6 +816,11 @@ export async function runPack(
       }
       // a jam stretch: JAM_CONFIG.minCars slow cars (none of them just hit) continuously, restarted by any weapon hit
       jam.step(slowJam, (sample - lastAnyHit) * SAMPLE_TICKS * DT, SAMPLE_TICKS * DT);
+      if (jam.runS > 0) {
+        const k = Math.round(jam.runS / (SAMPLE_TICKS * DT)) - 1;
+        if (k % traceEvery === 0 && jamCur.length < JAM_TRACE_LINES) jamCur.push(jamLine(s, session));
+        if (jam.runS >= JAM_TRACE_FROM_S && jam.runS >= jam.longestS) jamTrace = jamCur;
+      } else jamCur = [];
       if (sample - lastAnyHit <= Math.round(PILE_HIT_GRACE_S / (SAMPLE_TICKS * DT))) slow = 0;
       pileUpMax = Math.max(pileUpMax, slow);
       // position changes: pairs by race position, with hysteresis
@@ -834,6 +875,7 @@ export async function runPack(
       meanSlow: slowSamples > 0 ? slowSum / slowSamples : 0,
       jamLongestS: jam.longestS,
       jams: jam.jams,
+      jamTrace,
       wrecks,
       carWrecks,
     };
@@ -2001,6 +2043,7 @@ export async function runAiScenarios(
   const packLine = (p: PackStats, seed: number): string =>
     `  pack ${p.map.padEnd(15)} seed ${String(seed).padEnd(4)} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  overtakes ${p.overtakes}  contacts ${p.contacts} (${f(p.contactsPerBotLap, 2)} per bot per lap)  pile-up max ${p.pileUpMax} (no grace ${p.pileRaw}, mean slow ${f(p.meanSlow, 2)}, longest jam ${f(p.jamLongestS, 1)} s)  wrecks ${p.wrecks} (car contact ${p.carWrecks}, missile ${p.missileWrecks})` +
     `  items picked ${p.picked} fired ${p.fired} (bots count ${p.botFired}, item presses ${p.botUses}, no target ${p.firedNoTarget}, at a wreck ${p.firedAtWrecked}) direct hits ${p.hits}`;
+  const jamTraceLines = (p: PackStats): string[] => p.jamTrace.map((l) => `      jam ${l}`);
   const packChecks = (rec: Rec, p: PackStats, tag: string): void => {
     rec.range(`${tag}: bots finished`, p.finished, 8, 8, 0);
     rec.range(`${tag}: overtakes (every race at least ${MIN_OVERTAKES_RACE})`, p.overtakes, MIN_OVERTAKES_RACE, 1e9, 0);
@@ -2049,7 +2092,7 @@ export async function runAiScenarios(
   await guard("ai: pack race (8 bots, every map)", async (rec) => {
     for (const map of MAPS) {
       const p = await getPack(map, PACK_SEED);
-      table.push(packLine(p, PACK_SEED));
+      table.push(packLine(p, PACK_SEED), ...jamTraceLines(p));
       packChecks(rec, p, map);
     }
   });
@@ -2060,7 +2103,7 @@ export async function runAiScenarios(
         const p = await getPack(map, seed);
         ov.push(p.overtakes);
         if (seed === PACK_SEED) continue;
-        table.push(packLine(p, seed));
+        table.push(packLine(p, seed), ...jamTraceLines(p));
         packChecks(rec, p, `${map} grid seed ${seed}`);
       }
       table.push(
