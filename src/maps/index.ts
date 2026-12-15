@@ -2,6 +2,7 @@
 import { BRANCH_TEST } from "./branchTest";
 import { CANAL_QUARTER, CANAL_QUARTER_ROAD_SPEC } from "./canalQuarter";
 import { CITY_TEST } from "./cityTest";
+import { CONTAINER_PORT, CONTAINER_PORT_ROAD_SPEC } from "./containerPort";
 import { CITY_TEST_NIGHT } from "./cityTestNight";
 import { NYC_LANDMARKS } from "./nycLandmarks";
 import { JUMP_TEST } from "./jumpTest";
@@ -25,6 +26,7 @@ export const MAPS: readonly MapDefinition[] = [
   SKYLINE_LOOP,
   FROSTLINE_PASS,
   STOCKHOLM,
+  CONTAINER_PORT,
 ];
 
 /** Road DSL specs of the maps built with roadDsl, by map id (unit: checks run widthProblems on each). */
@@ -37,6 +39,7 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [STOCKHOLM.id]: STOCKHOLM_ROAD_SPEC,
   [TRAINING_GROUNDS.id]: TRAINING_GROUNDS_ROAD_SPEC,
   [THAMES_REACH.id]: THAMES_ROAD_SPEC,
+  [CONTAINER_PORT.id]: CONTAINER_PORT_ROAD_SPEC,
 };
 
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */

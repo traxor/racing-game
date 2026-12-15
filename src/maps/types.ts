@@ -162,6 +162,58 @@ export interface CitySpec {
    *  rust red, salmon, cream) in the old town, cream / grey / buff plaster and some brick elsewhere, copper and black
    *  tin roofs. */
   palette?: "default" | "stockholm" | "newyork";
+  /** v31 Container Port: stacks of shipping containers (solid, AI-aware boxes) and the harbour decor (cranes, ships). */
+  containers?: CityContainers;
+}
+
+/** Colour family of a block of containers (original colours, no shipping-line liveries). */
+export type ContainerPalette = "red" | "blue" | "green" | "orange" | "grey" | "teal" | "mixed";
+
+/** A rectangle of the yard filled with rows of stacked containers (src/track/containerYard.ts). */
+export interface CityContainerBlock {
+  rect: WorldRect;
+  /** The containers' long axis: "x" or "z". */
+  axis: "x" | "z";
+  /** Stack height range in containers (levels, 1..6). */
+  levels: [number, number];
+  palette: ContainerPalette;
+}
+
+/** A gantry crane on a quay or over a yard (static look; the moving crane of a world event is its own object). */
+export interface ContainerCrane {
+  x: number;
+  z: number;
+  /** Radians, 0 = +Z: the direction the boom points (over the ship or the stacks). */
+  heading: number;
+  kind: "quay" | "yard";
+  /** Yard gantries: half the distance between the legs, metres (default 10.5). */
+  halfSpan?: number;
+}
+
+/** A ship at a quay, seen as a hull silhouette with a deck load of containers. */
+export interface ContainerShip {
+  x: number;
+  z: number;
+  /** Radians, 0 = +Z: the bow direction. */
+  heading: number;
+  length: number;
+  beam: number;
+  /** Hull colour (sRGB 0..1). */
+  hull: [number, number, number];
+}
+
+export interface CityContainers {
+  blocks: CityContainerBlock[];
+  /** Metres between a road's edge and the nearest container. */
+  gap: number;
+  /** Containers further than this from the road are not built, metres. Default 40. */
+  reach?: number;
+  /** Containers per bay along the short axis (a bay shares its height). Default 4. */
+  bay?: number;
+  cranes?: ContainerCrane[];
+  ships?: ContainerShip[];
+  /** Parked straddle carriers (world x / z / heading). */
+  carriers?: { x: number; z: number; heading: number; loaded?: boolean }[];
 }
 
 /** A generic building from map data: an oriented box (heading 0 = +Z; halfWidth across, halfDepth along). */
@@ -570,7 +622,7 @@ export type PhaseChange =
       lateralFrom: number;
       lateralTo: number;
       branch?: string;
-      prop?: "cones" | "barrier" | "debris";
+      prop?: "cones" | "barrier" | "debris" | "container";
     }
   /** Re-open the lane an earlier phase closed (`ref` = that phase's id). */
   | { kind: "openLane"; ref: string }

@@ -40,6 +40,7 @@ import type { CityBlockade, CityLayout, CityProp } from "../track/City";
 import { cityLampLightMap, lampSources, LED_LAMP_COLOR } from "../track/lampLightMap";
 import type { TrackLayout } from "../track/TrackLayout";
 import { CityFacadePlugin } from "./CityFacadePlugin";
+import { buildContainerYard } from "./ContainerYard";
 import { buildLandmarks } from "./Landmarks";
 import type { LandmarkRender } from "./Landmarks";
 import {
@@ -188,7 +189,8 @@ export async function buildCity(
       layout.streets.length +
       layout.props.length +
       layout.parks.length +
-      layout.fountains.length ===
+      layout.fountains.length +
+      (layout.containers?.length ?? 0) ===
       0 &&
       channels.length === 0 &&
       !map.terrain.land)
@@ -535,6 +537,24 @@ export async function buildCity(
       register,
     });
     progress(0.55);
+  }
+
+  // ---------------------------------------------------------------- container yard (CitySpec.containers, scenery/ContainerYard.ts)
+  if (map.city?.containers && (layout.containers?.length ?? 0) > 0) {
+    await pause();
+    await buildContainerYard({
+      scene,
+      bays: layout.containers!,
+      spec: map.city.containers,
+      ground,
+      waterLevel: map.terrain.waterLevel,
+      pause,
+      pbr,
+      ownTexture: (t) => textures.push(t),
+      register,
+      low,
+      progress: (f) => progress(0.55 * f),
+    });
   }
 
   const nightMats = {

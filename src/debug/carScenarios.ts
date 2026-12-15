@@ -421,6 +421,7 @@ export const BALANCE_MAPS = [
   "skyline-loop",
   "frostline-pass",
   "stockholm",
+  "container-port",
 ] as const;
 /** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
 type BalanceMap = (typeof BALANCE_MAPS)[number] | "rain-test";
@@ -436,6 +437,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "skyline-loop": 81,
   "frostline-pass": 83,
   stockholm: 80,
+  "container-port": 51,
   "rain-test": 60,
 };
 /** Under fire: one direct missile hit (from behind, like a chasing missile) at each of these fractions of the reference

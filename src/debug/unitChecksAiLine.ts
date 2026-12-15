@@ -44,6 +44,7 @@ const REFERENCE_LAP: Record<string, Record<CarClassId, number>> = {
   "skyline-loop": { striker: 80.25, bulwark: 83.1, wasp: 79.6, lance: 82.55 },
   "frostline-pass": { striker: 81.8, bulwark: 84.85, wasp: 81.7, lance: 84.65 },
   stockholm: { striker: 79.1, bulwark: 81.45, wasp: 78.15, lance: 81.95 },
+  "container-port": { striker: 45, bulwark: 46, wasp: 44, lance: 46.5 }, // between the bot-predicted lap and the limit autopilot (50.95 / 52.5 / 50.05 / 52.5 s): the autopilot follows the centreline of the wide sweepers
 };
 
 async function withTracks(ctx: UnitContext, fn: (mapId: string, track: Track) => void): Promise<void> {

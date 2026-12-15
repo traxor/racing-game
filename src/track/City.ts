@@ -15,6 +15,8 @@ import { hashString } from "./Terrain";
 import { snapBuildingFaces } from "./buildingSnap";
 import { landmarkBoxes } from "./landmarks";
 import type { LandmarkBox } from "./landmarks";
+import { bayHeight, buildContainerYardGen } from "./containerYard";
+import type { ContainerBay } from "./containerYard";
 
 export type BuildingStyle = CitySpec["districts"][number]["style"];
 
@@ -131,6 +133,9 @@ export interface CityLayout {
   landmarks: LandmarkSpec[];
   /** The collider boxes of every landmark (`landmarkBoxes(spec)`) with their ground height. */
   landmarkBoxes: CityLandmarkBox[];
+  /** CitySpec.containers: the bays of stacked shipping containers (src/track/containerYard.ts; solid boxes, drawn by
+   *  src/scenery/ContainerYard.ts). Absent on maps without containers. */
+  containers?: ContainerBay[];
   /** Maps with explicit footprints: how many were given, kept and dropped (diagnostics). */
   footprintStats?: {
     total: number;
@@ -455,6 +460,15 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
   for (const spec of layout.landmarks)
     for (const b of landmarkBoxes(spec)) layout.landmarkBoxes.push({ ...b, y: dryGround(b) });
   const landmarkGround: GroundBox[] = layout.landmarkBoxes;
+
+  // ---------------------------------------------------------------- container stacks (CitySpec.containers)
+  if (city.containers && city.containers.blocks.length > 0) {
+    layout.containers = yield* buildContainerYardGen(
+      city.containers,
+      { distanceToRoad: q.distanceToRoad, groundHeight: q.groundHeight, wet },
+      seed ^ 0x2c1b3c6d,
+    );
+  }
 
   // ---------------------------------------------------------------- buildings
   const rngB = stage(0);
@@ -864,6 +878,17 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
       heading: b.heading,
       height: b.height,
       style: "midrise" as const,
+      seed: 0,
+    })),
+    ...(layout.containers ?? []).map((b) => ({
+      x: b.x,
+      y: b.y,
+      z: b.z,
+      halfWidth: b.halfWidth,
+      halfDepth: b.halfDepth,
+      heading: b.heading,
+      height: bayHeight(b),
+      style: "warehouse" as const,
       seed: 0,
     })),
   ];

@@ -20,6 +20,7 @@ import type { Spot } from "../types";
 import { blockedField, computeBoundaryGen } from "./Boundary";
 import { buildCityLayoutGen, FOUNTAIN_RIM_HEIGHT } from "./City";
 import type { CityLayout } from "./City";
+import { bayHeight } from "./containerYard";
 import type { BoundaryContour, BoundarySource } from "./Boundary";
 import { generateCheckpoints } from "./Checkpoints";
 import { allPickupPlacements } from "./placements";
@@ -41,7 +42,16 @@ import { TunnelBuilder } from "./TunnelBuilder";
 import { capHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
 import type { TrackVisuals } from "./TrackBuilder";
 import type { BranchInfo, Checkpoint, NearestResult, RampPose, SolidObstacle, TrackLayout } from "./TrackLayout";
-import { arcOfLap, barriersWithGaps, branchLengthProblem, branchProblem, buildBranch, forkBarrierCuts, mapToLap, pairGates } from "./branches";
+import {
+  arcOfLap,
+  barriersWithGaps,
+  branchLengthProblem,
+  branchProblem,
+  buildBranch,
+  forkBarrierCuts,
+  mapToLap,
+  pairGates,
+} from "./branches";
 import type { BranchRoute } from "./branches";
 import { RoadNet } from "./RoadNet";
 import { newHit, roadSurfaceHeight, TrackSpline, WAYPOINT_STEP } from "./TrackSpline";
@@ -172,7 +182,14 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
     heights = new Float32Array(0);
   } else if (!heights) {
     heights = yield* scaled(
-      terrainHeightsGen(map.terrain, spline, bridges, hashString(map.id), map.tunnels, branches.length > 0 ? net : undefined),
+      terrainHeightsGen(
+        map.terrain,
+        spline,
+        bridges,
+        hashString(map.id),
+        map.tunnels,
+        branches.length > 0 ? net : undefined,
+      ),
       0.02,
       0.3,
     );
@@ -217,7 +234,10 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
   const boundary = yield* scaled(cachedBoundary(map.id, boundarySrc, map.boundary.distance), 0.3, 0.45);
   const cell = tiled ? tiled.nearCell : map.terrain.size / (Math.max(2, Math.round(map.terrain.resolution)) - 1);
   const pt: PlacementTrack = {
-    waypoints: branches.length > 0 ? [...waypointsOf(spline), ...branches.flatMap((b) => waypointsOf(b.spline))] : waypointsOf(spline),
+    waypoints:
+      branches.length > 0
+        ? [...waypointsOf(spline), ...branches.flatMap((b) => waypointsOf(b.spline))]
+        : waypointsOf(spline),
     halfWidth: map.halfWidth,
     distanceToRoad,
     heightAt: ground,
@@ -352,21 +372,23 @@ export class Track implements TrackLayout {
       barriersWithGaps(map.barriers ?? true, sp.length, forkBarrierCuts(pre.branches)),
       this.terrain,
       {
-      gaps: this.rampGaps,
-      lite: opts.lite,
-      colliders: opts.colliders,
-      boundary: {
-        contours: this.boundary,
-        height: map.boundary.height ?? 8,
-        outward: pre.blocked,
-        buildings: pre.city?.buildings,
-        blockades: pre.city?.blockades,
-      },
-      kerbStyle: map.city ? "curb" : "rumble",
-      deferWalls: deferColliders,
-      surfaces: this.surfaces,
-      chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
-      roadLooks: map.roadLooks,
+        gaps: this.rampGaps,
+        lite: opts.lite,
+        colliders: opts.colliders,
+        boundary: {
+          contours: this.boundary,
+          height: map.boundary.height ?? 8,
+          outward: pre.blocked,
+          buildings: pre.city?.containers?.length
+            ? [...pre.city.buildings, ...pre.city.containers]
+            : pre.city?.buildings,
+          blockades: pre.city?.blockades,
+        },
+        kerbStyle: map.city ? "curb" : "rumble",
+        deferWalls: deferColliders,
+        surfaces: this.surfaces,
+        chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
+        roadLooks: map.roadLooks,
       },
     );
     this.visuals = this.builder.visuals;
@@ -442,6 +464,18 @@ export class Track implements TrackLayout {
           halfAlong: b.halfDepth,
           heading: b.heading,
           height: b.height,
+        });
+      // container bays (CitySpec.containers): one solid box per bay, drawn by scenery/ContainerYard.ts
+      for (const b of layout.containers ?? [])
+        this.obstacles.push({
+          kind: "building",
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          radius: b.halfWidth,
+          halfAlong: b.halfDepth,
+          heading: b.heading,
+          height: bayHeight(b),
         });
       // fountains: a round basin is a cylinder collider (a "rock" without halfAlong: ObstacleColliders builds a vertical
       // cylinder of `radius`, ai/Hazards a circle of `radius`), after the buildings

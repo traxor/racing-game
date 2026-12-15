@@ -13,6 +13,7 @@ export type TrackId =
   | "skyline-loop"
   | "frostline-pass"
   | "stockholm"
+  | "container-port"
   | "menu";
 export const RACE_TRACKS: TrackId[] = [
   "test-oval",
@@ -22,6 +23,7 @@ export const RACE_TRACKS: TrackId[] = [
   "skyline-loop",
   "frostline-pass",
   "stockholm",
+  "container-port",
 ];
 export const ALL_TRACKS: TrackId[] = [...RACE_TRACKS, "menu"];
 
@@ -464,6 +466,47 @@ export const STYLES: Record<TrackId, MusicStyle> = {
       mix: { pad: 1.2, arp: 1.1, power: 0.7, master: 0.9 },
     }),
   },
+  // Container Port: overcast harbour industrial, D# minor, 134 bpm, driving offbeat bass, gated arp and galloping power chords.
+  "container-port": {
+    id: "container-port",
+    kind: "race",
+    bpm: 134,
+    tonic: 3,
+    mode: "minor",
+    seed: 7741,
+    progressions: [
+      [0, 5, 3, 4],
+      [0, 6, 5, 4],
+      [0, 3, 5, 6],
+    ],
+    chordBars: 1,
+    plan: RACE_PLAN_32,
+    drums: "rock",
+    swing: 0,
+    bass: "offbeat",
+    arp: "gated",
+    power: "gallop",
+    padRhythm: "long",
+    leadCells: [c2, c5, c6],
+    leadGlide: false,
+    leadLow: 69,
+    leadHigh: 90,
+    sound: sound({
+      kickPitch: 150,
+      kickBody: 50,
+      kickDecay: 0.3,
+      snareTone: 200,
+      bassCutoff: 560,
+      bassDrive: 3,
+      padClosed: 650,
+      padOpen: 4200,
+      arpCutoff: 2200,
+      reverbSeconds: 2.6,
+      reverbDamp: 0.55,
+      duck: { bass: 0.6, pad: 0.55, power: 0.25 },
+      mix: { power: 1.0, pad: 1.0, perc: 1.2, master: 0.9 },
+    }),
+  },
   // Menu theme: calm and atmospheric with a pulse, D dorian, 92 bpm, single stem.
   menu: {
     id: "menu",
@@ -564,6 +607,8 @@ export function trackIdForMap(mapId: string): TrackId {
       return "frostline-pass";
     case "stockholm":
       return "stockholm";
+    case "container-port":
+      return "container-port";
     default:
       return "test-oval";
   }
