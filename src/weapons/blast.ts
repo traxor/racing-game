@@ -179,4 +179,5 @@ export function detonate(
   ctx.particles?.explosion(at, B.fxScale, struck?.velocity ?? null);
   ctx.explosionAt(at, struck, B.fxScale);
   if (B.ice) ctx.breakIce(at, B.ice, B.iceOwner ?? ctx.cars.indexOf(owner));
+  ctx.worldBlast?.(at, B.radius, B.hit?.hp ?? TUNING.world.rockfall.blastHpDefault, B.source ?? ctx.cars.indexOf(owner));
 }

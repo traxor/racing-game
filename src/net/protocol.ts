@@ -581,7 +581,7 @@ export function isNetWrap(x: unknown): x is [number, number, number] {
 }
 
 /** Kinds of a damage event, by wire code (`dmg.k` is the index; append only). */
-export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water", "fall"] as const;
+export const DMG_KINDS = ["missile", "rocket", "crash", "bullet", "spikes", "water", "fall", "world"] as const;
 export type NetDmgKind = (typeof DMG_KINDS)[number];
 
 /** The wire code of a damage kind. */
@@ -679,7 +679,42 @@ export type NetEvent =
   /** v23: racer `car` threw its Grapple bolt (the launch thump); `m` = NET_GRAPPLE_MODES code. */
   | { type: "grapple"; tick: number; car: number; m: number }
   /** v23: a Chain shot wrapped racer `car` (the clank and the sparks at the rear wheels; `at` = where the chain struck). */
-  | { type: "chainWrap"; tick: number; car: number; at: [number, number, number] };
+  | { type: "chainWrap"; tick: number; car: number; at: [number, number, number] }
+  /**
+   * v31 (additive, world hazards): racer `car` was wrecked by a scheduled world event (`s` 0: event `i` of the map's `events`: a
+   * train, aircraft, bridge leaf or container) or by a falling boulder (`s` 1: zone `i` of the map's `rockfall`; `o` = the racer
+   * whose blast triggered the fall, absent = nobody). The state of the world itself is never sent: it is a function of
+   * `raceStart.worldSeed` and the tick.
+   */
+  | { type: "worldHit"; tick: number; car: number; s: 0 | 1; i: number; o?: number }
+  /** v31: a blast by racer `o` (-1 nobody) triggered a fall of rockfall zone `zone` at `at` (the fall itself is in the snapshot's `rocks` list). */
+  | { type: "rockfall"; tick: number; zone: number; o: number; at: [number, number, number] };
+
+/**
+ * v31: a rockfall that is not purely the schedule's: `[zone, startTick, owner, shatteredMask]`. A blast-triggered fall (owner = the
+ * racer, -1 for a debug fall) and any scheduled fall with a shattered boulder are listed while live; every other fall is a pure
+ * function of the world seed (race/Rockfall.ts).
+ */
+export type NetRock = [number, number, number, number];
+
+/** Is `x` a well-formed NetRock (4 finite integers, a sane zone and mask)? */
+export function isNetRock(x: unknown): x is NetRock {
+  if (!Array.isArray(x) || x.length !== 4 || !x.every(isFiniteNum)) return false;
+  const [zone, startTick, owner, mask] = x as number[];
+  return (
+    Number.isInteger(zone) &&
+    Number.isInteger(startTick) &&
+    Number.isInteger(owner) &&
+    Number.isInteger(mask) &&
+    zone! >= 0 &&
+    zone! < 64 &&
+    startTick! >= 0 &&
+    owner! >= -1 &&
+    owner! < MAX_PLAYERS + 8 &&
+    mask! >= 0 &&
+    mask! < 1 << 12
+  );
+}
 
 /** Grapple modes by wire code (append only). */
 export const NET_GRAPPLE_MODES = ["harpoon", "anchor", "miss"] as const;
@@ -730,6 +765,8 @@ export interface NetSnapshot {
   hazards: NetHazard[];
   /** The holes in the ice (live ones plus recent scars; [] on maps without a frozen lake). Protocol v7. */
   holes: NetHole[];
+  /** v31 (additive): the live rockfalls the schedule alone does not give (blast-triggered ones, shattered boulders); absent while none. */
+  rocks?: NetRock[];
   /** v31 WP4a: the course phases that have started, in order (absent while none; a late joiner's way in). Additive. */
   phases?: string[];
   /** v23: the live tethers and the ones that just broke (absent while there is none; see NetTether). */
@@ -760,6 +797,8 @@ export type ServerMessage =
       startTick: number;
       /** Seed of the start-grid shuffle (the server's RaceSession used it; clients only render server poses). */
       gridSeed: number;
+      /** v31 (additive): the seed of the world events' schedules and rockfalls (derived from the race's rng seed); absent from a server that predates them. */
+      worldSeed?: number;
       /** The answer to a `spectate` request: the race is already running (`startTick` = the server's tick now) and the
        *  receiver is no racer of it. Additive: absent in a normal race start. */
       spectate?: true;

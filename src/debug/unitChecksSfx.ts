@@ -468,6 +468,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["rain-test", "cityDay"],
       ["long-test", "forest"],
       ["thames-reach", "cityDay"],
+      ["events-test", "test"],
       ["branch-test", "test"],
       ["long-haul", "forest"],
       ["training-grounds", "test"],

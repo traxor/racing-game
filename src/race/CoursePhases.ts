@@ -142,6 +142,21 @@ export class CoursePhases {
     return out;
   }
 
+  /** The reverse of `fire` for a repeating event (a bascule bridge that closes and reopens the road): ends the phases an `event` trigger of
+   *  this id started. Returns the phase ids ended. Idempotent. */
+  release(eventId: string): string[] {
+    const out: string[] = [];
+    for (const s of this.specs) {
+      if (s.trigger.kind !== "event" || s.trigger.id !== eventId) continue;
+      const i = this.started.indexOf(s.id);
+      if (i >= 0) {
+        this.started.splice(i, 1);
+        out.push(s.id);
+      }
+    }
+    return out;
+  }
+
   effects(): PhaseEffects {
     return this.started.length === 0 ? NO_PHASE_EFFECTS : effectsOf(this.specs, this.started, this.pieceOf);
   }
