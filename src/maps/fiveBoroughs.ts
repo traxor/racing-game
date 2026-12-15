@@ -502,8 +502,8 @@ function freightTrain(
       { x: pose.x - dx * RAIL_HALF_M, z: pose.z - dz * RAIL_HALF_M },
       { x: pose.x + dx * RAIL_HALF_M, z: pose.z + dz * RAIL_HALF_M },
     ],
-    speedMs: 22,
-    consist: { locomotives: 1, wagons: 6, style: "freight" },
+    speedMs: 28,
+    consist: { locomotives: 1, wagons: 4, style: "freight" },
     schedule,
     warnS: 6,
     lethal: true,
@@ -512,8 +512,8 @@ function freightTrain(
 }
 
 const EVENTS: WorldEventSpec[] = [
-  freightTrain("freight-water", wpArc("dWash2") + 160, 20, { periodS: 42, offsetS: 18, jitterS: 2 }),
-  freightTrain("freight-wash", wpArc("dWash2") + 460, -40, { periodS: 48, offsetS: 33, jitterS: 2 }),
+  freightTrain("freight-water", wpArc("dWash2") + 168, 0, { periodS: 60, offsetS: 18, jitterS: 2 }),
+  freightTrain("freight-wash", wpArc("dWash2") + 448, 0, { periodS: 66, offsetS: 40, jitterS: 2 }),
 ];
 
 // ------------------------------------------------------------------ city

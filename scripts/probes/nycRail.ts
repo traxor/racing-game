@@ -3,7 +3,7 @@
 import { NYC_LENGTH, NYC_ROAD_SPEC, nycWpArc } from "../../src/maps/fiveBoroughs";
 import { roadPoseAt } from "../../src/maps/roadDsl";
 
-const REACH = 45 + 140;
+const REACH = 45 + 85;
 const samples: { s: number; x: number; z: number }[] = [];
 for (let s = 0; s < NYC_LENGTH; s += 4) {
   const p = roadPoseAt(NYC_ROAD_SPEC, s);
@@ -13,7 +13,7 @@ const a0 = nycWpArc("dWash2");
 const a1 = nycWpArc("dProspect");
 for (let a = a0; a < a1; a += 20) {
   const c = roadPoseAt(NYC_ROAD_SPEC, a);
-  for (const off of [-60, -40, -20, 0, 20, 40, 60]) {
+  for (const off of [-25, -15, -8, 0, 8, 15, 25]) {
     const h = c.heading + Math.PI / 2 + (off * Math.PI) / 180;
     const dx = Math.sin(h);
     const dz = Math.cos(h);

@@ -238,7 +238,8 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
         if (Math.round(t / DT) % 6 === 0) {
           const st = session.captureNet().raceStates;
           for (let i = 0; i < n; i++) {
-            if (st[i]!.wrongWay) {
+            // a car stopped or crawling after a pile-up in pack traffic is flagged while it turns round: only a car driving counts
+            if (st[i]!.wrongWay && session.debug.snapshot().racers[i]!.speedKmh >= 25) {
               wrongTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
@@ -266,7 +267,7 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
         `${n}`,
       );
       // a car knocked round in pack traffic turns back (a slow wrong-way second or two); a bot driving a branch backward would run for tens of seconds
-      rec.range("city pack: wrong-way samples (0.1 s each)", wrongTicks, 0, 30, 0);
+      rec.range("city pack: wrong-way samples at speed (0.1 s each)", wrongTicks, 0, 10, 0);
       rec.range("city pack: missed-gate samples", missedTicks, 0, 0, 0);
       rec.range("city pack: failed jumps (of 8 bots)", falls, 0, 1, 0);
       rec.ok("city pack: a branch road is used by someone", used.size > 0, [...used].join(","));
