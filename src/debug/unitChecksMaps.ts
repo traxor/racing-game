@@ -783,6 +783,7 @@ export function mapSuites(): UnitSuite[] {
           "skyline-loop": 2,
           "frostline-pass": 2,
           stockholm: 2,
+          "iron-gorge": 2,
         };
         for (const [id, n] of Object.entries(counts))
           r.eq(`${id}: ${n} repair kit(s)`, ALL_MAPS.find((m) => m.id === id)?.repairKits?.length ?? 0, n);

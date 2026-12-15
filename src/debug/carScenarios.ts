@@ -421,6 +421,7 @@ export const BALANCE_MAPS = [
   "skyline-loop",
   "frostline-pass",
   "stockholm",
+  "iron-gorge",
   "thames-reach",
 ] as const;
 /** rain-test is not in the matrix (its city-test layout spreads the dry classes by 12%): it has its own wet-lap check. */
@@ -437,6 +438,7 @@ const REFERENCE_LAP: Record<BalanceMap, number> = {
   "skyline-loop": 81,
   "frostline-pass": 83,
   stockholm: 80,
+  "iron-gorge": 117,
   "thames-reach": 182,
   "rain-test": 60,
 };

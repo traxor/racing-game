@@ -22,6 +22,7 @@ import { runRespawnScenarios } from "./respawnScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
+import { runGorgeScenarios } from "./gorgeScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -134,6 +135,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["phases", runPhaseScenarios],
     // Mandatory jumps and force zones on the dev map jump-test ("jump:", "forces:").
     ["jump", runJumpScenarios],
+    // Iron Gorge: the broken bridge, the lap-2 quarry blast, trains and rockfall ("gorge:").
+    ["gorge", runGorgeScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
   ];

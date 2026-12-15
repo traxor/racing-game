@@ -24,7 +24,7 @@ const NAMED: [string, RoadSegment][] = [
   ["e1", { turn: -25, radius: 80 }],
   ["e2", { straight: 40 }],
   ["e3", { turn: 25, radius: 80 }],
-  ["cross1", { straight: 280 }], // level crossing 1
+  ["cross1", { straight: 310 }], // level crossing 1
   ["e5", { turn: 35, radius: 90 }],
   ["e6", { straight: 290 }],
   ["e7", { turn: -35, radius: 90 }],
@@ -35,7 +35,7 @@ const NAMED: [string, RoadSegment][] = [
   ["n1", { turn: -30, radius: 85 }],
   ["n2", { straight: 40 }],
   ["n3", { turn: 30, radius: 85 }],
-  ["n4", { straight: 134.1 }],
+  ["n4", { straight: 164.1 }],
   ["n5", { turn: 25, radius: 95 }],
   ["n6", { straight: 220 }],
   ["n7", { turn: -25, radius: 95 }],
@@ -46,12 +46,12 @@ const NAMED: [string, RoadSegment][] = [
   ["w1", { turn: -30, radius: 90 }],
   ["w2", { straight: 70 }],
   ["w3", { turn: 30, radius: 90 }],
-  ["w4", { straight: 60 }],
+  ["w4", { straight: 130 }],
   ["sb1", { turn: -160, radius: 40 }], // quarry switchback 1 (left)
   ["sbMid", { straight: 70 }],
   ["sb2", { turn: 160, radius: 40 }], // switchback 2 (right)
-  ["summit", { straight: 721.92 }], // the tunnel, then the jump straight
-  ["nwCorner", { turn: -90, radius: 70 }],
+  ["summit", { straight: 651.92 }], // the tunnel, then the jump straight
+  ["nwCorner", { turn: -90, radius: 100 }],
   // south leg (heading -180): the descent beside the trestle
   ["s1", { straight: 160 }],
   ["s2", { turn: 25, radius: 120 }],
@@ -82,9 +82,9 @@ function segStart(name: string): number {
 const segEnd = (name: string): number => segStart(name) + segLen(NAMED.find(([n]) => n === name)![1]);
 
 /** Landmarks of the lap, DSL arc length. */
-export const CROSS1 = segStart("cross1") + 140; // level crossing 1 (middle of its straight)
+export const CROSS1 = segStart("cross1") + 155; // level crossing 1 (middle of its straight)
 export const CROSS2 = segStart("cross2") + 100; // level crossing 2
-export const CROSS3 = segStart("cross3") + 120; // level crossing 3
+export const CROSS3 = segStart("cross3") + 50; // level crossing 3
 const LEDGE_FROM = segStart("w1");
 const SUMMIT = segStart("summit");
 export const TUNNEL_FROM = SUMMIT + 30;
@@ -92,6 +92,10 @@ export const TUNNEL_TO = SUMMIT + 150;
 /** The lip of the mandatory jump, 300 m on from the tunnel's exit (run-up >= 200 m), and the gap. */
 export const JUMP_LIP = SUMMIT + 450;
 export const JUMP_GAP = 28;
+
+/** Train speeds, m/s: the freight is long and slow, the passenger short and fast. */
+const FREIGHT_SPEED = 25;
+const PASSENGER_SPEED = 50;
 
 /** Lap distance (from the start line) of DSL arc length s. */
 const lap = (s: number): number => (((s - START_S) % LENGTH) + LENGTH) % LENGTH;
@@ -141,11 +145,10 @@ export const IRON_GORGE_ROAD_SPEC: RoadSpec = {
     [SUMMIT + 300, 38.5],
     [SUMMIT + 360, 36.5],
     [SUMMIT + 560, 36.5],
-    [SUMMIT + 700, 34],
-    [segStart("nwCorner"), 31],
-    [segStart("s1"), 28],
-    [segStart("trestle"), 20],
-    [segStart("s7"), 10],
+    [segStart("nwCorner"), 36.5],
+    [segStart("s1"), 36],
+    [segStart("trestle"), 24],
+    [segStart("s7"), 12],
     [segStart("swCorner"), 8.6],
     [LENGTH - 60, 8],
   ],
@@ -170,36 +173,81 @@ const offset = (s: number, along: number, lateral: number): [number, number] => 
   ];
 };
 
+/** Catmull-Rom through the waypoints, resampled about every `step` metres (a smooth rail: a train follows a polyline). */
+function smoothLine(pts: readonly [number, number][], step: number): [number, number][] {
+  const out: [number, number][] = [];
+  const g = (i: number): [number, number] => pts[Math.max(0, Math.min(pts.length - 1, i))]!;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = g(i - 1);
+    const p1 = g(i);
+    const p2 = g(i + 1);
+    const p3 = g(i + 2);
+    const n = Math.max(1, Math.round(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const c = (a: number, b: number, cc: number, d: number): number =>
+        0.5 * (2 * b + (-a + cc) * t + (2 * a - 5 * b + 4 * cc - d) * t2 + (-a + 3 * b - 3 * cc + d) * t3);
+      out.push([c(p0[0], p1[0], p2[0], p3[0]), c(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(pts[pts.length - 1]!);
+  return out;
+}
+
+/** The same line shifted `off` metres to the left of its direction of travel (the second track of the double track). */
+function parallelLine(pts: readonly [number, number][], off: number): [number, number][] {
+  return pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)]!;
+    const b = pts[Math.min(pts.length - 1, i + 1)]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const l = Math.hypot(dx, dz) || 1;
+    // left of (dx, dz) in the x / z plane used by the road frame (right of heading h = (cos h, -sin h))
+    return [p[0] - (dz / l) * off, p[1] + (dx / l) * off] as [number, number];
+  });
+}
+
 /** The railway line, world (x, z) metres, in the trains' direction of travel: out of the town station (north of the town
  *  straight, inside the loop), across the valley road (crossing 1) to the south side, round the outside of the south-east
- *  corner, back across the road (crossing 2) into the loop, up the inside of the north-east corner, out across the north edge
- *  (crossing 3) and into a rock tunnel in the cliffs. Used by the world events (trains) and the scenery (track bed, rails). */
-export const RAIL_LINE: [number, number][] = [
-  beside(60, -75),
-  beside(200, -62),
-  offset(CROSS1, -110, -48),
-  offset(CROSS1, -45, -24),
-  beside(CROSS1, 0),
-  offset(CROSS1, 45, 24),
-  offset(CROSS1, 130, 52),
-  beside(segStart("e8") + 60, 62),
-  beside(segStart("seCorner") + 10, 66),
-  beside(segStart("seCorner") + 90, 62),
-  offset(CROSS2, -130, 58),
-  offset(CROSS2, -50, 26),
-  beside(CROSS2, 0),
-  offset(CROSS2, 50, -26),
-  offset(CROSS2, 140, -64),
-  beside(segStart("n5") + 30, -72),
-  beside(segStart("n7") + 40, -78),
-  beside(segStart("neCorner") + 30, -80),
-  offset(CROSS3, -130, -64),
-  offset(CROSS3, -50, -26),
-  beside(CROSS3, 0),
-  offset(CROSS3, 50, 26),
-  offset(CROSS3, 120, 60),
-  offset(CROSS3, 220, 130),
-];
+ *  corner, back across the road (crossing 2) into the loop, across the loop to the north edge (crossing 3) and into a rock
+ *  tunnel in the cliffs. Used by the world events (trains) and the scenery (track bed, rails). Each crossing is near
+ *  perpendicular to the road. */
+export const RAIL_LINE: [number, number][] = smoothLine(
+  [
+    offset(CROSS1, -200, -105),
+    offset(CROSS1, -110, -75),
+    offset(CROSS1, -40, -45),
+    offset(CROSS1, -12, -15),
+    beside(CROSS1, 0),
+    offset(CROSS1, 12, 15),
+    offset(CROSS1, 40, 45),
+    offset(CROSS1, 110, 80),
+    beside(segStart("e8") + 80, 80),
+    beside(segStart("seCorner") + 50, 90),
+    beside(segEnd("seCorner") + 30, 85),
+    offset(CROSS2, -60, 75),
+    offset(CROSS2, -12, 45),
+    offset(CROSS2, -4, 15),
+    beside(CROSS2, 0),
+    offset(CROSS2, 4, -15),
+    offset(CROSS2, 12, -45),
+    offset(CROSS2, 70, -95),
+    beside(segStart("n6") + 60, -105),
+    offset(CROSS3, -230, -110),
+    offset(CROSS3, -110, -95),
+    offset(CROSS3, -30, -45),
+    offset(CROSS3, -8, -15),
+    beside(CROSS3, 0),
+    offset(CROSS3, 8, 15),
+    offset(CROSS3, 30, 45),
+    offset(CROSS3, 90, 110),
+  ],
+  12,
+);
+/** The second track of the passenger line, 6 m beside the first (the freight uses the first). */
+export const RAIL_LINE_2: [number, number][] = parallelLine(RAIL_LINE, 6);
 
 /** The gorge: the middle of the jump's gap, world x / z. */
 const GORGE = ((): { x: number; z: number } => {
@@ -207,6 +255,35 @@ const GORGE = ((): { x: number; z: number } => {
   return { x: p.x, z: p.z };
 })();
 const CLIFFS = beside(segStart("sb1"), 240);
+/** The road surface height at DSL arc length s (linear between the elevation keys: close enough for a cliff edge). */
+const roadY = (at_: number): number => {
+  const keys = spec.elevation ?? [];
+  let y = keys[0]?.[1] ?? 0;
+  for (let i = 0; i < keys.length - 1; i++) {
+    const [s0, y0] = keys[i]!;
+    const [s1, y1] = keys[i + 1]!;
+    if (at_ >= s0 && at_ <= s1) y = y0 + ((y1 - y0) * (at_ - s0)) / (s1 - s0);
+  }
+  return y;
+};
+/** A cliff polyline over the road range [from, to] (DSL arc length) on the side of the quarry cliffs, `edge` m beyond the road edge and
+ *  `rise` m above the road: the top edge the boulders of a rockfall zone start from. */
+function cliffLine(from: number, to: number, edge = 12, rise = 16): { x: number; z: number; y: number }[] {
+  const pts: { x: number; z: number; y: number }[] = [];
+  const n = Math.max(2, Math.ceil((to - from) / 12));
+  for (let i = 0; i <= n; i++) {
+    const s = from + ((to - from) * i) / n;
+    const l = beside(s, 1);
+    const r = beside(s, -1);
+    const side = Math.hypot(l[0] - CLIFFS[0], l[1] - CLIFFS[1]) < Math.hypot(r[0] - CLIFFS[0], r[1] - CLIFFS[1]) ? 1 : -1;
+    const [x, z] = beside(s, side * (spec.halfWidth! + edge));
+    pts.push({ x, z, y: roadY(s) + rise });
+  }
+  return pts;
+}
+/** The rockfall zones' road ranges (DSL arc length) on the quarry ledge. */
+const ROCK1 = [segStart("w1") + 10, segStart("w1") + 80] as const;
+const ROCK2 = [segStart("sbMid"), segEnd("sbMid")] as const;
 const SUMMIT_AT = beside(SUMMIT + 90, 15);
 
 export const IRON_GORGE: MapDefinition = {
@@ -271,6 +348,49 @@ export const IRON_GORGE: MapDefinition = {
           prop: "debris",
         },
       ],
+    },
+  ],
+  // trains on the one railway line (freight: long and slow on the first track, passenger: short and fast on the second), which crosses
+  // the road at three level crossings; timetable periods are tuned so a car meets one at a crossing on about half its laps
+  events: [
+    {
+      id: "freight-1",
+      kind: "train",
+      path: RAIL_LINE.map(([x, z]) => ({ x, z })),
+      speedMs: FREIGHT_SPEED,
+      consist: { locomotives: 2, wagons: 12, style: "freight" },
+      schedule: { periodS: 140, offsetS: 14, jitterS: 3 },
+      warnS: 7,
+      lethal: true,
+      crossings: [lap(CROSS1), lap(CROSS2), lap(CROSS3)],
+    },
+    {
+      id: "passenger-1",
+      kind: "train",
+      path: RAIL_LINE_2.map(([x, z]) => ({ x, z })),
+      speedMs: PASSENGER_SPEED,
+      consist: { locomotives: 1, wagons: 4, style: "passenger" },
+      schedule: { periodS: 75, offsetS: 40, jitterS: 3 },
+      warnS: 6,
+      lethal: true,
+      crossings: [lap(CROSS1), lap(CROSS2), lap(CROSS3)],
+    },
+  ],
+  // the quarry ledge: boulders fall from the cliffs on a timetable, and a blast near the cliff face brings a fall down too
+  rockfall: [
+    {
+      id: "rocks-ledge",
+      cliff: cliffLine(ROCK1[0], ROCK1[1]),
+      road: { from: lap(ROCK1[0]), to: lap(ROCK1[1]) },
+      schedule: { periodS: 45, offsetS: 22, jitterS: 3 },
+      triggerByBlast: true,
+    },
+    {
+      id: "rocks-hairpin",
+      cliff: cliffLine(ROCK2[0], ROCK2[1]),
+      road: { from: lap(ROCK2[0]), to: lap(ROCK2[1]) },
+      schedule: { periodS: 55, offsetS: 38, jitterS: 3 },
+      triggerByBlast: true,
     },
   ],
   boundary: {

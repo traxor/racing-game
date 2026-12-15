@@ -62,6 +62,7 @@ import { iceHoleSuites } from "./unitChecksIceHoles";
 import { respawnSuites } from "./unitChecksRespawn";
 import { worldSuites } from "./unitChecksWorld";
 import { worldEventSuites } from "./unitChecksWorldEvents";
+import { ironGorgeSuites } from "./unitChecksIronGorge";
 import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
@@ -1108,6 +1109,7 @@ export function unitSuites(): UnitSuite[] {
     ...respawnSuites(),
     ...worldSuites(),
     ...worldEventSuites(),
+    ...ironGorgeSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),
