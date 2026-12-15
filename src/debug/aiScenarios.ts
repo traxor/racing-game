@@ -46,12 +46,12 @@ import { GRAND_LAP_NAMES, grandClassOf, grandLapChecks, runGrandLap } from "./ai
 const DT = TUNING.sim.fixedDt;
 
 /** The map as the driving measurements (pace, clean laps, pack races) see it: the world's lethal events (trains, falling rock)
- *  are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
+ *  (and course phases such as the lap-2 lane closure) are off, like pickups and combat, so a lap time or a wreck count measures the driving. What the bots do WITH those hazards
  *  is measured on the map's own scenarios (`gorge:` bots meet trains and rockfall). Maps without such events are unchanged. */
 function drivingMap(id: string): MapDefinition {
   const map = getMap(id)!;
-  if (!map.events && !map.rockfall) return map;
-  return { ...map, events: undefined, rockfall: undefined };
+  if (!map.events && !map.rockfall && !map.phases) return map;
+  return { ...map, events: undefined, rockfall: undefined, phases: undefined };
 }
 
 const MAPS = [
