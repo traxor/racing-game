@@ -11,7 +11,7 @@
 //
 // Dev map for now (maps/index.ts DEV_MAPS): the rain, the Tower Bridge bascule and the A / B branches are later work
 // packages (docs/PLAN-v31-maps.md WP4b / WP5); THAMES_BRANCHES is generated here and used by them.
-import { buildRoad, filletPolyline, nearestArc, roadLength } from "./roadDsl";
+import { buildRoad, filletPolyline, halfWidthAt, nearestArc, roadLength, roadPoseAt } from "./roadDsl";
 import type { RoadSpec } from "./roadDsl";
 import {
   THAMES_BRIDGES,
@@ -22,6 +22,7 @@ import {
   THAMES_LAND,
   THAMES_LANDMARKS,
   THAMES_ROUTE,
+  THAMES_TUNNELS,
 } from "./thamesReachData";
 import type { ArcRange, BridgeSpec, CityFootprint, ItemRow, LandmarkSpec, MapDefinition, TrackPlacement } from "./types";
 
@@ -89,24 +90,61 @@ function simplifyRoute(tol: number): [number, number][] {
   return out;
 }
 
-const PTS = straightenNoise(simplifyRoute(4));
-const M = PTS.length;
+/** The least corner radius at the centreline, metres (unit: thames reach). Corners that would need less are smoothed away. */
+export const THAMES_MIN_RADIUS = 26;
+/** Waypoints whose position the landmarks and the start are fitted to: never moved by the corner repair. */
+const PROTECTED = ["start", "towerBridge", "tbRoad", "tbApproach"];
 
 /** Corner fillet radius from the turn angle at each point: gentle kinks of the street line sweep wide, junction corners are
  *  tight (a radius bigger than its legs allow is shrunk to fit: THAMES_FILLET_WARNINGS). */
-function radiusAt(i: number): number {
-  const a = PTS[(i - 1 + M) % M]!,
-    b = PTS[i]!,
-    c = PTS[(i + 1) % M]!;
+function radiusAt(pts: readonly (readonly [number, number])[], i: number): number {
+  const m = pts.length;
+  const a = pts[(i - 1 + m) % m]!,
+    b = pts[i]!,
+    c = pts[(i + 1) % m]!;
   const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
   const deg = Math.abs((((t * 180) / Math.PI + 540) % 360) - 180);
   return deg < 12 ? 220 : deg < 30 ? 90 : deg < 60 ? 45 : 26;
 }
 
-const FILLET = filletPolyline(
-  PTS,
-  PTS.map((_, i) => radiusAt(i)),
-);
+/** Fillets the polyline; while a corner is squeezed under THAMES_MIN_RADIUS by short legs (OSM junction zigzags, the
+ *  collapsed strip cuts) a point of it is dropped (the corner itself, else its neighbour on the shorter leg). */
+function repairCorners(start: [number, number][]): { pts: [number, number][]; fillet: ReturnType<typeof filletPolyline> } {
+  const keep = new Set(PROTECTED.map((n) => wp(n)).map((i) => `${THAMES_ROUTE[i]![0]},${THAMES_ROUTE[i]![1]}`));
+  const locked = (q: readonly [number, number]): boolean => keep.has(`${q[0]},${q[1]}`);
+  const pts = start.map((q) => [q[0], q[1]] as [number, number]);
+  for (let iter = 0; iter < 600; iter++) {
+    const fillet = filletPolyline(
+      pts,
+      pts.map((_, i) => radiusAt(pts, i)),
+    );
+    let worst = -1;
+    let worstR = Infinity;
+    for (const w of fillet.warnings) {
+      const m = /corner (\d+): radius ([\d.]+) shrunk to ([\d.]+)/.exec(w);
+      if (!m) continue;
+      const want = Number(m[2]);
+      const got = Number(m[3]);
+      if (want >= THAMES_MIN_RADIUS && got < THAMES_MIN_RADIUS && got < worstR) {
+        worst = Number(m[1]);
+        worstR = got;
+      }
+    }
+    if (worst < 0) return { pts, fillet };
+    const n = pts.length;
+    const prevLeg = Math.hypot(pts[worst]![0] - pts[(worst - 1 + n) % n]![0], pts[worst]![1] - pts[(worst - 1 + n) % n]![1]);
+    const nextLeg = Math.hypot(pts[worst]![0] - pts[(worst + 1) % n]![0], pts[worst]![1] - pts[(worst + 1) % n]![1]);
+    const order = [worst, prevLeg < nextLeg ? (worst - 1 + n) % n : (worst + 1) % n, prevLeg < nextLeg ? (worst + 1) % n : (worst - 1 + n) % n];
+    const victim = order.find((i) => !locked(pts[i]!));
+    if (victim === undefined) return { pts, fillet };
+    pts.splice(victim, 1);
+  }
+  throw new Error("thamesReach: corner repair did not converge");
+}
+
+const REPAIRED = repairCorners(straightenNoise(simplifyRoute(4)));
+const PTS = REPAIRED.pts;
+const FILLET = REPAIRED.fillet;
 const SEGMENTS = FILLET.segments;
 const LENGTH = roadLength(SEGMENTS);
 
@@ -219,6 +257,22 @@ export const THAMES_BRIDGE_ARCS = THAMES_BRIDGES.map(([x0, z0, x1, z1, name]) =>
   to: lap(arcAt(x1, z1)),
 }));
 
+// ------------------------------------------------------------------ tunnel, rain
+
+/** The Blackfriars Underpass / Upper Thames Street tunnel (the first covered stretch of the route; the 40 m stub after
+ *  Queen Victoria Street stays open). A concrete-portal tunnel: the builder's own cap
+ *  covers the arch over the flat city ground (a terrain mound over the road made a heightfield lump the bots hit). */
+const TUN = THAMES_TUNNELS[0]!;
+const TUN_FROM = arcAt(TUN[0], TUN[1]);
+const TUN_TO = arcAt(TUN[2], TUN[3]);
+
+/** Standing water: the Embankment gutters, under the Tooley Street viaducts and the low end of Westminster Bridge. */
+const PUDDLES: ArcRange[] = [
+  span(arcAfter("temple", -330), arcAfter("temple", -250)),
+  span(arcAfter("tooley2", 40), arcAfter("tooley2", 110)),
+  span(arcAfter("wmBridgeE", 20), arcAfter("wmBridgeE", 80)),
+];
+
 // ------------------------------------------------------------------ pickups
 
 /** Item rows about every 420 m along the lap (not on a bridge), 3-5 boxes wide. */
@@ -236,10 +290,10 @@ const ROWS = itemRows();
 
 // ------------------------------------------------------------------ city
 
-const FOOTPRINTS: CityFootprint[] = [];
+const ALL_FOOTPRINTS: CityFootprint[] = [];
 for (let i = 0; i < THAMES_FOOTPRINTS.length; i += 7) {
   const f = THAMES_FOOTPRINTS;
-  FOOTPRINTS.push({
+  ALL_FOOTPRINTS.push({
     x: f[i]!,
     z: f[i + 1]!,
     halfWidth: f[i + 2]!,
@@ -249,6 +303,28 @@ for (let i = 0; i < THAMES_FOOTPRINTS.length; i += 7) {
     style: THAMES_FOOTPRINT_STYLES[f[i + 6]!]!,
   });
 }
+
+/** Buildings the (simplified, filleted) road would run through are dropped: the generator cleared them from the raw OSM route. */
+const FOOTPRINTS: CityFootprint[] = (() => {
+  const samples: [number, number, number][] = [];
+  for (let d = 0; d < LENGTH; d += 3) {
+    const q = roadPoseAt(THAMES_ROAD_SPEC, d);
+    samples.push([q.x, q.z, halfWidthAt(THAMES_ROAD_SPEC.halfWidth ?? 7.5, THAMES_ROAD_SPEC.widths ?? [], d, LENGTH)]);
+  }
+  return ALL_FOOTPRINTS.filter((f) => {
+    const c = Math.cos(f.heading);
+    const sn = Math.sin(f.heading);
+    for (const [x, z, hw] of samples) {
+      if (Math.abs(x - f.x) > 120 || Math.abs(z - f.z) > 120) continue;
+      const dx = x - f.x;
+      const dz = z - f.z;
+      const u = dx * c - dz * sn;
+      const v = dx * sn + dz * c;
+      if (Math.hypot(Math.max(Math.abs(u) - f.halfWidth, 0), Math.max(Math.abs(v) - f.halfDepth, 0)) < hw + 2.5) return false;
+    }
+    return true;
+  });
+})();
 
 const LANDMARKS: LandmarkSpec[] = THAMES_LANDMARKS.filter((l) => !("skyline" in l)).map((l) => ({
   kind: l.kind,
@@ -295,20 +371,22 @@ export const THAMES_REACH: MapDefinition = {
   ],
   repairKits: [
     at(arcAfter("needle", 130), 3),
-    at(arcAfter("tooley3", 90), -3),
+    at(arcAfter("tooley3", 165), -3),
     at(arcAfter("stamford4", 10), 3),
-    at(arcAfter("whitehall2", 120), -3),
+    at(arcAfter("whitehall2", 40), -3),
   ],
   barriers: [],
   bridges: BRIDGES,
-  boundary: { distance: 5, wallWater: true },
+  tunnels: [{ ...span(TUN_FROM, TUN_TO), portal: "concrete" }],
+  surfaces: PUDDLES.map((r) => ({ ...r, kind: "puddle" as const })),
+  boundary: { distance: 5, wallWater: true, ranges: [{ ...span(TUN_FROM - 40, TUN_TO + 40), distance: 4 }] },
   city: {
     grid: { originX: 0, originZ: 0, angle: 0, cell: 130 },
     sidewalk: 3,
     districts: [],
     footprints: FOOTPRINTS,
-    landmarks: LANDMARKS,
-    palette: "default",
+    landmarks: [...LANDMARKS, ...THAMES_SKYLINE],
+    palette: "london",
     reach: 110,
     streetStubs: false,
   },
@@ -327,6 +405,7 @@ export const THAMES_REACH: MapDefinition = {
     envIntensityScale: 0.8,
     envFile: "/assets/env/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
     sun: { disc: 0.3, glare: 0.3 },
+    weather: { rain: { intensity: 0.7, wind: [2, -1], puddles: true, puddleDensity: 0.35 } },
   },
   terrain: {
     size: THAMES_HALF * 2,
@@ -347,3 +426,5 @@ export const THAMES_REACH: MapDefinition = {
 export const THAMES_FILLET_WARNINGS: readonly string[] = FILLET.warnings;
 export const THAMES_LENGTH = LENGTH;
 export { N as THAMES_ROUTE_POINTS };
+/** Points of the simplified, corner-repaired lap polyline. */
+export const THAMES_LAP_POINTS = PTS.length;

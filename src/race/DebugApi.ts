@@ -23,6 +23,7 @@ import type {
   RacerSnapshot,
   ResetOptions,
   Spot,
+  WorldEventDebug,
 } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { TetherSystem } from "./Tethers";
@@ -91,6 +92,8 @@ export interface DebugHost {
   /** Debug (v31 WP5): overrides the rain intensity (0..1) in the sim and the render, null = the map's own; returns the intensity now. */
   setRain(intensity: number | null): number;
   spectateState(): { active: boolean; target: number | null; candidates: number[] };
+  forceEvent(id: string): boolean;
+  worldEvents(): WorldEventDebug[];
   coursePhases(): ReturnType<DebugApi["coursePhases"]>;
   firePhase(id: string): string[];
   jumps(): JumpState[];
@@ -261,6 +264,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     spectateCycle: (dir) => host.spectateCycle(dir),
     setRain: (intensity) => host.setRain(intensity),
     spectateState: () => host.spectateState(),
+    forceEvent: (id) => host.forceEvent(id),
+    worldEvents: () => host.worldEvents(),
     coursePhases: () => host.coursePhases(),
     firePhase: (id) => host.firePhase(id),
     jumps: () => host.jumps(),

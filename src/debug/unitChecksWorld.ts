@@ -143,7 +143,7 @@ function jumpMaths(r: UnitRecorder): void {
 }
 
 function jumpDamage(r: UnitRecorder): void {
-  r.eq("DMG_KINDS stays append-only: fall is last", DMG_KINDS[DMG_KINDS.length - 1], "fall");
+  r.eq("DMG_KINDS stays append-only: fall is 6, world 7", DMG_KINDS.slice(6).join(","), "fall,world");
   r.eq("fall wire code", dmgKindCode("fall"), 6);
   r.eq("fall decodes", dmgKindFromCode(6), "fall");
   const hp = new CarHealth({ maxHealth: 100, armor: 1, partResist: 1 });
