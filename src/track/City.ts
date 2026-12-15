@@ -82,7 +82,13 @@ export type CityPropKind =
   | "streetSign"
   | "hydrant"
   | "hotdogCart"
-  | "carriage";
+  | "carriage"
+  | "bus"
+  | "blackCab"
+  | "phoneBox"
+  | "pillarBox"
+  | "dolphinLamp"
+  | "belisha";
 
 /** Decorative street furniture (no collider). */
 export interface CityProp {
@@ -1345,6 +1351,26 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
           if (q.distanceToRoad(x, z) > 7 && !wet(x, z) && clear(x, z, 1)) pushProp("carriage", x, z, Math.PI / 2, rngN);
         }
       }
+    }
+  }
+  // London palette: double-deckers and black cabs parked at the kerb, red phone boxes, pillar boxes, Belisha beacons, and
+  // dolphin lamp posts (their own stage, so other palettes' props are untouched)
+  if (city.palette === "london") {
+    const rngO = stage(12);
+    yield 0.96;
+    const kinds: (CityPropKind | null)[] = ["bus", "blackCab", "blackCab", "phoneBox", "pillarBox", "belisha", "dolphinLamp", "dolphinLamp", null];
+    for (let s = 26; s < q.length; s += 20) {
+      if (s % 256 < 20) yield undefined;
+      const side = rngO() < 0.5 ? 1 : -1;
+      const kind = kinds[Math.floor(rngO() * kinds.length)]!;
+      const jitter = rngO() * 8;
+      if (!kind) continue;
+      const f = q.frameAt(s + jitter);
+      const vehicle = kind === "bus" || kind === "blackCab";
+      const off = vehicle ? (kind === "bus" ? 1.6 : 1.3) : Math.max(1.3, sidewalk * 0.5);
+      const spot = roadSpot(s + jitter, side * (f.halfWidth + off), 1.5);
+      if (!spot) continue;
+      pushProp(kind, spot.x, spot.z, vehicle ? spot.heading + Math.PI / 2 : spot.heading, rngO);
     }
   }
   // no street furniture inside or right at a fountain's basin

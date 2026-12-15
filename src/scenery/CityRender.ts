@@ -49,6 +49,12 @@ import {
   benchTemplate,
   carriageTemplate,
   hotdogCartTemplate,
+  busTemplate,
+  blackCabTemplate,
+  phoneBoxTemplate,
+  pillarBoxTemplate,
+  dolphinLampTemplate,
+  belishaTemplate,
   hydrantTemplate,
   steamStackTemplate,
   streetSignTemplate,
@@ -279,6 +285,7 @@ export async function buildCity(
   // ---------------------------------------------------------------- facade materials + building id raster
   const stockholm = map.city?.palette === "stockholm";
   const newyork = map.city?.palette === "newyork";
+  const london = map.city?.palette === "london";
   await pause();
   const raster = buildingIdRaster(layout.buildings, low ? 1024 : 2048);
   await pause();
@@ -502,7 +509,7 @@ export async function buildCity(
       g = { brick: new Soup(), plaster: new Soup() };
       buildingBuckets.set(id, g);
     }
-    buildBuilding(facadeOf(b.style, stockholm, b.seed, newyork) === "brick" ? g.brick : g.plaster, b, !low, newyork);
+    buildBuilding(facadeOf(b.style, stockholm, b.seed, newyork, london) === "brick" ? g.brick : g.plaster, b, !low, newyork);
   }
   const reflectChunks: ReflectChunk[] = [];
   progress(0.5);
@@ -738,6 +745,12 @@ export async function buildCity(
     hydrant: { soup: hydrantTemplate, visible: VISIBLE.small },
     hotdogCart: { soup: hotdogCartTemplate, visible: VISIBLE.small },
     carriage: { soup: carriageTemplate, visible: VISIBLE.small },
+    bus: { soup: busTemplate, visible: VISIBLE.small },
+    blackCab: { soup: blackCabTemplate, visible: VISIBLE.small },
+    phoneBox: { soup: phoneBoxTemplate, visible: VISIBLE.small },
+    pillarBox: { soup: pillarBoxTemplate, visible: VISIBLE.small },
+    dolphinLamp: { soup: dolphinLampTemplate, visible: VISIBLE.small },
+    belisha: { soup: belishaTemplate, visible: VISIBLE.small },
   };
   progress(0.7);
   for (const [kind, per] of propBuckets) {
