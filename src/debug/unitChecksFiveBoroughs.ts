@@ -163,6 +163,19 @@ function crossings(r: UnitRecorder): void {
   r.ok(`the lap meets itself only with a deck between (${n} close pairs, smallest height gap ${worstGap.toFixed(1)} m)`, n === 0 || worstGap >= 6);
 }
 
+function freight(r: UnitRecorder): void {
+  const ev = FIVE_BOROUGHS.events ?? [];
+  r.eq("two freight trains", ev.map((e) => e.kind), ["train", "train"]);
+  const looks = FIVE_BOROUGHS.roadLooks ?? [];
+  for (const e of ev) {
+    const d = e.crossings[0]!;
+    r.ok(
+      `${e.id} crosses the road on the DUMBO cobbles (${d.toFixed(0)} m)`,
+      looks.some((l) => d >= l.from && d <= l.to),
+    );
+  }
+}
+
 function jump(r: UnitRecorder): void {
   const { lip, runUp, gap } = NYC_JUMP;
   r.range("jump: run-up (m)", runUp, TUNING.world.jump.minRunUpM, 400);
@@ -196,6 +209,7 @@ export function fiveBoroughsSuites(): UnitSuite[] {
     { name: "unit: five boroughs branches", run: branches },
     { name: "unit: five boroughs crossings", run: crossings },
     { name: "unit: five boroughs jump", run: jump },
+    { name: "unit: five boroughs freight crossings", run: freight },
     { name: "unit: five boroughs bridges", run: bridges },
   ];
 }

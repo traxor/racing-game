@@ -33,6 +33,7 @@ import type {
   CityFootprint,
   ControlPoint,
   ForceZoneSpec,
+  WorldEventSpec,
   ItemRow,
   LandmarkSpec,
   MapDefinition,
@@ -376,6 +377,7 @@ function itemRows(): ItemRow[] {
   for (let d = 260, k = 0; d < LENGTH - 200; d += 400, k++) {
     let a = d;
     for (const [d0, d1] of avoid) if (a > d0 && a < d1) a = d1 + 30;
+    if (out.length > 0 && a - out[out.length - 1]!.distance < 250) continue;
     out.push({ distance: a, count: 3 + (k % 3), spacing: 3 });
   }
   return out;
@@ -413,9 +415,38 @@ function steamStacks(): ForceZoneSpec[] {
 // ------------------------------------------------------------------ road looks (the DUMBO cobbles)
 
 const ROAD_LOOKS: RoadLookRange[] = [
-  { ...span(wpArc("dAdams"), wpArc("dWater")), look: "cobble" },
-  { ...span(wpArc("dWater") + 20, wpArc("dWash2")), look: "cobbleRail" },
-  { ...span(wpArc("dWash2") + 20, wpArc("dJay") - 20), look: "cobble" },
+  { ...span(wpArc("dWash2") + 20, wpArc("dWash") - 20), look: "cobbleRail" },
+  { ...span(wpArc("dWash") - 20, wpArc("dAdams")), look: "cobble" },
+  { ...span(wpArc("dAdams"), wpArc("dProspect") - 20), look: "cobble" },
+];
+
+// ------------------------------------------------------------------ harbour freight (two level crossings on the DUMBO cobbles)
+
+/** A freight train across the road at an arc of the lap (the old harbour sidings): it runs along the cross street, +-RAIL_HALF_M. */
+function freightTrain(id: string, arc: number, schedule: { periodS: number; offsetS: number; jitterS: number }): WorldEventSpec {
+  const RAIL_HALF_M = 170;
+  const pose = roadPoseAt(BASE, arc);
+  const rx = Math.cos(pose.heading);
+  const rz = -Math.sin(pose.heading);
+  return {
+    id,
+    kind: "train",
+    path: [
+      { x: pose.x - rx * RAIL_HALF_M, z: pose.z - rz * RAIL_HALF_M },
+      { x: pose.x + rx * RAIL_HALF_M, z: pose.z + rz * RAIL_HALF_M },
+    ],
+    speedMs: 22,
+    consist: { locomotives: 1, wagons: 6, style: "freight" },
+    schedule,
+    warnS: 6,
+    lethal: true,
+    crossings: [lap(arc)],
+  };
+}
+
+const EVENTS: WorldEventSpec[] = [
+  freightTrain("freight-water", (wpArc("dWash2") + wpArc("dWash")) / 2, { periodS: 42, offsetS: 18, jitterS: 2 }),
+  freightTrain("freight-wash", (wpArc("dAdams") + wpArc("dProspect")) / 2, { periodS: 48, offsetS: 33, jitterS: 2 }),
 ];
 
 // ------------------------------------------------------------------ city
@@ -487,6 +518,7 @@ export const FIVE_BOROUGHS: MapDefinition = {
   ramps: RAMPS,
   jumps: [{ id: "construction", kicker: 0, gap: JUMP_GAP, runUp: JUMP_RUN_UP }],
   forceZones: steamStacks(),
+  events: EVENTS,
   barriers: false,
   bridges: BRIDGES,
   roadLooks: ROAD_LOOKS,
