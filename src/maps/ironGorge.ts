@@ -434,6 +434,58 @@ function setPieces(): SetPieceSpec[] {
       if (part.length > 1) out.push({ kind: "strip", line: part, width: 4.6, lift: 0.28, mat: "wood" });
     }
   }
+  /** Windows and a door on a building (a box `w` across x `d` along `heading`, centre x / z): thin framed panels just proud of the
+   *  walls. `front`: the side the door is on, -1 or 1 along the box's local u (its `w` axis). */
+  const facade = (
+    x: number,
+    z: number,
+    heading: number,
+    w: number,
+    d: number,
+    front: -1 | 1,
+    frame: SetPieceMaterial,
+  ): void => {
+    const c = Math.cos(heading);
+    const sn = Math.sin(heading);
+    // a panel on a long side (normal along u: `side` -1 / 1) or an end (normal along v), `along` the wall from its middle
+    const panel = (
+      side: number,
+      end: boolean,
+      along: number,
+      y: number,
+      pw: number,
+      ph: number,
+      out_: number,
+      mat: SetPieceMaterial,
+    ): void => {
+      const u = end ? along : side * (w / 2 + out_ / 2);
+      const v = end ? side * (d / 2 + out_ / 2) : along;
+      out.push({
+        kind: "box",
+        x: x + c * u + sn * v,
+        z: z - sn * u + c * v,
+        y,
+        w: end ? pw : out_,
+        h: ph,
+        d: end ? out_ : pw,
+        heading,
+        mat,
+      });
+    };
+    const window_ = (side: number, end: boolean, along: number): void => {
+      panel(side, end, along, 1.45, 1.35, 1.45, 0.1, frame);
+      panel(side, end, along, 1.55, 1.05, 1.2, 0.16, "glass");
+      panel(side, end, along, 1.35, 1.55, 0.14, 0.24, frame); // the sill
+    };
+    // the front: a door a quarter along, windows after it every 2.1 m while they fit; the back: two windows; each end: one
+    const span = d / 2 - 1.4;
+    const door = -d / 4;
+    panel(front, false, door, 0, 1.4, 2.5, 0.1, frame);
+    panel(front, false, door, 0.05, 1.1, 2.3, 0.16, "darkWood"); // the door
+    for (let v = door + 1.9; v <= span + 0.01; v += 2.1) window_(front, false, v);
+    for (const v of [-span * 0.5, span * 0.5]) window_(-front, false, v);
+    for (const e of [-1, 1]) window_(e, true, 0);
+  };
   // the town along the start straight: houses (a box, a gable roof on it) on the north side, a few on the south, a water tower
   const houses: [number, number, number, number][] = [
     [45, -30, 9, 7],
@@ -451,6 +503,7 @@ function setPieces(): SetPieceSpec[] {
     const heading = pose(s).heading;
     const wall = i % 3 === 0 ? "wood" : "plaster";
     out.push({ kind: "box", x, z, w, h: 4.2, d, heading, mat: wall, solid: true });
+    facade(x, z, heading, w, d, lat < 0 ? 1 : -1, wall === "wood" ? "trim" : "darkWood"); // the door faces the road
     out.push({
       kind: "gable",
       x,
@@ -495,6 +548,7 @@ function setPieces(): SetPieceSpec[] {
     out.push({ kind: "box", x: px, z: pz, w: 4.5, h: 0.9, d: 56, heading, mat: "concrete" });
     const [bx, bz] = left(-14);
     out.push({ kind: "box", x: bx, z: bz, w: 7, h: 4.4, d: 18, heading, mat: "plaster", solid: true });
+    facade(bx, bz, heading, 7, 18, -1, "darkWood"); // the door onto the platform (toward the track: -u)
     out.push({ kind: "gable", x: bx, z: bz, y: 4.4, w: 8, d: 19, h: 2.4, heading, mat: "roofRed" });
     const [cx2, cz2] = left(-5.5);
     out.push({ kind: "box", x: cx2, z: cz2, y: 0.9, w: 6.5, h: 0.3, d: 40, heading, mat: "roofTin" }); // the platform canopy

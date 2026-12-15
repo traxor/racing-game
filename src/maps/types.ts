@@ -48,6 +48,10 @@ export type SetPieceMaterial =
   | "concrete"
   | "gravel"
   | "paint"
+  /** Window panes: dark, glossy (reflects the sky). */
+  | "glass"
+  /** Painted trim: window frames, door frames, sills. */
+  | "trim"
   /** The inside of a tunnel mouth, darker with depth: stone in less and less light (shade1 to shade4), then near black. */
   | "shade1"
   | "shade2"
