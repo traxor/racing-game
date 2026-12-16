@@ -1,5 +1,5 @@
-// Mesh-data builder for the garage: primitives (chamfered box, lathe, tube, prism, quad) written into one buffer per
-// material, so a whole room is a few dozen draw calls. Pure maths; the Babylon meshes are made in garageRoom.ts.
+// Mesh-data builder (garage room, weapon models): primitives (chamfered box, lathe, tube, prism, quad) written into one buffer per
+// material, so a whole room is a few dozen draw calls. Pure maths; the Babylon meshes are made by the callers (garageRoom.ts, weapons/models/weaponMesh.ts).
 //
 // One transform stack is shared by every writer of a GeoSet, so a prop made of several materials is placed once:
 //   S.push(); S.translate(x, y, z); S.rotY(a); S.m("steel").box(...); S.m("rubber").lathe(...); S.pop();
@@ -60,18 +60,18 @@ export interface PrimOpts {
 
 const TAU = Math.PI * 2;
 
-let SEG_SCALE = 1;
-/** Phones: a factor on every round primitive's segment count, set around the props build. */
-export function setSegScale(k: number): void {
-  SEG_SCALE = k;
-}
-const segs = (n: number): number => Math.max(5, Math.round(n * SEG_SCALE));
-
 export class GeoSet {
   private m: Tf = ident();
   private readonly stack: Tf[] = [];
   private readonly writers = new Map<string, Geo>();
+  /** A factor on every round primitive's segment count (phones and far models use less than 1: no bevels either). */
+  segScale = 1;
   constructor(readonly ao: AoFn | null = null) {}
+
+  /** Segment count of a round primitive after the scale. */
+  segs(n: number): number {
+    return Math.max(5, Math.round(n * this.segScale));
+  }
 
   push(): this {
     this.stack.push(this.m);
@@ -316,7 +316,7 @@ export class Geo {
     const hx = sx / 2;
     const hy = sy / 2;
     const hz = sz / 2;
-    const b = SEG_SCALE < 1 ? 0 : Math.min(o.bevel ?? 0, hx * 0.9, hy * 0.9, hz * 0.9);
+    const b = this.set.segScale < 1 ? 0 : Math.min(o.bevel ?? 0, hx * 0.9, hy * 0.9, hz * 0.9);
     const skip = o.skip ?? "";
     const ix = hx - b;
     const iy = hy - b;
@@ -404,7 +404,7 @@ export class Geo {
     seg: number,
     o: PrimOpts & { arc?: number; arc0?: number; flip?: boolean } = {},
   ): void {
-    seg = segs(seg);
+    seg = this.set.segs(seg);
     const c = o.c ?? this.color;
     const t = o.uvTile ?? 1;
     const arc = o.arc ?? TAU;
@@ -485,7 +485,7 @@ export class Geo {
 
   /** Cylinder / cone between two local points; `caps` closes the ends. */
   cyl(a: V3, b: V3, r0: number, r1: number, seg: number, caps: boolean, o: PrimOpts & { arc?: number } = {}): void {
-    seg = segs(seg);
+    seg = this.set.segs(seg);
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const dz = b[2] - a[2];
@@ -576,7 +576,7 @@ export class Geo {
 
   /** Round pipe along a polyline. `r` may change along it (start, end). */
   tube(path: readonly V3[], r: number, seg: number, caps = true, o: PrimOpts & { r1?: number } = {}): void {
-    seg = segs(seg);
+    seg = this.set.segs(seg);
     const n = path.length;
     if (n < 2) return;
     const c = o.c ?? this.color;
