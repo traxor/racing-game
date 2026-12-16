@@ -326,23 +326,22 @@ export function hingePoint(b: Bounds, hinge: Hinge, side: Side): [number, number
 }
 
 /**
- * Longest paint edge per part in the "dense" mode (m). The parts that get hit (bumpers, doors, wing, mirrors) are cut to
- * 0.16 m, the hood and boot lid to 0.25 m, the big smooth body parts (fenders, roof) to 0.45 m. A flat 0.12 m everywhere
- * costs about +16 000 triangles per car (+8 000 even at 0.12 m on the hot parts and 0.3 m elsewhere), against a budget of
- * +5 000 with the inner structure: the shell's rows are only 3.5 cm apart in the arches, so every 0.12 m cut makes slivers.
- * Bulwark, the heaviest class, ends at about +4 500.
+ * Longest paint edge per part in the "dense" mode (m). The fold lines of the deformer cut the paint first (foldModel.ts
+ * `cutPlanes`), so the parts that take them do not need fine rows: bumpers 0.3 m, the hood, boot lid and doors 0.4 to
+ * 0.5 m, wing and mirrors 0.25 m, the big smooth parts (fenders, roof) 0.6 m. Budget: +5 000 triangles with the inner
+ * structure (the cuts are part of it); the shell's rows are only 3.5 cm apart in the arches, so finer cuts make slivers.
  */
 export const DENSE_EDGE_M: Partial<Record<RangeId, number>> = {
-  bumperF: 0.16,
-  bumperR: 0.16,
-  hood: 0.25,
-  bootLid: 0.25,
-  wing: 0.16,
-  doorL: 0.16,
-  doorR: 0.16,
-  mirrorL: 0.16,
-  mirrorR: 0.16,
-  fenderL: 0.45,
-  fenderR: 0.45,
-  roof: 0.45,
+  bumperF: 0.3,
+  bumperR: 0.3,
+  hood: 0.5,
+  bootLid: 0.5,
+  wing: 0.25,
+  doorL: 0.4,
+  doorR: 0.4,
+  mirrorL: 0.25,
+  mirrorR: 0.25,
+  fenderL: 0.6,
+  fenderR: 0.6,
+  roof: 0.6,
 };

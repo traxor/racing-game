@@ -2209,18 +2209,22 @@ export const TUNING = {
         capEndM: 0.26, // m: most a nose, a tail or a corner is crushed
         capSideM: 0.1, // m: most a door or flank is pushed in
         capRoofM: 0.08, // m: most the roof is pushed down
-        crush: [0, 0, 0.1, 0.28, 0.5, 0.7, 0.88, 1], // share of the cap that the whole end moves back
-        pleatM: [0, 0, 0.015, 0.05, 0.09, 0.12, 0.14, 0.16], // m: height of the buckling folds
-        dentM: [0, 0, 0.022, 0.034, 0.042, 0.048, 0.052, 0.056], // m: depth of a pressed dent
-        roofCrease: [0, 0, 0.1, 0.3, 0.5, 0.7, 0.88, 1], // share of the roof cap
-        hangRad: { bumper: 0.5, mirror: 0.95, exhaust: 0.6 }, // rad a hanging part swings about its hinge
-        crushLengthM: 1.15, // m behind the nose over which the front and rear crush fades out
+        crush: [0, 0, 0.08, 0.22, 0.4, 0.58, 0.78, 1], // share of the cap that the whole end moves back
+        pleatM: [0, 0, 0.012, 0.04, 0.08, 0.11, 0.17, 0.21], // m: height of the buckling folds of an end
+        sideDepthM: [0, 0, 0.055, 0.075, 0.09, 0.1, 0.1, 0.1], // m: depth of the hollow beside a door crease
+        dentM: [0, 0, 0.025, 0.04, 0.05, 0.056, 0.06, 0.065], // m: depth of a pressed dent
+        roofCrease: [0, 0, 0.5, 0.65, 0.8, 0.9, 1, 1], // share of the roof cap
+        hang: { bumperDropM: 0.1, bumperPitchRad: 0.04, mirrorRad: 0.95, exhaustRad: 0.6 }, // a hanging bumper drops one end this far
+        crushLengthM: 1.15, // m behind the nose over which the front crush fades out (the tail uses 0.65 of it)
         sideLengthM: 0.3, // m into the flank over which a side hit fades out
+        tyreFadeM: 0.35, // m round a tyre over which the push fades to nothing (no vertex ever reaches the tyre)
         tyreMarginM: 0.015, // m kept between the body and a tyre (steered front wheels included)
-        glassGuardM: [0.03, 0.18], // m from a glass edge over which folds and dents fade in (paint never rises into glass)
-        dentCount: 5, // dents per zone (more of them show with the level)
-        endBow: 0.3, // the middle of a nose crushes this much more than its corners
-        facetGain: 1.5, // how much more than the true tilt the corner normals of a triangle turn (sharper creases in the shading)
+        glassGuardM: [0.03, 0.18], // m from glass over which folds and dents fade in
+        lightGuardM: [0.03, 0.14], // m from a light or a plate over which they fade in, below level 5 (from 5 metal may cover them)
+        sheetInsetM: 0.03, // m: an uncovered window sheet sits this far behind the metal (fades to nothing at the window's edge)
+        splitDeg: [24, 11], // degrees: paint corners split only where the test normals of the triangles round them differ more than this (base, dense)
+        dentCount: 2, // dents per end zone (the second shows from level 3)
+        endBow: 0.35, // the nose's corners are crushed this much less than its middle (a V: the beam behind it bends)
         angleStretch: 1, // 1 = sector angles measured on the car's plan stretched to a square (corners at 45 degrees)
       },
     },
