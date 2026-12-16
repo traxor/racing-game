@@ -109,12 +109,15 @@ export function validBodyBits(bits: number): boolean {
   return Number.isInteger(bits) && bits >= 0 && bits <= BODY_BITS_MAX;
 }
 
-/** What a wreck shows (pure): every zone at least level 3, a zone that was already damaged 2 more, at most 7. */
+/** The least a wreck shows per zone (front, FR, right, RR, rear, RL, left, FL, roof, underbody): the ends lose their bumpers and glass. */
+const WRECK_FLOOR = [6, 5, 4, 5, 5, 5, 4, 5, 3, 3] as const;
+
+/** What a wreck shows (pure): every zone at least its WRECK_FLOOR, a zone that was already damaged 2 more, at most 7. */
 export function wreckLevels(levels: ArrayLike<number>, out: number[]): number[] {
   for (let i = 0; i < BODY_ZONE_COUNT; i++) {
     const v = levels[i] as number;
     const l = v > 0 ? Math.min(BODY_LEVEL_MAX, Math.floor(v)) : 0;
-    out[i] = Math.min(BODY_LEVEL_MAX, Math.max(3, l > 0 ? l + 2 : 0));
+    out[i] = Math.min(BODY_LEVEL_MAX, Math.max(WRECK_FLOOR[i]!, l > 0 ? l + 2 : 0));
   }
   return out;
 }

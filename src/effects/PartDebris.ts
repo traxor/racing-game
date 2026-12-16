@@ -118,15 +118,18 @@ export function buildPlans(geo: DamageGeometry): Map<PartId, PartPlan> {
   return plans;
 }
 
-/** Vertex colours of the copies by body mesh (linear-ish, read as they are by the shared weapon material). */
+/** The paint is linear; the weapon material (a StandardMaterial) reads its vertex colours as gamma encoded. */
+const gamma = (v: number): number => Math.pow(Math.max(0, v), 1 / 2.2);
+
+/** Vertex colours of the copies by body mesh, gamma encoded. */
 const KEY_COLOR: Record<MeshKey, [number, number, number]> = {
   paint: [1, 1, 1], // replaced by the car's paint
-  glass: [0.07, 0.09, 0.11],
-  trim: [0.035, 0.035, 0.04],
-  metal: [0.42, 0.43, 0.46],
+  glass: [0.28, 0.32, 0.35],
+  trim: [0.2, 0.2, 0.21],
+  metal: [0.62, 0.63, 0.65],
   lens: [0.62, 0.62, 0.56],
   head: [0.78, 0.78, 0.7],
-  tail: [0.5, 0.05, 0.04],
+  tail: [0.4, 0.08, 0.08],
 };
 /** The inside of a copied panel (seen from behind): darker. */
 const BACK_SHADE = 0.55;
@@ -810,7 +813,8 @@ export class PartDebris {
     let ib = 0;
     for (const pc of p.pieces) {
       const src = cur[pc.mesh]!;
-      const base: [number, number, number] = pc.key === "paint" ? [paint.r, paint.g, paint.b] : KEY_COLOR[pc.key];
+      const base: [number, number, number] =
+        pc.key === "paint" ? [gamma(paint.r), gamma(paint.g), gamma(paint.b)] : KEY_COLOR[pc.key];
       for (let k = 0; k < pc.count; k++) {
         const v = (pc.start + k) * 3;
         const o = (vb + k) * 3;

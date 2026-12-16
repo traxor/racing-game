@@ -148,14 +148,14 @@ function levelsAndPacking(r: UnitRecorder): void {
 function wreck(r: UnitRecorder): void {
   const out = new Array<number>(10).fill(0);
   r.eq(
-    "a clean car wrecked: every zone level 3",
+    "a clean car wrecked: the ends are crushed, the sides dented",
     wreckLevels(new Array<number>(10).fill(0), out),
-    new Array<number>(10).fill(3),
+    [6, 5, 4, 5, 5, 5, 4, 5, 3, 3],
   );
   r.eq(
     "damaged zones gain 2, capped at 7",
     wreckLevels([0, 1, 2, 3, 4, 5, 6, 7, 0, 5], out),
-    [3, 3, 4, 5, 6, 7, 7, 7, 3, 7],
+    [6, 5, 4, 5, 6, 7, 7, 7, 3, 7],
   );
   const src = [0, 2, 0, 0, 0, 0, 0, 0, 0, 0];
   wreckLevels(src, out);
