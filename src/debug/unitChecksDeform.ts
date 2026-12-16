@@ -5,7 +5,7 @@
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
-import { deformDimsOf, prepareDeform } from "../vehicle/carBody/deform";
+import { deformDimsOf, prepareDeform, rayDepth } from "../vehicle/carBody/deform";
 import type { Deformer } from "../vehicle/carBody/deform";
 import { PARTS, isInner } from "../vehicle/carBody/damageParts";
 import type { PartDef, RangeId } from "../vehicle/carBody/damageParts";
@@ -264,10 +264,184 @@ function timing(r: UnitRecorder, ctx: UnitContext): void {
     }
 }
 
+const SHEET_IDS: RangeId[] = ["sheetSideL", "sheetSideR", "sheetWindscreen", "sheetRear"];
+const LIGHT_IDS: RangeId[] = ["headL", "headR", "tailL", "tailR"];
+
+/** Paint triangles (vertex triples) with a corner inside the box. */
+function paintTrisIn(pos: Float32Array, idx: ArrayLike<number>, lo: number[], hi: number[]): number[] {
+  const out: number[] = [];
+  for (let t = 0; t < idx.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const v = idx[t + k]!;
+      let inside = true;
+      for (let a = 0; a < 3; a++) if (pos[v * 3 + a]! < lo[a]! || pos[v * 3 + a]! > hi[a]!) inside = false;
+      if (inside) {
+        out.push(idx[t]!, idx[t + 1]!, idx[t + 2]!);
+        break;
+      }
+    }
+  return out;
+}
+
+function windowsAndLights(r: UnitRecorder, ctx: UnitContext): void {
+  const SHEET_SCENES = [4, 6, 7].flatMap((n) =>
+    (["right", "left", "rear", "roof", "front"] as const).map((z) => lv({ [z]: n })),
+  );
+  SHEET_SCENES.push(all(7));
+  const LIGHT_SCENES = [2, 3, 4].flatMap((n) => (["front", "rear"] as const).map((z) => lv({ [z]: n })));
+  LIGHT_SCENES.push(lv({ frontRight: 4, front: 4 }), lv({ rearLeft: 4, rear: 3 }));
+  for (const cls of CAR_CLASSES)
+    for (const mode of ["base", "dense"] as const) {
+      const def = rig(ctx, cls, mode);
+      const meshes = def.geo.meshes;
+      const mi = (key: string): number => meshes.findIndex((m) => m.key === key);
+      const paintI = mi("paint");
+      const pd = meshes[paintI]!;
+      // sheets
+      let sampled = 0;
+      let bad = 0;
+      for (const sc of SHEET_SCENES) {
+        def.apply(sc);
+        const ppos = def.out[paintI]!.positions;
+        for (const id of SHEET_IDS) {
+          const mIdx = meshes.findIndex((m) => m.ranges.some((q) => q.id === id));
+          if (mIdx < 0) continue;
+          const md = meshes[mIdx]!;
+          const rg = md.ranges.find((q) => q.id === id)!;
+          const spos = def.out[mIdx]!.positions;
+          const lo = [Infinity, Infinity, Infinity];
+          const hi = [-Infinity, -Infinity, -Infinity];
+          for (let v = rg.start; v < rg.start + rg.count; v++)
+            for (let k = 0; k < 3; k++) {
+              lo[k] = Math.min(lo[k]!, spos[v * 3 + k]! - 0.4);
+              hi[k] = Math.max(hi[k]!, spos[v * 3 + k]! + 0.4);
+            }
+          const tris = paintTrisIn(ppos, pd.indices, lo, hi);
+          for (let t = 0; t < md.indices.length; t += 3) {
+            const a = md.indices[t]!;
+            if (a < rg.start || a >= rg.start + rg.count) continue;
+            const b = md.indices[t + 1]!;
+            const c = md.indices[t + 2]!;
+            const u = [0, 1, 2].map((k) => spos[b * 3 + k]! - spos[a * 3 + k]!);
+            const w = [0, 1, 2].map((k) => spos[c * 3 + k]! - spos[a * 3 + k]!);
+            let n = [u[1]! * w[2]! - u[2]! * w[1]!, u[2]! * w[0]! - u[0]! * w[2]!, u[0]! * w[1]! - u[1]! * w[0]!];
+            const nl = Math.hypot(n[0]!, n[1]!, n[2]!);
+            if (nl < 1e-7) continue;
+            const cen = [0, 1, 2].map((k) => (spos[a * 3 + k]! + spos[b * 3 + k]! + spos[c * 3 + k]!) / 3);
+            const sg = n[0]! * cen[0]! + n[1]! * (cen[1]! - 0.5) + n[2]! * cen[2]! >= 0 ? 1 : -1;
+            n = n.map((q) => (q * sg) / nl);
+            for (const [ba, bb] of [
+              [0.34, 0.33],
+              [0.6, 0.2],
+              [0.2, 0.6],
+            ] as const) {
+              const px = spos[a * 3]! + ba * u[0]! + bb * w[0]!;
+              const py = spos[a * 3 + 1]! + ba * u[1]! + bb * w[1]!;
+              const pz = spos[a * 3 + 2]! + ba * u[2]! + bb * w[2]!;
+              sampled++;
+              if (rayDepth(ppos, tris, px, py, pz, n[0]!, n[1]!, n[2]!) > 0.012) bad++;
+            }
+          }
+        }
+      }
+      r.ok(
+        `deform ${cls} ${mode}: no paint in front of a window sheet`,
+        bad === 0,
+        `${bad}/${sampled}`,
+        "0 samples more than 12 mm in front",
+      );
+      // lights
+      let ls = 0;
+      let buried = 0;
+      for (const sc of LIGHT_SCENES) {
+        def.apply(sc);
+        const ppos = def.out[paintI]!.positions;
+        const tris = paintTrisIn(ppos, pd.indices, [-9, -9, -9], [9, 9, 9]);
+        for (const id of LIGHT_IDS) {
+          for (let mIdx = 0; mIdx < meshes.length; mIdx++) {
+            const rg = meshes[mIdx]!.ranges.find((q) => q.id === id);
+            if (!rg) continue;
+            const rn = meshes[mIdx]!.restNormals;
+            let cx = 0;
+            let cy = 0;
+            let cz = 0;
+            for (let v = rg.start; v < rg.start + rg.count; v++) {
+              cx += rn[v * 3]!;
+              cy += rn[v * 3 + 1]!;
+              cz += rn[v * 3 + 2]!;
+            }
+            const cl = Math.hypot(cx, cy, cz) || 1;
+            const lpos = def.out[mIdx]!.positions;
+            const lnor = def.out[mIdx]!.normals;
+            const step = Math.max(1, Math.floor(rg.count / 12));
+            for (let v = rg.start; v < rg.start + rg.count; v += step) {
+              if ((rn[v * 3]! * cx + rn[v * 3 + 1]! * cy + rn[v * 3 + 2]! * cz) / cl < 0.6) continue;
+              ls++;
+              if (
+                rayDepth(
+                  ppos,
+                  tris,
+                  lpos[v * 3]!,
+                  lpos[v * 3 + 1]!,
+                  lpos[v * 3 + 2]!,
+                  lnor[v * 3]!,
+                  lnor[v * 3 + 1]!,
+                  lnor[v * 3 + 2]!,
+                ) > 0.002
+              )
+                buried++;
+            }
+          }
+        }
+      }
+      r.ok(
+        `deform ${cls} ${mode}: lights are not behind paint at levels 2 to 4`,
+        buried === 0,
+        `${buried}/${ls}`,
+        "0 samples buried",
+      );
+    }
+}
+
+function cacheShared(r: UnitRecorder, ctx: UnitContext): void {
+  for (const cls of CAR_CLASSES)
+    for (const mode of ["base", "dense"] as const) {
+      const a = rig(ctx, cls, mode);
+      const b = rig(ctx, cls, mode);
+      const eq =
+        a.geo.meshes.length === b.geo.meshes.length &&
+        a.geo.meshes.every(
+          (m, i) =>
+            m.rest.length === b.geo.meshes[i]!.rest.length &&
+            m.rest.every((v, k) => v === b.geo.meshes[i]!.rest[k]) &&
+            m.indices.length === b.geo.meshes[i]!.indices.length,
+        );
+      r.ok(`deform ${cls} ${mode}: a second car has identical geometry`, eq, String(eq), "identical");
+      const bInit = copy(b);
+      a.apply(all(7));
+      const bUntouched = same(copy(b), bInit);
+      b.apply(all(7));
+      r.ok(
+        `deform ${cls} ${mode}: damaging one car leaves the other untouched and both agree`,
+        bUntouched && same(copy(a), copy(b)),
+        `${bUntouched}`,
+        "untouched, equal",
+      );
+      r.ok(
+        `deform ${cls} ${mode}: cars own their meshes and output arrays`,
+        a.geo.meshes[0]!.mesh !== b.geo.meshes[0]!.mesh && a.out[0]!.positions !== b.out[0]!.positions,
+        "separate",
+        "separate",
+      );
+    }
+}
+
 export function deformSuites(): UnitSuite[] {
   return [
     { name: "unit: deform base", run: (r, ctx) => checks(r, ctx, "base") },
     { name: "unit: deform dense", run: (r, ctx) => checks(r, ctx, "dense") },
+    { name: "unit: deform windows and lights", run: windowsAndLights },
+    { name: "unit: deform shared per class", run: cacheShared },
     { name: "unit: deform time", run: timing },
   ];
 }

@@ -21,7 +21,7 @@ import type { Bounds, RangeId } from "./damageParts";
 import { bodySection } from "./body";
 import { outlineMaxHalfWidth, panelLines, shellPart } from "./panelLines";
 import type { Outline, PanelLines } from "./panelLines";
-import { buildFoldModel } from "./foldModel";
+import { buildFoldModel, rememberFoldModel } from "./foldModel";
 import type { ModelMesh } from "./foldModel";
 import { splitAtCreases } from "./creaseSplit";
 import type { Ranged } from "./soup";
@@ -239,6 +239,62 @@ export function buildDamageMeshes(
   for (const piece of buildInner(scene, n, c, mode === "dense" ? 4 : 2, mode === "dense" ? 4 : 1))
     sources.push({ m: piece.mesh, key: piece.material, tag: tagOf(piece.id) });
 
+  const cacheKey = `${c.spec.classId}|${mode}|${scaleX}|${scaleZ}|${JSON.stringify(c.spec)}`;
+  let shared = SHARED.get(cacheKey);
+  if (!shared) {
+    shared = computeShared(c, mode, scaleX, scaleZ, sources);
+    SHARED.set(cacheKey, shared);
+  } else for (const s of sources) s.m.dispose();
+  return instantiate(scene, n, mode, shared);
+}
+
+/** What every car of one class and mode shares: arrays that no car writes to, and no Babylon objects. */
+interface SharedMesh {
+  key: MeshKey;
+  rest: Float32Array;
+  restNormals: Float32Array;
+  uv: Float32Array;
+  indices: ArrayLike<number> & { length: number };
+  ranges: PartRange[];
+  bounds: Partial<Record<RangeId, Bounds>>;
+  weld: Int32Array;
+  /** the buffer a mesh starts with (inner structure collapsed) */
+  live: Float32Array;
+}
+const SHARED = new Map<string, SharedMesh[]>();
+
+/** Forgets the shared per-class geometry (tests, tools). */
+export function clearDamageCache(): void {
+  SHARED.clear();
+}
+
+function instantiate(scene: Scene, n: string, mode: DamageMode, shared: SharedMesh[]): DamageBuild {
+  const data: DamageMeshData[] = [];
+  const meshes: Mesh[] = [];
+  for (const sm of shared) {
+    const mesh = new Mesh(`${n}_${sm.key}Mesh`, scene);
+    const vd = new VertexData();
+    vd.positions = sm.live.slice();
+    vd.normals = sm.restNormals.slice();
+    vd.uvs = sm.uv;
+    vd.indices = sm.rest.length / 3 < 65536 ? Uint16Array.from(sm.indices) : Uint32Array.from(sm.indices);
+    vd.applyToMesh(mesh, true);
+    meshes.push(mesh);
+    data.push({
+      key: sm.key,
+      mesh,
+      rest: sm.rest,
+      restNormals: sm.restNormals,
+      indices: sm.indices as DamageMeshData["indices"],
+      ranges: sm.ranges,
+      weld: sm.weld,
+      bounds: sm.bounds,
+    });
+  }
+  return { meshes, data: { mode, meshes: data } };
+}
+
+function computeShared(c: BodyCtx, mode: DamageMode, scaleX: number, scaleZ: number, sources: Source[]): SharedMesh[] {
   const soups = new Map<MeshKey, Soup>();
   for (const key of MESH_KEYS) soups.set(key, newSoup());
   for (const s of sources) addMesh(soups.get(s.key)!, s.m, s.tag);
@@ -305,16 +361,13 @@ export function buildDamageMeshes(
   const sortedAll = new Map<MeshKey, Ranged>();
   for (const key of MESH_KEYS) sortedAll.set(key, sortByTag(soups.get(key)!, order));
   // paint corners are split only where the final fold model gives the triangles round them different shading
+  const finalModel = buildFoldModel(modelInput(sortedAll), c.spec.classId, mode);
   sortedAll.set(
     "paint",
-    splitAtCreases(
-      sortedAll.get("paint")!,
-      buildFoldModel(modelInput(sortedAll), c.spec.classId, mode),
-      TUNING.damage.body.deform.splitDeg[mode === "dense" ? 1 : 0]!,
-    ),
+    splitAtCreases(sortedAll.get("paint")!, finalModel, TUNING.damage.body.deform.splitDeg[mode === "dense" ? 1 : 0]!),
   );
-  const data: DamageMeshData[] = [];
-  const meshes: Mesh[] = [];
+  rememberFoldModel(sortedAll.get("paint")!.pos, finalModel);
+  const out: SharedMesh[] = [];
   for (const key of MESH_KEYS) {
     const sorted = sortedAll.get(key)!;
     const ranges: PartRange[] = sorted.ranges.map((r) => ({ id: RANGE_IDS[r.tag]!, start: r.start, count: r.count }));
@@ -334,26 +387,19 @@ export function buildDamageMeshes(
         live[v * 3 + 2] = cz;
       }
     }
-    const mesh = new Mesh(`${n}_${key}Mesh`, scene);
-    const vd = new VertexData();
-    vd.positions = live;
-    vd.normals = sorted.nor.slice();
-    vd.uvs = sorted.uv;
-    vd.indices = sorted.pos.length / 3 < 65536 ? Uint16Array.from(sorted.idx) : sorted.idx;
-    vd.applyToMesh(mesh, true);
-    meshes.push(mesh);
-    data.push({
+    out.push({
       key,
-      mesh,
       rest: sorted.pos,
       restNormals: sorted.nor,
+      uv: sorted.uv,
       indices: sorted.idx,
       ranges,
-      weld: weldGroups(sorted.pos, sorted.nor),
       bounds,
+      weld: weldGroups(sorted.pos, sorted.nor),
+      live,
     });
   }
-  return { meshes, data: { mode, meshes: data } };
+  return out;
 }
 
 function rangeBounds(pos: Float32Array, start: number, count: number): Bounds {
