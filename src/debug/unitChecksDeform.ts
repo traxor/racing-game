@@ -436,11 +436,79 @@ function cacheShared(r: UnitRecorder, ctx: UnitContext): void {
     }
 }
 
+/** Incremental updates must give exactly what a fresh deformer gives for the same levels. */
+function incremental(r: UnitRecorder, ctx: UnitContext): void {
+  for (const cls of CAR_CLASSES)
+    for (const mode of ["base", "dense"] as const) {
+      const a = rig(ctx, cls, mode);
+      const sl = prepareDeform(a.geo, deformDimsOf(resolveCarSpec(cls)));
+      let slicedBad = "";
+      let slicedSteps = 0;
+      const dims = deformDimsOf(resolveCarSpec(cls));
+      let seed = (cls.length * 7919 + (mode === "dense" ? 13 : 1)) >>> 0;
+      const rnd = (): number => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      let levels = all(0);
+      let worst = 0;
+      let bad = "";
+      for (let step = 0; step < 100 && bad === ""; step++) {
+        const pick = rnd();
+        if (pick < 0.12) levels = all(0);
+        else if (pick < 0.2) levels = all(2 + Math.floor(rnd() * 6));
+        else if (pick < 0.3) levels = levels.map(() => Math.floor(rnd() * 8));
+        else levels[Math.floor(rnd() * 10)] = Math.floor(rnd() * 8);
+        a.apply(levels);
+        const b = prepareDeform(a.geo, dims);
+        b.apply(levels);
+        // the sliced form: nothing shows until the last step, then it equals apply
+        const before = copy(sl);
+        sl.begin(levels);
+        let n = 0;
+        let shown = sl.pending ? same(copy(sl), before) : true;
+        while (!sl.step(0)) {
+          n++;
+          if (n % 40 === 1 && !same(copy(sl), before)) shown = false;
+        }
+        slicedSteps += n;
+        if (!shown && slicedBad === "") slicedBad = `step ${step}: out changed before the run was done`;
+        if (slicedBad === "" && !same(copy(sl), copy(a))) slicedBad = `step ${step}: sliced result differs from apply`;
+        for (let m = 0; m < a.out.length && bad === ""; m++)
+          for (const key of ["positions", "normals"] as const) {
+            const x = a.out[m]![key];
+            const y = b.out[m]![key];
+            for (let i = 0; i < x.length; i++) {
+              const d = Math.abs(x[i]! - y[i]!);
+              if (d > worst) worst = d;
+              if (d > 1e-5) {
+                bad = `step ${step} levels ${levels.join("")} mesh ${m} ${key}[${i}] ${x[i]} vs ${y[i]}`;
+                break;
+              }
+            }
+          }
+      }
+      r.ok(
+        `deform ${cls} ${mode}: sliced begin / step gives the same and shows nothing half done`,
+        slicedBad === "" && slicedSteps > 0,
+        slicedBad || `${slicedSteps} steps`,
+        "bit-identical to apply",
+      );
+      r.ok(
+        `deform ${cls} ${mode}: incremental apply equals a fresh one over a random sequence (positions, normals to 0.01 mm)`,
+        bad === "",
+        bad || `max ${worst.toExponential(1)}`,
+        "< 0.01 mm",
+      );
+    }
+}
+
 export function deformSuites(): UnitSuite[] {
   return [
     { name: "unit: deform base", run: (r, ctx) => checks(r, ctx, "base") },
     { name: "unit: deform dense", run: (r, ctx) => checks(r, ctx, "dense") },
     { name: "unit: deform windows and lights", run: windowsAndLights },
+    { name: "unit: deform incremental", run: incremental },
     { name: "unit: deform shared per class", run: cacheShared },
     { name: "unit: deform time", run: timing },
   ];

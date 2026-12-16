@@ -68,6 +68,17 @@ export interface Deformer {
   readonly out: DeformOut[];
   /** Writes the look of these 10 levels (0..7, anything else is clamped) into `out`. Allocates nothing. */
   apply(levels: ArrayLike<number>): void;
+  /**
+   * The same work in slices, so a frame can spend a budget on it: `begin(levels)` starts a run (a run still going is
+   * finished first), `step(budgetMs)` works for about that long and returns true when the run is done. The slices
+   * write into back arrays that are copied into `out` by the last step, so `out` never shows a half-deformed car
+   * and stays what the last finished run (or `apply`) made it. The window and light passes come last, one sheet or light
+   * per unit of work. `apply` finishes a pending run first and stays the form for warm-up, tests and off-screen use.
+   */
+  begin(levels: ArrayLike<number>): void;
+  step(budgetMs: number): boolean;
+  /** A sliced run has begun and is not done. */
+  readonly pending: boolean;
   /** What the geometry looked like at build: everything undamaged, inner structure collapsed. */
   readonly initial: DeformOut[];
   /** Vertices that started inside a tyre's swept volume (they are left where the body had them). */
@@ -109,6 +120,8 @@ interface MeshStatic {
   lguard: Float32Array;
   /** zones (bits 0..7) and the roof (bit 8) that can move the vertex */
   zmask: Uint16Array;
+  /** every zone whose level the field of the vertex reads (its sectors and the roof) */
+  dep: Uint16Array;
   /** share of a push that a tyre close by leaves (smooth round the arch) */
   tyreFade: Float32Array;
   /** bit per wheel: the vertex may reach that tyre */
@@ -117,6 +130,8 @@ interface MeshStatic {
   probe: Float32Array;
   part: Int16Array;
   groups: number;
+  /** the first vertex of each weld group: the push of a group is taken at its place, whatever copy gets there first */
+  groupRep: Int32Array;
   base: Float32Array;
   centre: Float32Array;
 }
@@ -205,11 +220,14 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     const guard = new Float32Array(n);
     const lguard = new Float32Array(n);
     const zmask = new Uint16Array(n);
+    const dep = new Uint16Array(n);
     const tyreFade = new Float32Array(n).fill(1);
     const nearWheel = new Uint8Array(n);
     const part = new Int16Array(n);
     const probe = new Float32Array(n * 3);
     const groups = (data.weld.reduce((a, b) => (b > a ? b : a), -1) as number) + 1;
+    const groupRep = new Int32Array(groups).fill(-1);
+    for (let v = 0; v < n; v++) if (groupRep[data.weld[v]!]! < 0) groupRep[data.weld[v]!] = v;
     const guardOf = new Float32Array(groups).fill(-1);
     const lguardOf = new Float32Array(groups).fill(-1);
     const stt = { sec: 0, f: 0, roofW: 0 };
@@ -235,6 +253,7 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
           if (dd < Zk.Lc + 0.03 && (!Zk.side || (z > Zk.zA - 0.02 && z < Zk.zB + 0.02))) zm |= 1 << k;
         }
         zmask[v] = zm;
+        dep[v] = (1 << stt.sec) | (stt.f > 0 ? 1 << ((stt.sec + 1) % 8) : 0) | (stt.roofW > 0 ? 256 : 0);
         const g = data.weld[v]!;
         if (guardOf[g]! < 0) guardOf[g] = isGlass ? 0 : model.guardAt(x, y, z);
         guard[v] = guardOf[g]!;
@@ -294,11 +313,13 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
       guard,
       lguard,
       zmask,
+      dep,
       tyreFade,
       nearWheel,
       probe,
       part,
       groups,
+      groupRep,
       base,
       centre,
     };
@@ -379,6 +400,10 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     cand: Int32Array;
     /** paint triangles (vertex triples) whose box overlaps the sheet's */
     ptris: Int32Array;
+    /** paint vertices the sinking can move (candidates and the weld copies of long triangles' corners) */
+    affected: Int32Array;
+    /** zones the sinking depends on: the sheet's own and those of every affected vertex */
+    dep: number;
   }
   const sheets: SheetInfo[] = [];
   const pw = st[paintIdx]!.data.weld;
@@ -474,7 +499,48 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
       sg: Float32Array.from(sgl),
       cand: Int32Array.from(cand),
       ptris: Int32Array.from(ptl),
+      affected: new Int32Array(0),
+      dep: 0,
     });
+  }
+
+  for (const sh of sheets) {
+    const mark = new Uint8Array(pw.length);
+    for (let k = 0; k < sh.cand.length; k++) mark[sh.cand[k]!] = 1;
+    for (let k = 0; k < sh.ptris.length; k++) {
+      const g = pw[sh.ptris[k]!]!;
+      for (let e = gStart[g]!; e < gStart[g + 1]!; e++) mark[gList[e]!] = 1;
+    }
+    const list: number[] = [];
+    let dep = 0;
+    const pdep = st[paintIdx]!.dep;
+    for (let v = 0; v < mark.length; v++)
+      if (mark[v]) {
+        list.push(v);
+        dep |= pdep[v]!;
+      }
+    const sd = st[sh.mesh]!;
+    const rg = sd.data.ranges.find((e) => e.id === RANGE_IDS[sh.ri])!;
+    for (let v = rg.start; v < rg.start + rg.count; v++) dep |= sd.dep[v]!;
+    sh.affected = Int32Array.from(list);
+    sh.dep = dep;
+  }
+  const sheetOverlap = new Int32Array(sheets.length);
+  sheets.forEach((a, i) => {
+    const mark = new Set<number>(a.affected);
+    sheets.forEach((b, j) => {
+      if (i === j || b.affected.some((v) => mark.has(v))) sheetOverlap[i] = sheetOverlap[i]! | (1 << j);
+    });
+  });
+  // sheets that share vertices (through others too) have to be redone together
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < sheets.length; i++)
+      for (let j = 0; j < sheets.length; j++)
+        if ((sheetOverlap[i]! & (1 << j)) !== 0 && (sheetOverlap[i]! | sheetOverlap[j]!) !== sheetOverlap[i]) {
+          sheetOverlap[i] = sheetOverlap[i]! | sheetOverlap[j]!;
+          again = true;
+        }
   }
 
   // ---- lights: samples on the front face and the paint triangles round them (to clear the metal after the field)
@@ -488,6 +554,10 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     nz: number;
     tris: Int32Array;
     zbits: number;
+    /** zones that can change the paint under the light, or the light itself */
+    dep: number;
+    /** bit per sheet whose window pass can move a vertex of the paint round the light */
+    sheetBits: number;
   }
   const lightInfos: LightInfo[] = [];
   LIGHTS.forEach((id, li) => {
@@ -545,6 +615,9 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     }
     const sv = { sec: 0, f: 0, roofW: 0 };
     model.statics(lightC[li * 3]!, lightC[li * 3 + 1]!, lightC[li * 3 + 2]!, sv);
+    const zb = (1 << sv.sec) | (1 << ((sv.sec + 1) % 8));
+    let ldep = zb;
+    for (let k = 0; k < tl.length; k++) ldep |= st[paintIdx]!.dep[tl[k]!]!;
     lightInfos.push({
       li,
       ranges,
@@ -553,7 +626,20 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
       ny,
       nz,
       tris: Int32Array.from(tl),
-      zbits: (1 << sv.sec) | (1 << ((sv.sec + 1) % 8)),
+      zbits: zb,
+      dep: ldep,
+      sheetBits: (() => {
+        let bits = 0;
+        sheets.forEach((sh, si) => {
+          const mark = new Set<number>(sh.affected);
+          for (let k = 0; k < tl.length; k++)
+            if (mark.has(tl[k]!)) {
+              bits |= 1 << si;
+              break;
+            }
+        });
+        return bits;
+      })(),
     });
   });
 
@@ -572,6 +658,7 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     lightInfos,
     paintIdx,
     sheetOff,
+    sheetOverlap,
     pw,
     gStart,
     gList,
@@ -609,6 +696,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
     lightInfos,
     paintIdx,
     sheetOff,
+    sheetOverlap,
     pw,
     gStart,
     gList,
@@ -653,24 +741,94 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
   const F = new Float64Array(3);
   const G = new Float64Array(9);
   let stamp = 0;
+  // what the output arrays hold now: the levels they were built from and the pose of every range
+  const prevLevels = new Int32Array(BODY_ZONE_COUNT);
+  const prevState = new Int8Array(RANGE_IDS.length);
+  const prevHasRot = new Uint8Array(RANGE_IDS.length);
+  const prevRot = new Float64Array(PARTS.length * 9);
+  const prevPivot = new Float64Array(PARTS.length * 3);
+  const prevLightF = new Float64Array(LIGHTS.length * 3);
+  const prevLightR = new Float64Array(LIGHTS.length * 9);
+  const prevLightOk = new Uint8Array(LIGHTS.length);
+  const lightRec = new Uint8Array(LIGHTS.length);
+  /** the paint before the window pass sank anything (that pass restarts from it) */
+  const prePos = new Float32Array(st[paintIdx]!.data.rest.length);
+  const sphereScratch = new Float32Array(
+    4 * Math.max(1, ...sheets.map((q) => q.ptris.length / 3), ...lightInfos.map((q) => q.tris.length / 3)),
+  );
+  // a hashed grid of a sheet's candidate vertices, built for each window pass
+  const CELL = 0.2;
+  const CELL_N = 2048;
+  const CELL_MASK = CELL_N - 1;
+  const cellStart = new Int32Array(CELL_N + 1);
+  const cellFill = new Int32Array(CELL_N);
+  const maxCand = Math.max(1, ...sheets.map((q) => q.cand.length));
+  const cellOf = new Int32Array(maxCand);
+  const cellList = new Int32Array(maxCand);
+  const cellKey = (x: number, y: number, z: number): number =>
+    (Math.imul(Math.floor(x / CELL), 73856093) ^
+      Math.imul(Math.floor(y / CELL), 19349663) ^
+      Math.imul(Math.floor(z / CELL), 83492791)) &
+    CELL_MASK;
+  let outIsRest = false; // the arrays hold the rest pose (and the bookkeeping above says so)
+  let prevAny = false;
 
-  const apply = (levels: ArrayLike<number>): void => {
+  const copyRest = (): void => {
+    for (let m = 0; m < st.length; m++) {
+      tgt[m]!.positions.set(initial[m]!.positions);
+      tgt[m]!.normals.set(initial[m]!.normals);
+    }
+    prePos.set(initial[paintIdx]!.positions);
+    prevLevels.fill(0);
+    prevState.fill(0);
+    prevHasRot.fill(0);
+    prevLightOk.fill(0);
+    prevAny = false;
+    outIsRest = true;
+  };
+
+  // the work of one apply, in tasks of at most TASK_VERTS vertices of one range (built by `prologue`)
+  const TASK_VERTS = 384;
+  const maxTasks =
+    st.reduce((a, q) => a + Math.ceil(q.data.rest.length / 3 / TASK_VERTS) + q.data.ranges.length, 0) + 8;
+  const taskM = new Int16Array(maxTasks);
+  const taskRi = new Int16Array(maxTasks);
+  const taskV0 = new Int32Array(maxTasks);
+  const taskV1 = new Int32Array(maxTasks);
+  const taskFull = new Uint8Array(maxTasks);
+  let nTasks = 0;
+  let cChanged = 0;
+  let cActive = 0;
+  let cSinkSheets = 0;
+  let cSinkAll = false;
+  /** where the work writes: the public arrays, or the back arrays of a sliced run */
+  let tgt: DeformOut[] = out;
+
+  const prologue = (levels: ArrayLike<number>): boolean => {
+    if (!outIsRest && !prevAny) copyRest();
     let any = false;
     let active = 0;
+    let changed = 0;
     for (let i = 0; i < BODY_ZONE_COUNT; i++) {
       const v = levels[i] as number;
       const l = v > 0 ? Math.min(BODY_LEVEL_MAX, Math.floor(v)) : 0;
       levelsL[i] = l;
+      if (l !== prevLevels[i]) changed |= 1 << i;
       if (l >= 2) {
         any = true;
         active |= 1 << i;
       }
     }
-    for (let m = 0; m < st.length; m++) {
-      out[m]!.positions.set(initial[m]!.positions);
-      out[m]!.normals.set(initial[m]!.normals);
+    if (changed === 0) return false;
+    for (let i = 0; i < BODY_ZONE_COUNT; i++) prevLevels[i] = levelsL[i]!;
+    if (!any) {
+      if (prevAny) {
+        const keep = prevLevels.slice();
+        copyRest();
+        for (let i = 0; i < BODY_ZONE_COUNT; i++) prevLevels[i] = keep[i]!;
+      }
+      return false;
     }
-    if (!any) return;
     stamp++;
     state.fill(0);
     hasRot.fill(0);
@@ -736,26 +894,89 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       buildRot(lightR, i * 9, [wx, wy, wz], th, [wx, wy, wz], 0);
     }
 
+    // what changed besides the vertices' own zones: poses, lights, window sinking
+    for (let i = 0; i < LIGHTS.length; i++) {
+      let diff = prevLightOk[i] === 0;
+      for (let k = 0; k < 3 && !diff; k++) if (lightF[i * 3 + k] !== prevLightF[i * 3 + k]) diff = true;
+      for (let k = 0; k < 9 && !diff; k++) if (lightR[i * 9 + k] !== prevLightR[i * 9 + k]) diff = true;
+      lightRec[i] = diff ? 1 : 0;
+    }
+    // a part that changed pose (hung, gone, turned further) can move metal under a light or round a window
+    let poseChanged = false;
+    for (let ri = 0; ri < RANGE_IDS.length && !poseChanged; ri++) {
+      if (state[ri] !== prevState[ri] || hasRot[ri] !== prevHasRot[ri]) poseChanged = true;
+      else if (hasRot[ri] === 1) {
+        const ro = rotOf[ri]! * 9;
+        const pv = rotOf[ri]! * 3;
+        for (let k = 0; k < 9 && !poseChanged; k++) if (rot[ro + k] !== prevRot[ro + k]) poseChanged = true;
+        for (let k = 0; k < 3 && !poseChanged; k++) if (pivotLive[pv + k] !== prevPivot[pv + k]) poseChanged = true;
+      }
+    }
+    // the window passes to redo: those whose inputs changed, and the sheets sharing paint vertices with them
+    let sinkSheets = 0;
+    for (const [si, sh] of sheets.entries()) {
+      const open = state[sh.ri] !== 0;
+      const was = prevState[sh.ri] !== 0;
+      if ((open || was) && (poseChanged || (sh.dep & changed) !== 0)) sinkSheets |= sheetOverlap[si]!;
+    }
+    for (const [si, sh] of sheets.entries()) if (state[sh.ri] === 0 && prevState[sh.ri] === 0) sinkSheets &= ~(1 << si);
+    const sinkAll = sinkSheets !== 0;
+    if (sinkAll) for (const lt of lightInfos) if ((lt.sheetBits & sinkSheets) !== 0) lightRec[lt.li] = 1;
+    for (const lt of lightInfos) if (poseChanged || (lt.dep & changed) !== 0) lightRec[lt.li] = 1;
+    cChanged = changed;
+    cActive = active;
+    cSinkSheets = sinkSheets;
+    cSinkAll = sinkAll;
+    nTasks = 0;
+
     for (let m = 0; m < st.length; m++) {
       const s = st[m]!;
       const d = s.data;
-      const pos = out[m]!.positions;
-      const nor = out[m]!.normals;
+      const pos = tgt[m]!.positions;
+      const nor = tgt[m]!.normals;
+      const ipos = initial[m]!.positions;
+      const inor = initial[m]!.normals;
+      const isPaint = m === paintIdx;
       for (const r of d.ranges) {
         const ri = RANGE_INDEX.get(r.id)!;
         const stt = state[ri]!;
         const inner = isInner(r.id);
-        if (inner && stt === 0) continue;
+        const li = lightIdx[ri]!;
+        // the whole range again: its pose changed (state, hinge turn, light placement)
+        let full = stt !== prevState[ri];
+        const turned = hasRot[ri] === 1;
+        const ro = rotOf[ri]! * 9;
+        const pv = rotOf[ri]! * 3;
+        if (!full && (turned ? 1 : 0) !== prevHasRot[ri]) full = true;
+        if (!full && turned) {
+          for (let k = 0; k < 9 && !full; k++) if (rot[ro + k] !== prevRot[ro + k]) full = true;
+          for (let k = 0; k < 3 && !full; k++) if (pivotLive[pv + k] !== prevPivot[pv + k]) full = true;
+        }
+        if (li >= 0) full = lightRec[li] === 1;
+        if (inner && stt === 0) {
+          if (full) {
+            pos.set(ipos.subarray(r.start * 3, (r.start + r.count) * 3), r.start * 3);
+            nor.set(inor.subarray(r.start * 3, (r.start + r.count) * 3), r.start * 3);
+          }
+          continue;
+        }
         if (!inner && stt === 2) {
+          if (!full) continue;
+          nor.set(inor.subarray(r.start * 3, (r.start + r.count) * 3), r.start * 3);
           for (let v = r.start; v < r.start + r.count; v++) {
             pos[v * 3] = s.centre[ri * 3]!;
             pos[v * 3 + 1] = s.centre[ri * 3 + 1]!;
             pos[v * 3 + 2] = s.centre[ri * 3 + 2]!;
+            if (isPaint) {
+              prePos[v * 3] = pos[v * 3]!;
+              prePos[v * 3 + 1] = pos[v * 3 + 1]!;
+              prePos[v * 3 + 2] = pos[v * 3 + 2]!;
+            }
           }
           continue;
         }
-        const li = lightIdx[ri]!;
         if (li >= 0) {
+          if (!full) continue;
           for (let v = r.start; v < r.start + r.count; v++) {
             const rx = d.rest[v * 3]! - lightC[li * 3]!;
             const ry = d.rest[v * 3 + 1]! - lightC[li * 3 + 1]!;
@@ -784,123 +1005,190 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
           }
           continue;
         }
-        const turned = hasRot[ri] === 1;
-        const ro = rotOf[ri]! * 9;
-        const pv = rotOf[ri]! * 3;
-        for (let v = r.start; v < r.start + r.count; v++) {
-          const live = (s.zmask[v]! & active) !== 0;
-          let x = d.rest[v * 3]!;
-          let y = d.rest[v * 3 + 1]!;
-          let z = d.rest[v * 3 + 2]!;
-          let nx = d.restNormals[v * 3]!;
-          let ny = d.restNormals[v * 3 + 1]!;
-          let nz = d.restNormals[v * 3 + 2]!;
-          if (live) {
-            const g = d.weld[v]!;
-            if (memoStamp[m][g] !== stamp) {
-              memoStamp[m][g] = stamp;
-              model.field(levelsL, x, y, z, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, null);
-              const fade = s.tyreFade[v]!;
-              if (fade < 1) {
-                F[0] = F[0]! * fade;
-                F[1] = F[1]! * fade;
-                F[2] = F[2]! * fade;
-              }
-              if (s.nearWheel[v] && (F[0] !== 0 || F[1] !== 0 || F[2] !== 0)) {
-                const mk = s.nearWheel[v]!;
-                if (insideTyres(mk, x + F[0]!, y + F[1]!, z + F[2]!)) {
-                  let lo = 0;
-                  let hi = 1;
-                  for (let it = 0; it < 8; it++) {
-                    const mid = (lo + hi) / 2;
-                    if (insideTyres(mk, x + F[0]! * mid, y + F[1]! * mid, z + F[2]! * mid)) hi = mid;
-                    else lo = mid;
-                  }
-                  if (insideTyres(mk, x, y, z)) lo = 0;
-                  F[0] = F[0]! * lo;
-                  F[1] = F[1]! * lo;
-                  F[2] = F[2]! * lo;
-                }
-              }
-              memo[m][g * 3] = F[0]!;
-              memo[m][g * 3 + 1] = F[1]!;
-              memo[m][g * 3 + 2] = F[2]!;
-            }
-            const g3 = d.weld[v]! * 3;
-            x += memo[m][g3]!;
-            y += memo[m][g3 + 1]!;
-            z += memo[m][g3 + 2]!;
-            // the shading normal: n' ~ cof(I + G) n at the probe point, G = dF / dx
-            const px = s.probe[v * 3]!;
-            const py = s.probe[v * 3 + 1]!;
-            const pz = s.probe[v * 3 + 2]!;
-            model.field(levelsL, px, py, pz, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, G);
-            const j00 = 1 + G[0]!;
-            const j01 = G[1]!;
-            const j02 = G[2]!;
-            const j10 = G[3]!;
-            const j11 = 1 + G[4]!;
-            const j12 = G[5]!;
-            const j20 = G[6]!;
-            const j21 = G[7]!;
-            const j22 = 1 + G[8]!;
-            // cofactor matrix of J (J^-T * det)
-            const c00 = j11 * j22 - j12 * j21;
-            const c01 = j12 * j20 - j10 * j22;
-            const c02 = j10 * j21 - j11 * j20;
-            const c10 = j02 * j21 - j01 * j22;
-            const c11 = j00 * j22 - j02 * j20;
-            const c12 = j01 * j20 - j00 * j21;
-            const c20 = j01 * j12 - j02 * j11;
-            const c21 = j02 * j10 - j00 * j12;
-            const c22 = j00 * j11 - j01 * j10;
-            const tx = c00 * nx + c01 * ny + c02 * nz;
-            const ty = c10 * nx + c11 * ny + c12 * nz;
-            const tz = c20 * nx + c21 * ny + c22 * nz;
-            const tl = Math.hypot(tx, ty, tz);
-            if (tl > 1e-9) {
-              nx = tx / tl;
-              ny = ty / tl;
-              nz = tz / tl;
-            }
-          }
-          if (sheetOff[ri] === 1) {
-            // an opened window sheet stays a little behind the metal round it, which its own tessellation cannot match
-            const k = T.sheetInsetM * s.guard[v]!;
-            x -= d.restNormals[v * 3]! * k;
-            y -= d.restNormals[v * 3 + 1]! * k;
-            z -= d.restNormals[v * 3 + 2]! * k;
-          }
-          if (turned) {
-            const rx = x - pivotLive[pv]!;
-            const ry = y - pivotLive[pv + 1]!;
-            const rz = z - pivotLive[pv + 2]!;
-            x = pivotLive[pv]! + rot[ro]! * rx + rot[ro + 1]! * ry + rot[ro + 2]! * rz;
-            y = pivotLive[pv + 1]! + rot[ro + 3]! * rx + rot[ro + 4]! * ry + rot[ro + 5]! * rz;
-            z = pivotLive[pv + 2]! + rot[ro + 6]! * rx + rot[ro + 7]! * ry + rot[ro + 8]! * rz;
-            const ox = rot[ro]! * nx + rot[ro + 1]! * ny + rot[ro + 2]! * nz;
-            const oy = rot[ro + 3]! * nx + rot[ro + 4]! * ny + rot[ro + 5]! * nz;
-            const oz = rot[ro + 6]! * nx + rot[ro + 7]! * ny + rot[ro + 8]! * nz;
-            nx = ox;
-            ny = oy;
-            nz = oz;
-          }
-          pos[v * 3] = x;
-          pos[v * 3 + 1] = y;
-          pos[v * 3 + 2] = z;
-          nor[v * 3] = nx;
-          nor[v * 3 + 1] = ny;
-          nor[v * 3 + 2] = nz;
+        for (let v0 = r.start; v0 < r.start + r.count; v0 += TASK_VERTS) {
+          taskM[nTasks] = m;
+          taskRi[nTasks] = ri;
+          taskV0[nTasks] = v0;
+          taskV1[nTasks] = Math.min(r.start + r.count, v0 + TASK_VERTS);
+          taskFull[nTasks] = full ? 1 : 0;
+          nTasks++;
         }
       }
     }
 
-    // ---- paint never lies in front of an uncovered window sheet: such vertices go just behind it
-    const ppos = out[paintIdx]!.positions;
-    for (const sh of sheets) {
-      if (state[sh.ri] === 0) continue;
-      const spos = out[sh.mesh]!.positions;
+    return true;
+  };
+
+  const runTask = (k: number): void => {
+    const m = taskM[k]!;
+    const ri = taskRi[k]!;
+    const v0 = taskV0[k]!;
+    const v1 = taskV1[k]!;
+    const full = taskFull[k] === 1;
+    const s = st[m]!;
+    const d = s.data;
+    const pos = tgt[m]!.positions;
+    const nor = tgt[m]!.normals;
+    const isPaint = m === paintIdx;
+    const turned = hasRot[ri] === 1;
+    const ro = rotOf[ri]! * 9;
+    const pv = rotOf[ri]! * 3;
+    const changed = cChanged;
+    const active = cActive;
+    const dep = s.dep;
+    for (let v = v0; v < v1; v++) {
+      if (!full && (dep[v]! & changed) === 0) continue;
+      const live = (s.zmask[v]! & active) !== 0;
+      let x = d.rest[v * 3]!;
+      let y = d.rest[v * 3 + 1]!;
+      let z = d.rest[v * 3 + 2]!;
+      let nx = d.restNormals[v * 3]!;
+      let ny = d.restNormals[v * 3 + 1]!;
+      let nz = d.restNormals[v * 3 + 2]!;
+      if (live) {
+        const g = d.weld[v]!;
+        if (memoStamp[m][g] !== stamp) {
+          memoStamp[m][g] = stamp;
+          const rv = s.groupRep[g]!;
+          const gx = d.rest[rv * 3]!;
+          const gy = d.rest[rv * 3 + 1]!;
+          const gz = d.rest[rv * 3 + 2]!;
+          model.field(levelsL, gx, gy, gz, s.sec[rv]!, s.secF[rv]!, s.roofW[rv]!, s.guard[rv]!, s.lguard[rv]!, F, null);
+          const fade = s.tyreFade[rv]!;
+          if (fade < 1) {
+            F[0] = F[0]! * fade;
+            F[1] = F[1]! * fade;
+            F[2] = F[2]! * fade;
+          }
+          if (s.nearWheel[rv] && (F[0] !== 0 || F[1] !== 0 || F[2] !== 0)) {
+            const mk = s.nearWheel[rv]!;
+            if (insideTyres(mk, gx + F[0]!, gy + F[1]!, gz + F[2]!)) {
+              let lo = 0;
+              let hi = 1;
+              for (let it = 0; it < 8; it++) {
+                const mid = (lo + hi) / 2;
+                if (insideTyres(mk, gx + F[0]! * mid, gy + F[1]! * mid, gz + F[2]! * mid)) hi = mid;
+                else lo = mid;
+              }
+              if (insideTyres(mk, gx, gy, gz)) lo = 0;
+              F[0] = F[0]! * lo;
+              F[1] = F[1]! * lo;
+              F[2] = F[2]! * lo;
+            }
+          }
+          memo[m][g * 3] = F[0]!;
+          memo[m][g * 3 + 1] = F[1]!;
+          memo[m][g * 3 + 2] = F[2]!;
+        }
+        const g3 = d.weld[v]! * 3;
+        x += memo[m][g3]!;
+        y += memo[m][g3 + 1]!;
+        z += memo[m][g3 + 2]!;
+        // the shading normal: n' ~ cof(I + G) n at the probe point, G = dF / dx
+        const px = s.probe[v * 3]!;
+        const py = s.probe[v * 3 + 1]!;
+        const pz = s.probe[v * 3 + 2]!;
+        model.field(levelsL, px, py, pz, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, G);
+        const j00 = 1 + G[0]!;
+        const j01 = G[1]!;
+        const j02 = G[2]!;
+        const j10 = G[3]!;
+        const j11 = 1 + G[4]!;
+        const j12 = G[5]!;
+        const j20 = G[6]!;
+        const j21 = G[7]!;
+        const j22 = 1 + G[8]!;
+        // cofactor matrix of J (J^-T * det)
+        const c00 = j11 * j22 - j12 * j21;
+        const c01 = j12 * j20 - j10 * j22;
+        const c02 = j10 * j21 - j11 * j20;
+        const c10 = j02 * j21 - j01 * j22;
+        const c11 = j00 * j22 - j02 * j20;
+        const c12 = j01 * j20 - j00 * j21;
+        const c20 = j01 * j12 - j02 * j11;
+        const c21 = j02 * j10 - j00 * j12;
+        const c22 = j00 * j11 - j01 * j10;
+        const tx = c00 * nx + c01 * ny + c02 * nz;
+        const ty = c10 * nx + c11 * ny + c12 * nz;
+        const tz = c20 * nx + c21 * ny + c22 * nz;
+        const tl = Math.hypot(tx, ty, tz);
+        if (tl > 1e-9) {
+          nx = tx / tl;
+          ny = ty / tl;
+          nz = tz / tl;
+        }
+      }
+      if (sheetOff[ri] === 1) {
+        // an opened window sheet stays a little behind the metal round it, which its own tessellation cannot match
+        const k = T.sheetInsetM * s.guard[v]!;
+        x -= d.restNormals[v * 3]! * k;
+        y -= d.restNormals[v * 3 + 1]! * k;
+        z -= d.restNormals[v * 3 + 2]! * k;
+      }
+      if (turned) {
+        const rx = x - pivotLive[pv]!;
+        const ry = y - pivotLive[pv + 1]!;
+        const rz = z - pivotLive[pv + 2]!;
+        x = pivotLive[pv]! + rot[ro]! * rx + rot[ro + 1]! * ry + rot[ro + 2]! * rz;
+        y = pivotLive[pv + 1]! + rot[ro + 3]! * rx + rot[ro + 4]! * ry + rot[ro + 5]! * rz;
+        z = pivotLive[pv + 2]! + rot[ro + 6]! * rx + rot[ro + 7]! * ry + rot[ro + 8]! * rz;
+        const ox = rot[ro]! * nx + rot[ro + 1]! * ny + rot[ro + 2]! * nz;
+        const oy = rot[ro + 3]! * nx + rot[ro + 4]! * ny + rot[ro + 5]! * nz;
+        const oz = rot[ro + 6]! * nx + rot[ro + 7]! * ny + rot[ro + 8]! * nz;
+        nx = ox;
+        ny = oy;
+        nz = oz;
+      }
+      pos[v * 3] = x;
+      pos[v * 3 + 1] = y;
+      pos[v * 3 + 2] = z;
+      if (isPaint) {
+        prePos[v * 3] = x;
+        prePos[v * 3 + 1] = y;
+        prePos[v * 3 + 2] = z;
+      }
+      nor[v * 3] = nx;
+      nor[v * 3 + 1] = ny;
+      nor[v * 3 + 2] = nz;
+    }
+  };
+
+  /** The window and light passes, one unit at a time: restore, one per sheet, one per light, then the bookkeeping. */
+  const epilogueUnits = 2 + sheets.length + lightInfos.length;
+  const epilogueUnit = (u: number): void => {
+    const active = cActive;
+    const sinkAll = cSinkAll;
+    const sinkSheets = cSinkSheets;
+    const ppos = tgt[paintIdx]!.positions;
+    if (u === 0) {
+      // ---- paint never lies in front of an uncovered window sheet: such vertices go just behind it
+      if (sinkAll)
+        for (const [si, sh] of sheets.entries()) {
+          if ((sinkSheets & (1 << si)) === 0) continue;
+          for (let k = 0; k < sh.affected.length; k++) {
+            const v = sh.affected[k]! * 3;
+            ppos[v] = prePos[v]!;
+            ppos[v + 1] = prePos[v + 1]!;
+            ppos[v + 2] = prePos[v + 2]!;
+          }
+        }
+      return;
+    }
+    if (u <= sheets.length) {
+      const sh = sheets[u - 1]!;
+      if (!sinkAll || state[sh.ri] === 0 || (sinkSheets & (1 << (u - 1))) === 0) return;
+      const spos = tgt[sh.mesh]!.positions;
       const nt = sh.tris.length / 3;
+      triSpheres(ppos, sh.ptris, sphereScratch, 0.15);
+      cellStart.fill(0);
+      for (let k = 0; k < sh.cand.length; k++) {
+        const v = sh.cand[k]! * 3;
+        cellOf[k] = cellKey(ppos[v]!, ppos[v + 1]!, ppos[v + 2]!);
+        cellStart[cellOf[k]! + 1]!++;
+      }
+      for (let c = 0; c < CELL_N; c++) cellStart[c + 1] = cellStart[c + 1]! + cellStart[c]!;
+      cellFill.set(cellStart.subarray(0, CELL_N));
+      for (let k = 0; k < sh.cand.length; k++) cellList[cellFill[cellOf[k]!]!++] = sh.cand[k]!;
       for (let t = 0; t < nt; t++) {
         const a = sh.tris[t * 3]! * 3;
         const b = sh.tris[t * 3 + 1]! * 3;
@@ -925,24 +1213,38 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
         const ww = wx * wx + wy * wy + wz * wz;
         const den = uu * ww - uw * uw;
         if (Math.abs(den) < 1e-12) continue;
-        for (let k = 0; k < sh.cand.length; k++) {
-          const v = sh.cand[k]! * 3;
-          const px = ppos[v]! - spos[a]!;
-          const py = ppos[v + 1]! - spos[a + 1]!;
-          const pz = ppos[v + 2]! - spos[a + 2]!;
-          const dd = px * nx + py * ny + pz * nz;
-          if (dd < -0.012 || dd > 0.12) continue;
-          const qx = px - dd * nx;
-          const qy = py - dd * ny;
-          const qz = pz - dd * nz;
-          const qu = qx * ux + qy * uy + qz * uz;
-          const qw = qx * wx + qy * wy + qz * wz;
-          const bu = (ww * qu - uw * qw) / den;
-          const bw = (uu * qw - uw * qu) / den;
-          const MG = -0.15;
-          if (bu < MG || bw < MG || bu + bw > 1 - MG) continue;
-          sink(ppos, v, dd + 0.012, nx, ny, nz);
-        }
+        // the candidates near the triangle (cells of the grid built above; a hashed cell may hold others too)
+        const ex = Math.max(Math.hypot(ux, uy, uz), Math.hypot(wx, wy, wz), Math.hypot(wx - ux, wy - uy, wz - uz));
+        const E = 0.28 + 0.16 * ex;
+        const lox = Math.min(spos[a]!, spos[b]!, spos[c]!) - E;
+        const loy = Math.min(spos[a + 1]!, spos[b + 1]!, spos[c + 1]!) - E;
+        const loz = Math.min(spos[a + 2]!, spos[b + 2]!, spos[c + 2]!) - E;
+        const hix = Math.max(spos[a]!, spos[b]!, spos[c]!) + E;
+        const hiy = Math.max(spos[a + 1]!, spos[b + 1]!, spos[c + 1]!) + E;
+        const hiz = Math.max(spos[a + 2]!, spos[b + 2]!, spos[c + 2]!) + E;
+        for (let cx = Math.floor(lox / CELL); cx <= Math.floor(hix / CELL); cx++)
+          for (let cy = Math.floor(loy / CELL); cy <= Math.floor(hiy / CELL); cy++)
+            for (let cz = Math.floor(loz / CELL); cz <= Math.floor(hiz / CELL); cz++) {
+              const key = (Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663) ^ Math.imul(cz, 83492791)) & CELL_MASK;
+              for (let e = cellStart[key]!; e < cellStart[key + 1]!; e++) {
+                const v = cellList[e]! * 3;
+                const px = ppos[v]! - spos[a]!;
+                const py = ppos[v + 1]! - spos[a + 1]!;
+                const pz = ppos[v + 2]! - spos[a + 2]!;
+                const dd = px * nx + py * ny + pz * nz;
+                if (dd < -0.012 || dd > 0.12) continue;
+                const qx = px - dd * nx;
+                const qy = py - dd * ny;
+                const qz = pz - dd * nz;
+                const qu = qx * ux + qy * uy + qz * uz;
+                const qw = qx * wx + qy * wy + qz * wz;
+                const bu = (ww * qu - uw * qw) / den;
+                const bw = (uu * qw - uw * qu) / den;
+                const MG = -0.15;
+                if (bu < MG || bw < MG || bu + bw > 1 - MG) continue;
+                sink(ppos, v, dd + 0.012, nx, ny, nz);
+              }
+            }
         // a long paint triangle can span the sheet with all three corners outside it: sink it too
         for (let q = 0; q < 4; q++) {
           const b0 = q === 0 ? 1 / 3 : q === 1 ? 0.7 : q === 2 ? 0.15 : 0.15;
@@ -951,6 +1253,12 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
           const sy = spos[a + 1]! + b0 * uy + b1 * wy;
           const sz = spos[a + 2]! + b0 * uz + b1 * wz;
           for (let ti = 0; ti < sh.ptris.length; ti += 3) {
+            const so = (ti / 3) * 4;
+            const ex = sphereScratch[so]! - sx;
+            const ey = sphereScratch[so + 1]! - sy;
+            const ez = sphereScratch[so + 2]! - sz;
+            const sr = sphereScratch[so + 3]!;
+            if (ex * ex + ey * ey + ez * ez > sr * sr) continue;
             if (
               rayHit(ppos, sh.ptris[ti]! * 3, sh.ptris[ti + 1]! * 3, sh.ptris[ti + 2]! * 3, sx, sy, sz, nx, ny, nz) <=
               0.001
@@ -974,42 +1282,125 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
           }
         }
       }
+      return;
     }
-
-    // ---- a light is raised along its outward normal until it clears the paint under it by 4 mm (at most 3 cm)
-    for (const lt of lightInfos) {
-      if ((lt.zbits & active) === 0) continue;
+    if (u <= sheets.length + lightInfos.length) {
+      const lt = lightInfos[u - 1 - sheets.length]!;
+      if (lightRec[lt.li] !== 1 || (lt.zbits & active) === 0) return;
       const o9 = lt.li * 9;
       const ox = lightR[o9]! * lt.nx + lightR[o9 + 1]! * lt.ny + lightR[o9 + 2]! * lt.nz;
       const oy = lightR[o9 + 3]! * lt.nx + lightR[o9 + 4]! * lt.ny + lightR[o9 + 5]! * lt.nz;
       const oz = lightR[o9 + 6]! * lt.nx + lightR[o9 + 7]! * lt.ny + lightR[o9 + 8]! * lt.nz;
       let need = 0;
+      triSpheres(ppos, lt.tris, sphereScratch, 0);
       for (const [m, v] of lt.samples) {
-        const lp = out[m]!.positions;
-        const ln = out[m]!.normals;
+        const lp = tgt[m]!.positions;
+        const ln = tgt[m]!.normals;
         const dx = ln[v * 3]!;
         const dy = ln[v * 3 + 1]!;
         const dz = ln[v * 3 + 2]!;
-        const t = rayDepth(ppos, lt.tris, lp[v * 3]!, lp[v * 3 + 1]!, lp[v * 3 + 2]!, dx, dy, dz);
+        const t = rayDepthS(ppos, lt.tris, sphereScratch, lp[v * 3]!, lp[v * 3 + 1]!, lp[v * 3 + 2]!, dx, dy, dz);
         if (t > need) need = t;
       }
-      if (need <= 0) continue;
+      if (need <= 0) return;
       const k = Math.min(0.03, need + 0.004);
       for (const [m, start, count] of lt.ranges) {
-        const lp = out[m]!.positions;
+        const lp = tgt[m]!.positions;
         for (let v = start; v < start + count; v++) {
           lp[v * 3] = lp[v * 3]! + ox * k;
           lp[v * 3 + 1] = lp[v * 3 + 1]! + oy * k;
           lp[v * 3 + 2] = lp[v * 3 + 2]! + oz * k;
         }
       }
+      return;
     }
+    prevState.set(state);
+    prevHasRot.set(hasRot);
+    prevRot.set(rot);
+    prevPivot.set(pivotLive);
+    prevLightF.set(lightF);
+    prevLightR.set(lightR);
+    prevLightOk.fill(1);
+    prevAny = true;
+    outIsRest = false;
+  };
+  const epilogue = (): void => {
+    for (let u = 0; u < epilogueUnits; u++) epilogueUnit(u);
+  };
+
+  const apply = (levels: ArrayLike<number>): void => {
+    if (pendingRun) finishRun();
+    tgt = out;
+    if (!prologue(levels)) return;
+    for (let k = 0; k < nTasks; k++) runTask(k);
+    epilogue();
+  };
+
+  // ---- the sliced form: the same work in steps that write into back arrays, copied over when the last one is done
+  const work: DeformOut[] = st.map((q) => ({
+    positions: new Float32Array(q.data.rest.length),
+    normals: new Float32Array(q.data.rest.length),
+  }));
+  let pendingRun = false;
+  let nextTask = 0;
+  let nextUnit = 0;
+  const copyBack = (): void => {
+    for (let m = 0; m < st.length; m++) {
+      out[m]!.positions.set(work[m]!.positions);
+      out[m]!.normals.set(work[m]!.normals);
+    }
+    tgt = out;
+  };
+  const finishRun = (): void => {
+    for (; nextTask < nTasks; nextTask++) runTask(nextTask);
+    for (; nextUnit < epilogueUnits; nextUnit++) epilogueUnit(nextUnit);
+    copyBack();
+    pendingRun = false;
+  };
+  const begin = (levels: ArrayLike<number>): void => {
+    if (pendingRun) finishRun();
+    for (let m = 0; m < st.length; m++) {
+      work[m]!.positions.set(out[m]!.positions);
+      work[m]!.normals.set(out[m]!.normals);
+    }
+    tgt = work;
+    if (!prologue(levels)) {
+      copyBack();
+      return;
+    }
+    nextTask = 0;
+    nextUnit = 0;
+    pendingRun = true;
+  };
+  const finishStep = (): boolean => {
+    copyBack();
+    pendingRun = false;
+    return true;
+  };
+  const step = (budgetMs: number): boolean => {
+    if (!pendingRun) return true;
+    const t0 = performance.now();
+    while (nextTask < nTasks) {
+      runTask(nextTask++);
+      if (performance.now() - t0 >= budgetMs) return false;
+    }
+    // the window passes (one per sheet) and the light passes follow, one unit at a time
+    while (nextUnit < epilogueUnits) {
+      epilogueUnit(nextUnit++);
+      if (performance.now() - t0 >= budgetMs) return nextUnit >= epilogueUnits ? finishStep() : false;
+    }
+    return finishStep();
   };
 
   return {
     out,
     initial,
     apply,
+    begin,
+    step,
+    get pending() {
+      return pendingRun;
+    },
     restInsideTyre: 0,
     zones: zones.map((z) => ({ u: [z.ux, z.uz], extent: z.extent, crushLength: z.Lc, cap: z.cap })),
   };
@@ -1121,6 +1512,50 @@ export function rayDepth(
 ): number {
   let best = 0;
   for (let t = 0; t < tris.length; t += 3) {
+    const tt = rayHit(pos, tris[t]! * 3, tris[t + 1]! * 3, tris[t + 2]! * 3, px, py, pz, dx, dy, dz);
+    if (tt > best) best = tt;
+  }
+  return best;
+}
+
+/** Centre and radius of every triangle of `tris` (vertex triples into `pos`), four floats each, into `out`. */
+function triSpheres(pos: Float32Array, tris: ArrayLike<number>, out: Float32Array, pad: number): void {
+  for (let t = 0, o = 0; t < tris.length; t += 3, o += 4) {
+    const a = tris[t]! * 3;
+    const b = tris[t + 1]! * 3;
+    const c = tris[t + 2]! * 3;
+    const cx = (pos[a]! + pos[b]! + pos[c]!) / 3;
+    const cy = (pos[a + 1]! + pos[b + 1]! + pos[c + 1]!) / 3;
+    const cz = (pos[a + 2]! + pos[b + 2]! + pos[c + 2]!) / 3;
+    const ra = Math.hypot(pos[a]! - cx, pos[a + 1]! - cy, pos[a + 2]! - cz);
+    const rb = Math.hypot(pos[b]! - cx, pos[b + 1]! - cy, pos[b + 2]! - cz);
+    const rc = Math.hypot(pos[c]! - cx, pos[c + 1]! - cy, pos[c + 2]! - cz);
+    out[o] = cx;
+    out[o + 1] = cy;
+    out[o + 2] = cz;
+    out[o + 3] = Math.max(ra, rb, rc) + 0.082 + pad;
+  }
+}
+
+/** `rayDepth` that skips the triangles whose sphere (from `triSpheres`) the ray's first 8 cm cannot reach. */
+function rayDepthS(
+  pos: Float32Array,
+  tris: ArrayLike<number>,
+  sph: Float32Array,
+  px: number,
+  py: number,
+  pz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+): number {
+  let best = 0;
+  for (let t = 0, o = 0; t < tris.length; t += 3, o += 4) {
+    const ex = sph[o]! - px;
+    const ey = sph[o + 1]! - py;
+    const ez = sph[o + 2]! - pz;
+    const r = sph[o + 3]!;
+    if (ex * ex + ey * ey + ez * ez > r * r) continue;
     const tt = rayHit(pos, tris[t]! * 3, tris[t + 1]! * 3, tris[t + 2]! * 3, px, py, pz, dx, dy, dz);
     if (tt > best) best = tt;
   }
