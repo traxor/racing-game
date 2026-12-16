@@ -32,7 +32,7 @@ const aoUp =
 
 function newSet(detail: Detail, aoH = 0.16): GeoSet {
   const S = new GeoSet(aoUp(aoH));
-  S.segScale = detail === "far" ? 0.7 : 1;
+  S.segScale = detail === "far" ? 0.4 : 1;
   return S;
 }
 
@@ -181,7 +181,7 @@ function hornet(detail: Detail): WeaponModel {
         { c: ORANGE },
       );
       S.pop();
-      S.mat("steel").torus(0.064, 0.007, 14, 4, { c: STEEL });
+      if (detail === "near") S.mat("steel").torus(0.064, 0.007, 14, 4, { c: STEEL });
     }
   }
   void noseCol;
@@ -236,9 +236,10 @@ function gatling(detail: Detail): WeaponModel {
     const y = Math.sin(a) * 0.062;
     const x = Math.cos(a) * 0.062;
     barrels.mat("steel").cyl([x, y, -0.1], [x, y, 0.58], 0.02, 0.018, 8, true, { c: [0.2, 0.21, 0.24] });
-    barrels.mat("darkMetal").cyl([x, y, 0.58], [x, y, 0.6], 0.016, 0.016, 8, true, { c: DARKEST });
+    if (detail === "near")
+      barrels.mat("darkMetal").cyl([x, y, 0.58], [x, y, 0.6], 0.016, 0.016, 8, true, { c: DARKEST });
   }
-  for (const z of [0.0, 0.3, 0.5]) {
+  for (const z of detail === "far" ? [0.3] : [0.0, 0.3, 0.5]) {
     barrels.mat("darkMetal").cyl([0, 0, z], [0, 0, z + 0.035], 0.095, 0.095, 16, true, { c: [0.22, 0.23, 0.26] });
   }
   return {
@@ -263,7 +264,8 @@ function chainshot(detail: Detail): WeaponModel {
     S.mat("darkMetal").cyl([sx * 0.125, 0.17, -0.05], [sx * 0.125, 0.17, 0.3], 0.082, 0.085, 14, true, {
       c: [0.2, 0.21, 0.24],
     });
-    S.mat("darkMetal").cyl([sx * 0.125, 0.17, 0.3], [sx * 0.125, 0.17, 0.32], 0.095, 0.095, 14, true, { c: DARKEST });
+    if (detail === "near")
+      S.mat("darkMetal").cyl([sx * 0.125, 0.17, 0.3], [sx * 0.125, 0.17, 0.32], 0.095, 0.095, 14, true, { c: DARKEST });
     // the loaded weight in the muzzle and its chain looped back over the block to a ring bolt
     const W = newSet(detail);
     W.push().translate(sx * 0.125, 0.17, 0.3);
@@ -523,4 +525,147 @@ export function buildWeaponModel(id: WeaponModelId, detail: Detail): WeaponModel
     case "boost":
       return boostBottle(detail);
   }
+}
+
+// ---------------------------------------------------------------- in flight
+export const PROJECTILE_MODEL_KINDS = [
+  "missile",
+  "tailgunner",
+  "hornet",
+  "dart",
+  "skyhammer",
+  "grapple",
+  "chainshot",
+] as const;
+export type ProjectileModelKind = (typeof PROJECTILE_MODEL_KINDS)[number];
+
+/** The same round as the loaded one at flight size (node frame: +z forward, as MissileVisual places the exhaust glow behind it). */
+export function buildProjectileModel(kind: ProjectileModelKind, detail: Detail): ModelBuf {
+  const S = newSet(detail, 0.1);
+  S.segScale = detail === "far" ? 0.4 : 1;
+  switch (kind) {
+    case "skyhammer": {
+      const c = MISSILE_COLOURS.skyhammer!;
+      rocketZ(S, [0, 0, -1.175], 2.93, 0.15, c, detail, false, 2.6);
+      S.push()
+        .translate(0, 0, -1.175)
+        .rotX(PI / 2);
+      S.mat("paint").lathe(
+        [
+          [0.151, 2.93 * 0.15],
+          [0.151, 2.93 * 0.2],
+        ],
+        20,
+        { c: c[2] },
+      );
+      S.pop();
+      break;
+    }
+    case "grapple": {
+      // a harpoon: shaft, barbed head, fletching and the cable ring at the tail
+      S.push()
+        .translate(0, 0, -0.6)
+        .rotY(-PI / 2)
+        .scale(1.05);
+      harpoon(S, 1.0);
+      S.pop();
+      break;
+    }
+    case "chainshot": {
+      const span = 5; // TUNING.weapons.chainshot.spanM (a unit check keeps them equal)
+      const steel: RGB = [0.66, 0.68, 0.72];
+      for (const sx of [-1, 1]) {
+        S.push().translate((sx * span) / 2, 0, 0);
+        S.mat("steel").lathe(
+          [
+            [0.0, -0.225, 1],
+            [0.12, -0.19],
+            [0.2, -0.1],
+            [0.225, 0.0],
+            [0.2, 0.1],
+            [0.12, 0.19],
+            [0.0, 0.225],
+          ],
+          detail === "far" ? 10 : 18,
+          { c: steel },
+        );
+        S.mat("darkMetal").torus(0.225, 0.02, 18, 4, { c: [0.5, 0.52, 0.56] });
+        S.pop();
+      }
+      const links = 7;
+      const pitch = span / (links + 1);
+      for (let i = 1; i <= links; i++) {
+        S.push().translate(-span / 2 + pitch * i, 0, 0);
+        if (i % 2 === 0) S.rotX(PI / 2);
+        S.scale(1.6, 1, 1);
+        S.mat("steel").torus(0.1, 0.034, 12, 5, { c: [0.7, 0.72, 0.76] });
+        S.pop();
+      }
+      break;
+    }
+    default: {
+      // missile / tailgunner / hornet / dart: one shape, the node's scale makes the kind (PROJECTILE_LOOKS.scale)
+      rocketZ(S, [0, 0, -0.75], 2.0, 0.14, MISSILE_COLOURS[kind]!, detail, false, 2.2);
+    }
+  }
+  return assemble(S, [], KEY_TINTS);
+}
+
+// ---------------------------------------------------------------- on the road
+export type HazardModelKind = "mine" | "spikes" | "barrier";
+export interface HazardDims {
+  /** Spikes: m across the road and along it. Barrier: length, height, depth. */
+  length: number;
+  width: number;
+  height: number;
+}
+
+const CONCRETE: RGB = [0.52, 0.52, 0.5];
+
+/**
+ * The visible body of a hazard lying on the road, origin on the ground at its centre (the lamp, the warning strips and the
+ * trigger ring of the gameplay stay separate emissive meshes in HazardFx). One mesh each (before: 4, 4 and 9).
+ */
+export function buildHazardModel(kind: HazardModelKind, d: HazardDims): ModelBuf {
+  const S = newSet("near", 0.12);
+  if (kind === "mine") {
+    // the loaded mine, grown from 0.48 m to 0.86 m
+    S.push().scale(1.8);
+    mineModel(S, [0.55, 0.05, 0.04]);
+    S.pop();
+  } else if (kind === "spikes") {
+    const L = d.length;
+    const W = d.width * 0.9;
+    const BASE = 0.08;
+    // a dark plate with yellow / black chevron blocks and two rows of steel cones
+    S.mat("darkMetal").box(0, BASE / 2, 0, L, BASE, W, { c: [0.16, 0.17, 0.19], bevel: 0.012 });
+    const stripes = Math.round(L / 0.25);
+    for (let i = 0; i < stripes; i += 2) {
+      S.mat("paint").box(-L / 2 + (i + 0.5) * (L / stripes), BASE + 0.002, 0, L / stripes, 0.006, W * 0.98, {
+        c: [0.9, 0.68, 0.04],
+      });
+    }
+    const n = 20;
+    for (let i = 0; i < n; i++) {
+      const x = -L / 2 + (L / n) * (i + 0.5);
+      const z = (i % 2 === 0 ? 1 : -1) * W * 0.13;
+      S.mat("steel").cyl([x, BASE, z], [x, BASE + 0.33, z], 0.05, 0.004, 7, true, { c: [0.9, 0.92, 0.96] });
+    }
+  } else {
+    // a jersey block: wide foot, sloped waist, narrow top slab with orange / white warning bands
+    const L = d.length;
+    const H = d.height;
+    const D = d.width;
+    S.mat("paint").box(0, H * 0.18, 0, L, H * 0.36, D, { c: CONCRETE, bevel: 0.025 });
+    S.mat("paint").box(0, H * 0.5, 0, L * 0.995, H * 0.3, D * 0.7, { c: CONCRETE, bevel: 0.02 });
+    S.mat("paint").box(0, H * 0.83, 0, L, H * 0.34, D * 0.5, { c: CONCRETE, bevel: 0.02 });
+    const n = 6;
+    for (let i = 0; i < n; i++) {
+      const w = L / n;
+      S.mat("paint").box(-L / 2 + w * (i + 0.5), H * 0.9, 0, w * 0.98, H * 0.12, D * 0.52, {
+        c: i % 2 === 0 ? [0.85, 0.28, 0.04] : [0.88, 0.88, 0.84],
+      });
+    }
+  }
+  return assemble(S, [], KEY_TINTS);
 }

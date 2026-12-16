@@ -36,21 +36,22 @@ export function rocket(
       [r, len * 0.1],
       [r, len - noseL],
     ],
-    LOW ? 10 : 20,
+    LOW ? 8 : 20,
     { c: body },
   );
   const ogive: [number, number][] = [];
-  for (let i = 0; i <= 6; i++) {
-    const t = i / 6;
+  const steps = LOW ? 3 : 6;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
     ogive.push([r * Math.sqrt(Math.max(0, 1 - t * t * 0.96)), len - noseL + noseL * t]);
   }
-  p.lathe(ogive, LOW ? 10 : 20, { c: nose });
+  p.lathe(ogive, LOW ? 8 : 20, { c: nose });
   p.lathe(
     [
       [r * 1.004, len * 0.38],
       [r * 1.004, len * 0.43],
     ],
-    20,
+    LOW ? 8 : 20,
     { c: band },
   );
   S.mat("darkMetal").lathe(
@@ -60,11 +61,11 @@ export function rocket(
       [r * 0.7, 0.03],
       [r * 0.5, 0.05],
     ],
-    14,
+    LOW ? 7 : 14,
     { c: [0.08, 0.08, 0.09] },
   );
   // fins and canards: trapezoid prisms standing out from the body
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < (LOW ? 2 : 4); k++) {
     S.push().rotY((k / 4) * TAU + Math.PI / 4);
     S.mat("paint").prism(
       [
@@ -76,18 +77,19 @@ export function rocket(
       0.012,
       { c: body },
     );
-    S.at(0, len * 0.66, 0, 0, () => {
-      S.mat("paint").prism(
-        [
-          [r * 0.95, 0],
-          [r * 1.5, 0.012],
-          [r * 1.5, len * 0.03],
-          [r * 0.95, len * 0.05],
-        ],
-        0.008,
-        { c: nose },
-      );
-    });
+    if (!LOW)
+      S.at(0, len * 0.66, 0, 0, () => {
+        S.mat("paint").prism(
+          [
+            [r * 0.95, 0],
+            [r * 1.5, 0.012],
+            [r * 1.5, len * 0.03],
+            [r * 0.95, len * 0.05],
+          ],
+          0.008,
+          { c: nose },
+        );
+      });
     S.pop();
   }
 }

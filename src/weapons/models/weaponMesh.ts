@@ -13,8 +13,15 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { MeshBuf } from "../../core/geo/GeoSet";
 import type { ModelBuf } from "../../core/geo/flatten";
 import type { Detail } from "./shapes";
-import { buildWeaponModel } from "./weaponModels";
-import type { ModelPart, WeaponModel, WeaponModelId } from "./weaponModels";
+import { buildHazardModel, buildProjectileModel, buildWeaponModel } from "./weaponModels";
+import type {
+  HazardDims,
+  HazardModelKind,
+  ModelPart,
+  ProjectileModelKind,
+  WeaponModel,
+  WeaponModelId,
+} from "./weaponModels";
 
 export function vertexDataOf(b: MeshBuf): VertexData {
   const vd = new VertexData();
@@ -117,4 +124,73 @@ export function showRounds(mesh: Mesh, part: GeometryPart, n: number): void {
   if (!sm) return;
   const end = part.roundEnd[Math.max(0, Math.min(part.roundEnd.length - 1, n))]!;
   if (sm.indexCount !== end) sm.indexCount = end;
+}
+
+/** The scene's shared geometry of a flying projectile kind (built once; MissileVisual pools borrow it). */
+export function projectileGeometry(scene: Scene, kind: ProjectileModelKind): GeometryPart {
+  const cache = sceneCache(scene);
+  const key = `proj/${kind}`;
+  let e = cache.get(key);
+  if (!e) {
+    const data = buildProjectileModel(kind, "near");
+    const anchors: Mesh[] = [];
+    e = {
+      model: { id: key, detail: "near", parts: [], rounds: 0 },
+      parts: [
+        {
+          node: "root",
+          geometry: makeGeometry(scene, `wm_${key}`, data, anchors),
+          roundEnd: data.roundEnd,
+          triangles: data.buf.triangleCount,
+        },
+      ],
+      anchors,
+    };
+    cache.set(key, e);
+  }
+  return e.parts[0]!;
+}
+
+const SCENE_MATS = new WeakMap<Scene, Map<string, StandardMaterial>>();
+
+/** One vertex-coloured material per scene for a family of weapon visuals ("projectile", "hazard"); disposed with the scene. */
+export function sceneWeaponMaterial(scene: Scene, family: string, emissive = 0.04): StandardMaterial {
+  let m = SCENE_MATS.get(scene);
+  if (!m) {
+    m = new Map();
+    SCENE_MATS.set(scene, m);
+    scene.onDisposeObservable.addOnce(() => SCENE_MATS.delete(scene));
+  }
+  let mat = m.get(family);
+  if (!mat) {
+    mat = createSceneWeaponMaterial(scene, `weapon_${family}`);
+    mat.emissiveColor = new Color3(emissive, emissive, emissive);
+    m.set(family, mat);
+  }
+  return mat;
+}
+
+/** The scene's shared geometry of a hazard body (mine, spike strip, barrier block). */
+export function hazardGeometry(scene: Scene, kind: HazardModelKind, dims: HazardDims): GeometryPart {
+  const cache = sceneCache(scene);
+  const key = `hazard/${kind}`;
+  let e = cache.get(key);
+  if (!e) {
+    const data = buildHazardModel(kind, dims);
+    const anchors: Mesh[] = [];
+    e = {
+      model: { id: key, detail: "near", parts: [], rounds: 0 },
+      parts: [
+        {
+          node: "root",
+          geometry: makeGeometry(scene, `wm_${key}`, data, anchors),
+          roundEnd: data.roundEnd,
+          triangles: data.buf.triangleCount,
+        },
+      ],
+      anchors,
+    };
+    cache.set(key, e);
+  }
+  return e.parts[0]!;
 }
