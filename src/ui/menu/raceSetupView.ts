@@ -5,6 +5,7 @@
 // which the menu keeps. See docs/PLAN-v30-ui.md.
 import { BOT_DIFFICULTIES } from "../../ai/types";
 import type { BotDifficulty } from "../../ai/types";
+import { MAX_LAPS } from "../../net/protocol";
 import { CAR_CLASSES } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
@@ -441,7 +442,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
         segmented({
           fid: "laps",
           label: "Laps",
-          options: [1, 2, 3, 4, 5].map((n) => ({ value: n, label: String(n) })),
+          options: Array.from({ length: MAX_LAPS }, (_, i) => ({ value: i + 1, label: String(i + 1) })),
           value: s.laps,
           onPick: (n) => actions.setLaps(n),
         }),

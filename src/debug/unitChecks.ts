@@ -76,6 +76,9 @@ import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { rainSuites } from "./unitChecksRain";
 import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
+import { garageSuites } from "./unitChecksGarage";
+import { weaponModelSuites } from "./unitChecksWeaponModels";
+import { sceneryBuildSuites } from "./unitChecksSceneryBuild";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
 import { hudSuites } from "./unitChecksHud";
@@ -1127,6 +1130,9 @@ export function unitSuites(): UnitSuite[] {
     ...worldEventSuites(),
     ...ironGorgeSuites(),
     ...mapCardSuites(),
+    ...sceneryBuildSuites(),
+    ...garageSuites(),
+    ...weaponModelSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),

@@ -68,6 +68,7 @@ export function resetGun(g: GunState): void {
   g.held = false;
   g.firing = false;
   g.back = false;
+  g.flash = 0;
 }
 
 /**

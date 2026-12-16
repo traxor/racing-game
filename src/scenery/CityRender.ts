@@ -33,6 +33,7 @@ import { ANISOTROPY, SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { makePause } from "../core/slicing";
+import { cloneForInstancing } from "./cloneMesh";
 import { cameraJumped, CASTER_OPS_PER_FRAME, JUMP_LIMIT, sliceRange } from "./roundRobin";
 import type { BuildPacing } from "../core/slicing";
 import type { MapDefinition } from "../maps/types";
@@ -251,6 +252,9 @@ export async function buildCity(
     return () => (++k % n === 0 ? pause() : Promise.resolve());
   };
 
+  /** Instanced-mesh loops: a mesh (own geometry, buffers, bounds) costs far more than a loop step, so pause every few. */
+  const meshTick = every(6);
+
   const wanted = [BRICK, PLASTER, ASPHALT, GRASS].flatMap((n) => Object.values(setUrls(n)));
   const missing = await assets.preload(wanted);
   if (scene.isDisposed) return noop;
@@ -461,10 +465,9 @@ export async function buildCity(
     shadow: boolean,
   ): Mesh | null => {
     if (insts.length === 0) return null;
-    const m = template.clone(name);
-    // a clone shares the template's Geometry, and thin-instance buffers live on the geometry: without this every
-    // chunk's clone would draw from the last chunk's instance buffer (WebGPU: "Instance range ... larger buffer")
-    m.makeGeometryUnique();
+    // a plain clone shares the template's Geometry, and thin-instance buffers live on the geometry: without its own
+    // every chunk's clone would draw from the last chunk's instance buffer (WebGPU: "Instance range ... larger buffer")
+    const m = cloneForInstancing(template, name);
     m.setEnabled(true);
     const arr = new Float32Array(insts.length * 16);
     insts.forEach((i, k) => writeInstance(arr, k * 16, i.x, i.y, i.z, i.yaw, i.sx, i.sy, i.sz));
@@ -678,7 +681,7 @@ export async function buildCity(
       const lightT = soupMesh("cityAviationLight", aviationLightTemplate(), propMat, true);
       lightT.setEnabled(false);
       owned.push(lightT);
-      aviationBuckets.forEach((per, ph) => {
+      for (const [ph, per] of aviationBuckets.entries()) {
         const mat = emissivePbr(`cityAviation${ph}Mat`, [1, 0.04, 0.02]);
         // the blink scales emissiveColor IN PLACE (see the frame observer): the emissiveIntensity / emissiveColor setters
         // flag the material's textures dirty and its effect is re-prepared; a uniform written through the object is not.
@@ -686,11 +689,12 @@ export async function buildCity(
         mat.emissiveColor.set(0, 0, 0);
         nightMats.aviation.push(mat);
         for (const [id, insts] of per) {
+          await meshTick();
           addInstanced(`city_aviationMast${ph}_${id}`, mastT, insts, VISIBLE.aviation, false);
           const m = addInstanced(`city_aviationLight${ph}_${id}`, lightT, insts, VISIBLE.aviation, false);
           if (m) m.material = mat;
         }
-      });
+      }
     }
   }
 
@@ -792,12 +796,18 @@ export async function buildCity(
   if (lensBuckets.size) {
     await pause();
     const t = template("cityLampLens", lampLensTemplate(), lensMat);
-    for (const [id, insts] of lensBuckets) addInstanced(`city_lampLens_${id}`, t, insts, VISIBLE.lamp, false);
+    for (const [id, insts] of lensBuckets) {
+      await meshTick();
+      addInstanced(`city_lampLens_${id}`, t, insts, VISIBLE.lamp, false);
+    }
   }
   // ---- night extras: cool LED lenses, glow halos, lit signal lenses (all empty on day maps)
   if (lensCoolMat && lensCoolBuckets.size) {
     const t = template("cityLampLensCool", lampLensTemplate(), lensCoolMat);
-    for (const [id, insts] of lensCoolBuckets) addInstanced(`city_lampLensCool_${id}`, t, insts, VISIBLE.lamp, false);
+    for (const [id, insts] of lensCoolBuckets) {
+      await meshTick();
+      addInstanced(`city_lampLensCool_${id}`, t, insts, VISIBLE.lamp, false);
+    }
   }
   if (hub) {
     // soft additive halo round every lamp head: vertex alpha fades out radially, the whole chunk fades with distance
@@ -833,6 +843,7 @@ export async function buildCity(
       t.setEnabled(false);
       owned.push(t);
       for (const [id, insts] of buckets) {
+        await meshTick();
         const m = addInstanced(`city_lampGlow_${mat.name}_${id}`, t, insts, VISIBLE.glow, false);
         if (m) {
           m.hasVertexAlpha = true;
@@ -855,7 +866,10 @@ export async function buildCity(
       const mat = emissivePbr(`citySignal${label}Mat`, col);
       nightMats.signals.push(mat);
       const t = template(`citySignal${label}`, trafficLensTemplate(which as 0 | 1 | 2), mat);
-      for (const [id, insts] of per) addInstanced(`city_signal${label}_${id}`, t, insts, VISIBLE.trafficLight, false);
+      for (const [id, insts] of per) {
+        await meshTick();
+        addInstanced(`city_signal${label}_${id}`, t, insts, VISIBLE.trafficLight, false);
+      }
     }
   }
 
@@ -879,12 +893,15 @@ export async function buildCity(
     } catch (e) {
       console.warn("[CityRender] foliage plugin unavailable:", e);
     }
-    treeSrc.forEach(([m, mat], v) => {
+    for (const [v, [m, mat]] of treeSrc.entries()) {
       m.material = mat;
       m.setEnabled(false);
       owned.push(m);
-      for (const [id, insts] of treeBuckets[v]!) addInstanced(`city_tree${v}_${id}`, m, insts, VISIBLE.trees, true);
-    });
+      for (const [id, insts] of treeBuckets[v]!) {
+        await meshTick();
+        addInstanced(`city_tree${v}_${id}`, m, insts, VISIBLE.trees, true);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- blockades
@@ -965,12 +982,17 @@ export async function buildCity(
   for (const [part, per] of runBuckets) {
     await pause();
     const t = runTemplates[part as keyof typeof runTemplates];
-    for (const [id, insts] of per) addInstanced(`city_${part}_${id}`, t, insts, VISIBLE.blockade, false);
+    for (const [id, insts] of per) {
+      await meshTick();
+      addInstanced(`city_${part}_${id}`, t, insts, VISIBLE.blockade, false);
+    }
   }
-  truckBuckets.forEach((per, v) => {
-    for (const [id, insts] of per)
+  for (const [v, per] of truckBuckets.entries()) {
+    for (const [id, insts] of per) {
+      await meshTick();
       addInstanced(`city_truck${v}_${id}`, truckTemplates[v]!, insts, VISIBLE.truck, false);
-  });
+    }
+  }
 
   // ---------------------------------------------------------------- side-street stubs (asphalt + centre dashes)
   const stubSoups = new Map<string, { asphalt: Soup; paint: Soup }>();

@@ -34,6 +34,7 @@ import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { Car } from "../vehicle/Car";
 import { projectileLook } from "../weapons/MissileVisual";
 import type { Particles } from "./Particles";
+import { gunFlashActive } from "./gunFxMath";
 
 /** Tuning of the night lights (render only, so it lives here, not in config/tuning.ts). */
 const NL = {
@@ -71,6 +72,8 @@ const NL = {
   muzzleDist: 90,
 } as const;
 
+/** Seconds a round lights its surroundings (a flicker, not a lamp). */
+const MUZZLE_LIGHT_S = 0.05;
 /** Priorities of a flash: a busy light is only taken by an equal or higher one. */
 const PRIO_HOLD = 0;
 const PRIO_MUZZLE = 1;
@@ -123,6 +126,10 @@ export class NightLights {
   private readonly spotLevel: Float32Array;
   private readonly muzzleCd: Float32Array;
   private readonly tmpA = new Vector3();
+  private readonly tmpTip = new Vector3();
+  private readonly tmpDir = new Vector3();
+  private readonly tmpRight = new Vector3();
+  private readonly tmpUp = new Vector3();
   private readonly projPos = new Float32Array(MAX_PROJ * 3);
   private readonly projKind: string[] = new Array<string>(MAX_PROJ).fill("");
   private projCount = 0;
@@ -486,13 +493,27 @@ export class NightLights {
       const cd = this.muzzleCd[i]! - dt;
       this.muzzleCd[i] = cd;
       const car = cars[i]!;
-      if (cd > 0 || car.gun.flash <= 0 || car.wrecked) continue;
+      if (cd > 0 || !gunFlashActive(car.loadout.roof?.id, car.wrecked, car.gun.flash)) continue;
       const m = car.mountWorld("roof", this.tmpA);
       const dx = m.x - cam.x;
       const dz = m.z - cam.z;
       if (dx * dx + dz * dz > NL.muzzleDist * NL.muzzleDist) continue;
       this.muzzleCd[i] = NL.muzzleEvery;
-      this.flash(m.x, m.y + 0.3, m.z, 1, 0.8, 0.45, 5, 16, 0.1, PRIO_MUZZLE);
+      // at the barrel tips and a little up, so the light falls on the road and the hood, not as a hot spot on the roof
+      const tip = car.gunMuzzleWorld(this.tmpTip, this.tmpDir, this.tmpRight, this.tmpUp) ? this.tmpTip : m;
+      const ahead = tip === m ? 0 : 0.9;
+      this.flash(
+        tip.x + this.tmpDir.x * ahead,
+        tip.y + 0.5,
+        tip.z + this.tmpDir.z * ahead,
+        1,
+        0.8,
+        0.45,
+        2.2,
+        16,
+        MUZZLE_LIGHT_S,
+        PRIO_MUZZLE,
+      );
     }
   }
 

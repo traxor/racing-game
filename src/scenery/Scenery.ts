@@ -38,6 +38,7 @@ import type { BuildPacing } from "../core/slicing";
 import { cachedPlacement, GRASS_KINDS, solidPlacement, VARIANTS } from "./Placement";
 import type { SceneryInstance } from "./Placement";
 import { cameraJumped, CASTER_OPS_PER_FRAME, JUMP_LIMIT, sliceRange } from "./roundRobin";
+import { cloneForInstancing } from "./cloneMesh";
 import { createSceneryMaterials } from "./SceneryMaterials";
 import type { SceneryMaterials } from "./SceneryMaterials";
 import {
@@ -71,7 +72,10 @@ export const LOD_FAR = 250;
 
 /** Where a map's trees switch to the far impostor at drawDistance 1: LOD_FAR, except on a grand map (never later than
  *  TUNING.longMap.scenery.impostorFrom) and a grand map on a phone (from the reduced profile's distance, earlier). */
-export function lodFarBase(map: Pick<MapDefinition, "scale" | "controlPoints">, formFactor = getDeviceFormFactor()): number {
+export function lodFarBase(
+  map: Pick<MapDefinition, "scale" | "controlPoints">,
+  formFactor = getDeviceFormFactor(),
+): number {
   const scale = mapScale(map);
   if (scale !== "grand") return LOD_FAR;
   const phone = grandPhoneProfile(formFactor, scale);
@@ -757,10 +761,9 @@ async function buildVegetation(
     /** Updatable matrix buffer (far impostors are compacted in place): a static buffer ignores thinInstanceBufferUpdated. */
     dynamic = false,
   ): Mesh => {
-    const m = src.clone(name);
     // Thin-instance colours are registered as a vertex buffer on the (shared) Geometry, so every
-    // instanced mesh needs its own copy or they overwrite each other's instance buffers.
-    m.makeGeometryUnique();
+    // instanced mesh needs its own Geometry or they overwrite each other's instance buffers (cloneForInstancing).
+    const m = cloneForInstancing(src, name);
     m.setEnabled(true);
     m.isPickable = false;
     const mats16 = new Float32Array(insts.length * 16);

@@ -5,6 +5,19 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v32, `docs/PLAN-v*.md`) are done:
+- **Weapon models v34 (`docs/PLAN-v34-weapon-models.md`):** the garage weapon shapes are the race visuals: `core/geo/` (mesh builder), `weapons/models/` (pure
+  `buildWeaponModel(id, "near" | "far")`, projectile and hazard models, per-scene shared geometry `weaponMesh.ts`, near / far switch `detailSwitch.ts`),
+  `vehicle/carBody/weaponMounts.ts` (roof / hood / deck mounts, loaded rounds = index ranges), `MissileVisual` and `HazardFx` draw one mesh per
+  projectile / hazard. Budgets near <= 3000, far <= 600 triangles (`unit: weapon models`). Headless sim and server build none of it. The gatling's muzzle flash is
+  not a mesh: `GunFx.muzzle(car)` draws one HDR billboard pulse per round (halo, core, tapered tongue, 2-4 jets: `SHAPE_FLAME`) at the barrel tips in the rendered
+  pose, alive only while `gunFlashActive` holds (`gunFxMath.ts`: no path leaves it lit); night lifts the weapon material in `CarModel.setNight`.
+- **Menu backdrop v33 (`docs/PLAN-v4-loading.md`, "Boot splash and the menu backdrop"):** two scenes per menu visit, both built
+  behind the splash and kept until a race starts (`ui/menu/Backdrop3D.ts`): the flyover of ONE map (screens without a car) and a
+  detailed **garage room** with the player's car on a turntable (`ui/menu/garage/`: `GarageScene`, `garageRoom`, pure
+  `garageCamera`; garage, race setup and lobby screens). Picking another map never changes the backdrop, so the visible menu
+  builds and compiles nothing. Never hand a scene's environment texture to a car: disposing a car disposes its textures and a
+  scene without its environment throws every frame (black screen); use `CubeView` (`Environment.reflectionEnv()`).
+  `MAX_LAPS` (`net/protocol.ts`, 6) bounds the lap selector and the server; every map's `defaultLaps` must fit (`unit:` protocol).
 - **UI v30 (`docs/PLAN-v30-ui.md`):** name **Lane War: Hostile Overtake** (`ui/theme.ts` `GAME_NAME` / `GAME_TAGLINE`; earlier pick Tyre Fire); self-hosted OFL fonts (`public/assets/fonts/`: Saira Stencil One display,
   Saira Condensed UI), tokens `--tf-*` in `src/ui/theme.css` mirrored for Babylon GUI in `src/ui/theme.ts` (the HUD loads the
   faces before it is built: `ui/hud/hudFontReady.ts`). Single player and the online lobby are ONE race-setup screen
@@ -491,7 +504,7 @@ src/
                           CarReflectionProbe, CarMotionMask, RenderScale, SkidMarks, GunFx (gatling tracers/sparks),
                           NightLights (night maps: headlight spots, effect light pool, fake headlight pools), TetherFx (cables), SmokeVeil (grey screen post-process), ChainWrapFx, SkyReticle (Skyhammer ground reticle)
   ui/hud/                 Hud (in-race, Babylon GUI), Minimap, DamageDiagram, Nametags, DamageNumbers, Scoreboard (DOM)
-  ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), Backdrop3D (menu flyover
+  ui/menu/                DOM menu screens, settings view, garageView (class/paint picker), garage/ (the 3D garage room), Backdrop3D (menu flyover
                           scene + garage turntable)
   ui/sandbox/             sandbox panel (DOM view over app/SandboxController)
   tutorial/               the tutorial: script (curriculum data), TutorialDirector (sim side), gates / objectives / zones /

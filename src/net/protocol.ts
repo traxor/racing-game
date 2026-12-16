@@ -22,6 +22,8 @@ export const SNAPSHOT_EVERY = 2;
 /** Clients send this many most-recent inputs in every input message (redundancy against loss/stalls). */
 export const INPUT_REDUNDANCY = 4;
 export const MAX_PLAYERS = 8;
+/** Most laps a race can have: the lap selector's last choice and the server's limit. At least every map's `defaultLaps`. */
+export const MAX_LAPS = 6;
 export const MIN_PLAYERS_TO_START = 1;
 /** Largest message the server accepts, bytes. */
 export const MAX_CLIENT_MESSAGE_BYTES = 4096;

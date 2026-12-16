@@ -37,7 +37,7 @@ export function buildShowroomCar(scene: Scene, classId: CarClassId, color: Color
   chassis.parent = root;
   chassis.position.y = rest;
   const anchors = [0, 1, 2, 3].map((i) => wheelAnchorOf(spec, i));
-  const model = buildCarModel(scene, chassis, name, spec, color, -rest, anchors);
+  const model = buildCarModel(scene, chassis, name, spec, color, -rest, anchors, { weapons: false });
   model.wheels.forEach((w, i) => w.pivot.position.copyFrom(wheelRestPivotOf(spec, i)));
   // Settle world matrices and bounds now so the car is correct before its first frame. Normal frustum culling applies
   // (checked on WebGPU: a moved/rotated showroom car is selected; the probe checks it headless too).

@@ -95,25 +95,18 @@ Left: the longest load tasks are pipeline creation / texture uploads inside the 
 split), and one ~120-150 ms task right after `raceReady`. The constructor part of `Track` (meshes, the heightfield
 collider) is unsliced (~10-35 ms). Package 7 (worker) is not needed for now: placement is cached and sliced.
 
-### Boot splash and pre-built menu backdrops
+### Boot splash and the menu backdrop
 - `index.html` paints an inline splash (wordmark, CSS bar, status line) before any JS; `src/ui/bootSplash.ts` updates the
-  status from `main.ts` and fades it out once the first backdrop scene has rendered >= 8 frames / 250 ms
+  status from `main.ts` and fades it out once the backdrop is built and has rendered a few frames
   (`Backdrop3D.whenSettled()`), so the first-frame shader stutter happens under it. `?map`/`?race` boots hand over when the
   race is ready; failsafes at 30 s (module) and 40 s (inline). Havok and the AssetLibrary chunk load in parallel with the
   WebGPU engine.
-- `Backdrop3D` keeps every built menu map (`cache`, LRU, cap by preset: low 2, medium 3, high/ultra 5; the shown scene
-  is never evicted). After the shown map settles the rest build one at a time with `MENU_SLICE_MS`; a user pick cancels or
-  promotes the background build. Parked scenes release their post-processing and get it back on show (3 frames rendered
-  under the fade). `hide()` (race) still disposes everything; the menu rebuilds the shown map first, then the rest.
-- Measured (WebGPU, High): all five menu maps built ~9 s after boot; switching to a built map ~0.55 s (the fade), no long
-  task on revisits, one 70-250 ms task (under the faded canvas) the first time a parked map is shown. Memory with all five:
-  ~500 MB unique textures (photo textures are shared across scenes by the engine's texture cache; `memoryReport()` counts
-  them per scene, so its totals overlap) + ~170 MB geometry, JS heap ~470 MB.
-- Boot preload (follow-up: the background builds still stuttered the visible menu): once the first scene settles,
-  `main.ts` calls `Backdrop3D.preloadAll()` while the splash is still up. Every other menu map (up to the preset's cap) is
-  built with `LOAD_SLICE_MS` and rendered 4 frames in place of the shown scene (only while the splash covers the canvas),
-  then parked; the splash bar shows "Loading tracks n / 5". A pick or a hidden splash stops it and the normal background
-  prebuild carries on. Leaving a race still frees everything; every return to the menu (after a race, a failed load, a
-  `?map` boot) shows the splash again (`showBootSplash`) and runs the same settle + `preloadAll` under it (~6-8 s).
-- Measured (WebGPU, High, dev): splash gone at ~7.2 s with all five maps built (preload ~4.3 s after the first settle);
-  no long task after the splash, none on any map switch, first shows included (were 70-250 ms).
+- **One map per menu visit (v33).** `Backdrop3D` builds two scenes behind the splash with `LOAD_SLICE_MS`: the flyover of one
+  map (the selected one, or the lobby's) and the garage room with the player's car (`ui/menu/garage/`). The flyover shows
+  behind the screens without a car, the garage behind the garage, race setup and lobby screens; a view change is a short
+  canvas dip. Picking another map changes neither, so nothing is built or compiled while the menu is visible. `hide()` (race)
+  frees both; every return to the menu shows the splash and builds them again.
+- Before v33 the backdrop followed the selected map, with a cache of 2 to 5 built maps, a boot preload and background builds.
+  A switch to an unbuilt map took 1 to 4 s at about 18 painted frames per second, and the preload held the splash for seconds.
+- A graphics settings change rebuilds both behind the visible menu with `MENU_SLICE_MS` and `yieldToPaint()`: Chrome runs
+  `scheduler.yield()` continuations before painting, so that yield alone starves the screen (18 fps against 49 fps).
