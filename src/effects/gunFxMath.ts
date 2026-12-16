@@ -133,3 +133,92 @@ export function flashAlpha(t: number): number {
   if (t >= 1 || t < 0) return 0;
   return (1 - t) * (1 - t);
 }
+
+// ---------------------------------------------------------------- muzzle flash (presentation only)
+
+/** Seconds a round's flash pulse is lit: 1-2 frames at 60 fps, and it is drawn on at least one frame at any frame rate. */
+export const MUZZLE_LIFE_S = 0.028;
+/** Live pulses at most (8 guns at 20 rounds/s need about 8 to 16 at 60 fps, 2 frames each). */
+export const MUZZLE_PULSES = 64;
+export const MUZZLE_PETALS_MAX = 4;
+
+/** The gun's flash is meant to show: a gatling on the roof, a car that is not wrecked, a round lit. One rule for the sprites and the night light. */
+export function gunFlashActive(roofId: string | null | undefined, wrecked: boolean, flash: number): boolean {
+  return roofId === "gatling" && !wrecked && flash > 0;
+}
+
+/** One pulse's random shape: size, roll and length of the parts differ from round to round. */
+export class PulseShape {
+  coreSize = 0;
+  haloSize = 0;
+  tongueLen = 0;
+  tongueW = 0;
+  bright = 1;
+  petals = 0;
+  readonly roll = new Float32Array(MUZZLE_PETALS_MAX);
+  readonly tilt = new Float32Array(MUZZLE_PETALS_MAX);
+  readonly len = new Float32Array(MUZZLE_PETALS_MAX);
+  readonly wid = new Float32Array(MUZZLE_PETALS_MAX);
+}
+
+/** Rolls a pulse: `rnd()` gives numbers in [0, 1). A white-hot core, a tapered forward tongue, 2-4 uneven side jets. */
+export function rollPulse(rnd: () => number, out: PulseShape): PulseShape {
+  out.coreSize = 0.2 + rnd() * 0.14;
+  out.haloSize = 0.5 + rnd() * 0.3;
+  out.tongueLen = 0.55 + rnd() * 0.5;
+  out.tongueW = 0.12 + rnd() * 0.08;
+  out.bright = 0.75 + rnd() * 0.5;
+  out.petals = 2 + Math.floor(rnd() * 3);
+  const base = rnd() * Math.PI * 2;
+  for (let i = 0; i < MUZZLE_PETALS_MAX; i++) {
+    out.roll[i] = base + (i / out.petals) * Math.PI * 2 + (rnd() - 0.5) * 0.9;
+    out.tilt[i] = 0.5 + rnd() * 0.55;
+    out.len[i] = 0.22 + rnd() * 0.3;
+    out.wid[i] = 0.07 + rnd() * 0.05;
+  }
+  return out;
+}
+
+/** Pulse opacity at age fraction k: bright at once, nearly gone by the second frame. */
+export function pulseAlpha(k: number): number {
+  if (k >= 1 || k < 0) return 0;
+  return Math.pow(1 - k, 1.6);
+}
+
+/** Pulse colour over its life (HDR): white-yellow to orange. No channel rises with k. */
+export function pulseColour(k: number, out: Vec3): Vec3 {
+  const t = k < 0 ? 0 : k > 1 ? 1 : k;
+  out[0] = 3.6 - 0.8 * t;
+  out[1] = 3.0 - 1.7 * t;
+  out[2] = 1.9 - 1.7 * t;
+  return out;
+}
+
+/** Frames of a pulse that are drawn at frame time `dt` (one at least: a pulse is drawn before it ages). */
+export function pulseFrames(dt: number): number {
+  return Math.max(1, Math.ceil(MUZZLE_LIFE_S / Math.max(dt, 1e-4)));
+}
+
+/** Seconds of sustained fire a gun has accumulated (rises while firing, falls twice as fast after). */
+export function gunHeatStep(h: number, firing: boolean, dt: number): number {
+  return firing ? Math.min(4, h + dt) : Math.max(0, h - 2 * dt);
+}
+
+/** Smoke wisps per second from the barrels for the accumulated fire time: none for a short burst, a few in a long one. */
+export function wispRate(h: number): number {
+  if (h < 0.6) return 0;
+  return Math.min(1, (h - 0.6) / 1.8) * 7;
+}
+
+export const WISP_LIFE_S = 0.9;
+export const WISP_ALPHA = 0.1;
+/** Wisp opacity over life t: a short fade in, then down to nothing (thin: never hides the road). */
+export function wispAlpha(t: number): number {
+  if (t >= 1 || t < 0) return 0;
+  return WISP_ALPHA * Math.min(1, t / 0.12) * (1 - t) * (1 - t);
+}
+/** Wisp diameter (m) over life t. */
+export function wispSize(t: number): number {
+  const k = t < 0 ? 0 : t > 1 ? 1 : t;
+  return 0.12 + 0.5 * Math.sqrt(k);
+}

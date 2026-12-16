@@ -1980,6 +1980,7 @@ export class RaceSession implements GameContext {
       this.worldHazards.bullet(to.x, to.y, to.z, TUNING.world.rockfall.bulletHp, this.tickCount);
     if (hit !== "none") this.audio?.bulletImpact(to, hit === "car");
     if (!this.gunFx) return;
+    this.gunFx.muzzle(owner);
     if (tracer) this.gunFx.tracer(from, to);
     if (hit !== "none") this.gunFx.impact(to, hit === "car", from);
   }
@@ -6168,6 +6169,7 @@ export class RaceSession implements GameContext {
         clock += 1 / T.roundsPerS;
         g.rounds++;
         g.flash = T.muzzleLifeS;
+        this.gunFx?.muzzle(car);
         if (this.gunFx && g.rounds % T.tracerEvery === 0) {
           car.mountWorld("roof", this.tmpMuzzle);
           const s = Math.sin(g.yaw);
@@ -6416,7 +6418,7 @@ export class RaceSession implements GameContext {
     }
     this.carProbe?.update(dt);
     this.particles?.update(dt);
-    this.gunFx?.update(dt);
+    this.gunFx?.update(dt, this.racers);
     this.debris?.update(dt);
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);

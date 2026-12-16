@@ -6,6 +6,20 @@ import { GeoSet } from "../core/geo/GeoSet";
 import { TUNING } from "../config/tuning";
 import { itemMeta } from "../weapons/loadout";
 import { FAR_ENTER_M, FAR_LEAVE_M, nextFar } from "../weapons/models/detailSwitch";
+import {
+  MUZZLE_LIFE_S,
+  MUZZLE_PETALS_MAX,
+  PulseShape,
+  WISP_ALPHA,
+  gunFlashActive,
+  gunHeatStep,
+  pulseAlpha,
+  pulseColour,
+  pulseFrames,
+  rollPulse,
+  wispAlpha,
+  wispRate,
+} from "../effects/gunFxMath";
 import { rocket } from "../weapons/models/shapes";
 import type { Detail } from "../weapons/models/shapes";
 import {
@@ -225,6 +239,73 @@ function detailSwitchChecks(r: UnitRecorder): void {
   r.ok("weapon detail: leave < enter", FAR_LEAVE_M < FAR_ENTER_M);
 }
 
+function muzzleChecks(r: UnitRecorder): void {
+  // the stuck-flash bug: the gun left the roof (cleared, swapped, wrecked, out of rounds) while a round was lit
+  r.eq("muzzle flash: a lit round of a mounted gatling shows", gunFlashActive("gatling", false, 0.05), true);
+  r.eq("muzzle flash: item cleared mid-burst -> dark", gunFlashActive(null, false, 0.05), false);
+  r.eq("muzzle flash: swapped for another roof item -> dark", gunFlashActive("missile", false, 0.05), false);
+  r.eq("muzzle flash: wrecked -> dark", gunFlashActive("gatling", true, 0.05), false);
+  r.eq("muzzle flash: no round lit (ammo out) -> dark", gunFlashActive("gatling", false, 0), false);
+
+  let seed = 7;
+  const rnd = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const key = (p: PulseShape): string =>
+    `${p.coreSize.toFixed(4)}/${p.tongueLen.toFixed(4)}/${p.petals}/${p.roll[0]!.toFixed(4)}`;
+  const keys = new Set<string>();
+  const bad: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    const p = rollPulse(rnd, new PulseShape());
+    keys.add(key(p));
+    if (p.petals < 2 || p.petals > MUZZLE_PETALS_MAX) bad.push(`petals ${p.petals}`);
+    if (!(p.tongueLen > 0.4 && p.tongueLen < 1.2 && p.coreSize > 0.1 && p.coreSize < 0.5 && p.bright > 0.5))
+      bad.push("size");
+    for (let j = 0; j < p.petals; j++)
+      if (!(p.tilt[j]! > 0.3 && p.tilt[j]! < 1.2 && p.len[j]! > 0.1)) bad.push(`petal ${j}`);
+  }
+  r.eq("muzzle pulse: shapes stay in range, 2-4 petals", bad, []);
+  r.ok("muzzle pulse: no two rounds look alike", keys.size === 200, String(keys.size), "200 distinct");
+
+  r.ok(
+    "muzzle pulse: full at the start, gone at the end",
+    pulseAlpha(0) === 1 && pulseAlpha(1) === 0 && pulseAlpha(-0.1) === 0,
+  );
+  let mono = true;
+  let prev = 2;
+  for (let k = 0; k <= 1.0001; k += 0.05) {
+    const v = pulseAlpha(k);
+    if (v > prev) mono = false;
+    prev = v;
+  }
+  r.ok("muzzle pulse: opacity only falls", mono);
+  r.eq("muzzle pulse: 60 fps draws it on 2 frames", pulseFrames(1 / 60), 2);
+  r.eq("muzzle pulse: 30 fps draws it on 1 frame", pulseFrames(1 / 30), 1);
+  r.eq("muzzle pulse: 15 fps still draws it once", pulseFrames(1 / 15), 1);
+  r.ok(
+    "muzzle pulse: dark before the next round at 20 rounds/s",
+    MUZZLE_LIFE_S < 0.035,
+    String(MUZZLE_LIFE_S),
+    "< 0.035",
+  );
+  const c0: [number, number, number] = [0, 0, 0];
+  const c1: [number, number, number] = [0, 0, 0];
+  pulseColour(0, c0);
+  pulseColour(1, c1);
+  r.ok(
+    "muzzle pulse: white-yellow to orange",
+    c0[0] >= c1[0] && c0[1] > c1[1] && c0[2] > c1[2] && c0[0] > 1 && c1[0] > c1[2],
+  );
+
+  r.eq("smoke wisp: none for a short burst", wispRate(gunHeatStep(0, true, 0.4)), 0);
+  r.ok("smoke wisp: some in a long burst", wispRate(3) > 3 && wispRate(3) < 10, String(wispRate(3)));
+  r.ok("smoke wisp: gone shortly after release", wispRate(gunHeatStep(gunHeatStep(0, true, 4), false, 2)) === 0);
+  let thin = true;
+  for (let t = 0; t <= 1; t += 0.05) if (wispAlpha(t) > WISP_ALPHA + 1e-9) thin = false;
+  r.ok("smoke wisp: never denser than its cap", thin && WISP_ALPHA <= 0.12);
+}
+
 export function weaponModelSuites(): UnitSuite[] {
   return [
     { name: "unit: weapon models", run: modelChecks },
@@ -232,5 +313,6 @@ export function weaponModelSuites(): UnitSuite[] {
     { name: "unit: weapon models in flight and on the road", run: flightAndRoadChecks },
     { name: "unit: weapon model shapes", run: shapeChecks },
     { name: "unit: weapon detail switch", run: detailSwitchChecks },
+    { name: "unit: gatling muzzle flash", run: muzzleChecks },
   ];
 }

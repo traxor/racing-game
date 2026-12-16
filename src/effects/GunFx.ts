@@ -10,13 +10,26 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import type { Scene } from "@babylonjs/core/scene";
 import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
 import { TUNING } from "../config/tuning";
-import { BillboardPool, SHAPE_CHIP, SHAPE_GLOW, SHAPE_PUFF, SHAPE_STREAK } from "./billboardPool";
+import type { Car } from "../vehicle/Car";
+import { BillboardPool, SHAPE_CHIP, SHAPE_FLAME, SHAPE_GLOW, SHAPE_PUFF, SHAPE_STREAK } from "./billboardPool";
 import { createBillboardMaterial } from "./billboardShader";
 import {
   CAR_SPREAD,
   GROUND_SPREAD,
+  MUZZLE_LIFE_S,
+  MUZZLE_PULSES,
+  PulseShape,
+  WISP_LIFE_S,
   coneDir,
   flashAlpha,
+  gunFlashActive,
+  gunHeatStep,
+  pulseAlpha,
+  pulseColour,
+  rollPulse,
+  wispAlpha,
+  wispRate,
+  wispSize,
   puffAlpha,
   puffSize,
   reflectDir,
@@ -32,6 +45,10 @@ const SPARKS = 320;
 const FLASHES = 48;
 const DUST = 64;
 const CHIPS = 128;
+const WISPS = 96;
+/** Sprites one muzzle pulse draws at most: halo, core, tongue and up to four jets. */
+const PULSE_SPRITES = 8;
+const MAX_GUNS = 16;
 const TRACER_LEN = 5; // m of the streak behind its head
 const TRACER_WIDTH = 0.07;
 const FLASH_LIFE = 0.05;
@@ -191,6 +208,13 @@ class Ring {
   }
 }
 
+/** One round's muzzle flash: follows its car's barrel tips while it lives (1-2 frames). */
+class MuzzlePulse {
+  car: Car | null = null;
+  age = 0;
+  readonly shape = new PulseShape();
+}
+
 export class GunFx {
   private readonly addPool: BillboardPool;
   private readonly alphaPool: BillboardPool;
@@ -199,6 +223,16 @@ export class GunFx {
   private readonly sparks = new Ring(SPARKS);
   private readonly flashes = new Ring(FLASHES);
   private readonly dust = new Ring(DUST);
+  private readonly wisps = new Ring(WISPS);
+  private readonly pulses: MuzzlePulse[] = [];
+  private nextPulse = 0;
+  private readonly heat = new Float32Array(MAX_GUNS);
+  private readonly wispClock = new Float32Array(MAX_GUNS);
+  private readonly rndFn = (): number => this.rnd();
+  private readonly mPos = new Vector3();
+  private readonly mDir = new Vector3();
+  private readonly mRight = new Vector3();
+  private readonly mUp = new Vector3();
   private readonly chips = new Ring(CHIPS);
   private readonly dir: Vec3 = [0, 1, 0];
   private readonly ref: Vec3 = [0, 1, 0];
@@ -209,8 +243,14 @@ export class GunFx {
     const add = createBillboardMaterial(scene, "gunFxAddMat", true);
     const alpha = createBillboardMaterial(scene, "gunFxAlphaMat", false);
     this.mats.push(add, alpha);
-    this.addPool = new BillboardPool(scene, "gunFxAdd", TRACERS + SPARKS + FLASHES, add);
-    this.alphaPool = new BillboardPool(scene, "gunFxAlpha", DUST + CHIPS, alpha);
+    for (let i = 0; i < MUZZLE_PULSES; i++) this.pulses.push(new MuzzlePulse());
+    this.addPool = new BillboardPool(
+      scene,
+      "gunFxAdd",
+      TRACERS + SPARKS + FLASHES + MUZZLE_PULSES * PULSE_SPRITES,
+      add,
+    );
+    this.alphaPool = new BillboardPool(scene, "gunFxAlpha", DUST + CHIPS + WISPS, alpha);
   }
 
   /** Warm-up: parks one instance of each pool far below the world (the thin-instance shader variants compile with a count above 0). */
@@ -231,6 +271,15 @@ export class GunFx {
   private rnd(): number {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
     return this.seed / 4294967296;
+  }
+
+  /** A round left `car`'s gatling: one muzzle pulse that follows the barrel tips for a moment (drawn on the next frame at least). */
+  muzzle(car: Car): void {
+    const p = this.pulses[this.nextPulse]!;
+    this.nextPulse = (this.nextPulse + 1) % this.pulses.length;
+    p.car = car;
+    p.age = 0;
+    rollPulse(this.rndFn, p.shape);
   }
 
   /** A tracer from `from` to `to` (a streak that flies the path at tracerSpeed). */
@@ -346,7 +395,7 @@ export class GunFx {
     s.size = 0.05 + this.rnd() * 0.03;
   }
 
-  update(dt: number): void {
+  update(dt: number, cars: readonly Car[] = []): void {
     const speed = TUNING.weapons.gatling.tracerSpeed;
     const ap = this.addPool;
     ap.begin();
@@ -415,6 +464,7 @@ export class GunFx {
       const k = f.age / f.life;
       ap.push(f.x, f.y, f.z, f.size * (1 + 0.6 * k), 0, 0, 0, SHAPE_GLOW, f.vx, f.vy, f.vz, flashAlpha(k));
     }
+    this.drawPulses(ap, dt);
     ap.end();
 
     const lp = this.alphaPool;
@@ -457,7 +507,133 @@ export class GunFx {
       const k = c.age / c.life;
       lp.push(c.x, c.y, c.z, c.size, 0, 0, 0, SHAPE_CHIP, 0.13, 0.1, 0.08, k < 0.7 ? 0.9 : 0.9 * (1 - (k - 0.7) / 0.3));
     }
+    for (const w of this.wisps.items) {
+      if (w.age >= w.life) continue;
+      w.age += dt;
+      if (w.age >= w.life) continue;
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      w.z += w.vz * dt;
+      const damp = Math.max(0, 1 - 2.2 * dt);
+      w.vx *= damp;
+      w.vy *= damp;
+      w.vz *= damp;
+      const k = w.age / w.life;
+      lp.push(w.x, w.y, w.z, wispSize(k), 0, 0, 0, SHAPE_PUFF, 0.74, 0.74, 0.76, wispAlpha(k), w.seed);
+    }
+    this.spawnWisps(dt, cars);
     lp.end();
+  }
+
+  /** The muzzle pulses of this frame: halo, white-hot core, a tapered tongue along the barrels and 2-4 uneven jets. */
+  private drawPulses(ap: BillboardPool, dt: number): void {
+    const col = this.col;
+    const M = this.mPos;
+    const D = this.mDir;
+    const R = this.mRight;
+    const U = this.mUp;
+    for (const p of this.pulses) {
+      const car = p.car;
+      if (!car) continue;
+      const k = p.age / MUZZLE_LIFE_S;
+      // a pulse ends with its gun: item cleared / swapped, wrecked, or its life used up
+      if (k >= 1 || !gunFlashActive(car.loadout.roof?.id, car.wrecked, 1) || !car.gunMuzzleWorld(M, D, R, U)) {
+        p.car = null;
+        continue;
+      }
+      const sh = p.shape;
+      const a = pulseAlpha(k) * sh.bright;
+      pulseColour(k, col);
+      ap.push(
+        M.x + D.x * 0.1,
+        M.y + D.y * 0.1,
+        M.z + D.z * 0.1,
+        sh.haloSize * (1 - 0.25 * k),
+        0,
+        0,
+        0,
+        SHAPE_GLOW,
+        col[0] * 0.45,
+        col[1] * 0.45,
+        col[2] * 0.45,
+        a * 0.6,
+      );
+      ap.push(M.x + D.x * 0.05, M.y + D.y * 0.05, M.z + D.z * 0.05, sh.coreSize, 0, 0, 0, SHAPE_GLOW, 4.4, 4.0, 3.0, a);
+      let L = sh.tongueLen * (1 - 0.3 * k);
+      let w = sh.tongueW;
+      let c = (L + w) * 0.5;
+      ap.push(
+        M.x + D.x * c,
+        M.y + D.y * c,
+        M.z + D.z * c,
+        w,
+        D.x * L,
+        D.y * L,
+        D.z * L,
+        SHAPE_FLAME,
+        col[0],
+        col[1],
+        col[2],
+        a,
+      );
+      for (let i = 0; i < sh.petals; i++) {
+        const t = sh.tilt[i]!;
+        const ct = Math.cos(t);
+        const st = Math.sin(t);
+        const cr = Math.cos(sh.roll[i]!) * st;
+        const sr = Math.sin(sh.roll[i]!) * st;
+        const dx = D.x * ct + R.x * cr + U.x * sr;
+        const dy = D.y * ct + R.y * cr + U.y * sr;
+        const dz = D.z * ct + R.z * cr + U.z * sr;
+        L = sh.len[i]! * (1 - 0.3 * k);
+        w = sh.wid[i]!;
+        c = (L + w) * 0.5;
+        ap.push(
+          M.x + dx * c,
+          M.y + dy * c,
+          M.z + dz * c,
+          w,
+          dx * L,
+          dy * L,
+          dz * L,
+          SHAPE_FLAME,
+          col[0] * 0.85,
+          col[1] * 0.8,
+          col[2] * 0.8,
+          a * 0.9,
+        );
+      }
+      p.age += dt;
+    }
+  }
+
+  /** A thin wisp of smoke from the barrels of a gun that has fired for a while (and just after it lets go). */
+  private spawnWisps(dt: number, cars: readonly Car[]): void {
+    const n = Math.min(cars.length, MAX_GUNS);
+    for (let i = 0; i < n; i++) {
+      const car = cars[i]!;
+      const gat = car.loadout.roof?.id === "gatling" && !car.wrecked;
+      const h = gunHeatStep(this.heat[i]!, gat && car.gun.firing, dt);
+      this.heat[i] = gat ? h : 0;
+      if (!gat) continue;
+      const rate = wispRate(h);
+      let clock = this.wispClock[i]! - dt;
+      if (rate > 0 && clock <= 0) {
+        clock = (0.6 + this.rnd() * 0.8) / rate;
+        if (car.gunMuzzleWorld(this.mPos, this.mDir, this.mRight, this.mUp)) {
+          const w = this.wisps.spawn();
+          w.x = this.mPos.x + this.mDir.x * 0.1;
+          w.y = this.mPos.y + this.mDir.y * 0.1;
+          w.z = this.mPos.z + this.mDir.z * 0.1;
+          w.vx = this.mDir.x * 2.2 + (this.rnd() - 0.5) * 0.5;
+          w.vy = this.mDir.y * 2.2 + 0.7 + this.rnd() * 0.4;
+          w.vz = this.mDir.z * 2.2 + (this.rnd() - 0.5) * 0.5;
+          w.life = WISP_LIFE_S * (0.8 + this.rnd() * 0.4);
+          w.seed = this.rnd() * 10;
+        }
+      } else if (rate <= 0) clock = Math.min(clock, 0);
+      this.wispClock[i] = clock;
+    }
   }
 
   dispose(): void {
@@ -470,5 +646,7 @@ export class GunFx {
     this.flashes.clear();
     this.dust.clear();
     this.chips.clear();
+    this.wisps.clear();
+    for (const p of this.pulses) p.car = null;
   }
 }

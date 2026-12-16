@@ -56,7 +56,7 @@ export interface WeaponModel {
 export const GATLING_TURRET_AT: readonly [number, number, number] = [0, 0.2, 0];
 export const GATLING_BARRELS_AT: readonly [number, number, number] = [0, 0.02, 0.3];
 /** Where the muzzle flash sits in the turret frame. */
-export const GATLING_FLASH_Z = 0.92;
+export const GATLING_FLASH_Z = 0.95;
 
 // ---------------------------------------------------------------- palettes
 const GREY_OLIVE: RGB = [0.34, 0.38, 0.28];

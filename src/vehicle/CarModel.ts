@@ -48,7 +48,9 @@ export interface CarModel {
   /** Far (reduced) weapon models for a distant car or the low preset; near ones otherwise. */
   setWeaponsFar(far: boolean): void;
   /** The gatling turret pose: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
-  setGun(yaw: number, barrel: number, flash: boolean): void;
+  setGun(yaw: number, barrel: number): void;
+  /** World muzzle position and turret axes of the roof gatling (false: none mounted). */
+  gunMuzzle(pos: Vector3, dir: Vector3, right: Vector3, up: Vector3): boolean;
   /** Shows the front / rear bumper shield (null = none mounted) by item and hit point fraction; `dt` fades the hit flashes. */
   setShields(front: ShieldView | null, rear: ShieldView | null, dt: number): void;
   /** A short hit flash on a bumper shield. */
@@ -369,7 +371,8 @@ export function buildCarModel(
     materials,
     setWeapons: (r, f, b) => weaponMounts.set(r, f, b),
     setWeaponsFar: (far) => weaponMounts.setFar(far),
-    setGun: (yaw, barrel, flash) => weaponMounts.setGun(yaw, barrel, flash),
+    setGun: (yaw, barrel) => weaponMounts.setGun(yaw, barrel),
+    gunMuzzle: (pos, dir, right, up) => weaponMounts.gunMuzzle(pos, dir, right, up),
     setShields: (f, r, dt) => bumpers.set(f, r, dt),
     flashShield: (slot) => bumpers.flash(slot),
     setBraking,

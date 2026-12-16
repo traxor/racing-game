@@ -34,6 +34,7 @@ import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { Car } from "../vehicle/Car";
 import { projectileLook } from "../weapons/MissileVisual";
 import type { Particles } from "./Particles";
+import { gunFlashActive } from "./gunFxMath";
 
 /** Tuning of the night lights (render only, so it lives here, not in config/tuning.ts). */
 const NL = {
@@ -486,7 +487,7 @@ export class NightLights {
       const cd = this.muzzleCd[i]! - dt;
       this.muzzleCd[i] = cd;
       const car = cars[i]!;
-      if (cd > 0 || car.gun.flash <= 0 || car.wrecked) continue;
+      if (cd > 0 || !gunFlashActive(car.loadout.roof?.id, car.wrecked, car.gun.flash)) continue;
       const m = car.mountWorld("roof", this.tmpA);
       const dx = m.x - cam.x;
       const dz = m.z - cam.z;

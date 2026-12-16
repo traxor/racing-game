@@ -5,15 +5,13 @@
 // material. A mount mesh does not own its shape: it borrows the scene's shared Geometry of the mounted item at the
 // current detail level (swapped when the item or the detail changes, never per frame), and shows as many loaded rounds
 // as the item has charges by cutting the sub-mesh's index range. No mesh, material or geometry is created at run time.
-import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Material } from "@babylonjs/core/Materials/material";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
-import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import type { ItemId } from "../../types";
-import { merge } from "./geom";
 import type { WeaponPlacement } from "./profiles";
 import { GATLING_BARRELS_AT, GATLING_FLASH_Z, GATLING_TURRET_AT } from "../../weapons/models/weaponModels";
 import type { WeaponModelId } from "../../weapons/models/weaponModels";
@@ -30,7 +28,9 @@ export interface WeaponMounts {
   /** Shows the items of the three mounts (null or an item without a model of its own, e.g. a bumper shield: nothing). */
   set(roof: MountItem | null, front: MountItem | null, rear: MountItem | null): void;
   /** The gatling turret: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
-  setGun(yaw: number, barrel: number, flash: boolean): void;
+  setGun(yaw: number, barrel: number): void;
+  /** World position of the barrel tips and the turret's forward / right / up axes (false: no gatling mounted). Brings the matrices up to date. */
+  gunMuzzle(pos: Vector3, dir: Vector3, right: Vector3, up: Vector3): boolean;
   /** Far models (a distant car, the low preset) instead of the near ones. */
   setFar(far: boolean): void;
   readonly meshes: Mesh[];
@@ -41,6 +41,7 @@ export interface WeaponMounts {
 export const NO_WEAPON_MOUNTS: WeaponMounts = {
   set: (): void => {},
   setGun: (): void => {},
+  gunMuzzle: (): boolean => false,
   setFar: (): void => {},
   meshes: [],
   nodes: [],
@@ -160,24 +161,7 @@ export function buildWeaponMounts(
     far: false,
   };
 
-  // the gatling's muzzle flash: a short unlit star at the barrel tips, lit for a moment after each round
-  const flashMat = new StandardMaterial(`${name}_flash`, scene);
-  flashMat.disableLighting = true;
-  flashMat.emissiveColor = new Color3(3, 2.2, 0.9);
-  flashMat.diffuseColor = Color3.Black();
-  flashMat.specularColor = Color3.Black();
-  const f1 = MeshBuilder.CreateBox(`${name}_gatFlash`, { width: 0.34, height: 0.04, depth: 0.28 }, scene);
-  const f2 = MeshBuilder.CreateBox(`${name}_gatFlash2`, { width: 0.04, height: 0.34, depth: 0.28 }, scene);
-  f1.position.z = GATLING_FLASH_Z;
-  f2.position.z = GATLING_FLASH_Z;
-  const flash = merge(`${name}_gatFlashMesh`, [f1, f2])!;
-  flash.material = flashMat;
-  flash.parent = turretNode;
-  flash.isPickable = false;
-  flash.metadata = NO_SHADOW;
-  flash.setEnabled(false);
-  meshes.push(flash);
-  flash.onDisposeObservable.addOnce(() => flashMat.dispose());
+  // the gatling's muzzle flash is drawn by GunFx (soft HDR sprites at gunMuzzle): no mesh or material here
 
   const apply = (slot: Slot, item: MountItem | null, ids: readonly WeaponModelId[]): void => {
     const id = item && (ids as readonly string[]).includes(item.id) ? (item.id as WeaponModelId) : null;
@@ -202,7 +186,6 @@ export function buildWeaponMounts(
       pc?.use(p, p.node === "root" ? rounds : -1);
       pc?.mesh.setEnabled(true);
     }
-    if (id !== "gatling") flash.setEnabled(false);
   };
 
   const set = (r: MountItem | null, f: MountItem | null, b: MountItem | null): void => {
@@ -210,16 +193,34 @@ export function buildWeaponMounts(
     apply(front, f, FRONT_IDS);
     apply(rear, b, REAR_IDS);
   };
-  const setGun = (yaw: number, barrel: number, lit: boolean): void => {
+  const setGun = (yaw: number, barrel: number): void => {
     turretNode.rotation.y = yaw;
     barrelsNode.rotation.z = barrel;
-    flash.setEnabled(lit && roof.id === "gatling");
+  };
+  // the turret's ancestors from the top: their world matrices are brought up to date for the muzzle (the render has not run yet)
+  const chain: TransformNode[] = [];
+  for (let n: TransformNode | null = turretNode; n; n = n.parent as TransformNode | null) chain.unshift(n);
+  const gunMuzzle = (pos: Vector3, dir: Vector3, right: Vector3, up: Vector3): boolean => {
+    if (roof.id !== "gatling") return false;
+    for (let i = 0; i < chain.length; i++) chain[i]!.computeWorldMatrix(true);
+    const m = turretNode.getWorldMatrix().m;
+    Vector3.TransformCoordinatesFromFloatsToRef(
+      0,
+      GATLING_BARRELS_AT[1],
+      GATLING_FLASH_Z,
+      turretNode.getWorldMatrix(),
+      pos,
+    );
+    right.set(m[0]!, m[1]!, m[2]!).normalize();
+    up.set(m[4]!, m[5]!, m[6]!).normalize();
+    dir.set(m[8]!, m[9]!, m[10]!).normalize();
+    return true;
   };
   const setFar = (v: boolean): void => {
     if (v === far) return;
     far = v;
   };
-  return { set, setGun, setFar, meshes, nodes, materials: [flashMat] };
+  return { set, setGun, setFar, gunMuzzle, meshes, nodes, materials: [] };
 }
 
 /** Every model and detail level the mounts can show: warm-up builds them all (one per task) so a race builds none. */
