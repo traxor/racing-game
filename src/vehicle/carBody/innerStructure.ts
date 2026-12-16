@@ -62,7 +62,7 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
     const top = (x: number, z: number): number => surfaceY(c, z, Math.abs(x)) - 0.004;
     // the hole's right edge (x, z) from the wide end to the wall, cut off at the wall
     const path: [number, number][] = [];
-    for (const [x, z] of outlinePath(c, o)) {
+    for (const [x, z] of outlinePath(c, o, 0.1)) {
       if (beyond(z)) {
         const prev = path[path.length - 1];
         if (prev) {
@@ -91,7 +91,8 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
     );
     // walls along the hole's edge, facing into the bay
     for (const s of [-1, 1]) {
-      const outer = path.map(([x, z]) => V(s * (x + BAY_SLACK), top(x + BAY_SLACK, z), z));
+      // the top is the hole's edge itself and the wall leans out under the shell: no view slips in between
+      const outer = path.map(([x, z]) => V(s * x, surfaceY(c, z, x) - 0.0005, z));
       const low = path.map(([x, z]) => V(s * (x + BAY_SLACK), trayY, z));
       add(
         id,
@@ -156,7 +157,9 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
     // and a hair outside the cut, so it meets the shell's edge)
     const sec = bodySection(c, z);
     const s0y = sec.shell[0]![1];
-    const levels = [0, 1, 2, 3].map((i) => sec.yb + ((y - sec.yb) * i) / 3);
+    // a level at every crease of the skin below the seam: a straight line past one would leave a gap at the shell's edge
+    const creases = sec.shell.slice(0, 4).map((q) => q[1]).filter((yy) => yy > sec.yb + 1e-3 && yy < y - 1e-3);
+    const levels = [sec.yb, ...creases, y];
     const pz = z + dir * 0.002;
     const half = (yy: number): number => sideX(c, z, Math.max(yy, s0y)) + 0.003;
     add(
@@ -231,13 +234,14 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
         () => V(0, -1, 0),
       ),
     );
-    // rear and front: up the edge, at three heights
+    // rear and front: up the edge, with a point at every crease of the skin (S1, S2, S3): a straight line past a crease
+    // would cut inside the convex skin and leave a gap under the shell's edge
     for (const [z, dz] of [
       [z0, 1],
       [z1, -1],
     ] as const) {
       const [lo, hi] = ySpan(z);
-      const ys = [0, 0.5, 1].map((f) => lo + (hi - lo) * f);
+      const ys = [lo, colY(z, 1), colY(z, 2), colY(z, 3), hi];
       add(
         id,
         "trim",
