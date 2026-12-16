@@ -269,29 +269,6 @@ export function splitLongEdges(s: Soup, limitOf: (tag: number) => number): numbe
   return s.idx.length / 3 - before;
 }
 
-/**
- * Gives every triangle its own three vertices (copies of position, normal and uv; same triangle order), so each
- * corner can take its own normal when the surface folds. Positions and normals do not change: the look is the same.
- */
-export function unweldTriangles(s: Soup): void {
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const idx: number[] = [];
-  for (let i = 0; i < s.idx.length; i++) {
-    const v = s.idx[i]!;
-    idx.push(i);
-    pos.push(s.pos[v * 3]!, s.pos[v * 3 + 1]!, s.pos[v * 3 + 2]!);
-    nor.push(s.nor[v * 3]!, s.nor[v * 3 + 1]!, s.nor[v * 3 + 2]!);
-    uv.push(s.uv[v * 2]!, s.uv[v * 2 + 1]!);
-  }
-  s.pos = pos;
-  s.nor = nor;
-  s.uv = uv;
-  s.idx = idx;
-  s.made = new Map();
-}
-
 export interface Ranged {
   pos: Float32Array;
   nor: Float32Array;

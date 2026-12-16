@@ -4,9 +4,11 @@
 //
 //   "base"  panels, part ranges, inner structure
 //   "dense" the same plus split paint edges (no paint edge longer than its part's DENSE_EDGE_M)
-// The paint has three vertices per triangle (unwelded) in both modes: folds need split normals (see deform.ts).
+// The paint vertices are split where a crease of the fold model can pass (creaseSplit.ts), so a fold can give its two sides
+// different normals (see deform.ts); nothing else is split.
 //
 // The merged meshes of the undamaged car (`damage: "off"`) are not touched by any of this.
+import { TUNING } from "../../config/tuning";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
@@ -19,7 +21,10 @@ import type { Bounds, RangeId } from "./damageParts";
 import { bodySection } from "./body";
 import { outlineMaxHalfWidth, panelLines, shellPart } from "./panelLines";
 import type { Outline, PanelLines } from "./panelLines";
-import { appendMesh, cutByPlane, newSoup, sortByTag, splitLongEdges, unweldTriangles } from "./soup";
+import { buildFoldModel } from "./foldModel";
+import { splitAtCreases } from "./creaseSplit";
+import type { Ranged } from "./soup";
+import { appendMesh, cutByPlane, newSoup, sortByTag, splitLongEdges } from "./soup";
 import type { CutBox, Soup } from "./soup";
 
 export type DamageMode = "base" | "dense";
@@ -278,16 +283,32 @@ export function buildDamageMeshes(
         soup.nor[i + 2] = soup.nor[i + 2]! * scaleZ;
       }
   if (mode === "dense") splitLongEdges(paint, (tag) => DENSE_EDGE_M[RANGE_IDS[tag]!] ?? Infinity);
-  // every paint corner gets its own vertex, so a fold (deform.ts) can give the two sides of a crease different normals
-  // (positions, normals and uvs are copies: the undamaged look is the same, and weld groups still join the copies)
-  unweldTriangles(paint);
 
   const order = RANGE_IDS.map((_, i) => i);
+  const sortedAll = new Map<MeshKey, Ranged>();
+  for (const key of MESH_KEYS) sortedAll.set(key, sortByTag(soups.get(key)!, order));
+  // the fold model (from the unsplit geometry) says where creases can pass: split the paint only there
+  {
+    const input = MESH_KEYS.map((key) => {
+      const sorted = sortedAll.get(key)!;
+      const ranges = sorted.ranges.map((r) => ({ id: RANGE_IDS[r.tag]!, start: r.start, count: r.count }));
+      const bounds: Partial<Record<RangeId, Bounds>> = {};
+      for (const r of ranges) bounds[r.id] = rangeBounds(sorted.pos, r.start, r.count);
+      return { key, rest: sorted.pos, restNormals: sorted.nor, indices: sorted.idx, ranges, bounds };
+    });
+    sortedAll.set(
+      "paint",
+      splitAtCreases(
+        sortedAll.get("paint")!,
+        buildFoldModel(input, c.spec.classId),
+        TUNING.damage.body.deform.splitDeg[mode === "dense" ? 1 : 0]!,
+      ),
+    );
+  }
   const data: DamageMeshData[] = [];
   const meshes: Mesh[] = [];
   for (const key of MESH_KEYS) {
-    const soup = soups.get(key)!;
-    const sorted = sortByTag(soup, order);
+    const sorted = sortedAll.get(key)!;
     const ranges: PartRange[] = sorted.ranges.map((r) => ({ id: RANGE_IDS[r.tag]!, start: r.start, count: r.count }));
     const bounds: Partial<Record<RangeId, Bounds>> = {};
     for (const r of ranges) bounds[r.id] = rangeBounds(sorted.pos, r.start, r.count);
