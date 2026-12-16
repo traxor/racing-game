@@ -25,7 +25,8 @@ Per bot, per tick (`BotDriver.input`):
    wall. The bound is the tightest over the next 2 x `offsetBlendS` of road (the error follows its target with that lag).
 3. `Combat.step`: fire decision, wanted item offset (rate limited, smoothed), dodge weave.
 4. `Tactics.step`: every 6 ticks decide follow / overtake / defend / avoid from the delayed view of the traffic
-   (`Perception`); every tick slew the lateral offset (1.5 m/s, faster to avoid) and apply the speed cap. Beside bridge
+   (`Perception`), and plan a path round anything standing on the road (v32, `Obstructions` + `Corridor`, see "v32: blocked
+   roads" below); every tick slew the lateral offset (1.5 m/s, faster to avoid) and apply the speed cap. Beside bridge
    parapets (and `wallLeadM` before them) the traffic offset is clamped so that line + human offset + traffic offset
    stays inside `wallEdgeMargin` of the wall over the next 2 x `offsetBlendS` (WP7, `HumanModel.wallLimits`): the
    offset is relative to the line, and on Skyline's spiral entry the line swings ~10 m across the road in 75 m, so an
@@ -472,20 +473,69 @@ dummy lane changes; the checks run on those lines. The pack races are sensitive 
 `npm run sim -- pack` after touching any of it.
 Probe: `node scripts/run-ts.mjs scripts/probes/aiIdleStart.ts <map> <seedFrom> <seedTo> [traceSeed]`.
 
+## v32: blocked roads (`docs/PLAN-v32-bot-brains.md`)
+
+What a bot does when something is in its way and will not move. Measured numbers are in the plan's Results section.
+
+- **Obstructions** (`ai/Obstructions.ts`): once per tactics decision, a list of footprints in the bot's track frame: a car that
+  has stood still (`TUNING.ai.corridor.parkedS` 0.7 s for a car that has not moved in this race, `stillS` 4 s for one that
+  was racing: a queue or a bot backing out stands for a moment and then moves), a stopped wreck, a barrier on the road. Moving
+  cars are not in it; they stay in the constant-velocity model of the tactics.
+- **Corridor** (`ai/Corridor.ts`, `Tactics.planCorridor`): one forward dynamic-programming pass over stations ahead and lateral
+  cells, planned as an offset from the racing line. Verdict `clear` (a full-clearance path), `squeeze` (a narrow gap at a
+  crawl, with a speed cap) or `shut` (nothing fits: stop short, `Tactics.shut` / `blockDistM`). The lateral rate is bounded by
+  what the car can do at its speed, so a late swerve is never planned: the plan brakes first. The human model's line error is
+  cancelled only in a squeeze or below `carefulMs` (15 m/s), so fast laps past a parked car still differ. When the planned path
+  would meet moving traffic, the plan is dropped for that decision and the old avoid rule takes over.
+- **Planned unstuck** (`ai/Escape.ts`, `Recovery.escapeStep`): a stuck bot plans a reverse (five steering choices, stepped
+  0.5 m with a three-disc car on the hazard grid) and a forward arc out, takes the shortest reverse after which an arc is clear,
+  and re-plans every few ticks. It remembers where it was pressed (`escapeMemoryM`, 20 s), so a second attempt reverses further
+  and goes round. Standing cars within `escapeCarsM` (15 m) that have stood `escapeStandS` (1 s) are planned round like solid
+  things (`EscapePlanner.addCar`, three discs each); a MOVING car that close means a jam, and the old fixed reverse
+  (`reverseSeconds`) is used so that bots do not plan reverses into each other. The room behind (`rearGap`) bounds the reverse.
+  Beside a standing car the forward leg runs until the car points within `escapeFwdDoneRad` of the aim (handed back turned
+  across the road, the corridor read shut and the bot stopped again: the idle-car grid start). There is no earlier stuck trigger: the stuck rule is still `stuckSeconds` (1.2 s) below `stuckKmh` on the throttle.
+- **Closed lanes** (`ai/routes.ts`, `BotDriver.rerouteCheck`): a crane closure moves the bot to the other route up to
+  `TUNING.ai.route.lateM` (30 m) before the fork (was 90 m). A bot stopped in a lane a container has shut, with the other lane
+  open for `rerouteAheadS`, backs out along its breadcrumb trail to `rerouteBackM` past the fork mouth and takes the open lane.
+- **Floods that start mid-race** (`ai/floodCap.ts`): the racing line's puddle mask and the speed profiles are built before the
+  race, so a phase that floods a road (The Long Haul, Thames Reach) was invisible. The bot now reads the live surface along its
+  line (`BotRaceView.surfaceKey`, `TUNING.ai.flood`) and caps its speed to the class's puddle speed before the water.
+- **Slow car on a swinging line** (`Tactics`, `swingSideM` / `swingSideGainM` / `swingSideRatio` / `swingSideLeadMs`): the pass
+  side is the inside of the next corner by default; when that side needs more than 6 m of offset from the line at the lead (the
+  line swings across the road, Skyline 357 m) and the other needs 2 m less, the other side is tried first. Only against a
+  moving car below 0.6 x the bot's speed. Check `ai: passes a slow car`.
+- **Measured, no work needed:** force zones (jet blast, wake, steam) cost bots nothing (no off-road time, contacts or HP in
+  the zoned runs against the control); straddle carriers on Container Port hit no bot in three pack races; in 12 pack races on
+  the four maps with lethal crossings no bot was wrecked on a crossing and no queue stood on one
+  (`scripts/probes/aiCrossQueue.ts`).
+- **Checks:** `unit:` corridor / obstruction / escape suites, `ai: parked car in the lane`, `ai: gap beside two parked cars`,
+  `ai: car across the lane`, `ai: backs out and drives round`, `ai: a crane shuts the lane late`, `ai: bots slow for a flood that
+  starts mid-race`. The measurement probe is `node scripts/run-ts.mjs scripts/probes/aiBlocked.ts all --json <file>` (baseline
+  `docs/bot-baseline-v32.json`; `pack --seeds 4,5,6` adds grid seeds: pack sums differ by ~10% between seed sets, compare at
+  least 72 races).
+
 ## Known limits
 
+- v32, blocked roads: a car parked across the lane is still touched at 4 of 23 measured spots; a container landing 10 m ahead
+  of a bot still ends in a reset; a bot alone that plans its unstuck in a pack race takes longer than the old fixed reverse and
+  is not right first time more often (pack totals are unchanged over 108 races).
 - A wedged car is shoved by the cars queued behind it, and a stopped car 3 m off the lane still counts as "in the lane" for
   the followers (`findLead` margin): Pinewood grid seed 4 shows a 6.5 s jam (limit 10 s) after a barrier drop. Not fixed.
 
 - City streets (WP7): online, a hard bot sometimes followed a 60 km/h autopilot client through Skyline's boulevard and
-  first corners for 30 s without passing (the overtake never found room it trusted); `city-race` parks the client instead.
+  first corners for 30 s without passing; `city-race` parks the client instead. v32 fixed the worst spot (357 m: 12-21 s
+  down to under 5 s); from 595, 833 and 2499 m (medium) the follow is still 6-8 s (the pass starts late and swaps sides).
 - Skyline solo hits not fixed (WP7 probe): at the end of the elevated sweeper (lap ~2226 m) a pass on the outside plus
   the line swinging out can still carry an expert into the left parapet at ~170 km/h (one wreck in the old no-items
   control; gone from the suite seeds since the tactics clamp, cause not removed: a wider margin on fast decks would);
   and at the boulevard start (~134-150 m, right side, the 9 -> 7 m taper) cars running 0.4-2 m beyond the road edge take 2-68 HP hits, mostly on laps 2-3, from something
   that is not in `Track.obstacles` (curb, prop or blockade collider: not investigated).
 - No slipstream mechanic, so following closely gives no speed gain and the overtake is a plain lane change.
-- The missile dodge (a weave when a missile homes close) has no scenario that proves it works.
+- The missile dodge (a weave when a missile homes close) does nothing measurable (v32, `scripts/probes/aiDodge.ts`, `Combat.dodgeOff`
+  as the control): a Seeker fired from 40-80 m hits a hard bot 32 of 48 times on Pinewood and 43 of 48 on the oval with the dodge on
+  and with it off, the same shots each time; the weave adds 0-0.8 m of offset before the impact. Flares and Smoke are what stop a
+  missile. Not fixed: a dodge that works would have to start earlier and use cover or a corner.
 - Overtakes are chaotic: results depend on the grid seed and small controller changes (the standing start can pile up
   cars on some seeds); the suite checks statistics over several seeds, not any single pass.
 - The race ends when the humans finish; bots still racing are cut off (offline with no human, when all finish).

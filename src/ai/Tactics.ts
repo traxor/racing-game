@@ -24,6 +24,8 @@ import { HZ_BARRIER, HZ_HOLE, HZ_SKY, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
 import { HazardAwareness, hash01 } from "./HazardAwareness";
 import { rampPlan } from "./Ramps";
+import { Obstructions, carIsObstruction, hazardIsObstruction } from "./Obstructions";
+import { Corridor, CorridorInput, CorridorResult, MAX_STATIONS, VERDICT_SHUT, offsetAt } from "./Corridor";
 import type { BotSkill } from "./types";
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
@@ -44,6 +46,10 @@ export class Tactics {
     lateBrakes: 0,
     rams: 0,
     patientPasses: 0,
+    /** Decisions with an obstruction in range, and those where the corridor found no way round (shut). */
+    corridors: 0,
+    shuts: 0,
+    squeezes: 0,
   };
 
   private mode: Mode = "line";
@@ -131,6 +137,34 @@ export class Tactics {
   private ramming = false; // the follow limit is lifted for a car this bot is about to ram
   private hardSep = 0; // the smallest separation to anything but a soft hazard in the last evalSep
   private firstSep = 0; // the separation at the first horizon step of the last evalSep (the nearest car's)
+  // v32 corridor (ai/Obstructions + ai/Corridor): a lateral path round what will not get out of the way
+  /** 1 = the car has been seen moving in this race (a car that stops then is in a queue or recovering: it needs corridor.stillS to count as an obstruction; one that never moved is parked). */
+  private everMoved = new Uint8Array(0);
+
+  /** Seconds car `id` has stood still, as this bot has seen it (0 while it moves or before the first decision). */
+  stillSeconds(id: number): number {
+    return id < this.still.length ? this.still[id]! : 0;
+  }
+  private readonly obs = new Obstructions();
+  private readonly corr = new Corridor();
+  private readonly cIn = new CorridorInput();
+  private readonly cOut = new CorridorResult();
+  /** 1 = an obstruction the corridor plans round (never a lead, not in the path check); 0 = a car / hazard the old rules handle. */
+  private rObs = new Uint8Array(0);
+  private corrActive = false; // the corridor drives the lateral target (an obstruction is in range and a way round exists)
+  private corrShut = false; // an obstruction is in range and no way round exists
+  private corrBlockGap = Infinity; // bumper gap to the obstruction that shuts the road (m)
+  private corrTarget = 0; // the offset (m from the line) the corridor wants now
+  private corrV = Infinity; // speed to be at when reaching the first obstruction (Infinity: none)
+  private corrGap0 = 0; // gap to it at the last decision
+  private corrTick = 0;
+  private corrStop = false; // the limit is a stop (shut) rather than a squeeze speed
+  private corrPrevS0 = 0; // the previous plan: the bot's arc at the time, the station spacing, count and lateral per station
+  private corrPrevDs = 0;
+  private corrPrevN = -1;
+  private corrPrevTick = 0;
+  private readonly corrPrev = new Float64Array(MAX_STATIONS + 1);
+  private humanOff = 0; // the human model's line error at the last step (m)
 
   constructor(
     private skill: BotSkill,
@@ -183,6 +217,9 @@ export class Tactics {
       this.counts.lateBrakes =
       this.counts.rams =
       this.counts.patientPasses =
+      this.counts.corridors =
+      this.counts.shuts =
+      this.counts.squeezes =
         0;
     this.awareness.reset();
     this.forget();
@@ -204,6 +241,7 @@ export class Tactics {
     this.defendUntil = 0;
     this.capActive = false;
     this.still.fill(0);
+    this.everMoved.fill(0);
     this.tooClose = false;
     this.stillSide = 0;
     this.pullCap = Infinity;
@@ -215,6 +253,17 @@ export class Tactics {
     this.lateNow = 0;
     this.lateSeen = false;
     this.ramming = false;
+    this.corrOff();
+  }
+
+  /** The corridor is not in play: no plan, no limit. */
+  private corrOff(): void {
+    this.corrActive = false;
+    this.corrShut = false;
+    this.corrBlockGap = Infinity;
+    this.corrV = Infinity;
+    this.corrPrevN = -1;
+    this.rObs.fill(0);
   }
 
   /**
@@ -264,6 +313,16 @@ export class Tactics {
     return this.boxedIn ? this.tooCloseSide : 0;
   }
 
+  /** v32: an obstruction is in range and the corridor found no way round it at any speed (the road is shut for this bot). Read-only. */
+  get shut(): boolean {
+    return this.corrShut;
+  }
+
+  /** v32: the bumper gap (m) to the obstruction that shuts the road, Infinity when it is not shut. Read-only. */
+  get blockDistM(): number {
+    return this.corrShut ? this.corrBlockGap : Infinity;
+  }
+
   /** The bot drives its line (plus any item offset): no overtake, defence or avoid going on. */
   get lineMode(): boolean {
     return this.mode === "line" && !this.fast;
@@ -295,6 +354,7 @@ export class Tactics {
     this.blind = mods.launch && mods.goT < this.delay * dt + TUNING.ai.launch.viewS;
     if (vMe > TUNING.ai.tactics.pullOutMs) this.launched = true;
     this.standT = vMe < 1 ? this.standT + dt : 0;
+    this.humanOff = mods.offsetM;
     // a late-braking pass in progress: the braking point moves later by the margin until the corner is entered
     if (this.lateNow > 0) {
       if (mods.shiftActive) {
@@ -318,6 +378,11 @@ export class Tactics {
       cap = this.limitFor(gap, this.capV, vMe);
     }
     if (this.tooClose) cap = 0;
+    if (this.corrV < Infinity) {
+      // an obstruction ahead: be at the planned speed (a squeeze crawl, or a stop when shut) when reaching it, braking comfortably
+      const g = this.corrGap0 - vMe * (this.tick - this.corrTick) * dt - (this.corrStop ? TUNING.ai.corridor.stopGapM : 1);
+      cap = Math.min(cap, Math.sqrt(this.corrV * this.corrV + 2 * this.bComf * Math.max(g, 0)));
+    }
     cap = Math.min(cap, this.pullCap, this.itemSpeedCap);
     if (this.emergency && !this.ramming) cap = Math.min(cap, Math.max(0, vMe - C.emergencyDropMs));
     mods.speedCap = cap;
@@ -421,11 +486,12 @@ export class Tactics {
     this.lineSpacing = L / line.n;
     if (this.rId.length < f.count + WORLD_HAZARDS) this.allocScratch(f.count + WORLD_HAZARDS);
     if (this.still.length < f.count + WORLD_HAZARDS) this.still = new Float64Array(f.count + WORLD_HAZARDS);
-    for (let j = 0; j < f.count; j++)
-      this.still[j] =
-        Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs
-          ? this.still[j]! + C.period * dt
-          : 0;
+    if (this.everMoved.length < f.count) this.everMoved = new Uint8Array(f.count);
+    for (let j = 0; j < f.count; j++) {
+      const stopped = Math.abs(f.vAlong[j]!) < C.pullOutStoppedMs && Math.abs(f.vLat[j]!) < C.pullOutStoppedMs;
+      this.still[j] = stopped ? this.still[j]! + C.period * dt : 0;
+      if (!stopped) this.everMoved[j] = 1;
+    }
 
     // ---- me
     const near = track.nearest(car.position, mem.hint < 0 ? undefined : mem.hint);
@@ -496,6 +562,8 @@ export class Tactics {
     this.halfWidth = hw;
     const T0 = this.T;
     this.rampBand(track, idx, vMe);
+    this.planCorridor(track, near.lateral, vMe, aggr, idx);
+    if (this.corrActive) this.releaseOvertake(); // the corridor's path replaces a pass in progress (and any defence / item detour below)
 
     // speed assumed over the horizon: the limit the current lane already implies
     this.vEval = vMe;
@@ -508,7 +576,7 @@ export class Tactics {
     let sideNow = this.side;
     const committed = this.tick < this.commitUntil;
     let leadI = this.findLead(this.dev0 + 0, this.T, vMe, 0);
-    if (this.mode === "overtake") {
+    if (this.mode === "overtake" && !this.corrActive) {
       const pi = this.indexOfCar(this.passId);
       const passed = pi < 0 || this.rs[pi]! < -(this.rEA[pi]! + this.halfA + C.passClearM);
       if (passed && !committed) {
@@ -539,7 +607,7 @@ export class Tactics {
         want = this.inBand(T0);
       }
     }
-    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression && this.rampTake < 0 && !this.blind) {
+    if (mode === "line" && leadI >= 0 && aggr >= C.minAggression && this.rampTake < 0 && !this.blind && !this.corrActive) {
       const gap = this.rs[leadI]! - this.rEA[leadI]! - this.halfA;
       const vj = this.rvA[leadI]!;
       // (a bot with push that has trailed the same car for followPatienceS tries to pass it without a pace advantage)
@@ -552,8 +620,16 @@ export class Tactics {
         // a car that has stood still keeps its side: switching sides at a standstill wedges the bot beside it
         // (a barrier is no car: both sides are tried, a row of them may leave room on one side only)
         const stoppedLead = this.still[this.rId[leadI]!]! >= C.pullOutStillS && this.rId[leadI]! < this.hazBase;
+        // (the inside of the next corner is the first choice, but a side that leaves the line far away from the lead's lane makes
+        // the bot hold a straight path against the line's swing, through a slalom it never gets clear: the side the line takes
+        // anyway comes first when the preferred one needs more than swingSideM from the line and the other clearly less; only for a car much slower than the bot, so pack passes keep the corner rule)
+        let first = pref;
+        if (!stoppedLead && !this.inLaunch && C.swingSideM > 0 && vj < vMe * C.swingSideRatio && vj > C.swingSideLeadMs) {
+          const dPref = Math.abs(this.overtakeOffset(leadI, pref, hw, aggr));
+          if (dPref > C.swingSideM && Math.abs(this.overtakeOffset(leadI, -pref, hw, aggr)) < dPref - C.swingSideGainM) first = -pref;
+        }
         for (let k = 0; k < (stoppedLead ? 1 : 2); k++) {
-          const s = k === 0 ? pref : -pref;
+          const s = k === 0 ? first : -first;
           if (this.stillSide !== 0 && s !== this.stillSide) continue; // never across a stopped car's other side
           const cand = this.overtakeOffset(leadI, s, hw, aggr);
           if (this.finalGap(leadI, cand) >= C.finalGapMin && this.evalSep(cand, false, vMe) >= need) {
@@ -571,7 +647,7 @@ export class Tactics {
         }
       }
     }
-    if (mode === "line") {
+    if (mode === "line" && !this.corrActive) {
       const def = this.rampTake < 0 ? this.defendOffset(track, idx, hw, vMe, dt) : null;
       if (def !== null) {
         mode = "defend";
@@ -582,12 +658,26 @@ export class Tactics {
       }
     }
 
+    if (this.corrActive) {
+      // the corridor's path: a lane change at the avoid rate when it leaves the line, else the line itself
+      want = this.corrTarget;
+      if (Math.abs(want) > TUNING.ai.corridor.deviatesM || Math.abs(T0) > TUNING.ai.corridor.deviatesM) mode = "avoid";
+    }
+
     // ---- check the path; avoid when it is not clear
     const required = mode === "overtake" ? Math.min(this.keepSepM, lerp2(C.overtakeSep, aggr)) : this.keepSepM;
-    let fast = false;
+    let fast = this.corrActive && mode === "avoid";
     let chosen = want;
-    let sep = this.evalSep(want, false, vMe);
+    let sep = this.evalSep(want, fast, vMe);
     if (sep < required) {
+      if (this.corrActive) {
+        // the corridor's path meets moving traffic: the old rules decide this time, and they must see the obstructions again
+        // (the candidates below would otherwise be judged as if the parked car were not there)
+        this.rObs.fill(0, 0, this.rm);
+        this.corrActive = false;
+        this.corrV = Infinity;
+        this.corrPrevN = -1;
+      }
       fast = true;
       mode = "avoid";
       this.counts.avoids++;
@@ -622,7 +712,7 @@ export class Tactics {
     this.fast = fast;
     this.Tc = chosen;
     // the box / pad offset alone (nothing to avoid) follows the item every tick, between the decisions
-    this.itemOnly = mode === "line" && chosen === want && this.itemOffset !== 0 && sep >= required;
+    this.itemOnly = mode === "line" && !this.corrActive && chosen === want && this.itemOffset !== 0 && sep >= required;
     // a crash that is about to happen (clear now, overlapping within the horizon) is an emergency; boxes already touching
     // at standstill are not (nothing the brakes do changes that, and a pile of stopped cars must be able to creep apart)
     // (a soft hazard -- a slick, a strip, a mine -- never makes an emergency: it is steered round when there is room, driven
@@ -678,6 +768,156 @@ export class Tactics {
   }
 
   /**
+   * v32: lists the things in range that will not get out of the way (ai/Obstructions: a car that has stood still, a wreck, a
+   * barrier) and plans a lateral path round them (ai/Corridor). With a way round (clear / squeeze) they are marked in `rObs`
+   * (not a lead, not in the path check) and `corrTarget` / `corrV` carry the plan; shut = no way round at any speed: the old
+   * rules stay in charge, plus a stop limit. Nothing is planned in the launch window (the delayed view of the grid shows
+   * launching cars parked) or when nothing is in range.
+   */
+  private planCorridor(track: TrackLayout, lateral: number, vMe: number, aggr: number, idx: number): void {
+    const K = TUNING.ai.corridor;
+    const C = TUNING.ai.tactics;
+    this.rObs.fill(0, 0, this.rm);
+    this.corrActive = false;
+    this.corrShut = false;
+    this.corrBlockGap = Infinity;
+    this.corrV = Infinity;
+    this.obs.clear();
+    if (this.blind || this.inLaunch || vMe < K.minSpeedMs) {
+      this.corrPrevN = -1;
+      return;
+    }
+    const lookM = clamp(lerp2(K.lookS, aggr) * Math.max(vMe, 10), K.lookMinM, K.lookMaxM);
+    let tail = 0;
+    for (let i = 0; i < this.rm; i++) {
+      if (this.rSoft[i] === 1) continue;
+      const id = this.rId[i]!;
+      const isHaz = id >= this.hazBase;
+      const rel = this.rs[i]!;
+      const ea = this.rEA[i]!;
+      if (rel < -(ea + this.halfA + 1) || rel - ea - this.halfA > lookM) continue;
+      const yes = isHaz
+        ? hazardIsObstruction(true, this.rvA[i]!, this.rvL[i]!, C.pullOutStoppedMs)
+        : carIsObstruction(this.still[id]!, this.rW[i] === 1, this.rvA[i]!, this.rvL[i]!, this.everMoved[id] === 1 ? K.stillS : K.parkedS, K.wreckedMs);
+      if (!yes) continue;
+      this.obs.add(i, rel, this.rd[i]!, ea, this.rEL[i]!, isHaz);
+      if (rel + ea + this.halfA > tail) tail = rel + ea + this.halfA;
+    }
+    if (this.obs.count === 0) {
+      this.corrPrevN = -1;
+      return;
+    }
+    this.counts.corridors++;
+    const dt = TUNING.sim.fixedDt;
+    const line = this.lineRef!;
+    const nW = line.n;
+    const L = nW * this.lineSpacing;
+    const inp = this.cIn;
+    const ds = Math.max(K.stationM, (tail + 12) / (MAX_STATIONS - 1));
+    const n = clamp(Math.ceil((tail + 3 * ds) / ds), 2, MAX_STATIONS);
+    inp.n = n;
+    inp.ds = ds;
+    inp.startLat = lateral;
+    // a box or pad detour (ai/Combat) moves the wanted line: the plan is made round that line, so it never gives the box up for
+    // a parked car that stands nowhere near the path to it
+    const shift = this.itemOffset !== 0 ? this.itemTarget(track, idx) : 0;
+    inp.v = vMe;
+    inp.halfW = this.halfL;
+    inp.halfA = this.halfA;
+    const p = inp.p;
+    p.cellM = K.cellM;
+    p.clearM = lerp2(C.sideClearM, aggr);
+    p.minClearM = K.minClearM;
+    p.lineClearM = K.lineClearM;
+    p.edgeM = C.roadMargin;
+    p.edgeSqueezeM = Math.min(K.edgeSqueezeM, C.roadMargin);
+    p.rateMps = lerp2(K.rateMps, aggr);
+    p.slopeMax = K.slopeMax;
+    p.squeezeMs = K.squeezeMs;
+    p.minPlanMs = K.minPlanMs;
+    p.speedSteps = K.speedSteps;
+    p.devW = K.devW;
+    p.moveW = K.moveW;
+    p.hystW = K.hystW;
+    p.brake = this.bComf;
+    p.softM = K.softM;
+    p.lagS = K.lagS;
+    p.softW = K.softW;
+    const wall = wallLimits(track);
+    const plan = rampPlan(track);
+    const hasRamps = plan.ramps.length > 0;
+    const usePrev = this.corrPrevN >= 0 && this.tick - this.corrPrevTick <= Math.round(K.holdS / dt);
+    for (let k = 0; k <= n; k++) {
+      const sAbs = this.sMe + k * ds;
+      const j = ((Math.round(sAbs / this.lineSpacing) % nW) + nW) % nW;
+      inp.line[k] = line.offset[j]! + shift;
+      inp.hw[k] = track.halfWidthAt(j);
+      inp.wall[k] = wall[j]!;
+      const o = hasRamps ? plan.owner[j]! : -1;
+      if (o >= 0 && o !== this.rampTake) {
+        inp.bandLo[k] = plan.lo[j]!;
+        inp.bandHi[k] = plan.hi[j]!;
+      } else {
+        inp.bandLo[k] = -Infinity;
+        inp.bandHi[k] = Infinity;
+      }
+      let pv = NaN;
+      if (usePrev) {
+        let du = sAbs - this.corrPrevS0;
+        du -= L * Math.round(du / L);
+        const u = du / this.corrPrevDs;
+        if (u >= 0 && u <= this.corrPrevN) {
+          const k0 = Math.min(Math.floor(u), this.corrPrevN - 1);
+          const f = u - k0;
+          pv = this.corrPrevN === 0 ? this.corrPrev[0]! : this.corrPrev[k0]! * (1 - f) + this.corrPrev[k0 + 1]! * f;
+        }
+      }
+      inp.prev[k] = pv;
+    }
+    const res = this.cOut;
+    this.corr.solve(inp, this.obs, res);
+    if (res.verdict === VERDICT_SHUT) {
+      // no way round at any speed: the old rules (follow / stop, avoid, back off) stay in charge, with a stop limit on top
+      this.corrShut = true;
+      this.corrBlockGap = res.blockGap;
+      // (a bot that is already crawling, a standing start beside a parked car: no stop limit on top; the old pull-out rules
+      // creep it round, as before)
+      this.corrV = vMe < K.crawlMs ? Infinity : 0;
+      this.corrGap0 = res.blockGap;
+      this.corrTick = this.tick;
+      this.corrStop = true;
+      this.corrPrevN = -1;
+      this.counts.shuts++;
+      return;
+    }
+    if (res.verdict === 1) this.counts.squeezes++;
+    else if (res.lineFree && !usePrev) {
+      // the wanted line already clears everything in range (a car parked beside the road, a dummy off the line): nothing to plan,
+      // the old rules and the drift plan stay in charge exactly as without an obstruction
+      this.corrPrevN = -1;
+      return;
+    }
+    for (let k = 0; k <= n; k++) this.corrPrev[k] = res.lat[k]!;
+    this.corrPrevS0 = this.sMe;
+    this.corrPrevDs = ds;
+    this.corrPrevN = n;
+    this.corrPrevTick = this.tick;
+    for (let o = 0; o < this.obs.count; o++) this.rObs[this.obs.ref[o]!] = 1;
+    this.corrActive = true;
+    const look = clamp(K.aheadS * Math.max(vMe, 5), 4, 25);
+    let rel = offsetAt(res, look) + shift;
+    // the human model's own line error is added on top of the offset: take it out as far as the plan leaves the line
+    // (only through a squeeze or at a crawl, where a driver places the car with care: at speed with full clearance the driver's
+    // own error stays, as on any other line)
+    if (res.verdict === 1 || vMe < K.carefulMs) rel -= this.humanOff * Math.min(1, Math.abs(rel));
+    this.corrTarget = this.inBand(rel);
+    this.corrV = res.capV;
+    this.corrGap0 = res.capGap;
+    this.corrTick = this.tick;
+    this.corrStop = false;
+  }
+
+  /**
    * A stopped car ahead that the bot cannot pass any more: its lateral clearance now plus what the car can still gain
    * by turning in the gap (the heading already pointing away, then a turning circle) is less than the passing clearance.
    * Only on a standing start (the grid, a respawn): a car that has been rolling has placed itself earlier, and in a jam
@@ -693,6 +933,7 @@ export class Tactics {
     for (let i = 0; i < this.rm; i++) {
       const rel = this.rs[i]!;
       if (rel <= 0 || this.rSoft[i] === 1 || this.still[this.rId[i]!]! < C.pullOutStillS) continue;
+      if (this.rObs[i] === 1 && this.launched) continue; // rolling: the corridor has a way round it (a standing start keeps the old rule)
       const gap = rel - this.rEA[i]! - this.halfA;
       if (gap > C.pullOutRangeM) continue;
       const need = this.rEL[i]! + this.halfL + C.pullOutMarginM;
@@ -842,6 +1083,7 @@ export class Tactics {
     this.stillSide = 0;
     this.pullCap = Infinity; // a stood-still obstacle that was cleared away (a despawned barrier) must not leave a crawl limit behind
     this.emergency = false;
+    this.corrOff();
     this.name = this.mode === "overtake" ? this.label("overtake", this.side) : "line";
   }
 
@@ -918,6 +1160,7 @@ export class Tactics {
     this.rP = new Uint8Array(n);
     this.rBehind = new Uint8Array(n);
     this.rSoft = new Uint8Array(n);
+    this.rObs = new Uint8Array(n);
   }
 
   private indexOfCar(id: number): number {
@@ -938,7 +1181,7 @@ export class Tactics {
     const rate = this.rateFor(dev, target, this.fast);
     for (let i = 0; i < this.rm; i++) {
       const rel = this.rs[i]!;
-      if (rel <= 0 || this.rSoft[i] === 1) continue;
+      if (rel <= 0 || this.rSoft[i] === 1 || this.rObs[i] === 1) continue;
       const gap = rel - this.rEA[i]! - this.halfA;
       if (gap >= bestGap) continue;
       const closing = Math.max(vMe - this.rvA[i]!, 1);
@@ -987,7 +1230,9 @@ export class Tactics {
 
   /** The side (+1 right) to pass a stopped car on: the racing line's side, unless the road has no room there. */
   private stillPassSide(i: number, need: number): number {
-    const lineSide = this.lineOffAt(this.sMe + this.rs[i]!) >= this.rd[i]! ? 1 : -1;
+    // (a line right through the car's centre is no side: take the one the bot is on)
+    const gapToLine = this.lineOffAt(this.sMe + this.rs[i]!) - this.rd[i]!;
+    const lineSide = Math.abs(gapToLine) < 0.3 ? (this.dev0 + this.lineOffAt(this.sMe) >= this.rd[i]! ? 1 : -1) : gapToLine > 0 ? 1 : -1;
     const C = TUNING.ai.tactics;
     const room = this.halfWidth - C.roadMargin - lineSide * this.rd[i]!;
     const side = room >= need + 0.5 ? lineSide : -lineSide;
@@ -1088,6 +1333,7 @@ export class Tactics {
     let minHard = Infinity;
     let first = Infinity;
     for (let i = 0; i < this.rm; i++) {
+      if (this.rObs[i] === 1) continue; // the corridor plans round it
       let sepC = Infinity;
       let sepH = Infinity;
       let sepLast = Infinity;

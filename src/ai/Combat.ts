@@ -270,6 +270,8 @@ export class Combat {
   private itemTarget = 0; // rate-limited wanted box / pad offset (m)
   private itemWant = 0; // box / pad offset (m), the target smoothed
   private weave = 0; // dodge offset (m)
+  /** Test option: the missile dodge never weaves (the dodge A/B probe's control arm). */
+  dodgeOff = false;
   private padOk: Uint8Array | null = null;
   // scratch of the nearest wanted box / pad search (`consider`), per tick
   private pickBest = 0;
@@ -1314,7 +1316,7 @@ export class Combat {
 
     // dodge: a missile homing on me, close, approaching
     this.weave = 0;
-    if (aggr >= C.dodgeMinAggression) {
+    if (aggr >= C.dodgeMinAggression && !this.dodgeOff) {
       const px = car.position.x;
       const pz = car.position.z;
       for (let k = 0; k < world.missileCount; k++) {

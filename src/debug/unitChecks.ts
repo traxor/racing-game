@@ -46,6 +46,8 @@ import { assistSuites } from "./unitChecksAssist";
 import { racecraftSuites } from "./unitChecksRacecraft";
 import { aiLineSuites } from "./unitChecksAiLine";
 import { aiRecoverySuites } from "./unitChecksAiRecovery";
+import { corridorSuites } from "./unitChecksCorridor";
+import { escapeSuites } from "./unitChecksEscape";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { handlingSuite } from "./unitChecksHandling";
@@ -1099,6 +1101,8 @@ export function unitSuites(): UnitSuite[] {
     ...grappleSuites(),
     ...aiLineSuites(),
     ...aiRecoverySuites(),
+    ...corridorSuites(),
+    ...escapeSuites(),
     ...mapSuites(),
     ...citySuites(),
     ...buildingSnapSuites(),

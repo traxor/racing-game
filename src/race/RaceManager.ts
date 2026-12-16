@@ -356,7 +356,10 @@ export class RaceManager {
 
   /** A gate the car has not reached yet this lap, i.e. one that skipping `next` would get it to. */
   private isAhead(s: RaceCarStateInternal, idx: number): boolean {
-    if (s.next === 0) return !s.armed && idx > 0; // all gates passed (armed) / not started yet
+    // not started yet: any gate but the line. All gates passed (armed), the line is next: a gate of the lap's first half means
+    // the line itself was skipped (run wide past it); one of the second half was already passed this lap (respawned on it)
+    // (not after the finish: the cool-down lap's bookkeeping may stand on the line)
+    if (s.next === 0) return idx > 0 && (!s.armed || (s.finishTime === null && idx <= this.gates.length >> 1));
     if (idx === 0) return s.next > 1; // the line, with gates of this lap still missing (just passed it: next 1)
     return idx > s.next;
   }

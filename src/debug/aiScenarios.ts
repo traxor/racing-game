@@ -31,6 +31,10 @@ import {
 } from "./aiCombatScenarios";
 import type { FireMode } from "./aiCombatScenarios";
 import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleStartScenarios";
+import { BLOCKED_SETS, runBlockedSet } from "./aiBlockedScenarios";
+import { runSlow, SLOW_DIFFICULTIES, SLOW_SPOTS, slowSession } from "./aiSlowScenarios";
+import { FLOOD_MAPS, runFlood } from "./aiFloodScenarios";
+import { CRANE_CASES, ESCAPE_LIMIT_S, ESCAPE_SPOTS, runCraneClosure, runEscape } from "./aiEscapeScenarios";
 import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiLaunchScenarios";
 import { JamTracker } from "./jamTracker";
 import type { JamConfig } from "./jamTracker";
@@ -1173,6 +1177,13 @@ export const AI_SCENARIO_NAMES = [
   "ai: reaction to a car dropped ahead",
   "ai: recovery scenarios",
   "ai: idle car on the grid (bots pull out and pass)",
+  "ai: parked car in the lane (a plan round it, no touch, no standstill)",
+  "ai: gap beside two parked cars (left and right of the road)",
+  "ai: car across the lane (a plan round it, no touch, no standstill)",
+  "ai: passes a slow car (60 km/h lead on a straight and a slalom, hard and medium, within 8-10 s, no contact)",
+  "ai: backs out and drives round (nose 1 m from a wall)",
+  "ai: a crane shuts the lane late (takes the open lane or backs out, no reset)",
+  "ai: bots slow for a flood that starts mid-race",
   "ai: launch at GO (every difficulty, 8 bots)",
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
@@ -1721,6 +1732,69 @@ export async function runAiScenarios(
       rec.range(`${map}: most health any racer lost (no car contact, no crash)`, lost, 0, 0, 1);
       rec.range(`${map}: wrecked cars`, wrecks, 0, 0, 0);
       rec.range(`${map}: parked car pushed (m)`, moved, 0, 0.5, 2);
+    }
+  });
+  for (const set of BLOCKED_SETS) {
+    await guard(set.name, async (rec) => {
+      const lines = await runBlockedSet(ctx, set, rec, f);
+      table.push(...lines);
+    });
+  }
+  await guard("ai: passes a slow car (60 km/h lead on a straight and a slalom, hard and medium, within 8-10 s, no contact)", async (rec) => {
+    for (const map of [...new Set(SLOW_SPOTS.map((s) => s.map))]) {
+      for (const diff of SLOW_DIFFICULTIES) {
+        const session = await slowSession(ctx, map, diff);
+        try {
+          for (const spot of SLOW_SPOTS.filter((s) => s.map === map)) {
+            const r = runSlow(session, spot);
+            const tag = `${map} @${spot.arc} ${diff}`;
+            table.push(`  slow car ${tag.padEnd(32)} clear in ${f(r.passedS, 1)} s  touch ${r.touched ? "YES" : "no"}`);
+            rec.range(`${tag}: seconds to 10 m clear of the slow car`, r.passedS, 0, spot.limitS, 1);
+            rec.ok(`${tag}: no contact`, !r.touched, String(r.touched), "false");
+          }
+        } finally {
+          session.dispose();
+        }
+      }
+    }
+  });
+  await guard("ai: backs out and drives round (nose 1 m from a wall)", async (rec) => {
+    for (const { map, arcs } of ESCAPE_SPOTS) {
+      for (const arc of arcs) {
+        const r = await runEscape(ctx, map, arc);
+        const tag = `${map} @${arc}`;
+        if (r.skipped) {
+          rec.ok(`${tag}: spot found`, false, r.skipped);
+          continue;
+        }
+        table.push(
+          `  escape ${tag.padEnd(24)} racing again in ${r.seconds < 0 ? "never" : f(r.seconds, 1) + " s"}  unstuck ${r.unstuck}  resets ${r.resets}  knocks after ${r.hitsAfter}`,
+        );
+        rec.ok(`${tag}: racing again at 40 km/h within ${ESCAPE_LIMIT_S} s`, r.seconds >= 0 && r.seconds <= ESCAPE_LIMIT_S, f(r.seconds, 1), `<= ${ESCAPE_LIMIT_S}`);
+        rec.ok(`${tag}: no reset`, r.resets === 0, String(r.resets), "0");
+        rec.ok(`${tag}: no second knock against the wall`, r.hitsAfter === 0, String(r.hitsAfter), "0");
+      }
+    }
+  });
+  await guard("ai: a crane shuts the lane late (takes the open lane or backs out, no reset)", async (rec) => {
+    for (const c of CRANE_CASES) {
+      const r = await runCraneClosure(ctx, c);
+      const tag = `${c.canyon} ${c.start} ${c.qM} m`;
+      table.push(`  crane ${tag.padEnd(20)} merge in ${r.reachedMerge ? f(r.seconds, 1) + " s" : "never"}  hp lost ${f(r.healthLost, 0)}  resets ${r.resets}`);
+      rec.ok(`${tag}: reaches the merge within 25 s`, r.reachedMerge && r.seconds <= 25, f(r.seconds, 1), "<= 25");
+      rec.ok(`${tag}: no reset`, r.resets === 0, String(r.resets), "0");
+      rec.ok(`${tag}: no damage from the box`, r.healthLost < 1, f(r.healthLost, 1), "0");
+    }
+  });
+  await guard("ai: bots slow for a flood that starts mid-race", async (rec) => {
+    for (const map of FLOOD_MAPS) {
+      for (const difficulty of ["expert", "easy"] as const) {
+        const r = await runFlood(ctx, map, difficulty);
+        const tag = `${map} ${difficulty}`;
+        table.push(`  flood ${tag.padEnd(22)} max ${f(r.maxKmh, 0)} km/h in the water (onset ${r.onsetKmh})  above onset ${f(r.aboveOnsetS, 2)} s`);
+        rec.ok(`${tag}: the phase floods the range`, r.flooded);
+        rec.ok(`${tag}: no time above the aquaplane onset in the flood`, r.aboveOnsetS <= 0.3, f(r.aboveOnsetS, 2), "<= 0.3");
+      }
     }
   });
   await guard("ai: launch at GO (every difficulty, 8 bots)", async (rec) => {

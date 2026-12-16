@@ -71,6 +71,7 @@ export class PhaseRuntime {
   private closedSet: ReadonlySet<number> = new Set();
   private closureList: readonly LaneClosure[] = [];
   private closureKeyText = "";
+  private surfaceKeyText = "";
   /** The rubble's boulder meshes (thin-instanced, one per shape and blockade) and its own material (until `useSceneryRock`). */
   private readonly rubble: Mesh[] = [];
   private rubbleMat: PBRMaterial | null = null;
@@ -133,6 +134,10 @@ export class PhaseRuntime {
   }
   get closureKey(): string {
     return this.closureKeyText;
+  }
+  /** The surface changes in force ("" = none): the bots' live puddle look reads it. */
+  get surfaceKey(): string {
+    return this.surfaceKeyText;
   }
   /** Started phase ids (activation order): the snapshot's `phases` list, the debug API. */
   get active(): readonly string[] {
@@ -326,6 +331,7 @@ export class PhaseRuntime {
     this.closedSet = new Set(fx.closedBranches.map((id) => this.track.pieceOfBranch(id)));
     this.closureList = fx.closures;
     this.closureKeyText = closureKey(fx.closures);
+    this.surfaceKeyText = fx.surfaces.map((x) => `${x.piece}:${x.from}:${x.to}:${x.surface}`).join("|");
   }
 
   /** One sim tick: starts the phases whose trigger has come. Returns the ids that started now. */

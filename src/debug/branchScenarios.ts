@@ -7,6 +7,9 @@ import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { racingLineGen } from "../ai/RacingLine";
+import { runSync } from "../core/slicing";
+import { routeView } from "../track/routeViews";
 import type { RacerSpec } from "../types";
 import type { BotDifficulty } from "../ai/types";
 import { CAR_CLASSES } from "../vehicle/CarClass";
@@ -173,7 +176,9 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
                   );
               }
             }
-            if (st[i]!.missed) {
+            // (a missed finish line, `next` 0, is not counted: v32 flags a car that runs wide past the line off the road, which a
+            // hit in the pack does now and then; this check is about the gates' twins on the branches)
+            if (st[i]!.missed && st[i]!.next !== 0) {
               missedTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
@@ -323,6 +328,17 @@ export async function runBranchScenarios(ctx: Ctx, filter?: string, verbose = fa
       if (verbose) console.log(`  branches laps: ${t.toFixed(0)} s, pieces ${used.map((u) => [...u]).join(" | ")}`);
       snap.racers.forEach((x, i) =>
         r.ok(`racer ${i} (${x.name}) finishes 2 laps`, x.finished, String(x.finished), "true"),
+      );
+      // the browser shares racing lines between Tracks of a map (AssetLibrary): every route view and closure variant needs its own
+      const shared = new Map<string, unknown>();
+      const lines = [0, 1, 2].map((p) => runSync(racingLineGen(routeView(session.track, p), shared)));
+      const cl = [{ piece: 0, from: 100, to: 160, lateralFrom: 0, lateralTo: 5 }] as never;
+      lines.push(runSync(racingLineGen(routeView(session.track, 0, cl, "test"), shared)));
+      r.ok(
+        "shared racing-line cache: one line per route view and closure set",
+        new Set(lines).size === 4 && shared.size === 4,
+        `${new Set(lines).size} lines, ${shared.size} keys`,
+        "4, 4",
       );
       r.ok("viaA drove branch A", used[0]!.has(1), [...used[0]!].join(","), "has 1");
       r.ok("viaA never drove branch B", !used[0]!.has(2), [...used[0]!].join(","), "no 2");
