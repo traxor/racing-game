@@ -4,6 +4,7 @@
 //
 //   "base"  panels, part ranges, inner structure
 //   "dense" the same plus split paint edges (no paint edge longer than its part's DENSE_EDGE_M)
+// The paint has three vertices per triangle (unwelded) in both modes: folds need split normals (see deform.ts).
 //
 // The merged meshes of the undamaged car (`damage: "off"`) are not touched by any of this.
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -18,7 +19,7 @@ import type { Bounds, RangeId } from "./damageParts";
 import { bodySection } from "./body";
 import { outlineMaxHalfWidth, panelLines, shellPart } from "./panelLines";
 import type { Outline, PanelLines } from "./panelLines";
-import { appendMesh, cutByPlane, newSoup, sortByTag, splitLongEdges } from "./soup";
+import { appendMesh, cutByPlane, newSoup, sortByTag, splitLongEdges, unweldTriangles } from "./soup";
 import type { CutBox, Soup } from "./soup";
 
 export type DamageMode = "base" | "dense";
@@ -277,6 +278,9 @@ export function buildDamageMeshes(
         soup.nor[i + 2] = soup.nor[i + 2]! * scaleZ;
       }
   if (mode === "dense") splitLongEdges(paint, (tag) => DENSE_EDGE_M[RANGE_IDS[tag]!] ?? Infinity);
+  // every paint corner gets its own vertex, so a fold (deform.ts) can give the two sides of a crease different normals
+  // (positions, normals and uvs are copies: the undamaged look is the same, and weld groups still join the copies)
+  unweldTriangles(paint);
 
   const order = RANGE_IDS.map((_, i) => i);
   const data: DamageMeshData[] = [];

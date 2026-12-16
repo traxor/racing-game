@@ -2204,6 +2204,25 @@ export const TUNING = {
       gain: 2.2, // one Seeker (45 HP) in the nose of a 100 HP car = front level 4
       centreWeight: 0.6, // share of the struck 45 degree sector at its centre
       neighbourWeight: 0.2, // share of each of its two neighbours (the three sum to 1)
+      // The deformer (carBody/deform.ts, v35 WP3): what a level looks like. Tables are indexed by level 0..7.
+      deform: {
+        capEndM: 0.26, // m: most a nose, a tail or a corner is crushed
+        capSideM: 0.1, // m: most a door or flank is pushed in
+        capRoofM: 0.08, // m: most the roof is pushed down
+        crush: [0, 0, 0.1, 0.28, 0.5, 0.7, 0.88, 1], // share of the cap that the whole end moves back
+        pleatM: [0, 0, 0.015, 0.05, 0.09, 0.12, 0.14, 0.16], // m: height of the buckling folds
+        dentM: [0, 0, 0.022, 0.034, 0.042, 0.048, 0.052, 0.056], // m: depth of a pressed dent
+        roofCrease: [0, 0, 0.1, 0.3, 0.5, 0.7, 0.88, 1], // share of the roof cap
+        hangRad: { bumper: 0.5, mirror: 0.95, exhaust: 0.6 }, // rad a hanging part swings about its hinge
+        crushLengthM: 1.15, // m behind the nose over which the front and rear crush fades out
+        sideLengthM: 0.3, // m into the flank over which a side hit fades out
+        tyreMarginM: 0.015, // m kept between the body and a tyre (steered front wheels included)
+        glassGuardM: [0.03, 0.18], // m from a glass edge over which folds and dents fade in (paint never rises into glass)
+        dentCount: 5, // dents per zone (more of them show with the level)
+        endBow: 0.3, // the middle of a nose crushes this much more than its corners
+        facetGain: 1.5, // how much more than the true tilt the corner normals of a triangle turn (sharper creases in the shading)
+        angleStretch: 1, // 1 = sector angles measured on the car's plan stretched to a square (corners at 45 degrees)
+      },
     },
     // Water (maps with terrain.waterLevel; no wall at the shore any more)
     water: {

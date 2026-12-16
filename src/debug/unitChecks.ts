@@ -80,6 +80,7 @@ import { garageSuites } from "./unitChecksGarage";
 import { weaponModelSuites } from "./unitChecksWeaponModels";
 import { damagePartsSuites } from "./unitChecksDamageParts";
 import { damageOpeningSuites } from "./unitChecksDamageOpenings";
+import { deformSuites } from "./unitChecksDeform";
 import { sceneryBuildSuites } from "./unitChecksSceneryBuild";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -1139,6 +1140,7 @@ export function unitSuites(): UnitSuite[] {
     ...weaponModelSuites(),
     ...damagePartsSuites(),
     ...damageOpeningSuites(),
+    ...deformSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),

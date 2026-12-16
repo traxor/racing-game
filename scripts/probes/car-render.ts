@@ -1,5 +1,7 @@
 // Software renderer for the procedural car (no GPU): writes PNG views of the model, for judging shapes headless.
-//   node scripts/run-ts.mjs scripts/probes/car-render.ts <outDir> [views: front34,rear34,side,front,rear,top,under,wheel] [class id | all] [damage: off|base|dense] [hide: part ids | all]
+//   node scripts/run-ts.mjs scripts/probes/car-render.ts <outDir> [views: front34,rear34,side,front,rear,top,under,wheel,nose,tail,flank,roofv] [class id | all] [damage: off|base|dense] [hide: part ids | all] [levels]
+// `levels` applies the deformer (v35 WP3): zone=level pairs, e.g. `front=4,right=2` or `all=7` (zones as in bodyDamage.ts; use `-` for
+// no hide). Env: W / H set the image size (default 960 x 540), CAM / CAMNAME add a view (see below).
 // With a damage mode the body is built with its damage geometry; `hide` collapses the named parts (comma separated, or
 // `all` = every part that can come off) and unfolds the inner structure they uncover. Files are named <class>_<mode>[_hide]_<view>.png.
 import "../../src/babylonSideEffects";
@@ -18,6 +20,8 @@ import { CAR_CLASSES, resolveCarSpec } from "../../src/vehicle/CarClass";
 import { PARTS, isInner } from "../../src/vehicle/carBody/damageParts";
 import type { PartId } from "../../src/vehicle/carBody/damageParts";
 import type { DamageGeometry } from "../../src/vehicle/carBody/damageBuild";
+import { deformDimsOf, prepareDeform } from "../../src/vehicle/carBody/deform";
+import { BODY_ZONES } from "../../src/vehicle/bodyDamage";
 import type { CarClassId } from "../../src/vehicle/CarClass";
 
 function crc32(buf: Buffer): number {
@@ -47,8 +51,9 @@ interface Tri { a: Vector3; b: Vector3; c: Vector3; na: Vector3; nb: Vector3; nc
 export default async function ({ args }: { wasmBinary: ArrayBuffer; args: string[] }) {
   const which = args[2] ?? "striker";
   const mode = (args[3] ?? "off") as "off" | "base" | "dense";
-  const hide = args[4] ?? "";
-  for (const cls of which === "all" ? CAR_CLASSES : [which as CarClassId]) await renderClass(cls, args[0]!, args[1], mode, hide);
+  const hide = args[4] && args[4] !== "-" ? args[4] : "";
+  const levels = args[5] ?? "";
+  for (const cls of which === "all" ? CAR_CLASSES : [which as CarClassId]) await renderClass(cls, args[0]!, args[1], mode, hide, levels);
 }
 
 /** Collapses the hidden parts and unfolds the inner structure they uncover (positions only; normals stay). */
@@ -70,13 +75,36 @@ function hideParts(g: DamageGeometry, hide: string): void {
   }
 }
 
-async function renderClass(cls: CarClassId, out: string, only: string | undefined, mode: "off" | "base" | "dense", hide: string) {
+/** `front=4,right=2` / `all=7` -> 10 levels. */
+export function parseLevels(text: string): number[] {
+  const out = new Array<number>(10).fill(0);
+  for (const part of text.split(",")) {
+    const [k, v] = part.split("=");
+    if (!k || v === undefined) continue;
+    if (k === "all") out.fill(Number(v));
+    else {
+      const i = (BODY_ZONES as readonly string[]).indexOf(k);
+      if (i >= 0) out[i] = Number(v);
+    }
+  }
+  return out;
+}
+
+async function renderClass(cls: CarClassId, out: string, only: string | undefined, mode: "off" | "base" | "dense", hide: string, levelsText: string) {
   const scene = new Scene(new NullEngine());
   const spec = resolveCarSpec(cls);
   const parent = new TransformNode("p", scene);
   const anchors = [0, 1, 2, 3].map((i) => new Vector3(i % 2 === 0 ? -spec.trackHalf : spec.trackHalf, 0, i < 2 ? spec.wheelBaseHalf : -spec.wheelBaseHalf));
   const model = buildCarModel(scene, parent, "car", spec, new Color3(0.75, 0.08, 0.06), 0, anchors, { damage: mode });
   if (model.damageGeometry && hide) hideParts(model.damageGeometry, hide);
+  if (model.damageGeometry && levelsText) {
+    const def = prepareDeform(model.damageGeometry, deformDimsOf(spec));
+    def.apply(parseLevels(levelsText));
+    model.damageGeometry.meshes.forEach((d, i) => {
+      d.mesh.updateVerticesData(VertexBuffer.PositionKind, def.out[i]!.positions);
+      d.mesh.updateVerticesData(VertexBuffer.NormalKind, def.out[i]!.normals);
+    });
+  }
   model.wheels.forEach((w, i) => { w.pivot.position.set(anchors[i]!.x, spec.wheelRadius, anchors[i]!.z); w.pivot.rotation.y = i < 2 ? 0.25 : 0; });
   model.setBraking(true);
   scene.meshes.forEach((m) => m.computeWorldMatrix(true));
@@ -110,7 +138,7 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
   tris.push({ a: new Vector3(-G, 0, -G), b: new Vector3(-G, 0, G), c: new Vector3(G, 0, G), na: gn, nb: gn, nc: gn, col: [0.28, 0.3, 0.27], spec: 0 });
   tris.push({ a: new Vector3(-G, 0, -G), b: new Vector3(G, 0, G), c: new Vector3(G, 0, -G), na: gn, nb: gn, nc: gn, col: [0.28, 0.3, 0.27], spec: 0 });
 
-  const W = 960, H = 540, SS = 2;
+  const W = Number(process.env.W ?? 960), H = Number(process.env.H ?? 540), SS = 2;
   const light = new Vector3(0.4, 0.8, -0.35).normalize();
   const views: { name: string; eye: Vector3; target: Vector3; fov: number }[] = [
     { name: "front34", eye: new Vector3(-4.6, 1.6, 5.6), target: new Vector3(0, 0.6, 0), fov: 0.27 },
@@ -120,6 +148,10 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
     { name: "rear", eye: new Vector3(0.0, 0.9, -8), target: new Vector3(0, 0.65, 0), fov: 0.17 },
     { name: "top", eye: new Vector3(0.001, 9, 0), target: new Vector3(0, 0, 0), fov: 0.4 },
     { name: "under", eye: new Vector3(-3.5, 0.12, 4), target: new Vector3(0, 0.3, 0), fov: 0.5 },
+    { name: "nose", eye: new Vector3(3.4, 1.3, 4.4), target: new Vector3(0, 0.55, 1.5), fov: 0.2 },
+    { name: "tail", eye: new Vector3(3.3, 1.3, -4.2), target: new Vector3(0, 0.6, -1.5), fov: 0.2 },
+    { name: "flank", eye: new Vector3(5.2, 1.0, 1.2), target: new Vector3(0, 0.55, 0.15), fov: 0.2 },
+    { name: "roofv", eye: new Vector3(-2.4, 4.4, -2.6), target: new Vector3(0, 0.95, -0.3), fov: 0.2 },
     { name: "wheel", eye: new Vector3(2.6, 0.5, 2.4), target: new Vector3(0.9, 0.38, 1.35), fov: 0.4 },
   ];
   // CAM=ex,ey,ez,tx,ty,tz,fov (car frame, nominal length) adds a view "cam" for close-ups; CAMNAME=<name> renames it
@@ -181,7 +213,8 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
       for (let c = 0; c < 3; c++) { let s = 0; for (let dy = 0; dy < SS; dy++) for (let dx = 0; dx < SS; dx++) s += fb[((y * SS + dy) * w + x * SS + dx) * 3 + c]!; img[(y * W + x) * 4 + c] = Math.round(255 * Math.pow(Math.min(1, s / (SS * SS)), 1 / 2.2)); }
       img[(y * W + x) * 4 + 3] = 255;
     }
-    const label = mode === "off" ? "" : `${mode}_${hide ? (hide === "all" ? "all" : "hide") + "_" : ""}`;
+    const lv = levelsText ? `L${levelsText.replace(/[=]/g, "").replace(/,/g, "-")}_` : "";
+    const label = mode === "off" ? "" : `${mode}_${hide ? (hide === "all" ? "all" : "hide") + "_" : ""}${lv}`;
     writeFileSync(`${out}/${cls}_${label}${v.name}.png`, png(W, H, img));
     console.log("wrote", cls, v.name);
   }
