@@ -428,7 +428,27 @@ export interface DebugApi {
   /** v35 debug: sets EVERY body zone of `car` (default 0, the player's) to `level` (default 4), to look at damage without crashing. Level 0 repairs the body. */
   damageDemo(level?: number, car?: number): void;
   /** v35 debug: how many body damage updates ran and what each cost in ms (mean, p95, max of the last 600), and how many cars have a deformable body (the Car damage setting at the race start). `reset` clears the counts. */
-  bodyDamageStats(reset?: boolean): { updates: number; meanMs: number; p95Ms: number; maxMs: number; shapes: number };
+  bodyDamageStats(reset?: boolean): {
+    updates: number;
+    meanMs: number;
+    p95Ms: number;
+    maxMs: number;
+    shapes: number;
+    /** flying parts / wreck wheels / sparks: counts and CPU ms since the last reset (null: not built) */
+    parts: {
+      frames: number;
+      throws: number;
+      shards: number;
+      wheels: number;
+      sparks: number;
+      scrapes: number;
+      sounds: number;
+      observeMs: number;
+      updateMs: number;
+      drawMs: number;
+      maxThrowMs: number;
+    } | null;
+  };
   /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right, 180 rear, -90 left), through the crash
    *  attribution path (HP pool + parts) without physics. */
   applyImpactAt(car: number, angleDeg: number, hp: number): void;
@@ -482,7 +502,12 @@ export interface DebugApi {
   /** Debug (v31): the state of every world event and rockfall zone now (phase, cycle, seconds into it, next opening). [] on maps without any. */
   worldEvents(): WorldEventDebug[];
   /** Course phases (v31 WP4a): the map's phase ids, the ones that started (in order), the closed branches and the closed lane spans. */
-  coursePhases(): { phases: string[]; active: string[]; closedBranches: string[]; closures: { ref: string; from: number; to: number; piece: number }[] };
+  coursePhases(): {
+    phases: string[];
+    active: string[];
+    closedBranches: string[];
+    closures: { ref: string; from: number; to: number; piece: number }[];
+  };
   /** Debug (v31 WP4a): starts the phases an event id triggers (or the phase of that id). Returns the phase ids started. */
   firePhase(id: string): string[];
   /** Mandatory jumps (v31, race/Jumps.ts): id, enabled, lip / gap / run-up metres, design speeds, falls, assist ticks. */
