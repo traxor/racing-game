@@ -1,7 +1,7 @@
 // The garage shell: floor, walls, columns, ceiling structure (beams, ducts, pipes, trays), the light frames and the
-// turntable stage. Geometry only (garageGeo); materials are chosen by key (garageMaterials).
-import { GeoSet } from "./garageGeo";
-import type { Geo, RGB, V3 } from "./garageGeo";
+// turntable stage. Geometry only (core/geo/GeoSet); materials are chosen by key (garageMaterials).
+import { GeoSet } from "../../../core/geo/GeoSet";
+import type { Geo, RGB, V3 } from "../../../core/geo/GeoSet";
 import { FLOOR_DECAL } from "./garageTextures";
 import { PHOTO_TILE } from "./garageMaterials";
 import { ROOM } from "./garageLayout";

@@ -1,7 +1,7 @@
 // The things in the room: the weapons bay on the back wall, the shutter wall, the workbench wall, floor clutter,
-// signs and the ceiling hoist. Everything is geometry merged by material (garageGeo); the camera's box stays free.
-import { GeoSet } from "./garageGeo";
-import type { RGB, V3 } from "./garageGeo";
+// signs and the ceiling hoist. Everything is geometry merged by material (core/geo/GeoSet); the camera's box stays free.
+import { GeoSet } from "../../../core/geo/GeoSet";
+import type { RGB, V3 } from "../../../core/geo/GeoSet";
 import { PEGBOARD, PEG_TOOLS, ROOM } from "./garageLayout";
 import { cellUv } from "./garageTextures";
 import type { CellName } from "./garageTextures";

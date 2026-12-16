@@ -3,15 +3,18 @@
 //     rim), spreading in over the first 0.3 s and fading out at the end of its life;
 //   * spikes: a hazard-yellow chevron base with tall steel cones and pulsing warning strips along both edges;
 //   * barrier: a concrete jersey block with orange / white warning bands (also built by the offline Barrier body);
-//   * mine: a red / black disc with a big blinking lamp (slow while arming, fast once armed) and a ground ring at the
-//     trigger radius (faint while arming, pulsing red once armed).
-// Only unlit-ish StandardMaterials with vertex colours: no PBR variants, no extra varyings (WebGPU 16-varying budget).
+//   * mine: a red dome (the weapon model of the car's mine rack) with a big blinking lamp (slow while arming, fast once
+//     armed) and a ground ring at the trigger radius (faint while arming, pulsing red once armed).
+// The bodies are ONE mesh each on shared geometry (weapons/models) with the scene's vertex-coloured StandardMaterial; the
+// lamp, the strips and the rings are emissive StandardMaterials (gameplay information). No PBR variants, no extra
+// varyings (WebGPU 16-varying budget).
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters";
+import { hazardGeometry, meshOn, sceneWeaponMaterial } from "../weapons/models/weaponMesh";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
@@ -34,11 +37,7 @@ export interface HazardView {
 }
 
 interface SharedMats {
-  base: StandardMaterial;
-  steel: StandardMaterial;
   strip: StandardMaterial;
-  mineBody: StandardMaterial;
-  mineDark: StandardMaterial;
   lamp: StandardMaterial;
   ringArming: StandardMaterial;
   ringArmed: StandardMaterial;
@@ -68,78 +67,41 @@ const SLOT_PREFILL = 4;
 /** Night maps: hazard materials built in these scenes carry a faint self-lit share (a reflector look) so they read on
  *  a dark road. Registered by the scene's HazardFx (per scene, so the menu or the next race never inherits it). */
 const NIGHT_SCENES = new WeakSet<Scene>();
-const NIGHT_REFLECT = 0.3;
-
-function mat(
-  scene: Scene,
-  name: string,
-  color: [number, number, number],
-  emissive?: [number, number, number],
-): StandardMaterial {
-  const m = new StandardMaterial(name, scene);
-  m.diffuseColor = new Color3(...color);
-  m.specularColor = new Color3(0.15, 0.15, 0.15);
-  const nightGlow = NIGHT_SCENES.has(scene);
-  if (emissive || nightGlow) {
-    const e = emissive ?? [0, 0, 0];
-    const k = nightGlow ? NIGHT_REFLECT : 0;
-    m.emissiveColor = new Color3(e[0] + color[0] * k, e[1] + color[1] * k, e[2] + color[2] * k);
-  }
-  return m;
-}
 
 interface BarrierPool {
-  mats: StandardMaterial[];
-  /** Parked visuals: a holder node with the nine boxes under it. */
+  /** The scene's shared hazard material. */
+  mat: StandardMaterial;
+  /** Parked visuals: a holder node with the one-mesh block under it. */
   free: TransformNode[];
 }
 
-/** Per scene: the barrier materials (shared) and the parked barrier visuals (reused by Barrier and by HazardFx). Both go with the scene. */
+/** The hazard bodies' material: shared vertex-coloured, with a faint self-lit share on night maps (a reflector look). */
+function hazardMaterial(scene: Scene): StandardMaterial {
+  return sceneWeaponMaterial(scene, "hazard", NIGHT_SCENES.has(scene) ? 0.14 : 0.06);
+}
+
+/** Per scene: the barrier material and the parked barrier visuals (reused by Barrier and by HazardFx). Both go with the scene. */
 const BARRIER_POOLS = new WeakMap<Scene, BarrierPool>();
 
 function barrierPool(scene: Scene): BarrierPool {
   let pool = BARRIER_POOLS.get(scene);
   if (!pool) {
-    pool = {
-      mats: [
-        mat(scene, "barrierConcrete", [0.52, 0.52, 0.5]),
-        mat(scene, "barrierOrange", [0.85, 0.28, 0.04], [0.12, 0.03, 0]),
-        mat(scene, "barrierWhite", [0.85, 0.85, 0.82], [0.1, 0.1, 0.09]),
-      ],
-      free: [],
-    };
+    pool = { mat: hazardMaterial(scene), free: [] };
     BARRIER_POOLS.set(scene, pool);
     scene.onDisposeObservable.addOnce(() => BARRIER_POOLS.delete(scene));
   }
   return pool;
 }
 
-/** One barrier visual (a jersey-profile concrete block with warning bands) under a new holder node, centred on it, parked (disabled). */
+/** One barrier visual (a jersey-profile concrete block with warning bands: ONE mesh) under a new holder node, centred on it, parked (disabled). */
 function buildBarrierHolder(scene: Scene, pool: BarrierPool): TransformNode {
   const B = TUNING.weapons.barrier;
-  const [concrete, orange, white] = pool.mats as [StandardMaterial, StandardMaterial, StandardMaterial];
   const holder = new TransformNode("barrierVisual", scene);
-  const add = (name: string, w: number, h: number, d: number, y: number, m: StandardMaterial, x = 0): void => {
-    const b = MeshBuilder.CreateBox(name, { width: w, height: h, depth: d }, scene);
-    b.parent = holder;
-    b.position.set(x, y, 0);
-    b.material = m;
-    b.isPickable = false;
-  };
-  const L = B.length;
-  const H = B.height;
-  const D = B.depth;
-  // jersey profile: a wide foot, a sloped waist (two steps), a narrow top
-  add("barrierFoot", L, H * 0.36, D, -H * 0.32, concrete);
-  add("barrierWaist", L * 0.995, H * 0.3, D * 0.7, -H * 0.0, concrete);
-  add("barrierTop", L, H * 0.34, D * 0.5, H * 0.33, concrete);
-  // warning bands on the top slab: alternating orange and white segments on both faces and the top
-  const n = 6;
-  for (let i = 0; i < n; i++) {
-    const w = L / n;
-    const x = -L / 2 + w * (i + 0.5);
-    add(`barrierBand${i}`, w * 0.98, H * 0.12, D * 0.52, H * 0.4, i % 2 === 0 ? orange : white, x);
-  }
+  // the model stands on the ground; the holder is centred on the body, so lift it by half the height
+  const part = hazardGeometry(scene, "barrier", { length: B.length, width: B.depth, height: B.height });
+  const m = meshOn(scene, "barrierBlock", part, pool.mat);
+  m.parent = holder;
+  m.position.y = -B.height / 2;
   holder.setEnabled(false);
   return holder;
 }
@@ -188,8 +150,6 @@ export class HazardFx {
   private readonly free: Record<SlotKind, Slot[]> = { oil: [], spikes: [], mine: [] };
   private readonly allSlots: Slot[] = [];
   private mats: SharedMats | null = null;
-  private chevronTex: DynamicTexture | null = null;
-  private chevronGlowTex: DynamicTexture | null = null;
   private ringTex: DynamicTexture | null = null;
 
   constructor(
@@ -230,15 +190,11 @@ export class HazardFx {
     this.allSlots.length = 0;
     for (const k of ["oil", "spikes", "mine"] as const) this.free[k].length = 0;
     if (this.mats) {
-      const { base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed, oil } = this.mats;
-      for (const m of [base, steel, strip, mineBody, mineDark, lamp, ringArming, ringArmed, oil]) m.dispose();
+      const { strip, lamp, ringArming, ringArmed, oil } = this.mats;
+      for (const m of [strip, lamp, ringArming, ringArmed, oil]) m.dispose();
     }
     this.mats = null;
-    this.chevronTex?.dispose();
-    this.chevronGlowTex?.dispose();
-    this.chevronGlowTex = null;
     this.ringTex?.dispose();
-    this.chevronTex = null;
     this.ringTex = null;
   }
 
@@ -375,41 +331,6 @@ export class HazardFx {
     this.free[kind].push(slot);
   }
 
-  /** Chevron texture for the spike base (hazard yellow with black stripes), built once per scene. */
-  private chevronTexture(glow = false): DynamicTexture {
-    if (!glow && this.chevronTex) return this.chevronTex;
-    if (glow && this.chevronGlowTex) return this.chevronGlowTex;
-    const W = 256;
-    const H = 64;
-    const t = new DynamicTexture(
-      glow ? "spikeChevronsGlow" : "spikeChevrons",
-      { width: W, height: H },
-      this.scene,
-      true,
-    );
-    const g = t.getContext() as unknown as CanvasRenderingContext2D;
-    g.fillStyle = "#f2c200";
-    g.fillRect(0, 0, W, H);
-    g.fillStyle = "#101010";
-    const step = 32;
-    for (let x = -H; x < W + H; x += step) {
-      // a chevron "<": two slanted bars meeting at the middle row
-      g.beginPath();
-      g.moveTo(x, 0);
-      g.lineTo(x + step / 2, 0);
-      g.lineTo(x + step / 2 - H / 2, H / 2);
-      g.lineTo(x + step / 2, H);
-      g.lineTo(x, H);
-      g.lineTo(x - H / 2, H / 2);
-      g.closePath();
-      g.fill();
-    }
-    t.update();
-    if (glow) this.chevronGlowTex = t;
-    else this.chevronTex = t;
-    return t;
-  }
-
   /** Flat ring texture (white, soft edge) tinted by the ring materials' emissive colour. */
   private ringTexture(): DynamicTexture {
     if (this.ringTex) return this.ringTex;
@@ -444,28 +365,10 @@ export class HazardFx {
     if (this.mats) return this.mats;
     const scene = this.scene;
     const night = NIGHT_SCENES.has(scene);
-    const base = new StandardMaterial("spikeBaseMat", scene);
-    base.diffuseTexture = this.chevronTexture();
-    const glow = this.chevronTexture(true);
-    glow.level = night ? 0.6 : 0.3; // the self-lit share of the chevron pattern
-    base.emissiveTexture = glow;
-    base.specularColor = new Color3(0.1, 0.1, 0.1);
-    const steel = new StandardMaterial("spikeSteelMat", scene);
-    steel.diffuseColor = new Color3(0.85, 0.87, 0.92);
-    steel.specularColor = new Color3(1, 1, 1);
-    steel.specularPower = 48;
-    steel.emissiveColor = new Color3(night ? 0.34 : 0.16, night ? 0.35 : 0.17, night ? 0.38 : 0.19);
     const strip = new StandardMaterial("spikeStripMat", scene);
     strip.diffuseColor = Color3.Black();
     strip.emissiveColor = new Color3(1, 0.5, 0);
     strip.disableLighting = true;
-    const mineBody = new StandardMaterial("mineBodyMat", scene);
-    mineBody.diffuseColor = new Color3(0.55, 0.04, 0.03);
-    mineBody.specularColor = new Color3(0.3, 0.3, 0.3);
-    mineBody.emissiveColor = new Color3(night ? 0.2 : 0.07, 0.01, 0.01);
-    const mineDark = new StandardMaterial("mineDarkMat", scene);
-    mineDark.diffuseColor = new Color3(0.06, 0.06, 0.07);
-    mineDark.specularColor = new Color3(0.2, 0.2, 0.2);
     const lamp = new StandardMaterial("mineLampMat", scene);
     lamp.diffuseColor = Color3.Black();
     lamp.emissiveColor = new Color3(1, 0.1, 0.05);
@@ -499,11 +402,7 @@ export class HazardFx {
     oil.zOffset = -3;
     oil.backFaceCulling = false;
     this.mats = {
-      base,
-      steel,
       strip,
-      mineBody,
-      mineDark,
       lamp,
       ringArming: mkRing("mineRingArming"),
       ringArmed: mkRing("mineRingArmed"),
@@ -532,37 +431,14 @@ export class HazardFx {
     const m = this.shared();
     const node = new TransformNode("spikeStrip", scene);
     const BASE_H = 0.08;
-    const bar = MeshBuilder.CreateBox("spikeBar", { width: S.length, height: BASE_H, depth: S.width * 0.9 }, scene);
-    bar.parent = node;
-    bar.position.y = BASE_H / 2;
-    bar.material = m.base;
-    bar.isPickable = false;
-    // stretch the chevron texture along the length (about one chevron per 25 cm)
-    const uv = bar.getVerticesData("uv");
-    if (uv) {
-      const reps = S.length / 1.6;
-      for (let i = 0; i < uv.length; i += 2) uv[i] = (uv[i] as number) * reps;
-      bar.setVerticesData("uv", uv);
-    }
-    const parts: Mesh[] = [];
-    const n = 20;
-    for (let i = 0; i < n; i++) {
-      const c = MeshBuilder.CreateCylinder(
-        `spike${i}`,
-        { height: 0.33, diameterTop: 0, diameterBottom: 0.1, tessellation: 6 },
-        scene,
-      );
-      c.position.set(
-        -S.length / 2 + (S.length / n) * (i + 0.5),
-        BASE_H + 0.165,
-        (i % 2 === 0 ? 1 : -1) * S.width * 0.12,
-      );
-      parts.push(c);
-    }
-    const merged = Mesh.MergeMeshes(parts, true, true) as Mesh;
-    merged.parent = node;
-    merged.material = m.steel;
-    merged.isPickable = false;
+    // one mesh: the plate, the chevron blocks and the steel cones (shared geometry); the lit warning strips stay separate
+    const body = meshOn(
+      scene,
+      "spikeBody",
+      hazardGeometry(scene, "spikes", { length: S.length, width: S.width, height: 0 }),
+      hazardMaterial(scene),
+    );
+    body.parent = node;
     // warning strips along both long edges
     const strips: Mesh[] = [];
     for (const side of [-1, 1]) {
@@ -584,8 +460,7 @@ export class HazardFx {
       },
       dispose: (): void => this.release("spikes", slot),
       destroy(): void {
-        bar.dispose();
-        merged.dispose();
+        body.dispose();
         for (const st of strips) st.dispose();
         node.dispose();
       },
@@ -598,16 +473,13 @@ export class HazardFx {
     const M = TUNING.weapons.mine;
     const m = this.shared();
     const node = new TransformNode("mine", scene);
-    const disc = MeshBuilder.CreateCylinder("mineDisc", { height: 0.14, diameter: 0.9, tessellation: 24 }, scene);
-    disc.parent = node;
-    disc.position.y = 0.08;
-    disc.material = m.mineBody;
-    disc.isPickable = false;
-    const ring = MeshBuilder.CreateTorus("mineBand", { diameter: 0.72, thickness: 0.05, tessellation: 24 }, scene);
-    ring.parent = node;
-    ring.position.y = 0.155;
-    ring.material = m.mineDark;
-    ring.isPickable = false;
+    const body = meshOn(
+      scene,
+      "mineBody",
+      hazardGeometry(scene, "mine", { length: 0, width: 0, height: 0 }),
+      hazardMaterial(scene),
+    );
+    body.parent = node;
     const lamp = MeshBuilder.CreateSphere("mineLamp", { diameter: 0.25, segments: 8 }, scene);
     lamp.parent = node;
     lamp.position.y = 0.2;
@@ -631,9 +503,8 @@ export class HazardFx {
       },
       dispose: (): void => this.release("mine", slot),
       destroy(): void {
-        disc.dispose();
+        body.dispose();
         lamp.dispose();
-        ring.dispose();
         zone.dispose();
         node.dispose();
       },
