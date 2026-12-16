@@ -406,33 +406,35 @@ function barrierBlock(detail: Detail): WeaponModel {
 
 function smokeRow(detail: Detail): WeaponModel {
   const S = newSet(detail, 0.12);
-  S.mat("darkMetal").box(0, 0.015, 0, 0.44, 0.03, 0.4, { c: PLATE, bevel: 0.006 });
-  for (const x of [-0.115, 0, 0.115]) {
-    S.mat("paint").cyl([x, 0.08, -0.17], [x, 0.08, 0.15], 0.052, 0.052, 12, true, { c: [0.66, 0.68, 0.7] });
-    S.mat("paint").cyl([x, 0.08, -0.17], [x, 0.08, -0.12], 0.054, 0.054, 12, true, { c: YELLOW });
-    S.mat("darkMetal").cyl([x, 0.08, 0.15], [x, 0.08, 0.17], 0.03, 0.03, 8, true, { c: DARKEST });
+  // three upright canisters on a plate: pale bodies, a fat red cap and a hazard-yellow band, bold from the chase camera
+  S.mat("darkMetal").box(0, 0.015, 0, 0.56, 0.03, 0.3, { c: PLATE, bevel: 0.006 });
+  for (const x of [-0.17, 0, 0.17]) {
+    S.mat("paint").cyl([x, 0.03, 0], [x, 0.27, 0], 0.075, 0.075, 14, true, { c: [0.78, 0.8, 0.82] });
+    S.mat("paint").cyl([x, 0.07, 0], [x, 0.12, 0], 0.079, 0.079, 14, false, { c: YELLOW });
+    S.mat("paint").cyl([x, 0.27, 0], [x, 0.3, 0], 0.075, 0.04, 14, true, { c: RED });
+    S.mat("darkMetal").cyl([x, 0.3, 0], [x, 0.33, 0], 0.025, 0.025, 8, true, { c: DARKEST });
   }
-  for (const z of [-0.06, 0.1]) S.mat("darkMetal").box(0, 0.075, z, 0.4, 0.016, 0.025, { c: PLATE });
+  S.mat("darkMetal").box(0, 0.2, 0, 0.5, 0.02, 0.02, { c: PLATE });
   return finish("smoke", detail, S, [], 0);
 }
 
 function flareBlock(detail: Detail): WeaponModel {
   const S = newSet(detail, 0.2);
-  S.mat("darkMetal").box(0, 0.015, 0, 0.34, 0.03, 0.26, { c: PLATE, bevel: 0.006 });
-  // the block leans back: tubes point up and to the rear
+  S.mat("darkMetal").box(0, 0.015, 0, 0.42, 0.03, 0.3, { c: PLATE, bevel: 0.006 });
+  // the block leans back: two fat tubes point up and to the rear, each with a bright flare
   S.push().translate(0, 0.05, 0).rotX(-0.62);
-  S.mat("paint").box(0, 0.09, 0, 0.3, 0.11, 0.2, { c: [0.3, 0.34, 0.28], bevel: 0.012 });
+  S.mat("paint").box(0, 0.11, 0, 0.38, 0.14, 0.24, { c: [0.3, 0.34, 0.28], bevel: 0.014 });
+  S.mat("paint").box(0, 0.11, 0, 0.385, 0.03, 0.245, { c: YELLOW });
   const rounds: GeoSet[] = [];
   for (const sx of [-1, 1]) {
-    S.mat("darkMetal").cyl([sx * 0.07, 0.14, 0], [sx * 0.07, 0.17, 0], 0.05, 0.05, 12, true, { c: DARKEST });
-
+    S.mat("darkMetal").cyl([sx * 0.09, 0.17, 0], [sx * 0.09, 0.2, 0], 0.07, 0.07, 12, true, { c: DARKEST });
     const R = newSet(detail, 0.2);
     R.push()
       .translate(0, 0.05, 0)
       .rotX(-0.62)
-      .translate(sx * 0.07, 0.14, 0);
-    R.mat("paint").cyl([0, 0, 0], [0, 0.12, 0], 0.032, 0.032, 10, true, { c: [0.7, 0.1, 0.06] });
-    R.mat("paint").cyl([0, 0.12, 0], [0, 0.16, 0], 0.032, 0.02, 10, true, { c: ORANGE });
+      .translate(sx * 0.09, 0.17, 0);
+    R.mat("paint").cyl([0, 0, 0], [0, 0.18, 0], 0.05, 0.05, 10, true, { c: [0.8, 0.12, 0.07] });
+    R.mat("paint").cyl([0, 0.18, 0], [0, 0.24, 0], 0.05, 0.03, 10, true, { c: [1.0, 0.55, 0.1] });
     R.pop();
     rounds.push(R);
   }
@@ -442,32 +444,52 @@ function flareBlock(detail: Detail): WeaponModel {
 
 function boostBottle(detail: Detail): WeaponModel {
   const S = newSet(detail, 0.2);
-  S.mat("darkMetal").box(0, 0.015, 0, 0.3, 0.03, 0.42, { c: PLATE, bevel: 0.006 });
-  const blue: RGB = [0.1, 0.26, 0.6];
-  S.mat("paint").cyl([0, 0.115, -0.1], [0, 0.115, 0.17], 0.085, 0.085, 16, true, { c: blue });
+  const blue: RGB = [0.1, 0.3, 0.72];
+  S.mat("darkMetal").box(0, 0.015, 0, 0.3, 0.03, 0.5, { c: PLATE, bevel: 0.006 });
+  // the bottle lies along z: a proper rounded body (lathe about its axis), a white stripe, a chrome valve and a gauge
+  S.push()
+    .translate(0, 0.14, 0.02)
+    .rotX(PI / 2);
   S.mat("paint").lathe(
     [
-      [0.085, 0.0],
-      [0.07, 0.04],
-      [0.04, 0.075],
-      [0.0, 0.09],
+      [0.0, -0.2, 1],
+      [0.05, -0.19],
+      [0.09, -0.15],
+      [0.105, -0.08],
+      [0.105, 0.1],
+      [0.09, 0.16],
+      [0.05, 0.2],
+      [0.03, 0.215],
     ],
-    16,
+    detail === "far" ? 8 : 18,
     { c: blue },
-  ); // (the dome is added below at the front via rotation)
-  S.mat("paint").cyl([0, 0.115, 0.0], [0, 0.115, 0.05], 0.0865, 0.0865, 16, false, { c: OFF_WHITE });
-  // a bell nozzle at the back and a valve on top
+  );
+  S.mat("paint").lathe(
+    [
+      [0.1065, -0.03],
+      [0.1065, 0.05],
+    ],
+    detail === "far" ? 8 : 18,
+    { c: OFF_WHITE },
+  );
+  S.pop();
+  // the valve and gauge on top, a bell nozzle at the back glowing orange inside
+  S.mat("steel").cyl([0, 0.24, 0.12], [0, 0.31, 0.12], 0.03, 0.03, 10, true, { c: [0.8, 0.82, 0.86] });
+  S.mat("paint").box(0, 0.33, 0.12, 0.12, 0.05, 0.02, { c: RED });
+  S.push()
+    .translate(0, 0.14, -0.22)
+    .rotX(-PI / 2);
   S.mat("steel").lathe(
     [
-      [0.03, 0.0],
-      [0.045, 0.04],
-      [0.075, 0.13],
+      [0.035, 0.0, 1],
+      [0.05, 0.05],
+      [0.09, 0.15],
     ],
-    14,
-    { c: [0.35, 0.36, 0.4] },
+    detail === "far" ? 8 : 14,
+    { c: [0.55, 0.56, 0.6] },
   );
-  S.mat("darkMetal").cyl([0, 0.2, 0.05], [0, 0.24, 0.05], 0.014, 0.014, 6, true, { c: [0.7, 0.1, 0.06] });
-  for (const z of [-0.04, 0.12]) S.mat("darkMetal").box(0, 0.1, z, 0.2, 0.02, 0.025, { c: PLATE });
+  S.pop();
+  for (const z of [-0.08, 0.14]) S.mat("darkMetal").box(0, 0.14, z, 0.26, 0.02, 0.03, { c: PLATE });
   return finish("boost", detail, S, [], 0);
 }
 

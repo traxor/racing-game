@@ -70,13 +70,14 @@ const POOLS = new WeakMap<Scene, Map<ProjectileKind, KindPool>>();
 
 /** How many visuals of each kind warm-up builds ahead. */
 const PREFILL: Record<ProjectileKind, number> = {
-  missile: 4,
-  tailgunner: 2,
-  hornet: 14,
-  dart: 9,
-  chainshot: 6,
-  grapple: 6,
-  skyhammer: 2,
+  // the worst case with 8 racers: every one fires at once (hornet 6 per swarm, darts 3, chain / grapple 2 per car)
+  missile: 12,
+  tailgunner: 8,
+  hornet: 48,
+  dart: 24,
+  chainshot: 16,
+  grapple: 16,
+  skyhammer: 4,
 };
 
 function normKind(kind: string): ProjectileKind {

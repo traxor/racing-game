@@ -196,6 +196,11 @@ export function buildCarModel(
   const setNight = (on: boolean): void => {
     night = on;
     head.emissiveColor.set(1, 0.95, 0.8).scaleInPlace(v.headEmissive * (on ? 5 : 1));
+    // night: the mounted weapons are lifted out of the dark (a faint cool self-light plus more ambient / reflection)
+    if (weaponMat) {
+      weaponMat.emissiveColor.set(on ? 0.05 : 0, on ? 0.055 : 0, on ? 0.065 : 0);
+      weaponMat.environmentIntensity = on ? 2.2 : 1;
+    }
   };
 
   const meshes: Mesh[] = [];

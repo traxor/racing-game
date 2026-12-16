@@ -710,7 +710,9 @@ export function weaponPlacement(spec: Pick<CarSpec, "width" | "length" | "classI
   const fz = noseZ - 0.55 * sz;
   const slope = (shoulderAt(p, sz, fz + 0.25) - shoulderAt(p, sz, fz - 0.25)) / 0.5; // rises toward the cabin: > 0
   const last = p.cabin[p.cabin.length - 1]!;
-  const rz = last[0]! * sz - 0.2 * sz;
+  // how far behind the cabin the rack sits (fractions of the length): Lance's wing and Wasp's short tail want it further forward
+  const behind = spec.classId === "lance" ? 0.02 : spec.classId === "wasp" ? 0.12 : 0.2;
+  const rz = last[0]! * sz - behind * sz;
   return {
     roof: mp.roof,
     front: { x: 0, y: shoulderAt(p, sz, fz) + 0.02, z: fz, pitch: Math.atan(slope) },
