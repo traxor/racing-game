@@ -133,6 +133,7 @@ import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { spectateSuites } from "./unitChecksSpectate";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
+import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { sunSuites } from "./unitChecksSun";
 import { gunFxSuites } from "./unitChecksGunFx";
@@ -1071,6 +1072,7 @@ export function unitSuites(): UnitSuite[] {
     ...scoreboardSuites(),
     ...spectateSuites(),
     ...bodyDamageSuites(),
+    ...partDebrisSuites(),
     ...predictSuites(),
     ...predictionSuites(),
     ...predictedFireSuites(),

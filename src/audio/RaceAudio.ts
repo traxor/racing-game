@@ -1174,6 +1174,12 @@ export class RaceAudio {
     this.playAt(car, cue);
   }
 
+  /** A part came off `car` (v35 flying parts): a metal chip cue, or the glass shatter for a window. */
+  partOff(car: Car, glass: boolean): void {
+    if (this.disposed) return;
+    this.playAt(car, glass ? "glassShatter" : "shieldBreak", 0.8, 0.9);
+  }
+
   /** A repair kit was taken by `car` (spatial, so a rival's repair is heard nearby). */
   repair(car: Car): void {
     if (this.disposed) return;

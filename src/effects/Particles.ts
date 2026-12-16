@@ -337,7 +337,7 @@ export class Particles {
       });
     this.kPickup = this.mkKind(this.pickupSpec());
     this.kRepair = this.mkKind(this.repairSpec());
-    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 3);
+    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 6);
     this.kSplash = this.mkKind(this.splashSpec(1), 3);
     this.kFlareSparks = this.mkKind({
       name: "flareSparks",
@@ -503,6 +503,7 @@ export class Particles {
         [1, 1.8],
       ],
     });
+    this.kShieldChips.prefill = 6; // v35: glass shards and paint chips of car damage share it
     this.kPunctureSparks.prefill = 4; // up to four wheels at once
     this.kPunctureHiss.prefill = 4;
     // Smoke item (v23): a burst cloud is one system of soft grey puffs over the sphere of its volume (per-use box and sizes,
@@ -1932,6 +1933,27 @@ export class Particles {
     o.box!.direction1.set(nx - 0.5, ny - 0.2, nz - 0.5);
     o.box!.direction2.set(nx + 0.5, ny + 0.7, nz + 0.5);
     this.fire(o, 28);
+  }
+
+  /**
+   * v35 car damage (effects/PartDebris.ts): impact sparks on a car, from the pool the other sparks use. Only from a spare system: a
+   * burst never builds one during a race (false = none free, nothing drawn).
+   */
+  carSparks(position: Vector3, normal: Vector3): boolean {
+    if (this.kImpact.free.length === 0) return false;
+    this.sparks(position, normal);
+    return true;
+  }
+
+  /** v35: a handful of grey chips (paint flakes, glass shards) thrown out along `out` (unit, flat) from the shield-chip pool; false when none is spare. */
+  chipBurst(position: Vector3, out: Vector3, count: number): boolean {
+    if (this.kShieldChips.free.length === 0) return false;
+    const chips = this.take(this.kShieldChips);
+    chips.at.copyFrom(position);
+    chips.box!.direction1.set(out.x * 1 - 0.6, 0.2, out.z * 1 - 0.6);
+    chips.box!.direction2.set(out.x * 1 + 0.6, 1.1, out.z * 1 + 0.6);
+    this.fire(chips, count);
+    return true;
   }
 
   private sparkSpec(normal: Vector3): Spec {

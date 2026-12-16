@@ -9,7 +9,10 @@ import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlug
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { PhysicsPrestepType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
-import { Quaternion } from "@babylonjs/core/Maths/math.vector";
+import { Matrix, Quaternion } from "@babylonjs/core/Maths/math.vector";
+import type { Node } from "@babylonjs/core/node";
+import type { BodyBuffers } from "./CarModel";
+import type { DamageGeometry } from "./carBody/damageBuild";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -350,6 +353,8 @@ export class Car {
   private readonly materials: PBRMaterial[] = [];
   private disposed = false;
   private damageOpt: "off" | "base" | "dense" = "off";
+  /** The paint colour the car was built with (flying parts copy it). */
+  readonly paintColor: Color3;
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -400,6 +405,7 @@ export class Car {
     this.body.disablePreStep = true; // physics drives the node; teleport() toggles this briefly
 
     this.damageOpt = opts.damage ?? "off";
+    this.paintColor = opts.color.clone();
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     this.vehicle.setSnowSurface(this.env?.surface === "alpine");
@@ -621,13 +627,71 @@ export class Car {
   get bodyShownBits(): number {
     return this.hp.wrecked ? wreckBits(this.bodyDamageBits) : this.bodyDamageBits;
   }
-  /** Draws the body with the packed levels `bits` (one damage update: rewrites the vertex buffers). No-op without a deformable body. */
-  drawBody(bits: number): void {
+  /**
+   * Draws the body with the packed levels `bits` (one damage update: rewrites the vertex buffers). No-op without a deformable body.
+   * `before` (flying parts, effects/PartDebris.ts) runs just ahead of the rewrite with what the body shows NOW (dents, hanging
+   * pose), the one moment a part that is about to come off can still be copied.
+   */
+  drawBody(bits: number, before?: (shown: readonly BodyBuffers[], geo: DamageGeometry) => void): void {
     const shape = this.model.bodyShape;
     if (!shape || bits === this.drawnBits) return;
+    if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
     shape.apply(unpackLevels(bits, this.drawLevels));
     this.model.surface?.set(this.drawLevels, this.hp.wrecked);
     this.drawnBits = bits;
+  }
+  /** The damage geometry of the deformable body (null without one): part ranges for the flying parts. */
+  get bodyGeometry(): DamageGeometry | null {
+    return this.model.damageGeometry;
+  }
+  /** The model frame's world matrix, current (the flying parts start from it). */
+  modelWorld(out: Matrix): Matrix {
+    const m = this.model.damageGeometry?.meshes[0]?.mesh;
+    if (!m) return out.copyFrom(Matrix.IdentityReadOnly);
+    // parents first: a stale ancestor would give last frame's pose
+    const chain: TransformNode[] = [];
+    for (let n: Node | null = m; n; n = n.parent) if (n instanceof TransformNode) chain.push(n);
+    for (let i = chain.length - 1; i >= 0; i--) chain[i]!.computeWorldMatrix(true);
+    return out.copyFrom(m.getWorldMatrix());
+  }
+
+  // ---- v35 wheels that come off a wreck (effects/PartDebris.ts drives them; visual only: the physics wheel never leaves)
+  private readonly wheelOff: boolean[] = [false, false, false, false];
+  private readonly wheelHome: (Node | null)[] = [null, null, null, null];
+  /** Takes wheel visual `i` off the car (it keeps its world pose; the caller moves it). False when it is off already or the car has no visual wheel. */
+  detachWheel(i: number): boolean {
+    const v = this.wheelVisuals[i];
+    if (!v || this.wheelOff[i]) return false;
+    v.pivot.computeWorldMatrix(true);
+    this.wheelHome[i] = v.pivot.parent;
+    v.pivot.setParent(null);
+    if (!v.pivot.rotationQuaternion) v.pivot.rotationQuaternion = Quaternion.Identity();
+    this.wheelOff[i] = true;
+    return true;
+  }
+  /** Puts every detached wheel back (respawn, reset, dispose, the setting going off). */
+  attachWheels(): void {
+    for (let i = 0; i < 4; i++) {
+      if (!this.wheelOff[i]) continue;
+      const v = this.wheelVisuals[i]!;
+      v.pivot.parent = this.wheelHome[i] as TransformNode | null;
+      v.pivot.rotationQuaternion = null;
+      v.pivot.rotation.set(0, 0, 0);
+      v.spin.rotation.set(0, 0, 0);
+      this.wheelOff[i] = false;
+    }
+  }
+  wheelDetached(i: number): boolean {
+    return this.wheelOff[i] === true;
+  }
+  get wheelsOff(): number {
+    return (
+      (this.wheelOff[0] ? 1 : 0) + (this.wheelOff[1] ? 1 : 0) + (this.wheelOff[2] ? 1 : 0) + (this.wheelOff[3] ? 1 : 0)
+    );
+  }
+  /** The visual wheel `i` (pivot = hub, spin = the turning part). */
+  wheelVisual(i: number): WheelParts | undefined {
+    return this.wheelVisuals[i];
   }
   /** Draws the undamaged body (the damage setting went off). */
   restoreBody(): void {
@@ -742,6 +806,7 @@ export class Car {
 
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
   restore(): void {
+    this.attachWheels();
     this.resetIce();
     this.wreckCause = null;
     this.fellJump = -1;
@@ -1770,6 +1835,7 @@ export class Car {
       const w = this.vehicle.wheels[i];
       const v = this.wheelVisuals[i];
       w.spin += (speed / c.wheelRadius) * dt;
+      if (this.wheelOff[i]) continue; // a wreck threw it off (PartDebris moves it)
       const len = this.renderPoseApplied
         ? this.rPrevLen[i] + (this.rCurrLen[i] - this.rPrevLen[i]) * this.renderAlpha
         : w.grounded
@@ -1793,6 +1859,7 @@ export class Car {
     this.disposed = true;
     if (this.collisionObserver) this.body.getCollisionObservable().remove(this.collisionObserver);
     this.collisionObserver = null;
+    this.attachWheels();
     this.contactShadow?.dispose();
     this.contactShadow = null;
     this.body.dispose();

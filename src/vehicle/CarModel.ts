@@ -63,8 +63,15 @@ export interface BodyShape {
   apply(levels: ArrayLike<number>): void;
   /** The undamaged body (the buffers it was built with). */
   restore(): void;
+  /** What the buffers hold now (the rest buffers when the body was last drawn undamaged); read-only, valid until the next apply. */
+  shown(rest: boolean): readonly BodyBuffers[];
   /** How far the crushed tail has moved the exhaust tips (x y z, model frame, m): where Particles puts the exhaust and boost flame emitters. Live: updated by apply / restore. */
   readonly exhaustOffset: readonly number[];
+}
+/** Positions and normals of one body mesh (x y z per vertex, the model frame). */
+export interface BodyBuffers {
+  positions: Float32Array;
+  normals: Float32Array;
 }
 
 /** v35 WP4: the paint wear, the lights and the cracked glass of a car built with damage geometry (all uniforms, never a recompile). */
@@ -582,6 +589,7 @@ function makeBodyShape(
       upload(deformer.initial);
       follow(ZERO_LEVELS, deformer.initial);
     },
+    shown: (rest) => (rest ? deformer.initial : deformer.out),
   };
 }
 

@@ -276,6 +276,10 @@ import {
 } from "../net/predictedFire";
 import type { Shot, ShotKind } from "../net/predictedFire";
 import { Debris } from "../effects/Debris";
+import { PartDebris } from "../effects/PartDebris";
+import type { PartDebrisStats } from "../effects/PartDebris";
+import type { BodyBuffers } from "../vehicle/CarModel";
+import type { DamageGeometry } from "../vehicle/carBody/damageBuild";
 import { GunFx } from "../effects/GunFx";
 import { Spectator, shouldSpectate } from "./spectate";
 import type { SpectateRacer } from "./spectate";
@@ -713,6 +717,10 @@ export class RaceSession implements GameContext {
   private gunFx: GunFx | null = null;
   /** WP5 (v27): explosion debris + shock shell, browser only. */
   private debris: Debris | null = null;
+  /** v35 WP5: the parts that come off a damaged car and the wheels of a wreck, browser only (effects/PartDebris.ts). */
+  private partDebris: PartDebris | null = null;
+  /** A snapshot was applied (a replica: the damage of the first one is old news, nothing is thrown for it). */
+  private snapshotSeen = false;
   /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
   private nightLights: NightLights | null = null;
   /** Day maps with tunnels, browser only: the headlights are the same pool in "tunnel mode" (enabled only near a tunnel). */
@@ -1146,6 +1154,16 @@ export class RaceSession implements GameContext {
     this.ledger = new DamageLedger(this.racers.length, (i) => this.raceManager.finishTime(this.racers[i]!) !== null);
     this.wreckSeen = this.cars.map(() => false);
     this.wreckBlasts.length = 0;
+    if (!this.headless && this.carDamageMode() !== "off") {
+      this.partDebris = new PartDebris(
+        scene,
+        (x, z, y) => track.heightAt(x, z, y),
+        this.particles ?? null,
+        (car, glass) => this.audio?.partOff(car, glass),
+        !!this.map.theme?.night,
+      );
+      this.partDebris.prepare(this.cars, this.graphics.carDamage);
+    }
     this.hazardCars = this.cars.map((c, i) => ({
       index: i,
       wrecked: false,
@@ -1399,6 +1417,21 @@ export class RaceSession implements GameContext {
     return this.headless ? "off" : damageModeOf(this.graphics.carDamage, getDeviceFormFactor() !== "desktop");
   }
   private readonly damageCands: DamageCandidate[] = [];
+  // the redraw in progress for the flying parts (effects/PartDebris.ts), kept in fields so the hook allocates nothing
+  private pdCar: Car | null = null;
+  private pdIndex = 0;
+  private pdPrev = 0;
+  private pdNext = 0;
+  private pdDist = 0;
+  private pdTick = 0;
+  private readonly pdHook = (cur: readonly BodyBuffers[], geo: DamageGeometry): void => {
+    if (this.pdCar)
+      this.partDebris?.onDraw(this.pdCar, this.pdIndex, this.pdPrev, this.pdNext, cur, geo, this.pdTick, this.pdDist);
+  };
+  /** The tick the wreck and part throws are seeded with (a replica: the tick it shows). */
+  private partTick(): number {
+    return Math.floor(this.replica ? this.iceDisplayTick : this.tickCount);
+  }
   /** Damage updates done so far: how long each took (ms), most recent 600. Debug (`bodyDamageStats`). */
   private readonly damageMs: number[] = [];
   private damageUpdates = 0;
@@ -1414,6 +1447,7 @@ export class RaceSession implements GameContext {
     const cands = this.damageCands;
     const view = this.viewCar;
     const vp = view ? view.renderPosition : (this.chase?.camera.position ?? null);
+    this.partDebris?.observe(view, this.partTick());
     let any = false;
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]!;
@@ -1439,14 +1473,31 @@ export class RaceSession implements GameContext {
     const k = pickDamageUpdate(cands, cars.length, DAMAGE_NEAR_M);
     if (k < 0) return;
     const t0 = performance.now();
-    cars[k]!.drawBody(cands[k]!.wanted);
+    const car = cars[k]!;
+    const pd = this.partDebris;
+    if (pd) {
+      this.pdCar = car;
+      this.pdIndex = k;
+      this.pdPrev = car.bodyDrawnBits;
+      this.pdNext = cands[k]!.wanted;
+      this.pdDist = Math.sqrt(cands[k]!.distSq);
+      this.pdTick = this.partTick();
+      car.drawBody(cands[k]!.wanted, this.pdHook);
+    } else car.drawBody(cands[k]!.wanted);
     const ms = performance.now() - t0;
     this.damageUpdates++;
     if (this.damageMs.length >= 600) this.damageMs.shift();
     this.damageMs.push(ms);
   }
   /** Debug: the damage update count and cost (ms) since the last reset; `reset` clears it. */
-  bodyDamageStats(reset = false): { updates: number; meanMs: number; p95Ms: number; maxMs: number; shapes: number } {
+  bodyDamageStats(reset = false): {
+    updates: number;
+    meanMs: number;
+    p95Ms: number;
+    maxMs: number;
+    shapes: number;
+    parts: PartDebrisStats | null;
+  } {
     const a = [...this.damageMs].sort((x, y) => x - y);
     const n = a.length;
     const out = {
@@ -1455,6 +1506,7 @@ export class RaceSession implements GameContext {
       p95Ms: n ? a[Math.min(n - 1, Math.floor(n * 0.95))]! : 0,
       maxMs: n ? a[n - 1]! : 0,
       shapes: this.cars.filter((c) => c.hasBodyShape).length,
+      parts: this.partDebris?.stats(reset) ?? null,
     };
     if (reset) {
       this.damageMs.length = 0;
@@ -1515,6 +1567,7 @@ export class RaceSession implements GameContext {
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
       if (this.particles) this.particles.warmAll(far);
       this.debris?.warm(far);
+      this.partDebris?.warm(far);
       this.gunFx?.warm(far);
       this.tetherFx?.warm(far);
       this.chainWrapFx?.warm(far);
@@ -1691,6 +1744,7 @@ export class RaceSession implements GameContext {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
         this.debris?.endWarm();
+        this.partDebris?.endWarm();
         this.tetherFx?.endWarm();
         this.chainWrapFx?.endWarm();
         this.iceFx?.endWarm();
@@ -1983,6 +2037,7 @@ export class RaceSession implements GameContext {
 
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
     this.syncBlastQuality(next);
+    this.partDebris?.setSetting(next.carDamage);
 
     if ((this.nightLights || this.tunnelLights) && changed("nightCarLights")) this.buildNightLights(next);
 
@@ -2762,6 +2817,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.setView(car);
     this.audio?.setViewCar(car);
     this.hud?.setViewCar(this.cars.indexOf(car));
+    this.partDebris?.noteViewChange();
     return true;
   }
 
@@ -6281,6 +6337,10 @@ export class RaceSession implements GameContext {
 
   /** Applies one snapshot's state; `events` false skips its events (a late spectator's catch-up, see updateReplica). */
   private processSnapshot(s: NetSnapshot, events = true): void {
+    if (!this.snapshotSeen) {
+      this.snapshotSeen = true;
+      this.partDebris?.settle(); // the damage of the first snapshot is history, not news
+    }
     const rm = this.raceManager;
     s.race?.forEach((state, i) => {
       const car = this.racers[i];
@@ -6517,6 +6577,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.gunFx?.update(dt, this.racers);
     this.debris?.update(dt);
+    this.partDebris?.update(dt);
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
@@ -6563,7 +6624,9 @@ export class RaceSession implements GameContext {
       this.tunnelHints[ci] = n.index;
       const s = n.progress * L;
       const near = n.distance < 25;
-      car.setTunnelDark(near ? track.inTunnel(s) : 0);
+      const dark = near ? track.inTunnel(s) : 0;
+      car.setTunnelDark(dark);
+      if (car === view) this.partDebris?.setDark(dark); // parts lying in a tunnel are dark too
       if (car === view && n.distance < 60) viewS = s;
     }
     const lights = this.nightLights;
@@ -7068,6 +7131,8 @@ export class RaceSession implements GameContext {
     this.gunFx = null;
     this.debris?.dispose();
     this.debris = null;
+    this.partDebris?.dispose();
+    this.partDebris = null;
     this.tetherFx?.dispose();
     this.tetherFx = null;
     this.chainWrapFx?.dispose();
