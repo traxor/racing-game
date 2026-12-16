@@ -2015,6 +2015,9 @@ const idleRetire: ScenarioFn = async (env, c) => {
     const idleReasons = new Map<BotClient, Set<RetireReason>>();
     for (const cl of all) cl.idleEstimate = new IdleEstimate(warnLimits, TUNING.race.idle, 1 / TICK_RATE);
     const silence = { at: NaN }; // race time the silence started
+    // Idler and Spinner never leave the grid: once retired, their cars are moved to the infield. Left there, the bot's next
+    // lap can knock one into the lane of Alice, whose waypoint autopilot cannot steer round it (then retired as stalled).
+    const toPark = new Set([idler, spin]);
     let aliceFinish: number | null = null;
     let aliceSeenMs = NaN;
     let resultMs = NaN;
@@ -2029,6 +2032,11 @@ const idleRetire: ScenarioFn = async (env, c) => {
         const set = idleReasons.get(cl) ?? new Set<RetireReason>();
         set.add(wn.reason);
         idleReasons.set(cl, set);
+      }
+      for (const cl of toPark) {
+        if (!w.at.has(cl.myIndex)) continue;
+        toPark.delete(cl);
+        rig.server.game.currentRace!.session.debug.teleportCar(cl.myIndex, 20, -150 + 12 * cl.myIndex, 0, 0, true);
       }
       const snap = a.lastSnap;
       if (snap && aliceFinish === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
