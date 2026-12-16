@@ -1443,6 +1443,7 @@ export class RaceSession implements GameContext {
   private updateCarDamage(): void {
     const cars = this.cars;
     const on = this.graphics.carDamage !== "off";
+    const wear = this.graphics.carDamage === "high" && this.carDamageMode() === "dense"; // paint wear: high on a desktop only (v35 WP4)
     const cands = this.damageCands;
     const view = this.viewCar;
     const vp = view ? view.renderPosition : (this.chase?.camera.position ?? null);
@@ -1461,6 +1462,7 @@ export class RaceSession implements GameContext {
         continue;
       }
       any = true;
+      car.setSurfaceWear(wear);
       c.wanted = car.bodyShownBits;
       c.drawn = car.bodyDrawnBits;
       c.isView = car === view;

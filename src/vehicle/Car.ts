@@ -637,6 +637,7 @@ export class Car {
     if (!shape || bits === this.drawnBits) return;
     if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
     shape.apply(unpackLevels(bits, this.drawLevels));
+    this.model.surface?.set(this.drawLevels, this.hp.wrecked);
     this.drawnBits = bits;
   }
   /** The damage geometry of the deformable body (null without one): part ranges for the flying parts. */
@@ -697,7 +698,20 @@ export class Car {
     const shape = this.model.bodyShape;
     if (!shape || this.drawnBits === 0) return;
     shape.restore();
+    this.model.surface?.set(null, false);
     this.drawnBits = 0;
+  }
+  /** v35 WP4: paint wear on / off (the setting is high); the lights and cracked glass follow the drawn levels in any setting. */
+  setSurfaceWear(on: boolean): void {
+    this.model.surface?.setWear(on);
+  }
+  /** v35 WP4: how far the crushed tail has moved the exhaust tips (x y z, model frame, m); null = a car without damage geometry. Live array. */
+  get exhaustOffset(): readonly number[] | null {
+    return this.model.bodyShape?.exhaustOffset ?? null;
+  }
+  /** v35 WP4: the four lamps as drawn (head L, head R, tail L, tail R: 0 whole, 1 cracked, 2 out); null = a car without damage geometry. */
+  get lampStates(): readonly (0 | 1 | 2)[] | null {
+    return this.model.surface?.lamps ?? null;
   }
   private drawnBits = 0;
   private readonly drawLevels: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
@@ -1808,6 +1822,7 @@ export class Car {
   updateVisuals(dt: number): void {
     const c = this.spec;
     this.model.setBraking(this.braking, dt);
+    this.model.surface?.tick(dt, this.hp.wrecked);
     this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
     this.model.setWeapons(roof, this.loadout.front, this.loadout.rear);
