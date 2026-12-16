@@ -82,6 +82,7 @@ import { damagePartsSuites } from "./unitChecksDamageParts";
 import { damageOpeningSuites } from "./unitChecksDamageOpenings";
 import { deformSuites } from "./unitChecksDeform";
 import { damageWireSuites } from "./unitChecksDamageWire";
+import { damageSurfaceSuites } from "./unitChecksDamageSurface";
 import { sceneryBuildSuites } from "./unitChecksSceneryBuild";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -1143,6 +1144,7 @@ export function unitSuites(): UnitSuite[] {
     ...damageOpeningSuites(),
     ...deformSuites(),
     ...damageWireSuites(),
+    ...damageSurfaceSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),
