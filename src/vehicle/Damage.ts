@@ -524,16 +524,17 @@ export class CarHealth implements RampGraceState {
   /**
    * v35: shows `lost` health (what the hit really cost, after shields and armour) as body damage:
    * zone += lost / maxHealth * 100 * weight * gain. A roof landing and a hit from above go to the roof, any other hit from below
-   * to the underbody, the rest to the sectors round `angleDeg` (bodyDamage.ts zoneWeights).
+   * to the underbody (the same share as the struck sector of a side hit: `centreWeight`), the rest to the sectors round `angleDeg`
+   * (bodyDamage.ts zoneWeights).
    */
   private dent(lost: number, h: HitSpec): void {
     if (!(lost > 0) || h.noDent) return;
     const B = TUNING.damage.body;
     const k = (lost / this.maxHealth) * 100 * B.gain;
     if (h.roof || h.fromAbove) {
-      this.body[ZONE_ROOF] = Math.min(BODY_MAX, this.body[ZONE_ROOF]! + k);
+      this.body[ZONE_ROOF] = Math.min(BODY_MAX, this.body[ZONE_ROOF]! + k * B.centreWeight);
     } else if (h.below) {
-      this.body[ZONE_UNDERBODY] = Math.min(BODY_MAX, this.body[ZONE_UNDERBODY]! + k);
+      this.body[ZONE_UNDERBODY] = Math.min(BODY_MAX, this.body[ZONE_UNDERBODY]! + k * B.centreWeight);
     } else {
       const w = zoneWeights(h.fromAngleDeg, this.bodyW);
       for (let i = 0; i < BODY_ZONE_COUNT; i++)

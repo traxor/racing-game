@@ -238,7 +238,7 @@ function feed(r: UnitRecorder): void {
   r.near(
     "the roof landing dent follows the health it cost",
     landing.body[ZONE_ROOF]!,
-    ((100 - landing.health) / 100) * 100 * TUNING.damage.body.gain,
+    ((100 - landing.health) / 100) * 100 * TUNING.damage.body.gain * TUNING.damage.body.centreWeight,
   );
   const crashBelow = fresh();
   crashBelow.impact(30, () => ({ angle: 0, below: true }));

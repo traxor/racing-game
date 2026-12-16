@@ -89,6 +89,14 @@ function schedule(r: UnitRecorder): void {
   r.eq("60 m is the limit: a car at 60 m is drawn", pick(cars({ wanted: 1, drawn: 0, distSq: edge })), 0);
   r.eq("beyond 60 m it waits", pick(cars({ wanted: 1, drawn: 0, distSq: edge + 1 })), -1);
   r.eq(
+    "a repaired car is drawn at any distance, after the near ones",
+    [
+      pick(cars({ wanted: 0, drawn: 5, distSq: edge * 9 })),
+      pick(cars({ wanted: 0, drawn: 5, distSq: edge * 9 }, { wanted: 1, drawn: 0, distSq: 100 })),
+    ],
+    [0, 1],
+  );
+  r.eq(
     "a far car waits while a near one is drawn",
     pick(cars({ wanted: 1, drawn: 0, distSq: edge * 4 }, { wanted: 1, drawn: 0, distSq: 100 })),
     1,
@@ -136,8 +144,8 @@ function wreck(r: UnitRecorder): void {
   const ref = wreckLevels(unpackLevels(b, []), []);
   r.eq("a wreck shows wreckLevels", w, ref);
   r.ok(
-    "a wreck of a clean car is level 3 everywhere",
-    unpackLevels(wreckBits(0), []).every((v) => v === 3),
+    "a wreck of a clean car is damaged everywhere, the ends worst",
+    unpackLevels(wreckBits(0), []).every((v) => v >= 3) && unpackLevels(wreckBits(0), [])[0]! >= 6,
   );
   r.ok(
     "a wreck never shows less than the car had",

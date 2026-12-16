@@ -3,7 +3,7 @@
 //
 // A damage update rewrites two vertex buffers per mesh of one car (about 0.4 ms on a desktop), so it never happens for more
 // than ONE car per frame: the viewed car first, then the nearest one that shows something else than it should. A car beyond
-// NEAR_M waits until it is nearer (a distant car is a few pixels). Repair, respawn and the off switch all go through the same
+// NEAR_M waits until it is nearer (a distant car is a few pixels), unless it was repaired. Repair, respawn and the off switch all go through the same
 // rule: they only change what a car is supposed to show.
 import type { CarDamageQuality } from "../app/GraphicsConfig";
 import { BODY_ZONE_COUNT, packLevels, unpackLevels, wreckLevels } from "./bodyDamage";
@@ -34,25 +34,25 @@ export function newCandidate(): DamageCandidate {
 
 /**
  * The index of the one car to redraw this frame, or -1. Only a car whose drawn levels differ from the wanted ones
- * counts. The viewed car wins at any distance; else the nearest within `nearM`. Allocation free; the first of two equally
- * near cars wins (the list order is fixed, so the pick is stable).
+ * counts. The viewed car wins at any distance; else the nearest within `nearM`. A car that must look whole again (repair kit,
+ * respawn) counts at any distance: it is the cheapest redraw, and a wreck driving along far ahead would look wrong. Allocation
+ * free; the first of two equally near cars wins (the list order is fixed, so the pick is stable).
  */
 export function pickDamageUpdate(
   cars: readonly DamageCandidate[],
   count: number,
   nearM: number = DAMAGE_NEAR_M,
 ): number {
+  const near = nearM * nearM;
   let best = -1;
-  let bestD = nearM * nearM;
-  let have = false;
+  let bestD = Infinity;
   for (let i = 0; i < count; i++) {
     const c = cars[i]!;
     if (c.wanted === c.drawn) continue;
     if (c.isView) return i;
-    if (have ? c.distSq < bestD : c.distSq <= bestD) {
+    if ((c.distSq <= near || c.wanted === 0) && c.distSq < bestD) {
       bestD = c.distSq;
       best = i;
-      have = true;
     }
   }
   return best;
