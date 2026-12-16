@@ -88,7 +88,11 @@ function modelChecks(r: UnitRecorder): void {
         if (!indicesOk(p.data)) bad.push(tag);
         // the gatling's turret and barrels are in their own pivot frames: only the mount box applies to the rest
         if (p.node === "root" && !checkBox(p.data, BOX[slot]))
-          outside.push(`${tag} ${bounds(p.data.buf).map((v) => +v.toFixed(2))}`);
+          outside.push(
+            `${tag} ${bounds(p.data.buf)
+              .map((v) => v.toFixed(2))
+              .join(",")}`,
+          );
         if (p.node !== "root" && !checkBox(p.data, [-0.4, -0.3, -0.4, 0.4, 0.4, 0.9])) outside.push(tag);
       }
       // loaded rounds: `rounds + 1` ends, growing, the last one is the whole index buffer
@@ -167,7 +171,7 @@ function flightAndRoadChecks(r: UnitRecorder): void {
     // same size class as the old meshes: tail at the exhaust, nose within the old reach
     const bb = bounds(buildProjectileModel(kind, "near").buf);
     if (kind !== "chainshot" && !(bb[2] >= -1.4 && bb[5] <= 1.8 && bb[0] >= -0.5 && bb[3] <= 0.5))
-      long.push(`${kind} ${bb.map((v) => +v.toFixed(2))}`);
+      long.push(`${kind} ${bb.map((v) => v.toFixed(2)).join(",")}`);
   }
   r.eq("projectile models: <= 3000 triangles, finite, valid indices", [...over, ...nan], []);
   r.eq("projectile models: tail and nose stay in the old flight meshes' reach", long, []);

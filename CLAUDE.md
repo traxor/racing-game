@@ -5,6 +5,10 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v32, `docs/PLAN-v*.md`) are done:
+- **Weapon models v34 (`docs/PLAN-v34-weapon-models.md`):** the garage weapon shapes are the race visuals: `core/geo/` (mesh builder), `weapons/models/` (pure
+  `buildWeaponModel(id, "near" | "far")`, projectile and hazard models, per-scene shared geometry `weaponMesh.ts`, near / far switch `detailSwitch.ts`),
+  `vehicle/carBody/weaponMounts.ts` (roof / hood / deck mounts, loaded rounds = index ranges), `MissileVisual` and `HazardFx` draw one mesh per
+  projectile / hazard. Budgets near <= 3000, far <= 600 triangles (`unit: weapon models`). Headless sim and server build none of it.
 - **Menu backdrop v33 (`docs/PLAN-v4-loading.md`, "Boot splash and the menu backdrop"):** two scenes per menu visit, both built
   behind the splash and kept until a race starts (`ui/menu/Backdrop3D.ts`): the flyover of ONE map (screens without a car) and a
   detailed **garage room** with the player's car on a turntable (`ui/menu/garage/`: `GarageScene`, `garageRoom`, pure

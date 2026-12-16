@@ -72,8 +72,8 @@ const POOLS = new WeakMap<Scene, Map<ProjectileKind, KindPool>>();
 const PREFILL: Record<ProjectileKind, number> = {
   missile: 4,
   tailgunner: 2,
-  hornet: 8,
-  dart: 6,
+  hornet: 14,
+  dart: 9,
   chainshot: 6,
   grapple: 6,
   skyhammer: 2,
