@@ -56,7 +56,7 @@ export function splitAtCreases(s: Ranged, model: FoldModel, tolDeg: number): Ran
         cof[o + 8] = 1;
         continue;
       }
-      model.field(sc, cx, cy, cz, st.sec, st.f, st.roofW, guard, F, G);
+      model.field(sc, cx, cy, cz, st.sec, st.f, st.roofW, guard, 1, F, G);
       const j00 = 1 + G[0]!;
       const j01 = G[1]!;
       const j02 = G[2]!;

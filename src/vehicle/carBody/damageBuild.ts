@@ -22,9 +22,10 @@ import { bodySection } from "./body";
 import { outlineMaxHalfWidth, panelLines, shellPart } from "./panelLines";
 import type { Outline, PanelLines } from "./panelLines";
 import { buildFoldModel } from "./foldModel";
+import type { ModelMesh } from "./foldModel";
 import { splitAtCreases } from "./creaseSplit";
 import type { Ranged } from "./soup";
-import { appendMesh, cutByPlane, newSoup, sortByTag, splitLongEdges } from "./soup";
+import { appendMesh, cutByPlane, cutByPlaneN, newSoup, sortByTag, splitLongEdges } from "./soup";
 import type { CutBox, Soup } from "./soup";
 
 export type DamageMode = "base" | "dense";
@@ -235,7 +236,7 @@ export function buildDamageMeshes(
   claim(det.lens, "lens");
   claim(det.head, "head");
   claim(det.tail, "tail");
-  for (const piece of buildInner(scene, n, c))
+  for (const piece of buildInner(scene, n, c, mode === "dense" ? 4 : 2, mode === "dense" ? 4 : 1))
     sources.push({ m: piece.mesh, key: piece.material, tag: tagOf(piece.id) });
 
   const soups = new Map<MeshKey, Soup>();
@@ -282,29 +283,36 @@ export function buildDamageMeshes(
         soup.nor[i] = soup.nor[i]! * scaleX;
         soup.nor[i + 2] = soup.nor[i + 2]! * scaleZ;
       }
+  const NO_CUT = new Set<RangeId>(["wing", "mirrorL", "mirrorR"]); // separate solids: no fold line crosses them
+  const order = RANGE_IDS.map((_, i) => i);
+  const modelInput = (sorted: Map<MeshKey, Ranged>): ModelMesh[] =>
+    MESH_KEYS.map((key) => {
+      const sm = sorted.get(key)!;
+      const ranges = sm.ranges.map((r) => ({ id: RANGE_IDS[r.tag]!, start: r.start, count: r.count }));
+      const bounds: Partial<Record<RangeId, Bounds>> = {};
+      for (const r of ranges) bounds[r.id] = rangeBounds(sm.pos, r.start, r.count);
+      return { key, rest: sm.pos, restNormals: sm.nor, indices: sm.idx, ranges, bounds };
+    });
+  // the straight fold lines of the model cut the paint (so a crease runs along mesh edges, not through triangles)
+  {
+    const first = new Map<MeshKey, Ranged>();
+    for (const key of MESH_KEYS) first.set(key, sortByTag(soups.get(key)!, order));
+    const planes = buildFoldModel(modelInput(first), c.spec.classId, mode, false).cutPlanes(mode === "dense");
+    planes.forEach((pl2, i) => cutByPlaneN(paint, (tag) => !NO_CUT.has(RANGE_IDS[tag]!), pl2.n, pl2.d, pl2.region, i));
+  }
   if (mode === "dense") splitLongEdges(paint, (tag) => DENSE_EDGE_M[RANGE_IDS[tag]!] ?? Infinity);
 
-  const order = RANGE_IDS.map((_, i) => i);
   const sortedAll = new Map<MeshKey, Ranged>();
   for (const key of MESH_KEYS) sortedAll.set(key, sortByTag(soups.get(key)!, order));
-  // the fold model (from the unsplit geometry) says where creases can pass: split the paint only there
-  {
-    const input = MESH_KEYS.map((key) => {
-      const sorted = sortedAll.get(key)!;
-      const ranges = sorted.ranges.map((r) => ({ id: RANGE_IDS[r.tag]!, start: r.start, count: r.count }));
-      const bounds: Partial<Record<RangeId, Bounds>> = {};
-      for (const r of ranges) bounds[r.id] = rangeBounds(sorted.pos, r.start, r.count);
-      return { key, rest: sorted.pos, restNormals: sorted.nor, indices: sorted.idx, ranges, bounds };
-    });
-    sortedAll.set(
-      "paint",
-      splitAtCreases(
-        sortedAll.get("paint")!,
-        buildFoldModel(input, c.spec.classId),
-        TUNING.damage.body.deform.splitDeg[mode === "dense" ? 1 : 0]!,
-      ),
-    );
-  }
+  // paint corners are split only where the final fold model gives the triangles round them different shading
+  sortedAll.set(
+    "paint",
+    splitAtCreases(
+      sortedAll.get("paint")!,
+      buildFoldModel(modelInput(sortedAll), c.spec.classId, mode),
+      TUNING.damage.body.deform.splitDeg[mode === "dense" ? 1 : 0]!,
+    ),
+  );
   const data: DamageMeshData[] = [];
   const meshes: Mesh[] = [];
   for (const key of MESH_KEYS) {

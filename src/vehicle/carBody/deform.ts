@@ -105,6 +105,8 @@ interface MeshStatic {
   secF: Float32Array;
   roofW: Float32Array;
   guard: Float32Array;
+  /** the same for lights: holds below level 5 */
+  lguard: Float32Array;
   /** zones (bits 0..7) and the roof (bit 8) that can move the vertex */
   zmask: Uint16Array;
   /** share of a push that a tyre close by leaves (smooth round the arch) */
@@ -129,7 +131,7 @@ const GLASS_IDS: readonly RangeId[] = ["glassL", "glassR", "windscreen", "rearSc
 export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: DeformOut[]): Deformer {
   const T = TUNING.damage.body.deform;
   const meshes = geo.meshes;
-  const model = buildFoldModel(meshes, dims.classId);
+  const model = buildFoldModel(meshes, dims.classId, geo.mode);
   const zones = model.zones;
   const boundsOf = (id: RangeId): Bounds | null => {
     let out: Bounds | null = null;
@@ -201,6 +203,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
     const secF = new Float32Array(n);
     const roofW = new Float32Array(n);
     const guard = new Float32Array(n);
+    const lguard = new Float32Array(n);
     const zmask = new Uint16Array(n);
     const tyreFade = new Float32Array(n).fill(1);
     const nearWheel = new Uint8Array(n);
@@ -208,6 +211,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
     const probe = new Float32Array(n * 3);
     const groups = (data.weld.reduce((a, b) => (b > a ? b : a), -1) as number) + 1;
     const guardOf = new Float32Array(groups).fill(-1);
+    const lguardOf = new Float32Array(groups).fill(-1);
     const stt = { sec: 0, f: 0, roofW: 0 };
     for (const r of data.ranges) {
       const idx = RANGE_INDEX.get(r.id)!;
@@ -225,6 +229,8 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
         const g = data.weld[v]!;
         if (guardOf[g]! < 0) guardOf[g] = isGlass ? 0 : model.guardAt(x, y, z);
         guard[v] = guardOf[g]!;
+        if (lguardOf[g]! < 0) lguardOf[g] = model.lightGuardAt(x, y, z);
+        lguard[v] = lguardOf[g]!;
         let mask = 0;
         for (let w = 0; w < dims.wheels.length; w++) {
           const c = dims.wheels[w]!;
@@ -277,6 +283,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       secF,
       roofW,
       guard,
+      lguard,
       zmask,
       tyreFade,
       nearWheel,
@@ -339,6 +346,22 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
   }
   const hangAngle = (id: string): number =>
     id.startsWith("bumper") ? T.hang.bumperPitchRad : id.startsWith("mirror") ? T.hang.mirrorRad : T.hang.exhaustRad;
+
+  // ---- lights move as rigid pieces: one translation and one small turn per light, from the field at its centre
+  const LIGHTS: RangeId[] = ["headL", "headR", "tailL", "tailR"];
+  const lightIdx = new Int8Array(RANGE_IDS.length).fill(-1);
+  const lightC = new Float64Array(LIGHTS.length * 3);
+  LIGHTS.forEach((id, i) => {
+    const b = boundsOf(id);
+    if (!b) return;
+    lightIdx[RANGE_INDEX.get(id)!] = i;
+    for (let k = 0; k < 3; k++) lightC[i * 3 + k] = (b.min[k]! + b.max[k]!) / 2;
+  });
+  const lightF = new Float64Array(LIGHTS.length * 3);
+  const lightR = new Float64Array(LIGHTS.length * 9);
+  const SHEETS: RangeId[] = ["sheetSideL", "sheetSideR", "sheetWindscreen", "sheetRear"];
+  const sheetOff = new Uint8Array(RANGE_IDS.length);
+  for (const id of SHEETS) sheetOff[RANGE_INDEX.get(id)!] = 1;
 
   // ---- outputs
   const out: DeformOut[] =
@@ -403,7 +426,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       const p = pz.pivot;
       const sv = { sec: 0, f: 0, roofW: 0 };
       model.statics(p[0], p[1], p[2], sv);
-      model.field(levelsL, p[0], p[1], p[2], sv.sec, sv.f, sv.roofW, 1, F, null);
+      model.field(levelsL, p[0], p[1], p[2], sv.sec, sv.f, sv.roofW, 1, 1, F, null);
       const pi = pz.index * 3;
       pivotLive[pi] = p[0] + F[0]!;
       pivotLive[pi + 1] = p[1] + F[1]!;
@@ -413,6 +436,34 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       buildRot(rot, pz.index * 9, pz.axis, ang, pz.roll !== 0 ? Z_AXIS : pz.axis, pz.roll);
       hasRot[idx] = 1;
       rotOf[idx] = pz.index;
+    }
+
+    for (let i = 0; i < LIGHTS.length; i++) {
+      const cx = lightC[i * 3]!;
+      const cy = lightC[i * 3 + 1]!;
+      const cz = lightC[i * 3 + 2]!;
+      const sv = { sec: 0, f: 0, roofW: 0 };
+      model.statics(cx, cy, cz, sv);
+      model.field(levelsL, cx, cy, cz, sv.sec, sv.f, sv.roofW, 1, 1, F, G);
+      lightF[i * 3] = F[0]!;
+      lightF[i * 3 + 1] = F[1]!;
+      lightF[i * 3 + 2] = F[2]!;
+      // the turn: half the curl of the field, clamped
+      let wx = (G[7]! - G[5]!) / 2;
+      let wy = (G[2]! - G[6]!) / 2;
+      let wz = (G[3]! - G[1]!) / 2;
+      const th = Math.min(0.7, Math.hypot(wx, wy, wz));
+      const wl = Math.hypot(wx, wy, wz);
+      if (wl > 1e-9) {
+        wx /= wl;
+        wy /= wl;
+        wz /= wl;
+      } else {
+        wx = 0;
+        wy = 1;
+        wz = 0;
+      }
+      buildRot(lightR, i * 9, [wx, wy, wz], th, [wx, wy, wz], 0);
     }
 
     for (let m = 0; m < st.length; m++) {
@@ -433,6 +484,36 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
           }
           continue;
         }
+        const li = lightIdx[ri]!;
+        if (li >= 0) {
+          for (let v = r.start; v < r.start + r.count; v++) {
+            const rx = d.rest[v * 3]! - lightC[li * 3]!;
+            const ry = d.rest[v * 3 + 1]! - lightC[li * 3 + 1]!;
+            const rz = d.rest[v * 3 + 2]! - lightC[li * 3 + 2]!;
+            const o9 = li * 9;
+            pos[v * 3] =
+              lightC[li * 3]! + lightF[li * 3]! + lightR[o9]! * rx + lightR[o9 + 1]! * ry + lightR[o9 + 2]! * rz;
+            pos[v * 3 + 1] =
+              lightC[li * 3 + 1]! +
+              lightF[li * 3 + 1]! +
+              lightR[o9 + 3]! * rx +
+              lightR[o9 + 4]! * ry +
+              lightR[o9 + 5]! * rz;
+            pos[v * 3 + 2] =
+              lightC[li * 3 + 2]! +
+              lightF[li * 3 + 2]! +
+              lightR[o9 + 6]! * rx +
+              lightR[o9 + 7]! * ry +
+              lightR[o9 + 8]! * rz;
+            const nx = d.restNormals[v * 3]!;
+            const ny = d.restNormals[v * 3 + 1]!;
+            const nz = d.restNormals[v * 3 + 2]!;
+            nor[v * 3] = lightR[o9]! * nx + lightR[o9 + 1]! * ny + lightR[o9 + 2]! * nz;
+            nor[v * 3 + 1] = lightR[o9 + 3]! * nx + lightR[o9 + 4]! * ny + lightR[o9 + 5]! * nz;
+            nor[v * 3 + 2] = lightR[o9 + 6]! * nx + lightR[o9 + 7]! * ny + lightR[o9 + 8]! * nz;
+          }
+          continue;
+        }
         const turned = hasRot[ri] === 1;
         const ro = rotOf[ri]! * 9;
         const pv = rotOf[ri]! * 3;
@@ -448,7 +529,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
             const g = d.weld[v]!;
             if (s.memoStamp[g] !== stamp) {
               s.memoStamp[g] = stamp;
-              model.field(levelsL, x, y, z, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, F, null);
+              model.field(levelsL, x, y, z, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, null);
               const fade = s.tyreFade[v]!;
               if (fade < 1) {
                 F[0] = F[0]! * fade;
@@ -483,7 +564,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
             const px = s.probe[v * 3]!;
             const py = s.probe[v * 3 + 1]!;
             const pz = s.probe[v * 3 + 2]!;
-            model.field(levelsL, px, py, pz, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, F, G);
+            model.field(levelsL, px, py, pz, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, G);
             const j00 = 1 + G[0]!;
             const j01 = G[1]!;
             const j02 = G[2]!;
@@ -512,6 +593,13 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
               ny = ty / tl;
               nz = tz / tl;
             }
+          }
+          if (sheetOff[ri] === 1) {
+            // an opened window sheet stays a little behind the metal round it, which its own tessellation cannot match
+            const k = T.sheetInsetM * s.guard[v]!;
+            x -= d.restNormals[v * 3]! * k;
+            y -= d.restNormals[v * 3 + 1]! * k;
+            z -= d.restNormals[v * 3 + 2]! * k;
           }
           if (turned) {
             const rx = x - pivotLive[pv]!;

@@ -167,6 +167,109 @@ export function cutByPlane(s: Soup, tag: number, axis: 0 | 1 | 2, value: number,
   return cut;
 }
 
+/**
+ * Like `cutByPlane` for any plane (`n . p = d`, `n` a unit vector): the triangles whose tag `accept` takes are cut along it,
+ * but only where the crossing point passes `region`. A new vertex sits exactly on the plane, and each edge is decided
+ * once (by where it crosses), so neighbours agree and there are no T-junctions. `id` names the plane in the edge cache.
+ * Returns the number of triangles cut.
+ */
+export function cutByPlaneN(
+  s: Soup,
+  accept: (tag: number) => boolean,
+  n: readonly [number, number, number],
+  d: number,
+  region: (x: number, y: number, z: number) => boolean,
+  id: number,
+): number {
+  const count = s.idx.length / 3;
+  const idx: number[] = [];
+  const tags: number[] = [];
+  let cut = 0;
+  const dist = (v: number): number => s.pos[v * 3]! * n[0] + s.pos[v * 3 + 1]! * n[1] + s.pos[v * 3 + 2]! * n[2] - d;
+  const sideOf = (v: number): number => {
+    const e = dist(v);
+    return e > PLANE_EPS ? 1 : e < -PLANE_EPS ? -1 : 0;
+  };
+  const crossing = (a: number, b: number): number => {
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    const key = `N${id}:${lo}:${hi}`;
+    const have = s.made.get(key);
+    if (have !== undefined) return have;
+    const dl = dist(lo);
+    const dh = dist(hi);
+    const f = dl / (dl - dh);
+    const x = s.pos[lo * 3]! + (s.pos[hi * 3]! - s.pos[lo * 3]!) * f;
+    const y = s.pos[lo * 3 + 1]! + (s.pos[hi * 3 + 1]! - s.pos[lo * 3 + 1]!) * f;
+    const z = s.pos[lo * 3 + 2]! + (s.pos[hi * 3 + 2]! - s.pos[lo * 3 + 2]!) * f;
+    const el = Math.hypot(
+      s.pos[hi * 3]! - s.pos[lo * 3]!,
+      s.pos[hi * 3 + 1]! - s.pos[lo * 3 + 1]!,
+      s.pos[hi * 3 + 2]! - s.pos[lo * 3 + 2]!,
+    );
+    // a crossing within 3 mm of a corner would only make a sliver: leave that edge alone
+    if (!region(x, y, z) || el * Math.min(f, 1 - f) < 0.003) {
+      s.made.set(key, -1);
+      return -1;
+    }
+    const m = lerpVertex(s, lo, hi, f);
+    s.made.set(key, m);
+    return m;
+  };
+  for (let t = 0; t < count; t++) {
+    const i0 = s.idx[t * 3]!;
+    const i1 = s.idx[t * 3 + 1]!;
+    const i2 = s.idx[t * 3 + 2]!;
+    const tg = s.tag[t]!;
+    const tri = [i0, i1, i2];
+    const side = tri.map(sideOf);
+    const mid: number[] = [-1, -1, -1];
+    let crossings = 0;
+    let made = 0;
+    if (accept(tg))
+      for (let k = 0; k < 3; k++)
+        if (side[k]! * side[(k + 1) % 3]! === -1) {
+          crossings++;
+          mid[k] = crossing(tri[k]!, tri[(k + 1) % 3]!);
+          if (mid[k]! >= 0) made++;
+        }
+    if (made === 0) {
+      idx.push(i0, i1, i2);
+      tags.push(tg);
+      continue;
+    }
+    cut++;
+    if (made < crossings) {
+      const k = mid.findIndex((m) => m >= 0);
+      const a = tri[k]!;
+      const b = tri[(k + 1) % 3]!;
+      const c = tri[(k + 2) % 3]!;
+      idx.push(a, mid[k]!, c, mid[k]!, b, c);
+      tags.push(tg, tg);
+      continue;
+    }
+    const posPoly: number[] = [];
+    const negPoly: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const sa = side[k]!;
+      if (sa >= 0) posPoly.push(tri[k]!);
+      if (sa <= 0) negPoly.push(tri[k]!);
+      if (mid[k]! >= 0) {
+        posPoly.push(mid[k]!);
+        negPoly.push(mid[k]!);
+      }
+    }
+    for (const poly of [posPoly, negPoly])
+      for (let k = 1; k + 1 < poly.length; k++) {
+        idx.push(poly[0]!, poly[k]!, poly[k + 1]!);
+        tags.push(tg);
+      }
+  }
+  s.idx = idx;
+  s.tag = tags;
+  return cut;
+}
+
 const edgeLen = (s: Soup, a: number, b: number): number =>
   Math.hypot(
     s.pos[a * 3]! - s.pos[b * 3]!,

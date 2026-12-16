@@ -22,7 +22,7 @@ export interface InnerPiece {
 
 const V = (x: number, y: number, z: number): Vector3 => new Vector3(x, y, z);
 
-export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
+export function buildInner(scene: Scene, n: string, c: BodyCtx, segments = 4, railSegments = 4): InnerPiece[] {
   const out: InnerPiece[] = [];
   const pl = panelLines(c);
   let k = 0;
@@ -147,6 +147,7 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
       add(id, "trim", box(name("Tank"), scene, Math.min(0.8, halfNarrow * 2.2), h, depth, 0, trayY + h / 2, midZ));
     }
   };
+  const BEAM_SEGMENTS = segments;
   const BEAM_IN = 0.12; // how far the crash beams stand inside the nose and the tail
   bay("engineBay", pl.hood, "hood", pl.noseZ - BEAM_IN);
   if (pl.bootLid) bay("bootBay", pl.bootLid, "boot", pl.tailZ + BEAM_IN);
@@ -177,7 +178,10 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
       ),
     );
     const wb = bodySection(c, beamZ).w;
-    add(id, "metal", box(name("Beam"), scene, 2 * (wb - 0.14), 0.07, 0.07, 0, y - 0.1, beamZ));
+    // four boxes side by side: the beam has vertices along its length, so a crush can bend it (a V)
+    const bw = (2 * (wb - 0.14)) / BEAM_SEGMENTS;
+    for (let i = 0; i < BEAM_SEGMENTS; i++)
+      add(id, "metal", box(name(`Beam${i}`), scene, bw, 0.07, 0.07, -(wb - 0.14) + bw * (i + 0.5), y - 0.1, beamZ));
   };
   const f = pl.bumperF;
   behind("radiator", f.z, f.y, 1, pl.noseZ - BEAM_IN);
@@ -272,7 +276,9 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
   // ------------------------------------------------------------------ cross rails under the weapon mounts
   const wp = weaponPlacement(c.spec);
   const rail = (id: InnerId, z: number, y: number, half: number): void => {
-    add(id, "metal", box(name("Rail"), scene, 2 * half, 0.05, 0.06, 0, y - 0.045, z));
+    const rw = (2 * half) / railSegments;
+    for (let i = 0; i < railSegments; i++)
+      add(id, "metal", box(name(`Rail${i}`), scene, rw, 0.05, 0.06, -half + rw * (i + 0.5), y - 0.045, z));
   };
   const fz = wp.front.z / c.sz;
   rail("railF", fz, wp.front.y, (outlineHalfWidth(c, pl.hood, fz) || 0.25) - 0.01);

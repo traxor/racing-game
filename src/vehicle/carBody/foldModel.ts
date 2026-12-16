@@ -13,7 +13,7 @@
 // triangles wide. Left and right zones are seeded from one canonical zone and mirror exactly.
 import { TUNING } from "../../config/tuning";
 import { mulberry32 } from "../../core/rng";
-import { PARTS, isInner } from "./damageParts";
+import { DENSE_EDGE_M, PARTS, isInner } from "./damageParts";
 import type { Bounds, RangeId } from "./damageParts";
 
 export interface ModelMesh {
@@ -94,6 +94,10 @@ export interface FoldModel {
   zones: Zone[];
   /** distance-to-glass / light fade (0 on them, 1 from `glassGuardM[1]` away) */
   guardAt(x: number, y: number, z: number): number;
+  /** the same for lights (a fade that only holds below level 5) */
+  lightGuardAt(x: number, y: number, z: number): number;
+  /** the straight fold lines of the model, to cut the paint along (dense: all of them, base: the main ones) */
+  cutPlanes(dense: boolean): CutPlane[];
   statics(x: number, y: number, z: number, out: Statics): void;
   /** F (3) and optionally G (3 x 3, row major dF_i / dx_j) at a point; `levels` is the 10 zone levels */
   field(
@@ -105,11 +109,18 @@ export interface FoldModel {
     secF: number,
     roofW: number,
     guard: number,
+    lguard: number,
     F: Float64Array,
     G: Float64Array | null,
   ): void;
   /** the longest the body gets crushed round (for tyre reach) */
   edgeOfRoof: number;
+}
+
+export interface CutPlane {
+  n: [number, number, number];
+  d: number;
+  region: (x: number, y: number, z: number) => boolean;
 }
 
 export interface Statics {
@@ -136,32 +147,12 @@ const GLASS_IDS: readonly RangeId[] = ["glassL", "glassR", "windscreen", "rearSc
 const SHEET_IDS: readonly RangeId[] = ["sheetSideL", "sheetSideR", "sheetWindscreen", "sheetRear"];
 const LIGHT_KEYS = ["lens", "head", "tail"];
 
-function medianEdge(m: ModelMesh, ids: RangeId[]): number {
-  const edges: number[] = [];
-  const set = new Set<RangeId>(ids);
-  const first = new Map<number, RangeId>();
-  for (const r of m.ranges) if (set.has(r.id)) for (let v = r.start; v < r.start + r.count; v++) first.set(v, r.id);
-  for (let t = 0; t < m.indices.length; t += 3) {
-    const a = m.indices[t]!;
-    if (!first.has(a)) continue;
-    for (let k = 0; k < 3; k++) {
-      const p = m.indices[t + k]!;
-      const q = m.indices[t + ((k + 1) % 3)]!;
-      edges.push(
-        Math.hypot(
-          m.rest[p * 3]! - m.rest[q * 3]!,
-          m.rest[p * 3 + 1]! - m.rest[q * 3 + 1]!,
-          m.rest[p * 3 + 2]! - m.rest[q * 3 + 2]!,
-        ),
-      );
-    }
-  }
-  if (edges.length === 0) return 0.3;
-  edges.sort((a, b) => a - b);
-  return edges[Math.floor(edges.length / 2)]!;
-}
-
-export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): FoldModel {
+export function buildFoldModel(
+  meshes: readonly ModelMesh[],
+  classId: string,
+  mode: "base" | "dense",
+  withDents = true,
+): FoldModel {
   const T = TUNING.damage.body.deform;
   const paint = meshes.find((m) => m.key === "paint")!;
   const skip = (id: RangeId): boolean => isInner(id) || id === "wing" || id === "mirrorL" || id === "mirrorR";
@@ -208,15 +199,15 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
   const capsuleLo = zRear + 0.5;
   const capsuleHi = zFront - 0.5;
 
-  // local mesh edges of the parts that take each zone's folds
-  const hasId = (id: RangeId): boolean => paint.ranges.some((r) => r.id === id);
-  const med = (ids: RangeId[]): number => medianEdge(paint, ids.filter(hasId));
-  const edgeHood = med(["hood", "bumperF"]);
-  const edgeCorner = med(["bumperF", "fenderR"]);
-  const edgeRear = med(["bumperR", "bootLid"]);
-  const edgeRearCorner = med(["bumperR", "fenderR"]);
-  const edgeDoor = med(["doorR"]);
-  const edgeRoof = med(["roof"]);
+  // the local mesh edge of the mode being built, by table (not measured, so the cut mesh and the final geometry agree)
+  const edgeOf = (ids: RangeId[]): number =>
+    mode === "dense" ? Math.max(...ids.map((id) => DENSE_EDGE_M[id] ?? 0.45)) : 0.35;
+  const edgeHood = edgeOf(["hood", "bumperF"]);
+  const edgeCorner = edgeOf(["bumperF", "fenderR"]);
+  const edgeRear = edgeOf(["bumperR", "bootLid"]);
+  const edgeRearCorner = edgeOf(["bumperR", "fenderR"]);
+  const edgeDoor = edgeOf(["doorR"]);
+  const edgeRoof = edgeOf(["roof"]);
 
   const zones: Zone[] = [];
   for (let k = 0; k < 8; k++) {
@@ -263,7 +254,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
           c: (0.3 + 0.38 * i) * Lc + (rng() - 0.5) * 0.08 * Lc,
           w: Math.max(Lc * (0.14 + rng() * 0.04), 1.05 * edge),
           m: (rng() - 0.5) * 0.9,
-          q: (rng() - 0.5) * 0.7,
+          q: 0,
           amp: (i === 0 ? 1 : -1) * (0.8 + rng() * 0.35),
         });
       }
@@ -271,7 +262,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
         c: Lc * (0.4 + rng() * 0.12),
         w: Math.max(Lc * (0.3 + rng() * 0.1), 1.5 * edge),
         m: (rng() - 0.5) * 0.8,
-        q: (rng() - 0.5) * 0.5,
+        q: 0,
         amp: 0.6 + rng() * 0.25,
         ramp: true,
       });
@@ -279,25 +270,25 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
       const y0 = door ? door.min[1]! : 0.3;
       const y1 = door ? door.max[1]! : 0.8;
       const h = y1 - y0;
-      const sharp = Math.max(0.2, 2.2 * edge);
+      const sharp = 0.1;
       creases.push({
         y0: y0 + 0.38 * h,
         zc: (z0 + z1) / 2 + (rng() - 0.5) * 0.15,
         m: (rng() - 0.5) * 0.24,
-        q: (rng() - 0.5) * 0.1,
+        q: 0,
         sigma: 1,
         sharp,
-        gentle: Math.max(0.3, 1.6 * edge),
+        gentle: 0.45,
         level: 2,
       });
       creases.push({
         y0: y0 + 0.82 * h,
         zc: (z0 + z1) / 2 + (rng() - 0.5) * 0.2,
         m: (rng() - 0.5) * 0.3,
-        q: (rng() - 0.5) * 0.12,
+        q: 0,
         sigma: -1,
         sharp,
-        gentle: Math.max(0.28, 1.5 * edge),
+        gentle: 0.4,
         level: 4,
       });
     }
@@ -328,9 +319,8 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
     });
   }
 
-  // ---- glass / light / sheet guard points (edges densified)
-  const gp: number[] = [];
-  const addEdge = (m: ModelMesh, a: number, b: number): void => {
+  // ---- glass / sheet guard points and light guard points (edges densified)
+  const addEdge = (gp: number[], m: ModelMesh, a: number, b: number): void => {
     const ax = m.rest[a * 3]!;
     const ay = m.rest[a * 3 + 1]!;
     const az = m.rest[a * 3 + 2]!;
@@ -340,38 +330,44 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.05));
     for (let i = 0; i <= n; i++) gp.push(ax + (dx * i) / n, ay + (dy * i) / n, az + (dz * i) / n);
   };
+  const glassPts: number[] = [];
+  const lightPts: number[] = [];
   for (const m of meshes) {
     const lightMesh = LIGHT_KEYS.includes(m.key);
     for (const r of m.ranges) {
-      const isG =
-        lightMesh ||
-        (GLASS_IDS as readonly string[]).includes(r.id) ||
-        (SHEET_IDS as readonly string[]).includes(r.id) ||
-        (m.key === "metal" && r.id === "bumperR");
-      if (!isG) continue;
+      const isGlass =
+        (GLASS_IDS as readonly string[]).includes(r.id) || (SHEET_IDS as readonly string[]).includes(r.id);
+      const isLight = lightMesh || (m.key === "metal" && r.id === "bumperR");
+      if (!isGlass && !isLight) continue;
+      const out = isGlass ? glassPts : lightPts;
       const lo = r.start;
       const hi = r.start + r.count;
       for (let t = 0; t < m.indices.length; t += 3) {
         const a = m.indices[t]!;
         if (a < lo || a >= hi) continue;
-        addEdge(m, a, m.indices[t + 1]!);
-        addEdge(m, m.indices[t + 1]!, m.indices[t + 2]!);
-        addEdge(m, m.indices[t + 2]!, a);
+        addEdge(out, m, a, m.indices[t + 1]!);
+        addEdge(out, m, m.indices[t + 1]!, m.indices[t + 2]!);
+        addEdge(out, m, m.indices[t + 2]!, a);
       }
     }
   }
-  const guardPts = Float32Array.from(gp);
-  const guardAt = (x: number, y: number, z: number): number => {
+  const nearest = (pts: Float32Array, x: number, y: number, z: number): number => {
     let best = Infinity;
-    for (let k = 0; k < guardPts.length; k += 3) {
-      const dx = guardPts[k]! - x;
-      const dy = guardPts[k + 1]! - y;
-      const dz = guardPts[k + 2]! - z;
+    for (let k = 0; k < pts.length; k += 3) {
+      const dx = pts[k]! - x;
+      const dy = pts[k + 1]! - y;
+      const dz = pts[k + 2]! - z;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 < best) best = d2;
     }
-    return smooth(T.glassGuardM[0]!, T.glassGuardM[1]!, Math.sqrt(best));
+    return Math.sqrt(best);
   };
+  const glassArr = Float32Array.from(glassPts);
+  const lightArr = Float32Array.from(lightPts);
+  const guardAt = (x: number, y: number, z: number): number =>
+    smooth(T.glassGuardM[0]!, T.glassGuardM[1]!, nearest(glassArr, x, y, z));
+  const lightGuardAt = (x: number, y: number, z: number): number =>
+    smooth(T.lightGuardM[0]!, T.lightGuardM[1]!, nearest(lightArr, x, y, z));
 
   const roofB = boundsOf("roof")!;
   const yRoof0 = (glassSide ? glassSide.min[1]! : roofB.min[1]!) + 0.06;
@@ -445,7 +441,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
     }
   }
   const sortedPts = [...pts.entries()].sort((p, q) => (p[0] < q[0] ? -1 : p[0] > q[0] ? 1 : 0)).map((e) => e[1]);
-  for (const canon of [0, 1, 2, 3, 4]) {
+  for (const canon of withDents ? [0, 1, 2, 3, 4] : []) {
     const Z = zones[canon]!;
     if (Z.side) continue;
     const rng = mulberry32(hashString(`${classId}/dents2/${canon}`));
@@ -604,7 +600,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
     add(F, G, d.dir[0], d.dir[1], d.dir[2], k, gx, gy, gz);
   };
 
-  const field: FoldModel["field"] = (levels, x, y, z, sec, secF, roofW, guard, F, G) => {
+  const field: FoldModel["field"] = (levels, x, y, z, sec, secF, roofW, guard, lguard, F, G) => {
     F[0] = 0;
     F[1] = 0;
     F[2] = 0;
@@ -632,6 +628,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
       if (L < 2) continue;
       const Z = zones[zi]!;
       cap += w * Z.cap;
+      const gz = L >= 5 ? guard : Math.min(guard, lguard);
       if (Z.side) {
         const win = smooth(Z.zA, Z.zA + 0.3, z) * (1 - smooth(Z.zB - 0.3, Z.zB, z));
         if (win <= 0) continue;
@@ -649,7 +646,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
           add(F, G, -Z.ux, 0, -Z.uz, S, raw > 0 ? -Z.ux * dSdd : 0, 0, (raw > 0 ? -Z.uz * dSdd : 0) + sb * g * dvf);
         }
         for (const cr of Z.creases) {
-          if (L < cr.level || guard <= 0) continue;
+          if (L < cr.level || gz <= 0) continue;
           const dz = z - cr.zc;
           const phi = y - cr.y0 - cr.m * dz - cr.q * Math.abs(dz);
           const psi = cr.sigma * phi;
@@ -663,7 +660,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
             dH = -1 / cr.gentle;
           }
           if (H <= 0) continue;
-          const amp = T.sideDepthM[L]! * guard * w * win;
+          const amp = T.sideDepthM[L]! * gz * w * win;
           add(
             F,
             G,
@@ -698,7 +695,7 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
         const gtz = Z.tSign * Z.tz;
         add(F, G, -Z.ux, 0, -Z.uz, S, dSdd * gdx + dSdt * gtx, 0, dSdd * gdz + dSdt * gtz);
         const amp = T.pleatM[L]!;
-        if (amp > 0 && guard > 0) {
+        if (amp > 0 && gz > 0) {
           let W = 0;
           let wx = 0;
           let wz = 0;
@@ -730,15 +727,15 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
               wz += f.amp * sg * pz;
             }
           }
-          const P = amp * w * (1 - s) * guard;
+          const P = amp * w * (1 - s) * gz;
           if (W !== 0) add(F, G, ox, oy, oz, W * P, wx * P, 0, wz * P);
           if (lift > 0) {
-            const P2 = amp * w * (1 - s * s) * guard;
+            const P2 = amp * w * (1 - s * s) * gz;
             add(F, G, 0, 1, 0, lift * P2, lx * P2, 0, lz * P2);
           }
         }
-        if (guard > 0)
-          for (const dn of Z.dents) if (L >= dn.level) dentField(dn, T.dentM[L]! * dn.depth, x, y, z, w * guard, F, G);
+        if (gz > 0)
+          for (const dn of Z.dents) if (L >= dn.level) dentField(dn, T.dentM[L]! * dn.depth, x, y, z, w * gz, F, G);
       }
     }
     const LR = levels[8]!;
@@ -778,6 +775,80 @@ export function buildFoldModel(meshes: readonly ModelMesh[], classId: string): F
     }
   };
 
+  // ---- the straight fold lines, to cut the paint along them
+  const cutPlanes = (dense: boolean): CutPlane[] => {
+    const out: CutPlane[] = [];
+    const norm = (nx: number, ny: number, nz: number, c: number): { n: [number, number, number]; d: number } => {
+      const l = Math.hypot(nx, ny, nz) || 1;
+      return { n: [nx / l, ny / l, nz / l], d: c / l };
+    };
+    const sv: Statics = { sec: 0, f: 0, roofW: 0 };
+    const zoneW = (k: number, x: number, y: number, z: number): number => {
+      statics(x, y, z, sv);
+      return sv.sec === k ? 1 - sv.f : (sv.sec + 1) % 8 === k ? sv.f : 0;
+    };
+    for (let k = 0; k < 8; k++) {
+      const Z = zones[k]!;
+      if (Z.side) {
+        if (!dense && k !== 2) continue;
+        const sgn = Math.sign(Z.ux);
+        Z.creases.forEach((cr, ci) => {
+          if (!dense && ci > 0) return;
+          const lines = dense ? [0, -cr.sigma * cr.sharp] : [0];
+          for (const off of lines) {
+            const p = norm(0, 1, -cr.m, cr.y0 - cr.m * cr.zc + off);
+            out.push({
+              ...p,
+              region: (x, _y, z) =>
+                x * sgn > 0.2 && z > Z.zA + 0.3 && z < Z.zB - 0.3 && Z.extent - x * Z.ux < Z.Lc * 1.2,
+            });
+          }
+        });
+        continue;
+      }
+      if (!dense) continue;
+      const reg = (x: number, y: number, z: number): boolean => {
+        const d = Z.extent - (x * Z.ux + z * Z.uz);
+        return d > 0 && d < Z.Lc && zoneW(k, x, y, z) >= 0.5;
+      };
+      const folds = Z.folds;
+      for (const f of folds) {
+        if (!dense && (f.ramp || f !== folds[0])) continue;
+        const p = norm(-Z.ux + f.m * Z.tSign * Z.tx, 0, -Z.uz + f.m * Z.tSign * Z.tz, f.c - Z.extent);
+        out.push({ ...p, region: reg });
+      }
+      if (!dense) continue;
+      for (const s of [Z.s1, Z.s2]) out.push({ n: [Z.ux, 0, Z.uz], d: Z.extent - s * Z.Lc, region: reg });
+      out.push({ ...norm(Z.tSign * Z.tx, 0, Z.tSign * Z.tz, 0), region: reg });
+    }
+    if (dense)
+      for (const f of roofFolds)
+        for (const sx of [1, -1]) {
+          const p = norm(f.m * sx, 0, 1, f.c);
+          out.push({
+            ...p,
+            region: (x, y, z) => {
+              statics(x, y, z, sv);
+              return x * sx > 0 && sv.roofW >= 0.5;
+            },
+          });
+        }
+    return out;
+  };
+
   void PARTS;
-  return { classId, zFront, zRear, xMax, yc, zones, guardAt, statics, field, edgeOfRoof: edgeRoof };
+  return {
+    classId,
+    zFront,
+    zRear,
+    xMax,
+    yc,
+    zones,
+    guardAt,
+    lightGuardAt,
+    cutPlanes,
+    statics,
+    field,
+    edgeOfRoof: edgeRoof,
+  };
 }

@@ -2210,7 +2210,7 @@ export const TUNING = {
         capSideM: 0.1, // m: most a door or flank is pushed in
         capRoofM: 0.08, // m: most the roof is pushed down
         crush: [0, 0, 0.08, 0.22, 0.4, 0.58, 0.78, 1], // share of the cap that the whole end moves back
-        pleatM: [0, 0, 0.012, 0.04, 0.08, 0.11, 0.13, 0.15], // m: height of the buckling folds of an end
+        pleatM: [0, 0, 0.012, 0.04, 0.08, 0.11, 0.17, 0.21], // m: height of the buckling folds of an end
         sideDepthM: [0, 0, 0.055, 0.075, 0.09, 0.1, 0.1, 0.1], // m: depth of the hollow beside a door crease
         dentM: [0, 0, 0.025, 0.04, 0.05, 0.056, 0.06, 0.065], // m: depth of a pressed dent
         roofCrease: [0, 0, 0.5, 0.65, 0.8, 0.9, 1, 1], // share of the roof cap
@@ -2219,7 +2219,9 @@ export const TUNING = {
         sideLengthM: 0.3, // m into the flank over which a side hit fades out
         tyreFadeM: 0.35, // m round a tyre over which the push fades to nothing (no vertex ever reaches the tyre)
         tyreMarginM: 0.015, // m kept between the body and a tyre (steered front wheels included)
-        glassGuardM: [0.08, 0.4], // m from glass, a light or a plate over which folds and dents fade in
+        glassGuardM: [0.03, 0.18], // m from glass over which folds and dents fade in
+        lightGuardM: [0.03, 0.14], // m from a light or a plate over which they fade in, below level 5 (from 5 metal may cover them)
+        sheetInsetM: 0.03, // m: an uncovered window sheet sits this far behind the metal (fades to nothing at the window's edge)
         splitDeg: [24, 11], // degrees: paint corners split only where the test normals of the triangles round them differ more than this (base, dense)
         dentCount: 2, // dents per end zone (the second shows from level 3)
         endBow: 0.35, // the nose's corners are crushed this much less than its middle (a V: the beam behind it bends)
