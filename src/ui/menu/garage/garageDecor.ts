@@ -1,8 +1,8 @@
 // The upper half of the walls, which would otherwise be empty plaster: windows with a faint night sky, conduit and
 // junction boxes, cable trays with drooping cables, pennants and number plates, a wall fan, a speaker, an air line with
 // quick couplers, trophy body panels and caged bulkhead lamps over the racks. Geometry only, merged by material.
-import { GeoSet } from "./garageGeo";
-import type { RGB, V3 } from "./garageGeo";
+import { GeoSet } from "../../../core/geo/GeoSet";
+import type { RGB, V3 } from "../../../core/geo/GeoSet";
 import { ROOM, wallPoint } from "./garageLayout";
 import type { WallName } from "./garageLayout";
 

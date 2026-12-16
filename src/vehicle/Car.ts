@@ -406,6 +406,11 @@ export class Car {
   }
 
   /** World position of a weapon mount (from the class's mount points; the cached sim pose, not the render pose). */
+  /** The roof gatling's barrel tips in the rendered pose (world) and the turret's axes; false without a gatling. */
+  gunMuzzleWorld(pos: Vector3, dir: Vector3, right: Vector3, up: Vector3): boolean {
+    return this.model.gunMuzzle(pos, dir, right, up);
+  }
+
   mountWorld(slot: "roof" | "front" | "rear", out: Vector3): Vector3 {
     const m = this.mounts[slot];
     const y = m.y - this.restHeight();
@@ -1654,9 +1659,10 @@ export class Car {
     this.model.setBraking(this.braking, dt);
     this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
-    this.model.setRoof(roof ? roof.id : null);
+    this.model.setWeapons(roof, this.loadout.front, this.loadout.rear);
     this.model.setShields(shieldView(this.loadout.front), shieldView(this.loadout.rear), dt);
-    if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel, this.gun.flash > 0);
+    if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel);
+    else if (this.gun.flash > 0) this.gun.flash = 0; // the gun left the roof mid-burst: nothing may stay lit
     const L0 = suspensionFullLength(this.spec);
     const speed = this.forwardSpeed;
     for (let i = 0; i < 4; i++) {
@@ -1719,6 +1725,11 @@ export class Car {
   /** Tunnel maps: 0 = daylight .. 1 = deep inside a tunnel; the car's reflections and direct light drop (CarModel). */
   setTunnelDark(k: number): void {
     this.model.setTunnelDark(k);
+  }
+
+  /** Far (reduced) weapon models: a distant car or the low preset (CarModel.setWeaponsFar). */
+  setWeaponsFar(far: boolean): void {
+    this.model.setWeaponsFar(far);
   }
 
   /** Per-map paint look: scales the HDR reflection on the body paint. */
