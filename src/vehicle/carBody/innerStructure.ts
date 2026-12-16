@@ -158,7 +158,10 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
     const sec = bodySection(c, z);
     const s0y = sec.shell[0]![1];
     // a level at every crease of the skin below the seam: a straight line past one would leave a gap at the shell's edge
-    const creases = sec.shell.slice(0, 4).map((q) => q[1]).filter((yy) => yy > sec.yb + 1e-3 && yy < y - 1e-3);
+    const creases = sec.shell
+      .slice(0, 4)
+      .map((q) => q[1])
+      .filter((yy) => yy > sec.yb + 1e-3 && yy < y - 1e-3);
     const levels = [sec.yb, ...creases, y];
     const pz = z + dir * 0.002;
     const half = (yy: number): number => sideX(c, z, Math.max(yy, s0y)) + 0.003;
