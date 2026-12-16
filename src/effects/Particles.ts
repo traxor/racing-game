@@ -142,6 +142,9 @@ interface CarFx {
   mist?: Tracked;
   /** Smoke item: the puffs of a held trail, from behind the rear bumper (world space). */
   smokeTrail: Tracked;
+  /** v35 WP4: the exhaust and boost flame emitters with their rest positions (car root frame), and the offset they sit at (a crushed tail moves them). */
+  exhaustMeshes: { mesh: Mesh; x: number; y: number; z: number }[];
+  exhaustAt: [number, number, number];
   boostOn: boolean;
   driftOn: boolean;
   wasInWater: boolean;
@@ -1318,6 +1321,13 @@ export class Particles {
       fire,
       steam: { ps: steam, emitterMesh: hoodMesh, rate: 0 },
       smokeTrail: { ps: smokeTrail, emitterMesh: trailMesh, rate: Math.round(3 / SMK.puffEveryS) },
+      exhaustMeshes: [exhaustMesh, ...flames.map((f) => f.emitterMesh)].map((m) => ({
+        mesh: m,
+        x: m.position.x,
+        y: m.position.y,
+        z: m.position.z,
+      })),
+      exhaustAt: [0, 0, 0],
       boostOn: false,
       driftOn: false,
       wasInWater: false,
@@ -1341,6 +1351,14 @@ export class Particles {
 
     for (const fx of this.cars) {
       const car = fx.car;
+      // a crushed tail moves the exhaust tips (v35 WP4): the emitters follow the panel under them
+      const eo = car.exhaustOffset;
+      if (eo && (eo[0] !== fx.exhaustAt[0] || eo[1] !== fx.exhaustAt[1] || eo[2] !== fx.exhaustAt[2])) {
+        fx.exhaustAt[0] = eo[0]!;
+        fx.exhaustAt[1] = eo[1]!;
+        fx.exhaustAt[2] = eo[2]!;
+        for (const e of fx.exhaustMeshes) e.mesh.position.set(e.x + eo[0]!, e.y + eo[1]!, e.z + eo[2]!);
+      }
       // exhaust: only while moving, denser with speed
       const speed = car.renderSpeedKmh;
       fx.exhaust.ps.emitRate = speed < 4 ? 0 : 6 + Math.min(speed / 190, 1) * 26;
@@ -1366,7 +1384,10 @@ export class Particles {
             car.renderPosition.y - this.viewer.y,
             car.renderPosition.z - this.viewer.z,
           );
-          const k = car === this.viewerCar || this.rainQuality === "off" || this.rainQuality === "low" ? 0 : mistAlpha(strength, dist) / TUNING.weather.spray.mistAlpha;
+          const k =
+            car === this.viewerCar || this.rainQuality === "off" || this.rainQuality === "low"
+              ? 0
+              : mistAlpha(strength, dist) / TUNING.weather.spray.mistAlpha;
           fx.mist.ps.emitRate = fx.mist.rate * k;
         }
       }

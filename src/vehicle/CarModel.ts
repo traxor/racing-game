@@ -14,6 +14,18 @@ import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/ren
 import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 import { CarPaintPlugin } from "./CarPaintPlugin";
+import { CarLensPlugin } from "./CarLensPlugin";
+import {
+  GLASS_IDS,
+  WEAR_FLOATS,
+  buildWearProfile,
+  crackCentre,
+  glassCracked,
+  lampOutput,
+  lampStates,
+  packWear,
+} from "./surfaceWear";
+import type { LampState, WearProfile } from "./surfaceWear";
 import { buildBody, makeCtx } from "./carBody/body";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
@@ -29,7 +41,7 @@ import type { ShieldView } from "./carBody/bumpers";
 import { NO_WEAPON_MOUNTS, buildWeaponMounts } from "./carBody/weaponMounts";
 import type { MountItem } from "./carBody/weaponMounts";
 import { createMountMaterial } from "../weapons/models/weaponMesh";
-import { carProfile, mountPoints, weaponPlacement } from "./carBody/profiles";
+import { carProfile, exhaustAnchor, mountPoints, weaponPlacement } from "./carBody/profiles";
 import { wheelGeometry } from "./carBody/wheel";
 
 /** Cars inside a tunnel (render only): how far the env reflections (all materials) and the direct lights (sun, fill) drop
@@ -51,11 +63,27 @@ export interface BodyShape {
   apply(levels: ArrayLike<number>): void;
   /** The undamaged body (the buffers it was built with). */
   restore(): void;
+  /** How far the crushed tail has moved the exhaust tips (x y z, model frame, m): where Particles puts the exhaust and boost flame emitters. Live: updated by apply / restore. */
+  readonly exhaustOffset: readonly number[];
+}
+
+/** v35 WP4: the paint wear, the lights and the cracked glass of a car built with damage geometry (all uniforms, never a recompile). */
+export interface SurfaceView {
+  /** What the surface shows for the levels the body is drawn with (null = undamaged); `wrecked` puts the lights out and burns the paint. */
+  set(levels: ArrayLike<number> | null, wrecked: boolean): void;
+  /** Paint wear on or off (the setting: high only); lights and glass cracks do not depend on it. */
+  setWear(on: boolean): void;
+  /** Per frame: a cracked lamp flickers gently, a wreck flag that changed redraws the surface. */
+  tick(dt: number, wrecked: boolean): void;
+  /** The four lamps as shown: head L, head R, tail L, tail R. */
+  readonly lamps: readonly LampState[];
 }
 
 export interface CarModel {
   /** The deformable body (v35): null unless built with `damage`. */
   bodyShape: BodyShape | null;
+  /** The surface of the deformable body (wear, lights, glass): null when `bodyShape` is. */
+  surface: SurfaceView | null;
   meshes: Mesh[];
   /** The body's damage geometry (part ranges, rest buffers, inner structure); null unless built with `damage`. */
   damageGeometry: DamageGeometry | null;
@@ -156,13 +184,17 @@ export function buildCarModel(
   paint.clearCoat.indexOfRefraction = v.clearCoatIor;
   let paintPlugin: CarPaintPlugin | null = null;
   try {
-    paintPlugin = new CarPaintPlugin(paint, {
-      size: v.flakeSize,
-      normal: v.flakeNormal,
-      sparkle: v.flakeSparkle,
-      fadeStart: v.flakeFadeStart,
-      fadeEnd: v.flakeFadeEnd,
-    });
+    paintPlugin = new CarPaintPlugin(
+      paint,
+      {
+        size: v.flakeSize,
+        normal: v.flakeNormal,
+        sparkle: v.flakeSparkle,
+        fadeStart: v.flakeFadeStart,
+        fadeEnd: v.flakeFadeEnd,
+      },
+      (options.damage ?? "off") !== "off", // the wear block is compiled in for every car with damage geometry
+    );
   } catch (e) {
     console.warn("[car] flake paint unavailable", e);
   }
@@ -209,6 +241,21 @@ export function buildCarModel(
   caliperMat.metallic = 0.25;
   caliperMat.roughness = 0.38;
   const materials = [paint, glass, trim, rubber, metal, tail, head, tailLens, caliperMat];
+  // v35 WP4: cracked glass and lights (plugins compiled in for every car with damage geometry; their numbers are uniforms)
+  let lensPlugins: { glass: CarLensPlugin; head: CarLensPlugin; tail: CarLensPlugin; lens: CarLensPlugin } | null =
+    null;
+  if ((options.damage ?? "off") !== "off") {
+    try {
+      lensPlugins = {
+        glass: new CarLensPlugin(glass, "glass"),
+        head: new CarLensPlugin(head, "lamp"),
+        tail: new CarLensPlugin(tail, "lamp"),
+        lens: new CarLensPlugin(tailLens, "lamp"),
+      };
+    } catch (e) {
+      console.warn("[car] lens damage unavailable", e);
+    }
+  }
   // the weapons' own material (vertex-coloured PBR, one per car so reflections, night and the tunnel dark reach it)
   const withWeapons = (options.weapons ?? true) && !!scene.getEngine().getRenderingCanvas();
   const weaponMat = withWeapons ? createMountMaterial(scene, `${n}_weapons`) : null;
@@ -415,8 +462,12 @@ export function buildCarModel(
       altOverridden.push(m);
     }
   };
+  const surface = damageGeometry
+    ? makeSurface(damageGeometry, c.classId, paintPlugin, lensPlugins, c.width / profile.nomWidth)
+    : null;
   return {
     bodyShape,
+    surface,
     meshes,
     damageGeometry,
     nodes,
@@ -490,6 +541,8 @@ function makeBodyShape(
     { node: bumperNodes.find((x) => x.name === `${prefix}frontMount`), t: buildFollow(geo, at(mp.front), null) },
     { node: bumperNodes.find((x) => x.name === `${prefix}rearMount`), t: buildFollow(geo, at(mp.rear), null) },
   ];
+  const exhaustTarget = buildFollow(geo, at(exhaustAnchor(spec)), null);
+  const exhaustOffset = [0, 0, 0];
   const bumperRest = bumperTargets.map((b) => b.node?.position.clone() ?? null);
   const o = [
     [0, 0, 0],
@@ -510,6 +563,7 @@ function makeBodyShape(
       for (let i = 0; i < 3; i++) followOffset(targets[i]!, geo, out, levels, o[i]!);
       weaponMounts.setOffsets(o[0]!, o[1]!, o[2]!);
     }
+    followOffset(exhaustTarget, geo, out, levels, exhaustOffset);
     bumperTargets.forEach((b, i) => {
       if (!b.node) return;
       followOffset(b.t, geo, out, levels, o[0]!);
@@ -518,6 +572,7 @@ function makeBodyShape(
     });
   };
   return {
+    exhaustOffset,
     apply: (levels) => {
       deformer.apply(levels);
       upload(deformer.out);
@@ -531,3 +586,142 @@ function makeBodyShape(
 }
 
 const ZERO_LEVELS: readonly number[] = new Array<number>(10).fill(0);
+
+/** Fold-model wear data per class and geometry mode (pure data of the class: every car of it shares one). */
+const WEAR_PROFILES = new Map<string, WearProfile>();
+
+/** Lamp reach for the crack drawn on a lens (m). */
+const LENS_CRACK_R = 0.16;
+
+/**
+ * The surface of a damage build: wear uniforms for the paint plugin, lamp and crack numbers for the lens plugins. Everything it
+ * writes is a uniform (surfaceWear.ts packs it), so a hit, a repair or the setting never compiles anything.
+ */
+function makeSurface(
+  geo: DamageGeometry,
+  classId: string,
+  paintPlugin: CarPaintPlugin | null,
+  lens: { glass: CarLensPlugin; head: CarLensPlugin; tail: CarLensPlugin; lens: CarLensPlugin } | null,
+  _widthScale: number,
+): SurfaceView {
+  const key = `${classId}/${geo.mode}`;
+  let profile = WEAR_PROFILES.get(key) ?? null;
+  const wearBuf = new Float32Array(WEAR_FLOATS);
+  const levels = new Array<number>(10).fill(0);
+  const lamps: LampState[] = [0, 0, 0, 0];
+  let wrecked = false;
+  let wearOn = false;
+  let shown = false;
+  let flickT = 0;
+  const flick = { k: 1 };
+  const boundsOf = (meshKey: string, id: string): { min: number[]; max: number[] } | null => {
+    for (const d of geo.meshes) {
+      if (d.key !== meshKey) continue;
+      const b = (d.bounds as Record<string, { min: number[]; max: number[] } | undefined>)[id];
+      if (b) return b;
+    }
+    return null;
+  };
+  const centre = (meshKey: string, id: string, fallbackX: number, y: number, z: number): [number, number, number] => {
+    const b = boundsOf(meshKey, id);
+    if (!b) return [fallbackX, y, z];
+    return [(b.min[0]! + b.max[0]!) / 2, (b.min[1]! + b.max[1]!) / 2, (b.min[2]! + b.max[2]!) / 2];
+  };
+  const headC = [centre("head", "headL", -0.6, 0.65, 1.5), centre("head", "headR", 0.6, 0.65, 1.5)];
+  const tailC = [centre("tail", "tailL", -0.6, 0.7, -1.5), centre("tail", "tailR", 0.6, 0.7, -1.5)];
+  const paneC: [number, number, number][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const paneB = GLASS_IDS.map((id) => boundsOf("glass", id));
+  const writeLamp = (pl: CarLensPlugin, a: LampState, b: LampState, c: [number, number, number][]): void => {
+    const d = pl.data;
+    const out = (s: LampState): number => (s === 1 ? lampOutput(s) * flick.k : lampOutput(s));
+    d[0] = out(a);
+    d[1] = out(b);
+    d[2] = a === 1 ? 1 : 0;
+    d[3] = b === 1 ? 1 : 0;
+    d[4] = c[0]![0];
+    d[5] = c[0]![1];
+    d[6] = c[0]![2];
+    d[7] = a !== 0 || b !== 0 ? 1 : 0;
+    d[8] = c[1]![0];
+    d[9] = c[1]![1];
+    d[10] = c[1]![2];
+    d[11] = LENS_CRACK_R;
+    pl.touch();
+  };
+  const writeLights = (): void => {
+    if (!lens) return;
+    writeLamp(lens.head, lamps[0]!, lamps[1]!, headC);
+    writeLamp(lens.tail, lamps[2]!, lamps[3]!, tailC);
+    writeLamp(lens.lens, lamps[2]!, lamps[3]!, tailC);
+  };
+  const writeGlass = (): void => {
+    if (!lens) return;
+    const d = lens.glass.data;
+    let any = 0;
+    GLASS_IDS.forEach((id, i) => {
+      const cracked = glassCracked(id, levels);
+      const b = paneB[i];
+      if (cracked && b) crackCentre(id, b, levels, paneC[i]!);
+      d[(1 + i) * 4] = paneC[i]![0];
+      d[(1 + i) * 4 + 1] = paneC[i]![1];
+      d[(1 + i) * 4 + 2] = paneC[i]![2];
+      d[(1 + i) * 4 + 3] = cracked && b ? 1 : 0;
+      if (cracked && b) any = 1;
+    });
+    d[0] = any;
+    lens.glass.touch();
+  };
+  const writeWear = (): void => {
+    if (!paintPlugin) return;
+    if (!shown && !wrecked) {
+      paintPlugin.clearWear();
+      return;
+    }
+    profile ??= (() => {
+      const p = buildWearProfile(geo.meshes, classId, geo.mode);
+      WEAR_PROFILES.set(key, p);
+      return p;
+    })();
+    packWear(profile, levels, wearOn, wrecked ? 1 : 0, wearBuf);
+    paintPlugin.setWear(wearBuf);
+  };
+  const refresh = (): void => {
+    lampStates(levels, wrecked, lamps);
+    writeLights();
+    writeGlass();
+    writeWear();
+  };
+  return {
+    lamps,
+    set: (lv, w) => {
+      shown = lv !== null;
+      for (let i = 0; i < 10; i++) levels[i] = lv ? (lv[i] ?? 0) : 0;
+      wrecked = w;
+      refresh();
+    },
+    setWear: (on) => {
+      if (on === wearOn) return;
+      wearOn = on;
+      writeWear();
+    },
+    tick: (dt, w) => {
+      if (w !== wrecked) {
+        wrecked = w;
+        refresh();
+        return;
+      }
+      if (lamps[0] !== 1 && lamps[1] !== 1 && lamps[2] !== 1 && lamps[3] !== 1) return;
+      // a cracked lamp flickers gently: a slow wobble with a quick shiver, +-14% of its output
+      flickT += dt;
+      const k = 1 + 0.14 * Math.sin(flickT * 11.3) * Math.sin(flickT * 3.1 + 1.3);
+      if (Math.abs(k - flick.k) < 0.004) return;
+      flick.k = k;
+      writeLights();
+    },
+  };
+}
