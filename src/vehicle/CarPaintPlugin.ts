@@ -244,16 +244,16 @@ if (carWear[0].x > 0.5) {
     // ---- grime: smooth darkening and desaturation from level 3, stronger toward the creases
     float cwG = cwKg * mix(${F(WK.grimeMin)}, ${F(WK.grimeMax)}, clamp((cwLv - 3.0) / 4.0, 0.0, 1.0));
     float cwNear = exp(-(cwDm * cwDm) / ${F(WK.grimeReach * WK.grimeReach)});
-    cwG = clamp(cwG * (0.55 + 0.45 * cwN(cwP * 1.8 + 3.0)) * (1.0 + 1.0 * cwNear), 0.0, 0.5);
+    cwG = clamp(cwG * (0.7 + 0.3 * cwN(cwP * vec3(1.5, 5.0, 0.9) + 3.0)) * (1.35 - 0.75 * smoothstep(0.3, 0.8, cwP.y / carWear[0].w)) * (1.0 + 0.5 * cwNear), 0.0, 0.5);
     float cwLum = dot(cwAlb, vec3(0.3, 0.59, 0.11));
     cwAlb = mix(cwAlb, vec3(cwLum), cwG * 0.7);
     cwAlb = cwAlb * (1.0 - cwG) + vec3(0.03) * cwG;
     // ---- soot (level 7) and the burnt wreck: smooth clouds fading from the struck end
-    float cwCloud = cwN(cwP * 2.2 + 5.0) * 0.6 + cwN(cwP * 6.0) * 0.4;
-    float cwU = max(abs(cwP.z - carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.5;
+    float cwCloud = cwN(cwP * vec3(2.0, 3.0, 1.1) + 5.0) * 0.7 + cwN(cwP * vec3(4.0, 8.0, 2.2)) * 0.3;
+    float cwU = max(abs(cwP.z - carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.35;
     float cwEnd = 1.0 - smoothstep(0.0, ${F(WK.sootLen)}, cwU);
-    float cwSootV = cwK7 * ${F(WK.sootMax)} * (0.3 + 0.7 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.6);
-    float cwWreck = cwWr * ${F(WK.wreckMax)} * (0.4 + 0.6 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
+    float cwSootV = cwK7 * ${F(WK.sootMax)} * (0.7 + 0.3 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.3);
+    float cwWreck = cwWr * ${F(WK.wreckMax)} * (0.65 + 0.35 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
     float cwSoot = clamp(max(cwSootV, cwWreck), 0.0, 0.85);
     cwAlb *= 1.0 - cwSoot;
     surfaceAlbedo = max(cwAlb, vec3(0.0));
@@ -354,15 +354,15 @@ if (uniforms.carWear[0].x > 0.5) {
     cwAlb = mix(cwAlb, vec3f(${V3(WK.metal)}), cwChip * (1.0 - smoothstep(cwCr * 0.3, cwCr * 0.6, cwCd)) * cwKm);
     var cwG = cwKg * mix(${F(WK.grimeMin)}, ${F(WK.grimeMax)}, clamp((cwLv - 3.0) / 4.0, 0.0, 1.0));
     let cwNear = exp(-(cwDm * cwDm) / ${F(WK.grimeReach * WK.grimeReach)});
-    cwG = clamp(cwG * (0.55 + 0.45 * cwN(cwP * 1.8 + 3.0)) * (1.0 + 1.0 * cwNear), 0.0, 0.5);
+    cwG = clamp(cwG * (0.7 + 0.3 * cwN(cwP * vec3f(1.5, 5.0, 0.9) + 3.0)) * (1.35 - 0.75 * smoothstep(0.3, 0.8, cwP.y / uniforms.carWear[0].w)) * (1.0 + 0.5 * cwNear), 0.0, 0.5);
     let cwLum = dot(cwAlb, vec3f(0.3, 0.59, 0.11));
     cwAlb = mix(cwAlb, vec3f(cwLum), cwG * 0.7);
     cwAlb = cwAlb * (1.0 - cwG) + vec3f(0.03) * cwG;
-    let cwCloud = cwN(cwP * 2.2 + 5.0) * 0.6 + cwN(cwP * 6.0) * 0.4;
-    let cwU = max(abs(cwP.z - uniforms.carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.5;
+    let cwCloud = cwN(cwP * vec3f(2.0, 3.0, 1.1) + 5.0) * 0.7 + cwN(cwP * vec3f(4.0, 8.0, 2.2)) * 0.3;
+    let cwU = max(abs(cwP.z - uniforms.carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.35;
     let cwEnd = 1.0 - smoothstep(0.0, ${F(WK.sootLen)}, cwU);
-    let cwSootV = cwK7 * ${F(WK.sootMax)} * (0.3 + 0.7 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.6);
-    let cwWreck = cwWr * ${F(WK.wreckMax)} * (0.4 + 0.6 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
+    let cwSootV = cwK7 * ${F(WK.sootMax)} * (0.7 + 0.3 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.3);
+    let cwWreck = cwWr * ${F(WK.wreckMax)} * (0.65 + 0.35 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
     let cwSoot = clamp(max(cwSootV, cwWreck), 0.0, 0.85);
     cwAlb = cwAlb * (1.0 - cwSoot);
     surfaceAlbedo = max(cwAlb, vec3f(0.0));
