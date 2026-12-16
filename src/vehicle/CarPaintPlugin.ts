@@ -29,6 +29,46 @@ export interface FlakeParams {
   fadeEnd: number; // ... and where no flakes are left
 }
 
+// One set of numbers for the GLSL and the WGSL text (v35 WP4 round 2): both shaders are built from these, so they cannot drift apart.
+const WK = {
+  spacing: 0.007, // m between the lines of a scrape cluster
+  segLen: 0.5, // m, the cell length of a streak segment (a segment is 0.1 to 0.45 m)
+  lineHw: 0.0008, // m, half width of the thinnest streak (the widest adds lineHwVar): 1 to 4 mm wide
+  lineHwVar: 0.0012,
+  inner: 0.7, // primer core share of a streak's width
+  slopeA: 0.045, // the two layers' angles (radians, small): the lines cross at a shallow angle
+  slopeB: -0.06,
+  wave: 0.05, // m, the slow wander of a streak across the panel
+  bandHw: 0.02, // m, half width of the contact band at the ridge (plus bandHwVar): 4 to 8 cm wide
+  bandHwVar: 0.02,
+  bandHw7: 0.075, // level 7: 15 cm wide
+  zoneY: 0.52, // scrape zone height centre, times the roof height (bumper / door crease)
+  zoneHalf: 0.125, // 25 cm high
+  zoneSoft: 0.04,
+  clusterFreq: 2.0, // clusters per metre along the car
+  clusterLo: 0.36,
+  clusterHi: 0.56,
+  lift: 1.22, // a scuff: the paint 22 percent lighter
+  liftAdd: 0.025,
+  scuffGrey: 0.45, // how far a scuff goes toward a dull grey of the paint's own brightness
+  primer: [0.34, 0.35, 0.37] as const,
+  metal: [0.55, 0.56, 0.58] as const,
+  chipCell: 0.025, // m
+  chipShare: 0.1,
+  chipR0: 0.0015, // m radius: 3 to 15 mm across
+  chipRVar: 0.006,
+  chipReach: 0.02, // chips only within 2 cm of a ridge
+  grimeMin: 0.16,
+  grimeMax: 0.44,
+  grimeReach: 0.25, // m, the grime is stronger toward a crease
+  sootMax: 0.72,
+  sootLen: 0.8, // m, level 7 soot fades over 80 cm from the struck end
+  wreckMax: 0.78,
+  wreckLen: 2.4,
+};
+const F = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+const V3 = (a: readonly number[]): string => `${F(a[0]!)}, ${F(a[1]!)}, ${F(a[2]!)}`;
+
 const GLSL_WEAR_DEFS = `
 #ifdef CAR_WEAR
 float cwH(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
@@ -40,23 +80,27 @@ float cwN(vec3 p){
   return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),mix(mix(e,g,f.x),mix(h,k,f.x),f.y),f.z);
 }
 float cwLevel(float k){ int i=int(k); vec4 v=carWear[1+i/4]; return v[i-(i/4)*4]; }
-// One anisotropic scratch layer. a = metres along the scratches, b = metres across, fb = pixel footprint across (m).
-// Lines of a cell row, each a run of short segments with tapered ends and a slight drift; coverage shrinks as a line goes sub-pixel.
-float cwScr(float a,float b,float freq,float len,float dens,float seed,float fb){
-  float bb=b*freq; float ci=floor(bb);
+// One layer of scrape lines. a = metres along the lines, b = across, fp = pixel footprint (m), dens = 0..1 share of the segments drawn.
+// Returns (outer scuff, inner primer core). Each segment runs 10 to 45 cm, tapers at both ends; a line is 1 to 4 mm wide, a cell of lines
+// is ${F(WK.spacing)} m. Beyond a pixel the size of the line spacing the lines blend to their mean coverage (no shimmer).
+vec2 cwStk(float a,float b,float slope,float seed,float dens,float fp){
+  float bb=(b+a*slope)/${F(WK.spacing)}; float ci=floor(bb);
   float h1=cwH2(vec2(ci,seed)); float h2=cwH2(vec2(ci+17.0,seed));
-  float aa=a/len+h1*13.1; float si=floor(aa); float u=aa-si;
+  float aa=a/${F(WK.segLen)}+h1*13.1; float si=floor(aa); float u=aa-si;
   float key=ci*1.7+si;
   float hs=cwH2(vec2(key,seed+3.0));
-  float off=0.25+0.5*h2+(h1-0.5)*0.12*(u-0.5)*len*freq;
-  float across=abs(fract(bb)-off);
-  float th=0.07+0.1*h1;
-  float wpx=max(fb*freq,1e-4);
-  float cov=clamp((th+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,th/wpx);
-  float st=cwH2(vec2(key,seed+9.0))*0.35;
-  float en=st+0.3+0.6*cwH2(vec2(key,seed+5.0));
-  float tap=smoothstep(st,st+0.18,u)*(1.0-smoothstep(en-0.25,en,u));
-  return cov*step(1.0-dens,hs)*tap;
+  float st=0.02+cwH2(vec2(key,seed+9.0))*0.3;
+  float en=min(st+0.3+0.6*cwH2(vec2(key,seed+5.0)),0.98);
+  float tap=smoothstep(st,st+0.22,u)*(1.0-smoothstep(en-0.25,en,u));
+  float hw=(${F(WK.lineHw)}+${F(WK.lineHwVar)}*h1)*tap;
+  float across=abs(fract(bb)-(0.25+0.5*h2))*${F(WK.spacing)};
+  float wpx=max(fp,1e-4);
+  float o=clamp((hw+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,hw/wpx);
+  float hi=hw*${F(WK.inner)};
+  float n=clamp((hi+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,hi/wpx);
+  float pr=step(hs,dens);
+  float amp=1.0-smoothstep(${F(WK.spacing * 0.4)},${F(WK.spacing * 1.4)},fp);
+  return mix(vec2(0.2,${F(0.2 * WK.inner)})*dens,vec2(o,n)*pr,amp);
 }
 #endif
 `;
@@ -71,21 +115,24 @@ fn cwN(p: vec3f) -> f32 {
   return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),mix(mix(e,g,f.x),mix(h,k,f.x),f.y),f.z);
 }
 fn cwLevel(k: f32) -> f32 { let i = i32(k); let v = uniforms.carWear[1+i/4]; return v[i-(i/4)*4]; }
-fn cwScr(a: f32, b: f32, freq: f32, len: f32, dens: f32, seed: f32, fb: f32) -> f32 {
-  let bb = b*freq; let ci = floor(bb);
+fn cwStk(a: f32, b: f32, slope: f32, seed: f32, dens: f32, fp: f32) -> vec2f {
+  let bb = (b+a*slope)/${F(WK.spacing)}; let ci = floor(bb);
   let h1 = cwH2(vec2f(ci,seed)); let h2 = cwH2(vec2f(ci+17.0,seed));
-  let aa = a/len+h1*13.1; let si = floor(aa); let u = aa-si;
+  let aa = a/${F(WK.segLen)}+h1*13.1; let si = floor(aa); let u = aa-si;
   let key = ci*1.7+si;
   let hs = cwH2(vec2f(key,seed+3.0));
-  let off = 0.25+0.5*h2+(h1-0.5)*0.12*(u-0.5)*len*freq;
-  let across = abs(fract(bb)-off);
-  let th = 0.07+0.1*h1;
-  let wpx = max(fb*freq,1e-4);
-  let cov = clamp((th+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,th/wpx);
-  let st = cwH2(vec2f(key,seed+9.0))*0.35;
-  let en = st+0.3+0.6*cwH2(vec2f(key,seed+5.0));
-  let tap = smoothstep(st,st+0.18,u)*(1.0-smoothstep(en-0.25,en,u));
-  return cov*step(1.0-dens,hs)*tap;
+  let st = 0.02+cwH2(vec2f(key,seed+9.0))*0.3;
+  let en = min(st+0.3+0.6*cwH2(vec2f(key,seed+5.0)),0.98);
+  let tap = smoothstep(st,st+0.22,u)*(1.0-smoothstep(en-0.25,en,u));
+  let hw = (${F(WK.lineHw)}+${F(WK.lineHwVar)}*h1)*tap;
+  let across = abs(fract(bb)-(0.25+0.5*h2))*${F(WK.spacing)};
+  let wpx = max(fp,1e-4);
+  let o = clamp((hw+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,hw/wpx);
+  let hi = hw*${F(WK.inner)};
+  let n = clamp((hi+0.5*wpx-across)/wpx,0.0,1.0)*min(1.0,hi/wpx);
+  let pr = select(0.0, 1.0, hs <= dens);
+  let amp = 1.0-smoothstep(${F(WK.spacing * 0.4)},${F(WK.spacing * 1.4)},fp);
+  return mix(vec2f(0.2,${F(0.2 * WK.inner)})*dens,vec2f(o,n)*pr,amp);
 }
 #endif
 `;
@@ -124,9 +171,8 @@ if (carWear[0].x > 0.5) {
   cwLv = max(cwLv, carWear[3].y * smoothstep(0.3, 0.8, -cwNo.y));
   float cwWr = carWear[0].y;
   if (cwLv > 0.04 || cwWr > 0.01) {
-    // ---- how near a fold line or a dent
+    // ---- distance to the nearest fold line or dent rim: the contact lines of the hit
     float cwDm = 9.0;
-    float cwDent = 0.0;
     for (int s = 0; s < 2; s++) {
       float sec = s == 0 ? cwI0 : cwI1;
       int base = 4 + int(sec) * 3;
@@ -135,11 +181,7 @@ if (carWear[0].x > 0.5) {
       cwDm = min(cwDm, abs(dot(carWear[base + 2].xyz, cwP) - carWear[base + 2].w));
       for (int j = 0; j < 2; j++) {
         vec4 dn = carWear[28 + int(sec) * 2 + j];
-        if (dn.w > 0.01) {
-          float r = length(cwP - dn.xyz);
-          float rim = (r - dn.w * 0.85) / (0.2 * dn.w + 0.02);
-          cwDent = max(cwDent, exp(-rim * rim) * 0.9 + (r < dn.w * 0.85 ? 0.12 : 0.0));
-        }
+        if (dn.w > 0.01) cwDm = min(cwDm, abs(length(cwP - dn.xyz) - dn.w * 0.85));
       }
     }
     if (cwRoof > 0.01) {
@@ -148,66 +190,75 @@ if (carWear[0].x > 0.5) {
         if (side) cwDm = min(cwDm, abs(dot(carWear[44 + j].xyz, cwP) - carWear[44 + j].w) + (1.0 - cwRoof) * 0.3);
       }
     }
-    float cwRid = clamp(max(exp(-(cwDm * cwDm) / 0.0072), cwDent), 0.0, 1.0);
-    // ---- scratches: in the plane the surface faces, along the direction of the hit (the flank: along the car; an end: fanning out from the struck corner)
+    float cwLf = cwN(cwP * 3.0 + 1.3);
+    float cwK1 = smoothstep(0.05, 1.0, cwLv);
+    float cwKp = smoothstep(1.8, 4.0, cwLv);
+    float cwKm = smoothstep(4.0, 6.2, cwLv);
+    float cwKg = smoothstep(2.0, 3.4, cwLv);
+    float cwK7 = smoothstep(5.8, 6.9, cwLv);
+    // ---- contact mask: a narrow band along the ridges (and dent rims), a scrape zone on the flank / end at bumper height
+    float cwHw = mix(${F(WK.bandHw)} + ${F(WK.bandHwVar)} * cwLf, ${F(WK.bandHw7)}, cwK7);
+    float cwRb = (1.0 - smoothstep(cwHw * 0.55, cwHw * 1.45, cwDm)) * cwK1;
     vec3 cwW = pow(abs(cwNo), vec3(4.0));
     cwW /= (cwW.x + cwW.y + cwW.z);
-    float cwHx = carWear[3].z;
-    float cwHz = carWear[3].w;
-    float cwL1 = 0.0; float cwL2 = 0.0; float cwL3 = 0.0; float cwWs = 0.0; float cwSn = 0.0;
-    float cwK2 = smoothstep(1.4, 2.6, cwLv);
-    float cwK3 = smoothstep(3.3, 4.6, cwLv);
+    float cwDens = mix(0.7, 1.0, clamp((cwLv - 1.0) / 6.0, 0.0, 1.0));
+    float cwOA = 0.0; float cwOB = 0.0; float cwIA = 0.0; float cwIB = 0.0; float cwWs = 0.0;
     for (int pl = 0; pl < 3; pl++) {
-      float w = pl == 0 ? cwW.x : (pl == 1 ? cwW.y : cwW.z);
+      float w = pl == 0 ? cwW.x : (pl == 1 ? cwW.z : cwW.y);
       if (w > 0.15) {
-        float a; float b; float fb = cwFp;
-        if (pl == 0) { a = cwP.z; b = cwP.y - 0.05 * cwP.z; }
-        else if (pl == 1) { float dz = max(abs(cwP.z - cwHz), 0.3); a = dz; b = 1.4 * (cwP.x - cwHx) / dz; fb = cwFp * 1.4 / dz; }
-        else { vec2 dd = vec2(cwP.x - cwHx, cwP.y - 0.12); a = length(dd); b = 1.4 * atan(dd.x, dd.y); fb = cwFp * 1.4 / max(a, 0.2); }
-        float pm = smoothstep(0.3, 0.7, cwN(vec3(a * 6.0, b * 6.0, 3.7)));
-        float pm2 = smoothstep(0.35, 0.75, cwN(vec3(a * 9.0, b * 9.0, 8.1)));
-        cwL1 += w * pm * cwScr(a, b, 34.0, 0.16, 0.34, 1.0, fb);
-        cwL2 += w * pm2 * cwScr(a, b + 0.37, 71.0, 0.07, 0.3, 5.0, fb);
-        if (cwK2 > 0.01) cwL3 += w * pm * cwScr(a, b + 0.11, 24.0, 0.22, 0.3, 9.0, fb);
-        if (cwK3 > 0.01) cwSn += w * (cwN(vec3(a * 8.0, b * 36.0, 1.7)) * 0.6 + cwN(vec3(a * 21.0, b * 90.0, 5.3)) * 0.4);
+        float a = pl == 1 ? cwP.x : cwP.z;
+        float b = pl == 2 ? cwP.x : cwP.y;
+        float zone = 0.0;
+        if (pl < 2) {
+          float zc = ${F(WK.zoneY)} * carWear[0].w + 0.04 * (cwN(vec3(a * 1.3, 0.5, 6.1)) - 0.5);
+          zone = 1.0 - smoothstep(${F(WK.zoneHalf)}, ${F(WK.zoneHalf + WK.zoneSoft)}, abs(b - zc));
+        }
+        float cl = smoothstep(${F(WK.clusterLo)} - 0.12 * cwKm, ${F(WK.clusterHi)} - 0.12 * cwKm, cwN(vec3(a * ${F(WK.clusterFreq)}, b * ${F(WK.clusterFreq * 0.8)}, 2.3 + float(pl))));
+        float mask = max(zone * cl, cwRb) * cwK1;
+        float wv = ${F(WK.wave)} * (cwN(vec3(a * 1.7, 0.5, 4.1 + float(pl))) - 0.5);
+        vec2 sA = cwStk(a, b + wv, ${F(WK.slopeA)}, 1.0 + float(pl), cwDens * mask, cwFp);
+        vec2 sB = cwStk(a, b + wv + 0.003, ${F(WK.slopeB)}, 7.0 + float(pl), cwDens * mask * 0.9, cwFp);
+        cwOA += w * sA.x; cwIA += w * sA.y; cwOB += w * sB.x; cwIB += w * sB.y;
         cwWs += w;
       }
     }
     cwWs = max(cwWs, 0.001);
-    float cwAmp = 1.0 - smoothstep(0.012, 0.03, cwFp);
-    cwL1 = mix(0.05, cwL1 / cwWs, cwAmp);
-    cwL2 = mix(0.03, cwL2 / cwWs, cwAmp);
-    cwL3 = mix(0.03, cwL3 / cwWs, cwAmp);
-    cwSn = cwSn / cwWs;
-    // ---- levels
-    float cwK1 = smoothstep(0.05, 1.0, cwLv);
-    float cwK4 = smoothstep(5.8, 6.9, cwLv);
+    cwOA /= cwWs; cwOB /= cwWs; cwIA /= cwWs; cwIB /= cwWs;
+    float cwScuff = clamp(max(cwOA, cwOB) + cwRb * 0.12, 0.0, 1.0);
+    float cwIn = clamp(max(cwIA, cwIB) * cwKp * mix(1.6, 3.4, clamp((cwLv - 3.0) / 3.0, 0.0, 1.0)), 0.0, 1.0);
+    float cwMetal = clamp(cwIA * cwIB * 6.0 * cwKm + cwKm * cwIn * (1.0 - smoothstep(0.0, cwHw * 0.5, cwDm)) + cwK7 * cwIn * 0.45, 0.0, 1.0);
     vec3 cwAlb = surfaceAlbedo;
-    cwAlb = mix(cwAlb, vec3(0.46, 0.47, 0.49), clamp(cwL1 * cwK1 * (0.55 + 0.9 * cwRid * cwK2), 0.0, 0.85));
-    cwAlb = mix(cwAlb, vec3(0.5, 0.51, 0.53), clamp(cwL2 * cwK1 * 0.4, 0.0, 0.5));
-    float cwPrimer = clamp(cwL3 * cwK2 * (0.25 + 0.9 * cwRid) * 1.3, 0.0, 0.92);
-    float cwBand = cwK3 * cwRid * cwSn * 0.8;
-    float cwPr2 = smoothstep(0.3, 0.42, cwBand);
-    float cwBare = smoothstep(0.5, 0.58, cwBand);
-    float cwChip = smoothstep(0.74, 0.8, cwN(cwP * 70.0 + 7.0)) * cwK3 * (0.1 + 0.9 * cwRid) * (1.0 - smoothstep(0.008, 0.02, cwFp));
-    cwBare = max(cwBare, cwChip);
-    cwPrimer = max(cwPrimer, cwPr2);
-    vec3 cwPrimerCol = vec3(0.17, 0.175, 0.19);
-    vec3 cwMetal = vec3(0.42, 0.43, 0.45);
-    cwAlb = mix(cwAlb, cwPrimerCol, cwPrimer * 0.9);
-    float cwDull = cwK3 * 0.8;
-    cwAlb = mix(cwAlb, cwAlb * 0.82 + vec3(0.05), cwDull * 0.5 * (0.5 + 0.5 * cwN(cwP * 5.0)));
-    cwAlb = mix(cwAlb, cwMetal * (0.8 + 0.4 * cwN(cwP * 40.0)), cwBare);
-    float cwPat = cwSn * 0.55 + cwN(cwP * 7.0) * 0.45;
-    float cwBare7 = cwK4 * smoothstep(0.6, 0.68, cwPat + 0.1 * (cwLv - 6.5)) * (0.3 + 0.7 * cwRid);
-    cwAlb = mix(cwAlb, cwMetal * (0.75 + 0.5 * cwN(cwP * 33.0)), cwBare7);
-    float cwSoot = cwK4 * smoothstep(0.3, 0.75, cwN(cwP * 3.5 + 2.0) * 0.7 + cwN(cwP * 11.0) * 0.3 + 0.2);
-    cwSoot = max(cwSoot, cwWr * (0.55 + 0.45 * cwN(cwP * 5.0 + 4.0)));
-    cwAlb *= 1.0 - 0.9 * cwSoot;
+    cwAlb = mix(cwAlb, mix(cwAlb * ${F(WK.lift)} + vec3(${F(WK.liftAdd)}), vec3(dot(cwAlb, vec3(0.3, 0.59, 0.11)) * ${F(WK.lift)} + 0.06), ${F(WK.scuffGrey)}), cwScuff * 0.9);
+    cwAlb = mix(cwAlb, vec3(${V3(WK.primer)}), cwIn * (1.0 - cwMetal));
+    cwAlb = mix(cwAlb, vec3(${V3(WK.metal)}) * (0.85 + 0.3 * cwN(cwP * 60.0)), cwMetal);
+    // ---- chips: a few, only within 2 cm of a ridge
+    vec3 cwCc = cwP / ${F(WK.chipCell)};
+    vec3 cwCi = floor(cwCc);
+    vec3 cwCtr = cwCi + vec3(cwH(cwCi + 7.7), cwH(cwCi + 9.9), cwH(cwCi + 1.3));
+    float cwCr = ${F(WK.chipR0)} + ${F(WK.chipRVar)} * cwH(cwCi + 5.5);
+    float cwCd = length(cwCc - cwCtr) * ${F(WK.chipCell)};
+    float cwChip = step(cwH(cwCi + 3.1), ${F(WK.chipShare)}) * (1.0 - smoothstep(cwCr - 0.5 * cwFp, cwCr + 0.5 * cwFp, cwCd));
+    cwChip *= (1.0 - smoothstep(${F(WK.chipReach * 0.5)}, ${F(WK.chipReach)}, cwDm)) * cwKp * (1.0 - smoothstep(0.004, 0.012, cwFp));
+    cwAlb = mix(cwAlb, vec3(${V3(WK.primer)}), cwChip);
+    cwAlb = mix(cwAlb, vec3(${V3(WK.metal)}), cwChip * (1.0 - smoothstep(cwCr * 0.3, cwCr * 0.6, cwCd)) * cwKm);
+    // ---- grime: smooth darkening and desaturation from level 3, stronger toward the creases
+    float cwG = cwKg * mix(${F(WK.grimeMin)}, ${F(WK.grimeMax)}, clamp((cwLv - 3.0) / 4.0, 0.0, 1.0));
+    float cwNear = exp(-(cwDm * cwDm) / ${F(WK.grimeReach * WK.grimeReach)});
+    cwG = clamp(cwG * (0.55 + 0.45 * cwN(cwP * 1.8 + 3.0)) * (1.0 + 1.0 * cwNear), 0.0, 0.5);
+    float cwLum = dot(cwAlb, vec3(0.3, 0.59, 0.11));
+    cwAlb = mix(cwAlb, vec3(cwLum), cwG * 0.7);
+    cwAlb = cwAlb * (1.0 - cwG) + vec3(0.03) * cwG;
+    // ---- soot (level 7) and the burnt wreck: smooth clouds fading from the struck end
+    float cwCloud = cwN(cwP * 2.2 + 5.0) * 0.6 + cwN(cwP * 6.0) * 0.4;
+    float cwU = max(abs(cwP.z - carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.5;
+    float cwEnd = 1.0 - smoothstep(0.0, ${F(WK.sootLen)}, cwU);
+    float cwSootV = cwK7 * ${F(WK.sootMax)} * (0.3 + 0.7 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.6);
+    float cwWreck = cwWr * ${F(WK.wreckMax)} * (0.4 + 0.6 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
+    float cwSoot = clamp(max(cwSootV, cwWreck), 0.0, 0.85);
+    cwAlb *= 1.0 - cwSoot;
     surfaceAlbedo = max(cwAlb, vec3(0.0));
-    float cwBareAll = max(cwBare, cwBare7);
-    cwKClear = 1.0 - clamp(0.95 * cwBareAll + 0.8 * cwPrimer + 0.6 * cwDull + 0.9 * cwSoot, 0.0, 0.97);
-    cwKBase = 1.0 - clamp(0.6 * cwPrimer + 0.5 * cwSoot + 0.3 * cwDull, 0.0, 0.8);
+    cwKClear = 1.0 - clamp(0.6 * cwScuff + 0.9 * cwIn + 0.95 * cwMetal + 0.5 * cwG + 0.8 * cwSoot, 0.0, 0.97);
+    cwKBase = 1.0 - clamp(0.5 * cwIn + 0.4 * cwG + 0.5 * cwSoot, 0.0, 0.8);
   }
 }
 #endif
@@ -235,7 +286,6 @@ if (uniforms.carWear[0].x > 0.5) {
   let cwWr = uniforms.carWear[0].y;
   if (cwLv > 0.04 || cwWr > 0.01) {
     var cwDm = 9.0;
-    var cwDent = 0.0;
     for (var s = 0; s < 2; s = s + 1) {
       let sec = select(cwI1, cwI0, s == 0);
       let base = 4 + i32(sec) * 3;
@@ -244,11 +294,7 @@ if (uniforms.carWear[0].x > 0.5) {
       cwDm = min(cwDm, abs(dot(uniforms.carWear[base + 2].xyz, cwP) - uniforms.carWear[base + 2].w));
       for (var j = 0; j < 2; j = j + 1) {
         let dn = uniforms.carWear[28 + i32(sec) * 2 + j];
-        if (dn.w > 0.01) {
-          let r = length(cwP - dn.xyz);
-          let rim = (r - dn.w * 0.85) / (0.2 * dn.w + 0.02);
-          cwDent = max(cwDent, exp(-rim * rim) * 0.9 + select(0.0, 0.12, r < dn.w * 0.85));
-        }
+        if (dn.w > 0.01) { cwDm = min(cwDm, abs(length(cwP - dn.xyz) - dn.w * 0.85)); }
       }
     }
     if (cwRoof > 0.01) {
@@ -257,64 +303,71 @@ if (uniforms.carWear[0].x > 0.5) {
         if (side) { cwDm = min(cwDm, abs(dot(uniforms.carWear[44 + j].xyz, cwP) - uniforms.carWear[44 + j].w) + (1.0 - cwRoof) * 0.3); }
       }
     }
-    let cwRid = clamp(max(exp(-(cwDm * cwDm) / 0.0072), cwDent), 0.0, 1.0);
+    let cwLf = cwN(cwP * 3.0 + 1.3);
+    let cwK1 = smoothstep(0.05, 1.0, cwLv);
+    let cwKp = smoothstep(1.8, 4.0, cwLv);
+    let cwKm = smoothstep(4.0, 6.2, cwLv);
+    let cwKg = smoothstep(2.0, 3.4, cwLv);
+    let cwK7 = smoothstep(5.8, 6.9, cwLv);
+    let cwHw = mix(${F(WK.bandHw)} + ${F(WK.bandHwVar)} * cwLf, ${F(WK.bandHw7)}, cwK7);
+    let cwRb = (1.0 - smoothstep(cwHw * 0.55, cwHw * 1.45, cwDm)) * cwK1;
     var cwW = pow(abs(cwNo), vec3f(4.0));
     cwW = cwW / (cwW.x + cwW.y + cwW.z);
-    let cwHx = uniforms.carWear[3].z;
-    let cwHz = uniforms.carWear[3].w;
-    var cwL1 = 0.0; var cwL2 = 0.0; var cwL3 = 0.0; var cwWs = 0.0; var cwSn = 0.0;
-    let cwK2 = smoothstep(1.4, 2.6, cwLv);
-    let cwK3 = smoothstep(3.3, 4.6, cwLv);
+    let cwDens = mix(0.7, 1.0, clamp((cwLv - 1.0) / 6.0, 0.0, 1.0));
+    var cwOA = 0.0; var cwOB = 0.0; var cwIA = 0.0; var cwIB = 0.0; var cwWs = 0.0;
     for (var pl = 0; pl < 3; pl = pl + 1) {
-      let w = select(select(cwW.z, cwW.y, pl == 1), cwW.x, pl == 0);
+      let w = select(select(cwW.y, cwW.z, pl == 1), cwW.x, pl == 0);
       if (w > 0.15) {
-        var a = 0.0; var b = 0.0; var fb = cwFp;
-        if (pl == 0) { a = cwP.z; b = cwP.y - 0.05 * cwP.z; }
-        else if (pl == 1) { let dz = max(abs(cwP.z - cwHz), 0.3); a = dz; b = 1.4 * (cwP.x - cwHx) / dz; fb = cwFp * 1.4 / dz; }
-        else { let dd = vec2f(cwP.x - cwHx, cwP.y - 0.12); a = length(dd); b = 1.4 * atan2(dd.x, dd.y); fb = cwFp * 1.4 / max(a, 0.2); }
-        let pm = smoothstep(0.3, 0.7, cwN(vec3f(a * 6.0, b * 6.0, 3.7)));
-        let pm2 = smoothstep(0.35, 0.75, cwN(vec3f(a * 9.0, b * 9.0, 8.1)));
-        cwL1 = cwL1 + w * pm * cwScr(a, b, 34.0, 0.16, 0.34, 1.0, fb);
-        cwL2 = cwL2 + w * pm2 * cwScr(a, b + 0.37, 71.0, 0.07, 0.3, 5.0, fb);
-        if (cwK2 > 0.01) { cwL3 = cwL3 + w * pm * cwScr(a, b + 0.11, 24.0, 0.22, 0.3, 9.0, fb); }
-        if (cwK3 > 0.01) { cwSn = cwSn + w * (cwN(vec3f(a * 8.0, b * 36.0, 1.7)) * 0.6 + cwN(vec3f(a * 21.0, b * 90.0, 5.3)) * 0.4); }
+        let a = select(cwP.z, cwP.x, pl == 1);
+        let b = select(cwP.y, cwP.x, pl == 2);
+        var zone = 0.0;
+        if (pl < 2) {
+          let zc = ${F(WK.zoneY)} * uniforms.carWear[0].w + 0.04 * (cwN(vec3f(a * 1.3, 0.5, 6.1)) - 0.5);
+          zone = 1.0 - smoothstep(${F(WK.zoneHalf)}, ${F(WK.zoneHalf + WK.zoneSoft)}, abs(b - zc));
+        }
+        let cl = smoothstep(${F(WK.clusterLo)} - 0.12 * cwKm, ${F(WK.clusterHi)} - 0.12 * cwKm, cwN(vec3f(a * ${F(WK.clusterFreq)}, b * ${F(WK.clusterFreq * 0.8)}, 2.3 + f32(pl))));
+        let mask = max(zone * cl, cwRb) * cwK1;
+        let wv = ${F(WK.wave)} * (cwN(vec3f(a * 1.7, 0.5, 4.1 + f32(pl))) - 0.5);
+        let sA = cwStk(a, b + wv, ${F(WK.slopeA)}, 1.0 + f32(pl), cwDens * mask, cwFp);
+        let sB = cwStk(a, b + wv + 0.003, ${F(WK.slopeB)}, 7.0 + f32(pl), cwDens * mask * 0.9, cwFp);
+        cwOA = cwOA + w * sA.x; cwIA = cwIA + w * sA.y; cwOB = cwOB + w * sB.x; cwIB = cwIB + w * sB.y;
         cwWs = cwWs + w;
       }
     }
     cwWs = max(cwWs, 0.001);
-    let cwAmp = 1.0 - smoothstep(0.012, 0.03, cwFp);
-    cwL1 = mix(0.05, cwL1 / cwWs, cwAmp);
-    cwL2 = mix(0.03, cwL2 / cwWs, cwAmp);
-    cwL3 = mix(0.03, cwL3 / cwWs, cwAmp);
-    cwSn = cwSn / cwWs;
-    let cwK1 = smoothstep(0.05, 1.0, cwLv);
-    let cwK4 = smoothstep(5.8, 6.9, cwLv);
+    cwOA = cwOA / cwWs; cwOB = cwOB / cwWs; cwIA = cwIA / cwWs; cwIB = cwIB / cwWs;
+    let cwScuff = clamp(max(cwOA, cwOB) + cwRb * 0.12, 0.0, 1.0);
+    let cwIn = clamp(max(cwIA, cwIB) * cwKp * mix(1.6, 3.4, clamp((cwLv - 3.0) / 3.0, 0.0, 1.0)), 0.0, 1.0);
+    let cwMetal = clamp(cwIA * cwIB * 6.0 * cwKm + cwKm * cwIn * (1.0 - smoothstep(0.0, cwHw * 0.5, cwDm)) + cwK7 * cwIn * 0.45, 0.0, 1.0);
     var cwAlb = surfaceAlbedo;
-    cwAlb = mix(cwAlb, vec3f(0.46, 0.47, 0.49), clamp(cwL1 * cwK1 * (0.55 + 0.9 * cwRid * cwK2), 0.0, 0.85));
-    cwAlb = mix(cwAlb, vec3f(0.5, 0.51, 0.53), clamp(cwL2 * cwK1 * 0.4, 0.0, 0.5));
-    var cwPrimer = clamp(cwL3 * cwK2 * (0.25 + 0.9 * cwRid) * 1.3, 0.0, 0.92);
-    let cwBand = cwK3 * cwRid * cwSn * 0.8;
-    let cwPr2 = smoothstep(0.3, 0.42, cwBand);
-    var cwBare = smoothstep(0.5, 0.58, cwBand);
-    let cwChip = smoothstep(0.74, 0.8, cwN(cwP * 70.0 + 7.0)) * cwK3 * (0.1 + 0.9 * cwRid) * (1.0 - smoothstep(0.008, 0.02, cwFp));
-    cwBare = max(cwBare, cwChip);
-    cwPrimer = max(cwPrimer, cwPr2);
-    let cwPrimerCol = vec3f(0.17, 0.175, 0.19);
-    let cwMetal = vec3f(0.42, 0.43, 0.45);
-    cwAlb = mix(cwAlb, cwPrimerCol, cwPrimer * 0.9);
-    let cwDull = cwK3 * 0.8;
-    cwAlb = mix(cwAlb, cwAlb * 0.82 + vec3f(0.05), cwDull * 0.5 * (0.5 + 0.5 * cwN(cwP * 5.0)));
-    cwAlb = mix(cwAlb, cwMetal * (0.8 + 0.4 * cwN(cwP * 40.0)), cwBare);
-    let cwPat = cwSn * 0.55 + cwN(cwP * 7.0) * 0.45;
-    let cwBare7 = cwK4 * smoothstep(0.6, 0.68, cwPat + 0.1 * (cwLv - 6.5)) * (0.3 + 0.7 * cwRid);
-    cwAlb = mix(cwAlb, cwMetal * (0.75 + 0.5 * cwN(cwP * 33.0)), cwBare7);
-    var cwSoot = cwK4 * smoothstep(0.3, 0.75, cwN(cwP * 3.5 + 2.0) * 0.7 + cwN(cwP * 11.0) * 0.3 + 0.2);
-    cwSoot = max(cwSoot, cwWr * (0.55 + 0.45 * cwN(cwP * 5.0 + 4.0)));
-    cwAlb = cwAlb * (1.0 - 0.9 * cwSoot);
+    cwAlb = mix(cwAlb, mix(cwAlb * ${F(WK.lift)} + vec3f(${F(WK.liftAdd)}), vec3f(dot(cwAlb, vec3f(0.3, 0.59, 0.11)) * ${F(WK.lift)} + 0.06), ${F(WK.scuffGrey)}), cwScuff * 0.9);
+    cwAlb = mix(cwAlb, vec3f(${V3(WK.primer)}), cwIn * (1.0 - cwMetal));
+    cwAlb = mix(cwAlb, vec3f(${V3(WK.metal)}) * (0.85 + 0.3 * cwN(cwP * 60.0)), cwMetal);
+    let cwCc = cwP / ${F(WK.chipCell)};
+    let cwCi = floor(cwCc);
+    let cwCtr = cwCi + vec3f(cwH(cwCi + 7.7), cwH(cwCi + 9.9), cwH(cwCi + 1.3));
+    let cwCr = ${F(WK.chipR0)} + ${F(WK.chipRVar)} * cwH(cwCi + 5.5);
+    let cwCd = length(cwCc - cwCtr) * ${F(WK.chipCell)};
+    var cwChip = select(0.0, 1.0, cwH(cwCi + 3.1) <= ${F(WK.chipShare)}) * (1.0 - smoothstep(cwCr - 0.5 * cwFp, cwCr + 0.5 * cwFp, cwCd));
+    cwChip = cwChip * (1.0 - smoothstep(${F(WK.chipReach * 0.5)}, ${F(WK.chipReach)}, cwDm)) * cwKp * (1.0 - smoothstep(0.004, 0.012, cwFp));
+    cwAlb = mix(cwAlb, vec3f(${V3(WK.primer)}), cwChip);
+    cwAlb = mix(cwAlb, vec3f(${V3(WK.metal)}), cwChip * (1.0 - smoothstep(cwCr * 0.3, cwCr * 0.6, cwCd)) * cwKm);
+    var cwG = cwKg * mix(${F(WK.grimeMin)}, ${F(WK.grimeMax)}, clamp((cwLv - 3.0) / 4.0, 0.0, 1.0));
+    let cwNear = exp(-(cwDm * cwDm) / ${F(WK.grimeReach * WK.grimeReach)});
+    cwG = clamp(cwG * (0.55 + 0.45 * cwN(cwP * 1.8 + 3.0)) * (1.0 + 1.0 * cwNear), 0.0, 0.5);
+    let cwLum = dot(cwAlb, vec3f(0.3, 0.59, 0.11));
+    cwAlb = mix(cwAlb, vec3f(cwLum), cwG * 0.7);
+    cwAlb = cwAlb * (1.0 - cwG) + vec3f(0.03) * cwG;
+    let cwCloud = cwN(cwP * 2.2 + 5.0) * 0.6 + cwN(cwP * 6.0) * 0.4;
+    let cwU = max(abs(cwP.z - uniforms.carWear[3].w) - 1.4, 0.0) + (cwCloud - 0.5) * 0.5;
+    let cwEnd = 1.0 - smoothstep(0.0, ${F(WK.sootLen)}, cwU);
+    let cwSootV = cwK7 * ${F(WK.sootMax)} * (0.3 + 0.7 * cwCloud) * max(cwEnd, (1.0 - smoothstep(0.0, 0.35, cwDm)) * 0.6);
+    let cwWreck = cwWr * ${F(WK.wreckMax)} * (0.4 + 0.6 * cwCloud) * (0.35 + 0.65 * (1.0 - smoothstep(0.0, ${F(WK.wreckLen)}, cwU)));
+    let cwSoot = clamp(max(cwSootV, cwWreck), 0.0, 0.85);
+    cwAlb = cwAlb * (1.0 - cwSoot);
     surfaceAlbedo = max(cwAlb, vec3f(0.0));
-    let cwBareAll = max(cwBare, cwBare7);
-    cwKClear = 1.0 - clamp(0.95 * cwBareAll + 0.8 * cwPrimer + 0.6 * cwDull + 0.9 * cwSoot, 0.0, 0.97);
-    cwKBase = 1.0 - clamp(0.6 * cwPrimer + 0.5 * cwSoot + 0.3 * cwDull, 0.0, 0.8);
+    cwKClear = 1.0 - clamp(0.6 * cwScuff + 0.9 * cwIn + 0.95 * cwMetal + 0.5 * cwG + 0.8 * cwSoot, 0.0, 0.97);
+    cwKBase = 1.0 - clamp(0.5 * cwIn + 0.4 * cwG + 0.5 * cwSoot, 0.0, 0.8);
   }
 }
 #endif

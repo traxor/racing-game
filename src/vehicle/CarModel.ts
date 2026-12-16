@@ -606,6 +606,11 @@ function makeSurface(
 ): SurfaceView {
   const key = `${classId}/${geo.mode}`;
   let profile = WEAR_PROFILES.get(key) ?? null;
+  // Built with the car (the load, before raceReady), once per class: a first hit never builds anything.
+  if (!profile && geo.mode === "dense" && paintPlugin) {
+    profile = buildWearProfile(geo.meshes, classId, geo.mode);
+    WEAR_PROFILES.set(key, profile);
+  }
   const wearBuf = new Float32Array(WEAR_FLOATS);
   const levels = new Array<number>(10).fill(0);
   const lamps: LampState[] = [0, 0, 0, 0];
