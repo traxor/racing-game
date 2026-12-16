@@ -66,6 +66,7 @@ export class RouteChooser {
       const b = branches[k]!;
       const inWindow = lap >= b.from - R.decideM && lap < b.from;
       if (inWindow) {
+        const wasDecided = this.decided[k] === true;
         if (!this.decided[k]) {
           this.decided[k] = true;
           const t = this.lapTimes(track, aLat);
@@ -75,8 +76,10 @@ export class RouteChooser {
           this.piece = cost < 0 && !closed?.has(b.piece) ? b.piece : 0;
         } else if (this.piece === b.piece && closed?.has(b.piece)) this.piece = 0;
         // a crane's container blocks a lane: the route that is open when the bot gets there wins (the map keeps one lane open). Asked again
-        // every tick up to the fork, with the speed the bot has now, so a queue that slows it moves it to the lane that is open by then
-        if (closedAt && b.from - lap > R.commitM) {
+        // every tick up to `lateM` before the fork (the lane change is still drivable then: the speed profile of the other route brakes for
+        // its entry), with the speed the bot has now, so a queue that slows it moves it to the lane that is open by then. v32 WP4: the
+        // closure also overrides the first decision of a bot put down inside the old commit window, and the window runs to `lateM`.
+        if (closedAt && (b.from - lap > R.lateM || !wasDecided)) {
           const aheadS = Math.max(0, b.from + R.entryAheadM - lap) / Math.max(speed, R.arriveSpeedMs);
           // 2 = the container is in the lane when the bot arrives, 1 = it comes into it a little later (a slower arrival), 0 = open
           const rank = (p: number): number =>

@@ -4,7 +4,7 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v31, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v32, `docs/PLAN-v*.md`) are done:
 - **UI v30 (`docs/PLAN-v30-ui.md`):** name **Lane War: Hostile Overtake** (`ui/theme.ts` `GAME_NAME` / `GAME_TAGLINE`; earlier pick Tyre Fire); self-hosted OFL fonts (`public/assets/fonts/`: Saira Stencil One display,
   Saira Condensed UI), tokens `--tf-*` in `src/ui/theme.css` mirrored for Babylon GUI in `src/ui/theme.ts` (the HUD loads the
   faces before it is built: `ui/hud/hudFontReady.ts`). Single player and the online lobby are ONE race-setup screen
@@ -16,6 +16,15 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   track voting (additive protocol: `chat` / `chatHistory`, `vote`, `LobbyPlayer.vote`; `server/chat.ts` cleaning, rate limit,
   history; netsim `chatNet`, `voteNet`); a local chat mute per player (row menu, by id and name: kept over a rejoin, `ChatFeed.syncMuted`). Online results return to the lobby by themselves after `TUNING.race.resultsToLobbySeconds` (8 s). Debug fixtures `?debug&uifixture=<name>` (`ui/menu/uiFixtures.ts`) and the screenshot
   harness `npm run ui-shots` (needs `npm run dev`; `scripts/ui-shots.mjs`, playwright-core, SwiftShader WebGL).
+- **Bot brains v32 (`docs/PLAN-v32-bot-brains.md`, `docs/AI.md` "v32: blocked roads"):** bots plan a path round what stands on the
+  road (`ai/Obstructions.ts` + `ai/Corridor.ts`, called from `Tactics.planCorridor`: clear / squeeze / shut), plan their unstuck
+  (`ai/Escape.ts`: reverse + forward arc on the hazard grid, blocker memory, standing cars as discs; a moving car within 15 m keeps
+  the old fixed reverse), change lane up to 30 m before a fork when a crane shuts theirs and back out to the fork when a box lands
+  ahead (`ai/routes.ts`, `TUNING.ai.route.lateM`), slow for a flood that a phase starts mid-race (`ai/floodCap.ts`), and pick the
+  other pass side when the line swings across the road (`swingSideM`). `RaceManager.isAhead`: a car that runs wide past the finish
+  line is now flagged missed. Measurement probe `scripts/probes/aiBlocked.ts` (baseline `docs/bot-baseline-v32.json`; pack sums
+  need 72+ races to compare), `aiCrossQueue.ts`, `aiDodge.ts`. Checks: `unit:` corridor / escape suites, `ai:` parked car, two
+  parked cars, car across the lane, backs out, crane, flood, slow car.
 - **Maps v31 (`docs/PLAN-v31-maps.md`): live hazards and long laps.** Six more menu maps and the systems behind them:
   - **World events** (`MapDefinition.events`: `TrainEventSpec`, `AircraftEventSpec`, `BasculeEventSpec`, `CraneEventSpec`): a pure
     schedule from the world seed and the tick (`race/worldEventMath.ts`: period, jitter, warning and occupied windows), run by

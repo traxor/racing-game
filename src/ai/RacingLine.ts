@@ -7,6 +7,8 @@ import { TUNING } from "../config/tuning";
 import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import type { TrackLayout } from "../track/TrackLayout";
+import { VIEW_PIECE } from "../track/routeViews";
+import { closureKey } from "../race/CoursePhases";
 import { rampPlan, wpIndex } from "./Ramps";
 import type { LineRamp } from "./Ramps";
 
@@ -61,7 +63,11 @@ export function* racingLineGen(track: TrackLayout, shared?: Map<string, unknown>
   let line = lines.get(track);
   if (line) return line;
   // another Track of the same map (menu backdrop -> race, a restart) already solved the same problem
-  const key = `racingLine:${track.mapId}:${track.dummySpots.length}:${track.rainWetness ?? 0}`;
+  // a route view (track/routeViews.ts) shares its base track's map id: the route piece and the closed lanes are part of the problem, so they are part
+  // of the key (without them every view got the main road's line in the browser, where `shared` exists: bots chose a lane and drove the other)
+  const piece = ((track as unknown as Record<symbol, unknown>)[VIEW_PIECE] as number | undefined) ?? 0;
+  const closed = track.laneClosures && track.laneClosures.length > 0 ? closureKey(track.laneClosures) : "";
+  const key = `racingLine:${track.mapId}:${track.dummySpots.length}:${track.rainWetness ?? 0}:${piece}:${closed}`;
   line = shared?.get(key) as RacingLine | undefined;
   if (!line) {
     line = yield* computeRacingLineGen(track);
@@ -136,7 +142,13 @@ interface Band {
  * within +-maxStep, and applied; repeated until the largest change is under `tolerance` metres or `rounds`.
  * The cost is sum_j kappa_j^2 + beta * (path length / h). Deterministic: fixed counts and thresholds.
  */
-function* refineExact(o: Float64Array<ArrayBuffer>, band: Band, beta: number, rounds: number, relax: number): Sliced<void> {
+function* refineExact(
+  o: Float64Array<ArrayBuffer>,
+  band: Band,
+  beta: number,
+  rounds: number,
+  relax: number,
+): Sliced<void> {
   const cfg = TUNING.ai.line;
   const { cx, cz, nx, nz, lo: blo, hi: bhi, h } = band;
   const n = o.length;
@@ -424,7 +436,8 @@ export function* computeRacingLineGen(track: TrackLayout): Sliced<RacingLine> {
       const open = cfg.dummyOpen * Math.max(0, c.from - d, d - c.to);
       const rightRoom = lim[i]! - c.lateralTo;
       const leftRoom = c.lateralFrom + lim[i]!;
-      if (rightRoom >= leftRoom) lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, c.lateralTo + TUNING.phases.lineClearM - open));
+      if (rightRoom >= leftRoom)
+        lo[i] = Math.min(hi[i]!, Math.max(lo[i]!, c.lateralTo + TUNING.phases.lineClearM - open));
       else hi[i] = Math.max(lo[i]!, Math.min(hi[i]!, c.lateralFrom - TUNING.phases.lineClearM + open));
     }
   }

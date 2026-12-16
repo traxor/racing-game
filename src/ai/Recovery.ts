@@ -21,6 +21,8 @@ import { maxSteerAngle } from "./Controller";
 import type { DriveMods } from "./Controller";
 import type { HazardGrid } from "./Hazards";
 import { hazardGrid } from "./Hazards";
+import { EscapePlanner } from "./Escape";
+import type { EscapeCar } from "./Escape";
 import { lineIndexAhead, racingLine } from "./RacingLine";
 import type { BotRaceView } from "./types";
 
@@ -105,6 +107,15 @@ export interface RecoverySense {
   trafficBusy: boolean;
   /** Held at a standstill right behind a stopped car (too close to turn round it): 0 = no, else the side to pass on (+1 right). */
   boxedIn: number;
+  /** v32: the planned escape drives the unstuck legs (Recovery sets it); false = the old fixed reverse for `reverseSeconds`. */
+  escapePlanned: boolean;
+  /** The planned escape says the reverse leg is done (a way out is clear, or no more room) / the way out is driven. */
+  escapeRevDone: boolean;
+  escapeFwdDone: boolean;
+  /** v32 WP4: set by the driver each tick: stopped in a lane a crane has shut, the other lane is open. */
+  rerouteWanted: boolean;
+  /** v32 WP4: the unstuck is a reroute (back out of a lane a crane has shut to the fork, then take the other lane). */
+  rerouting: boolean;
   x: number;
   z: number;
 }
@@ -132,6 +143,11 @@ export function newSense(): RecoverySense {
     wantSteer: 0,
     trafficBusy: false,
     boxedIn: 0,
+    escapePlanned: false,
+    escapeRevDone: false,
+    escapeFwdDone: false,
+    rerouting: false,
+    rerouteWanted: false,
     x: 0,
     z: 0,
   };
@@ -159,6 +175,8 @@ export class RecoveryMachine {
     water: 0,
   };
   resets = 0;
+  /** Resets pressed because the planned escape found the car boxed in (a subset of `resets`; tests and tuning). */
+  giveUps = 0;
   /** Ticks spent in any state but racing. */
   recoveryTicks = 0;
 
@@ -171,6 +189,7 @@ export class RecoveryMachine {
   private offLineT = 0;
   private onT = 0;
   private stuckT = 0;
+  private rerouteT = 0;
   private idleT = 0;
   private idleX = 0;
   private idleZ = 0;
@@ -231,6 +250,14 @@ export class RecoveryMachine {
   /** Seconds the machine has been in the current state. */
   get stateTime(): number {
     return this.t;
+  }
+
+  /** Nothing the bot can do from here works: press the reset button now (the planned escape found no room at all). */
+  giveUp(): void {
+    this.giveUps++;
+    this.press();
+    this.cooldown = TUNING.ai.recovery.cooldownSeconds * 2;
+    this.nTries = 0;
   }
 
   private enter(s: RecoveryState): void {
@@ -342,6 +369,12 @@ export class RecoveryMachine {
       if (this.cooldown <= 0) {
         this.stuckT = s.speedKmh < C.stuckKmh && s.throttleCmd > C.stuckThrottle ? this.stuckT + dt : 0;
         if (this.stuckT >= C.stuckSeconds) stuck = true;
+        // a crane's container lies in the lane ahead and the other lane is open: back out to the fork, no waiting for the box to move
+        this.rerouteT = s.rerouteWanted ? this.rerouteT + dt : 0;
+        if (this.rerouteT >= C.rerouteStopS) {
+          stuck = true;
+          s.rerouting = true;
+        }
         // not throttling although the profile wants to go: held by traffic (a dummy or stopped car in the lane)
         const idleNow = s.throttleCmd <= C.stuckThrottle && s.intentMs > C.idleIntentMs;
         if (idleNow && s.speedKmh < C.stuckKmh) {
@@ -392,8 +425,17 @@ export class RecoveryMachine {
     }
 
     switch (this.state) {
-      case "unstuck":
-        if (this.t >= C.reverseSeconds) {
+      case "unstuck": {
+        let done: boolean;
+        if (s.escapePlanned || s.rerouting) {
+          // the planned escape: a reverse leg that ends when a way out is clear, then the way out
+          this.phaseT += dt;
+          if (this.phase === "rev") {
+            if (s.escapeRevDone || this.phaseT >= (s.rerouting ? C.rerouteMaxS : C.escapeRevMaxS)) this.setPhase("fwd");
+            done = false;
+          } else done = s.escapeFwdDone || this.phaseT >= C.escapeFwdMaxS;
+        } else done = this.t >= C.reverseSeconds;
+        if (done) {
           this.cooldown = C.cooldownSeconds;
           this.stuckT = this.idleT = this.boxedT = 0;
           this.anchorX = NaN;
@@ -402,6 +444,7 @@ export class RecoveryMachine {
           this.enter(s.wheelsOffRoad < C.offRoadWheels && s.lineErr < C.offLineM ? "racing" : "rejoin");
         }
         return this.state;
+      }
       case "missed":
         if (s.missedBehind < -C.missedClearM || s.missedBehind > C.missedBackM || this.t > C.missedMaxS) {
           this.cooldown = C.cooldownSeconds;
@@ -559,6 +602,42 @@ export class Recovery {
   private replan = 0;
   private angleIdx = 0;
   private haveAim = false;
+  /** v32 WP4 (set by the driver before `step`): stopped in a lane a crane's container has shut, the other lane is open, the way back to the fork is the way out. */
+  rerouteWanted = false;
+  /** The mapped lap distance the bot is at, and the one a reroute backs out to (just past the fork mouth). */
+  lapNow = 0;
+  rerouteLap = 0;
+  /** v32: free road behind the car (m, bumper to the nearest car behind), Infinity when nothing is there (set by the driver). */
+  rearGapM = Infinity;
+  /** v32: distance to the nearest other car (m, centre to centre; set by the driver). */
+  carNearM = Infinity;
+  private planOk = true;
+  /** The breadcrumb trail, blocker memory and planner of the escape. */
+  readonly escape = new EscapePlanner();
+  private readonly escCar: EscapeCar = { halfL: 0, halfW: 0, wheelBase: 0, maxSteer: 0 };
+  private readonly crumb = { x: 0, z: 0 };
+  private clockS = 0;
+  private escEntries = 0;
+  private escN = 0;
+  private escLastEntryS = -1e9;
+  private escLastRevM = 0;
+  private escLastSide = 2;
+  private escMinRev = 0;
+  private escMaxRev = 0;
+  private escRevSteer = 0;
+  private escFwdSide = 0;
+  private escStopAt = Infinity;
+  private escReplanIn = 0;
+  private escAx = 0;
+  private escAz = 0;
+  private escLegX = 0;
+  private escLegZ = 0;
+  private escLowT = 0;
+  private escPocket = 0;
+  private escPhase: TurnPhase = "rev";
+  /** Count of unstuck attempts that found a planned way out, and those that fell back to the trail (tests and tuning). */
+  planned = 0;
+  trailFallbacks = 0;
 
   /** Back to the start state. */
   reset(): void {
@@ -569,6 +648,15 @@ export class Recovery {
     this.replan = 0;
     this.angleIdx = 0;
     this.haveAim = false;
+    this.escape.clearMemory();
+    this.escape.clearTrail();
+    this.escEntries = this.machine.entries.unstuck;
+    this.escN = 0;
+    this.escLastEntryS = -1e9;
+    this.escLastRevM = 0;
+    this.escLastSide = 2;
+    this.clockS = 0;
+    this.sense.escapeRevDone = this.sense.escapeFwdDone = false;
   }
 
   /** The state to show (the machine's). */
@@ -595,6 +683,9 @@ export class Recovery {
       this.hint = -1;
       this.haveAim = false;
       this.replan = 0;
+      this.escape.clearTrail();
+      this.escape.clearMemory();
+      this.escN = 0;
     }
     return respawned;
   }
@@ -650,6 +741,13 @@ export class Recovery {
     s.x = px;
     s.z = pz;
     s.turnDir = hErr >= 0 ? 1 : -1;
+    // the planned escape reverses and turns in free space; with cars about (a jam: each backs into the next) the plain reverse leg of old is kept
+    if (this.machine.state !== "unstuck") this.planOk = this.carNearM >= C.escapeCarsM;
+    s.escapePlanned = this.planOk;
+    this.clockS += dt;
+    // breadcrumbs: where the bot drove while racing (the way back is known to be drivable)
+    if (this.machine.state === "racing" && s.racing && s.fwd > 2) this.escape.drop(px, pz, C.escapeTrailSpacingM);
+    s.rerouteWanted = this.rerouteWanted;
     s.missedBehind = NO_MISSED_GATE;
     if (race && race.missed) {
       const gate = track.checkpoints[race.nextCheckpoint];
@@ -672,7 +770,9 @@ export class Recovery {
       s.rearEdge = track.distanceToRoad(px - fx, pz - fz) > -C.turnEdgeM;
     }
 
+    // (a fresh entry and the legs of a planned escape are advanced after the machine's decision, below)
     const state = this.machine.update(s, dt);
+    if (state !== "unstuck") s.escapeRevDone = s.escapeFwdDone = s.rerouting = false;
     const out = this.out;
     out.drift = false;
     out.useItem = false;
@@ -694,7 +794,8 @@ export class Recovery {
         out.steer = 0;
         return true;
       case "unstuck":
-        this.reverse(out, car.forwardSpeed, this.machine.turnSign, C.reverseMaxKmh / 3.6);
+        if (s.escapePlanned || s.rerouting) this.escapeStep(car, track, nr.index, out);
+        else this.reverse(out, car.forwardSpeed, this.machine.turnSign, C.reverseMaxKmh / 3.6);
         return true;
       case "wrongWay":
         this.turnPedals(out, car.forwardSpeed);
@@ -703,6 +804,148 @@ export class Recovery {
         this.backUp(car, track, race, nr.index, out);
         return true;
     }
+  }
+
+  /**
+   * The planned unstuck, one tick: on entry remember where the bot was pressed and plan; the reverse leg follows the plan
+   * (re-made from the real pose every `escapeReplanTicks`) until a way forward is clear, the room runs out or the tail meets
+   * something; then the forward leg drives out along the planned side. Sets the sense flags the machine reads next tick.
+   */
+  private escapeStep(car: Car, track: TrackLayout, idx: number, out: InputState): void {
+    const C = TUNING.ai.recovery;
+    const m = this.machine;
+    const s = this.sense;
+    const spec = car.spec;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const h = car.heading;
+    const fwd = car.forwardSpeed;
+    const grid = hazardGrid(track);
+    const ec = this.escCar;
+    ec.halfL = spec.length / 2;
+    ec.halfW = spec.width / 2;
+    ec.wheelBase = 2 * spec.wheelBaseHalf;
+    ec.maxSteer = maxSteerAngle(spec, 3, 1);
+    const fresh = m.entries.unstuck !== this.escEntries;
+    if (fresh) {
+      this.escEntries = m.entries.unstuck;
+      if (this.clockS - this.escLastEntryS > C.attemptWindowS) {
+        this.escN = 0;
+        this.escLastRevM = 0;
+        this.escLastSide = 2;
+      }
+      if (this.escN === 0) this.escPocket = 0;
+      this.escN++;
+      this.escLastEntryS = this.clockS;
+      const a = Math.min(this.escN, C.escapeMaxRevM.length) - 1;
+      // the spot just past the nose is where it was pressed: the arcs keep clear of it
+      this.escape.expire(this.clockS);
+      const ahead = ec.halfL + C.escapeMemoryAheadM;
+      this.escape.remember(px + Math.sin(h) * ahead, pz + Math.cos(h) * ahead, C.escapeMemoryM[a]!, this.clockS + C.escapeMemoryS);
+      this.escMinRev = this.escN > 1 ? this.escLastRevM + C.escapeMinRevAddM : 0;
+      this.escMaxRev = Math.max(C.escapeMaxRevM[a]!, this.escMinRev + C.escapeMinRevAddM);
+      this.escReplanIn = 0;
+      this.escLegX = px;
+      this.escLegZ = pz;
+      this.escLowT = 0;
+      this.escPhase = "rev";
+      this.escStopAt = Infinity;
+      s.escapeRevDone = s.escapeFwdDone = false;
+    }
+    if (m.phase !== this.escPhase) {
+      // the machine moved on to the forward leg: it starts here
+      this.escPhase = m.phase;
+      this.escLegX = px;
+      this.escLegZ = pz;
+      this.escLowT = 0;
+      if (m.phase === "fwd") this.escReplanIn = 0;
+    }
+    const moved = Math.hypot(px - this.escLegX, pz - this.escLegZ);
+    const dt = TUNING.sim.fixedDt;
+    if (s.rerouting) {
+      // back out of the shut lane along the way the bot came (the breadcrumbs), then forward again once the fork mouth is reached
+      if (this.escPhase === "rev") {
+        this.escLowT = car.speedKmh < C.escapeBlockedKmh && m.stateTime > 1 ? this.escLowT + dt : 0;
+        if (this.lapNow <= this.rerouteLap || this.escLowT >= C.escapeBlockedS * 2) s.escapeRevDone = true;
+        let steer = 0;
+        if (this.escape.trailTarget(px, pz, C.escapeTrailMinM, this.crumb)) steer = this.steerToReverseAt(car, this.crumb.x, this.crumb.z);
+        this.reverse(out, fwd, steer, C.rerouteReverseKmh / 3.6);
+      } else {
+        // forward: the route now in force is the open lane
+        out.steer = 0;
+        out.brake = 0;
+        out.throttle = fwd < C.escapeFwdKmh / 3.6 ? 0.7 : 0;
+        s.escapeFwdDone = true;
+      }
+      return;
+    }
+    // stood still after moving: the leg met something
+    this.escLowT = car.speedKmh < C.escapeBlockedKmh && (moved > 0.3 || m.stateTime > 1) ? this.escLowT + dt : 0;
+    const blocked = this.escLowT >= C.escapeBlockedS;
+    if (this.escPhase === "rev") {
+      if (this.escReplanIn-- <= 0) {
+        this.escReplanIn = C.escapeReplanTicks;
+        const line = racingLine(track);
+        const ai = lineIndexAhead(line, idx, C.escapeAimM);
+        this.escAx = line.x[ai]!;
+        this.escAz = line.z[ai]!;
+        const rearRoom = Math.max(this.rearGapM - C.escapeRearGapM, 0);
+        // distances are from the pose now: a plan after some reverse asks for what is still needed
+        const minHere = Math.max(this.escMinRev - moved, 0);
+        const maxHere = Math.max(this.escMaxRev - moved, 0);
+        const forbid = this.escN > 1 ? this.escLastSide : 2;
+        this.escape.plan(grid, ec, px, pz, h, this.escAx, this.escAz, minHere, maxHere, rearRoom, forbid, C.escapeMarginM);
+        // a tight pocket: nothing fits with the margin, try squeezing out with none
+        if (!this.escape.found) this.escape.plan(grid, ec, px, pz, h, this.escAx, this.escAz, minHere, maxHere, rearRoom, forbid, 0);
+        if (this.escape.found) {
+          this.escRevSteer = this.escape.revSteer;
+          this.escFwdSide = this.escape.fwdSide;
+          this.escStopAt = moved + this.escape.revM;
+          this.planned++;
+        } else {
+          // no way out found within the room: back along the trail (the car came that way), as far as stays clear
+          this.trailFallbacks++;
+          this.escFwdSide = 0;
+          this.escStopAt = moved + this.escape.bestClearM;
+          this.escRevSteer = this.escape.bestSteer;
+          if (this.escape.trailTarget(px, pz, C.escapeTrailMinM, this.crumb)) this.escRevSteer = this.steerToReverseAt(car, this.crumb.x, this.crumb.z);
+        }
+      }
+      if (moved >= this.escStopAt - 1e-6 || blocked) {
+        s.escapeRevDone = true;
+        // a reverse that stopped almost at once with something solid behind (a kerb the grid does not show): a pocket too
+        if (blocked && moved < C.escapeBoxedM && this.rearGapM > 3 * C.escapeBoxedM && ++this.escPocket >= 2) this.machine.giveUp();
+        this.escLastRevM = Math.max(this.escLastRevM, moved);
+        this.escLastSide = this.escFwdSide === 0 ? 2 : this.escFwdSide;
+        // (the planned way out is kept for the forward leg)
+      }
+      this.reverse(out, fwd, this.escRevSteer, C.escapeReverseMaxKmh / 3.6);
+      return;
+    }
+    // the way out: steered at the aim (a hard turn to the planned side first), moderate speed
+    const line = racingLine(track);
+    const ai = lineIndexAhead(line, idx, C.escapeLegAimM);
+    const err = wrapAngle(Math.atan2(line.x[ai]! - px, line.z[ai]! - pz) - h);
+    const u = this.escFwdSide !== 0 && moved <= C.escapeTurnM ? this.escFwdSide : clamp(err / C.escapeAimRad, -1, 1);
+    out.steer = u;
+    out.brake = 0;
+    const vWant = (Math.abs(err) > 0.6 ? C.escapeTurnKmh : C.escapeFwdKmh) / 3.6;
+    out.throttle = fwd < -0.5 ? 1 : fwd < vWant ? 0.7 : 0;
+    // beside a standing car the leg hands back only once the car points near the aim (handed back still turned across the road,
+    // the corridor in front of it reads shut and the bot stops again), or at the end of the arc that was checked
+    const pointed = this.escape.cars === 0 || Math.abs(err) < C.escapeFwdDoneRad;
+    if ((moved >= C.escapeFwdDoneM && pointed) || moved >= C.escapeArcM || blocked) s.escapeFwdDone = true;
+  }
+
+  /** The input steer that swings the tail toward (tx, tz) while reversing (the same law as backing up to a gate). */
+  private steerToReverseAt(car: Car, tx: number, tz: number): number {
+    const dx = tx - car.position.x;
+    const dz = tz - car.position.z;
+    const alpha = wrapAngle(Math.atan2(dx, dz) - (car.heading + Math.PI));
+    const maxA = Math.max(maxSteerAngle(car.spec, 3, 1), 0.05);
+    const ld = Math.max(Math.hypot(dx, dz), 8);
+    const delta = Math.atan(2 * car.spec.wheelBaseHalf * ((2 * Math.sin(alpha)) / ld));
+    return clamp(-delta / maxA, -1, 1);
   }
 
   /** Brake pedal reverses once stopped; released at `maxMs` backwards. */

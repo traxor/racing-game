@@ -3532,6 +3532,7 @@ export class RaceSession implements GameContext {
           view.closedPieces = this.phaseRt.closedPieces;
           view.closures = this.phaseRt.closures;
           view.closureKey = this.phaseRt.closureKey;
+          view.surfaceKey = this.phaseRt.surfaceKey;
         }
         const input = ctl.bot!.input(car, this.track, this.traffic, view);
         if (this.botTimer) {

@@ -86,4 +86,6 @@ export interface BotRaceView {
   /** Lane spans a course phase has closed, and their key (v31 WP4a): the bot drives the racing-line variant that avoids them. */
   closures?: readonly LaneClosure[];
   closureKey?: string;
+  /** v32: text of the surface changes a course phase has made ("" = none): the bots look for a puddle the cached line does not know only then. */
+  surfaceKey?: string;
 }

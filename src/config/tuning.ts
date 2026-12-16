@@ -1238,7 +1238,10 @@ export const TUNING = {
       decideM: 220, // m before a fork at which a bot picks its route
       prefJitterS: 4, // s: the seeded per-bot preference, added to a route's estimated time (+- this)
       hurtS: 4, // s a route with a repair kit is worth to a bot below half health
-      commitM: 90, // m before the fork: from here on the route is kept (the bot needs the room to slow for the branch)
+      lateM: 30, // m before the fork: a crane's closed lane still moves the bot to the other route up to here (v32: the other route's speed profile brakes for the entry; later it cannot line up, and backs out instead). Before v32 the route was kept from 90 m
+      rerouteKmh: 5, // km/h: stopped in a lane a crane has shut, the other lane open: back out to the fork (v32)
+      rerouteAheadS: 15, // s: the other lane must stay open this long (the reverse to the fork and the drive in again)
+      rerouteBackM: 10, // m past the fork the reverse goes to (the roads overlap there, the bot can take either)
       entryAheadM: 70, // m past the fork where a crane's container may lie (a bot's arrival time there decides if the lane is open)
       arriveSpeedMs: 12, // m/s: the speed floor of the arrival-time estimate
       closePadS: 0.5, // s: a crane's container counts as in the lane this long before / after it is (lifting, dropping)
@@ -1326,6 +1329,13 @@ export const TUNING = {
       fearMarginKmh: 18, // km/h more per unit of the bot's fear (the cautious bots slow more); the backward pass brakes before the puddle
       minKmh: 45, // km/h: the cap never goes below this
       steerRateScale: 0.85, // x the skill's steering rate limit in a puddle
+    },
+    // A puddle a course phase adds mid-race (the tide): the bots look along the line at the live surface (ai/floodCap.ts) and brake for it.
+    flood: {
+      horizonM: 220, // m looked ahead for a puddle the cached line does not have
+      strideM: 6, // m between the points looked at
+      brakeDecel: 6, // m/s^2: the comfortable braking the speed cap before the puddle assumes (a profile brakes harder; this is a human lifting early)
+      cushionM: 8, // m: the cap is the puddle speed this far before it, so the bot is not still braking when the water starts
     },
     // Human model (src/ai/HumanModel.ts): shared parameters; the per-level numbers are in `difficulty`.
     human: {
@@ -1462,6 +1472,10 @@ export const TUNING = {
       },
       followPatienceS: 3, // s behind the same car in "follow" before a bot with push >= minPush tries a pass without a pace advantage (this / push)
       followMinPush: 0.4,
+      swingSideM: 6, // m: a pass side whose path is this far from the racing line at the passed car ... (v32)
+      swingSideRatio: 0.6, // ... only against a car slower than this share of the bot's speed (a slow car; pack passes, 0.8-0.9, keep the corner rule)
+      swingSideLeadMs: 8, // m/s: ... and the car is moving this fast (a crawling queue keeps the corner rule: pack jams on Skyline Loop)
+      swingSideGainM: 2, // m: ... is given up for the other side when that one is at least this much nearer the line
       lateBrakeRangeM: 160, // m: the late-braking pass looks for a corner this close ahead
       lateAheadM: 3.5, // m: ... with the passed car's tail no further than this ahead of the bot's nose (alongside or overlapping)
       lateHoldS: 6, // s: the late shift is dropped at the latest after this long
@@ -1475,6 +1489,39 @@ export const TUNING = {
         straightM: 150, // m: no corner this close ahead (and not in one)
         minHpFrac: 0.4, // the bot has at least this share of its HP
       },
+    },
+    // Corridor (v32 WP1 + WP2, src/ai/Obstructions.ts + Corridor.ts, docs/AI.md "Corridor"): things that will not get out of the
+    // way (a car that has stood still, a wreck, a barrier) are passed on a planned lateral path instead of queued behind.
+    corridor: {
+      stillS: 4, // s a car that was moving has to stand before it is an obstruction (a queue behind a barrier and a bot backing out stand for a moment and then move in ways a plan cannot count on: 0.7 s made 13-16 s jams on Skyline)
+      carefulMs: 15, // m/s: below this (and through any squeeze) the plan cancels the human model's line error; faster with full clearance the error stays (laps past a parked car must not all be the same)
+      parkedS: 0.7, // s for a car that has not moved in this race (parked, an idle player on the grid; the launch window is skipped anyway)
+      wreckedMs: 3, // m/s: a wrecked car slower than this is an obstruction at once
+      lookS: [2.4, 4], // s of travel looked ahead, at aggression 0 and 1 (easy sees it later)
+      lookMinM: 60, // m: ... never less than this,
+      lookMaxM: 160, // m: ... nor more
+      stationM: 4, // m between the planning stations
+      cellM: 0.125, // m: lateral cell (the move per station is a whole number of cells, rounded down: finer cells keep it near the rate)
+      minClearM: 0.35, // m: the least clearance (box to box) a squeeze takes; the full clearance is tactics.sideClearM
+      lineClearM: 0.6, // m: a wanted line that passes an obstruction with this much between the boxes is left alone (the old rules, the drift plan); the planner takes over below it
+      edgeSqueezeM: 0.9, // m: a squeeze may take the car centre this close to the road edge (the car's half width: wheels on the edge), tactics.roadMargin otherwise
+      rateMps: [1.6, 2.2], // m/s: lateral rate a planned move needs (so slope = rate / speed), at aggression 0 and 1
+      slopeMax: 0.2, // the steepest planned path (lateral m per metre along: 11 degrees)
+      squeezeMs: 8, // m/s: speed cap through a gap that only fits with the reduced clearance
+      minPlanMs: 5, // m/s: the lowest speed a plan assumes (and the speed a bot at a standstill plans with)
+      speedSteps: [1, 0.65, 0.4], // shares of the current speed tried when the move does not fit at the current speed (then minPlanMs)
+      devW: 0.02, // cost per m of station length per m^2 of distance from the racing line
+      moveW: 0.6, // cost per m of lateral move
+      hystW: 0.04, // cost per m of station length per m away from the previous plan (keeps the side chosen)
+      softM: 1.5, // m: room beyond the clearance that is still paid for (beside an obstruction and on the approach to it)
+      lagS: 0.7, // s of travel before an obstruction that soft zone starts (the car lags its plan: the move is made early, not at the last metre)
+      softW: 0.5, // cost per m of station length per m^2 of soft-zone penetration
+      holdS: 1.5, // s: a plan is kept as the reference for the next one for this long
+      aheadS: 0.5, // s ahead on the plan that the commanded offset aims at
+      deviatesM: 0.25, // m: a plan this far from the line is an "avoid" (fast lane change), nearer it stays "line"
+      minSpeedMs: 3, // m/s: below this nothing is planned (a standing start, a bot that has stopped: the old pull-out and recovery rules decide)
+      crawlMs: 9, // m/s: a bot this slow with no way round gets no extra stop limit (the old follow / pull-out rules work it out: a standing start in a grid squeeze, a creeping queue)
+      stopGapM: 4, // m: the gap kept to the thing that shuts the road (as tactics.stopGapM)
     },
     // Combat and items (src/ai/Combat.ts): when to fire the missile, which boxes and pads are worth a detour, dodging.
     combat: {
@@ -1691,6 +1738,39 @@ export const TUNING = {
       turnWidthSlack: 1.5, // m: spare road width a U-turn needs beyond the car's turning circle
       turnLegStuckS: 0.8, // a leg that does not move for this long ends
       unstuckAlignRad: 0.5, // unstuck with no steer wish: turned further than this from the track, reverse the nose toward it
+      // --- planned unstuck (v32 WP3, src/ai/Escape.ts): reverse only as far as a clear way forward needs, then drive out, round what blocked it
+      escapeCarsM: 15, // m: a MOVING car this close (centre to centre) at the stuck moment keeps the old fixed reverse (a jam: planned reverses would back into each other)
+      escapeStandS: 1, // s a car within escapeCarsM has stood still to count as something to plan round (its body is kept clear of) instead of as a jam
+      escapeStepM: 0.5, // m between the checked poses of a reverse or a forward arc
+      escapeArcM: 10, // m: length of the forward arc that must be clear for a way out
+      escapeTurnM: 2.5, // m: a "hard turn to one side" arc holds full lock for this long, then steers at the aim
+      escapeAimM: 10, // m ahead on the racing line that the way out aims at (near: a car in a pocket beside the road wants the road, not a point far along it)
+      escapeLegAimM: 6, // m ahead on the racing line that the forward leg out steers at (nearer than the plan's aim: it pulls toward the road)
+      escapeAimRad: 0.6, // rad of bearing error that is full lock on the arc toward the aim
+      escapeEndErrRad: 1.1, // rad: the arc must end turned to within this of the aim
+      escapeMarginM: 0.15, // m kept from a hazard beyond the car's half width
+      escapeMaxRevM: [8, 14, 20], // m: the longest reverse of the 1st, 2nd and 3rd attempt (each goes further than the one before)
+      escapeMinRevAddM: 1.5, // m: a later attempt reverses at least this much further than the last one did
+      rerouteStopS: 0.6, // s stopped before a reroute backs out (a brake for the box is not a stop)
+      rerouteMaxS: 20, // s a reroute reverse may take (a fork mouth up to ~70 m back at the reverse speed)
+      rerouteReverseKmh: 25, // km/h: the reverse speed along the lane
+      escapeRevMaxS: 4.5, // s: a reverse leg ends after this whatever it has reached
+      escapeFwdMaxS: 3, // s: the forward leg out ends after this
+      escapeFwdDoneM: 1.5, // m: ... or once the car has driven this far from where the leg began (escapeArcM at the latest)
+      escapeFwdDoneRad: 0.3, // rad: ... and, with a standing car beside it, points this near the aim
+      escapeFwdKmh: 25, // the forward leg's speed once it points near the aim
+      escapeTurnKmh: 20, // ... and while it is still turning toward it (the plan's arcs are for a car at a crawl: a faster one runs wider)
+      escapeReverseMaxKmh: 18, // the brake pedal is released above this reverse speed on a planned reverse (the car came that way)
+      escapeReplanTicks: 12, // the plan is made again from where the car is every this many ticks
+      escapeBlockedKmh: 2, // a leg that has moved and then stands below this for escapeBlockedS ...
+      escapeBlockedS: 0.5, // ... has met something: the leg ends
+      escapeBoxedM: 1, // m: a reverse that finds less room than this, or one that meets something within this distance twice, is a pocket: reset at once
+      escapeMemoryS: 20, // s a spot the bot got stuck at is remembered (the arcs keep clear of it)
+      escapeMemoryM: [0.8, 2, 3.5], // m: radius of the remembered spot after the 1st, 2nd and 3rd attempt
+      escapeMemoryAheadM: 0.6, // m past the nose tip that the spot is centred
+      escapeTrailSpacingM: 2.5, // m between breadcrumbs (80 of them: 200 m of road)
+      escapeTrailMinM: 5, // m: a reverse along the trail aims at a crumb at least this far away
+      escapeRearGapM: 1.5, // m kept from a car behind on a reverse
       turnBlockedRevS: 1.2, // s: a reverse leg after a blocked forward leg runs at least this long (ignores the edge)
       // --- missed gate
       missedBackM: 60, // the missed gate is up to this far behind: back up to it; further: press reset

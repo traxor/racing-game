@@ -14,6 +14,9 @@ import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
 import { Recovery } from "./Recovery";
+import { rearGap } from "./Escape";
+import { floodSpeedCap } from "./floodCap";
+import { racingLine } from "./RacingLine";
 import { rolloutLane, rolloutThreat, worldSpeedCap } from "./worldHazards";
 import { RouteChooser } from "./routes";
 import { hasBranches, routeView } from "../track/routeViews";
@@ -140,6 +143,30 @@ export class BotDriver {
   }
 
   /**
+   * v32 WP4: a crane's container has come down in the lane the bot is in, ahead of it (a lane change is no longer possible: a wall
+   * of containers lies between the two lanes), and the other lane stays open for the time a reverse to the fork and the drive back in
+   * take: ask recovery to back out to the fork mouth, and take the other route from there. Only the schedule is read (`routeClosedAt`).
+   */
+  private rerouteCheck(track: TrackLayout, lap: number, physical: number, speedKmh: number, closedAt: BotRaceView["routeClosedAt"]): void {
+    const rec = this.recovery;
+    rec.lapNow = lap;
+    rec.rerouteWanted = false;
+    const R = TUNING.ai.route;
+    if (!closedAt || speedKmh > R.rerouteKmh) return;
+    for (const b of track.branches!) {
+      if (lap <= b.from + R.rerouteBackM || lap >= b.to) continue;
+      // cranes ahead of the bot only: one it has passed no longer shuts anything for it
+      if (!closedAt(physical, 0, lap, b.to)) continue;
+      const other = physical === 0 ? b.piece : 0;
+      if (closedAt(other, R.rerouteAheadS, b.from, b.to)) continue;
+      rec.rerouteWanted = true;
+      rec.rerouteLap = b.from + R.rerouteBackM;
+      this.routes.piece = other;
+      return;
+    }
+  }
+
+  /**
    * One tick of driving: recovery first (a respawn clears the driving memory; a scripted recovery input, or a rejoin aim),
    * then the traffic tactics and the controller's ideal command, shaped by the human model (lag, rate limits, noise,
    * braking points, line errors, mistakes). `race` is what the driver may know of the race (null: always racing, no
@@ -160,6 +187,7 @@ export class BotDriver {
         race?.routeClosedAt,
         car.forwardSpeed,
       );
+      this.rerouteCheck(track, n.progress * track.length, this.physPiece, car.speedKmh, race?.routeClosedAt);
       track = routeView(track, this.routes.piece, race?.closures, race?.closureKey);
     } else if (race?.closures && race.closures.length > 0) track = routeView(track, 0, race.closures, race.closureKey);
     const rec = this.recovery;
@@ -181,6 +209,29 @@ export class BotDriver {
     mods.goT = this.goTicks * dt;
     mods.launch = countdown || mods.goT <= TUNING.ai.launch.launchS;
     const aLatBase = this.aLatBase;
+    // what the escape needs to know about the surroundings: the room behind and the nearest car
+    rec.rearGapM = Infinity;
+    rec.carNearM = Infinity;
+    rec.escape.clearCars();
+    if (traffic !== null) {
+      const f0 = traffic.frameAt(0);
+      if (f0) {
+        const R = TUNING.ai.recovery;
+        for (let i = 0; i < f0.count; i++) {
+          if (i === this.racerIndex) continue;
+          const dn = Math.hypot(f0.x[i]! - car.position.x, f0.z[i]! - car.position.z);
+          if (dn >= R.escapeCarsM) continue;
+          // a car that stands (parked, wrecked, wedged) is something to plan round; one that moves makes it a jam
+          if (this.tactics.stillSeconds(i) >= R.escapeStandS) rec.escape.addCar(f0.x[i]!, f0.z[i]!, f0.heading[i]!, f0.halfL[i]!, f0.halfW[i]!);
+          else if (dn < rec.carNearM) rec.carNearM = dn;
+        }
+      }
+    }
+    if (traffic !== null && rec.state !== "racing") {
+      const f = traffic.frameAt(0);
+      if (f)
+        rec.rearGapM = rearGap(f.count, f.x, f.z, f.halfL, f.halfW, this.racerIndex, car.position.x, car.position.z, car.heading, car.spec.length / 2, car.spec.width / 2, 30);
+    }
     if (
       rec.step(
         car,
@@ -211,6 +262,13 @@ export class BotDriver {
       this.tactics.routePiece = this.routes.piece;
       this.tactics.rampTake = this.combatMind.rampTake;
       this.tactics.itemSpeedCap = Math.min(this.combatMind.speedCap, this.combatMind.smokeCap);
+      if (race?.surfaceKey) {
+        // a phase has changed the road surface (a flood): puddles the cached line and profiles do not have
+        const A = TUNING.ai.rain;
+        const capMs = Math.max(A.minKmh, car.spec.wet.aquaplaneKmh - A.marginKmh - A.fearMarginKmh * Math.min(1, Math.max(0, mods.fear))) / 3.6;
+        const fl = floodSpeedCap(racingLine(track), track.nearest(car.position).index, track.length, capMs, (d) => track.surfaceAt(d));
+        this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, fl);
+      }
       if (race?.world) {
         race.world.carPiece = this.physPiece !== 0 ? this.physPiece : this.routes.piece; // the road it stands on wins: a bot shoved into the other lane
         const wcap = worldSpeedCap(
