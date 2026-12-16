@@ -44,6 +44,23 @@ export interface CarProfile {
   /** Side roll-off of the shoulder: 1 = rounded (Striker), small = boxy squared-off shoulders. */
   roll: number;
 
+  /**
+   * Panel lines of the painted shell, for the damage geometry (carBody/damageBuild.ts): where the pieces that can come
+   * off are cut out. Side lines follow the shell's own outline columns (the hood is the middle of the shell between its
+   * 0.6 w columns, narrower in front, between the headlights; the door runs between the flank's two lines), the rest
+   * follows from the profile: the hood from the windscreen base to the nose, the boot lid from the end of the cabin.
+   */
+  panels: {
+    /** nose bumper: the shell ahead of z and below y */
+    bumperF: { z: number; y: number };
+    /** tail bumper: the shell behind z and below y */
+    bumperR: { z: number; y: number };
+    /** false = no boot lid (a hatch: the cabin paint is the tailgate) */
+    bootLid: boolean;
+    /** door: rear and front edge (z) */
+    door: { z0: number; z1: number };
+  };
+
   wheel: {
     tyreHalfWidth: number;
     /** tyre sidewall height (radius minus rim radius) */
@@ -208,6 +225,13 @@ export const STRIKER: CarProfile = {
 
   roll: 1,
 
+  panels: {
+    bumperF: { z: 1.9, y: 0.41 },
+    bumperR: { z: -1.95, y: 0.62 },
+    bootLid: true,
+    door: { z0: -0.26, z1: 0.86 },
+  },
+
   wheel: {
     tyreHalfWidth: 0.15,
     sidewall: 0.095,
@@ -325,6 +349,13 @@ export const BULWARK: CarProfile = {
     shoulderMargin: 0.12,
   },
   roll: 0.45,
+
+  panels: {
+    bumperF: { z: 2.0, y: 0.74 },
+    bumperR: { z: -2.2, y: 0.79 },
+    bootLid: true,
+    door: { z0: -0.75, z1: 0.45 },
+  },
   wheel: {
     tyreHalfWidth: 0.155,
     sidewall: 0.12,
@@ -441,6 +472,13 @@ export const WASP: CarProfile = {
     shoulderMargin: 0.12,
   },
   roll: 0.8,
+
+  panels: {
+    bumperF: { z: 1.66, y: 0.52 },
+    bumperR: { z: -1.7, y: 0.5 },
+    bootLid: false,
+    door: { z0: -0.19, z1: 0.72 },
+  },
   wheel: {
     tyreHalfWidth: 0.125,
     sidewall: 0.11,
@@ -556,6 +594,13 @@ export const LANCE: CarProfile = {
     shoulderMargin: 0.05,
   },
   roll: 0.7,
+
+  panels: {
+    bumperF: { z: 1.95, y: 0.3 },
+    bumperR: { z: -2.0, y: 0.62 },
+    bootLid: true,
+    door: { z0: -0.5, z1: 0.98 },
+  },
   wheel: {
     tyreHalfWidth: 0.165,
     sidewall: 0.08,

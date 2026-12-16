@@ -142,6 +142,9 @@ interface CarFx {
   mist?: Tracked;
   /** Smoke item: the puffs of a held trail, from behind the rear bumper (world space). */
   smokeTrail: Tracked;
+  /** v35 WP4: the exhaust and boost flame emitters with their rest positions (car root frame), and the offset they sit at (a crushed tail moves them). */
+  exhaustMeshes: { mesh: Mesh; x: number; y: number; z: number }[];
+  exhaustAt: [number, number, number];
   boostOn: boolean;
   driftOn: boolean;
   wasInWater: boolean;
@@ -334,7 +337,7 @@ export class Particles {
       });
     this.kPickup = this.mkKind(this.pickupSpec());
     this.kRepair = this.mkKind(this.repairSpec());
-    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 3);
+    this.kImpact = this.mkKind(this.sparkSpec(TMP_UP), 6);
     this.kSplash = this.mkKind(this.splashSpec(1), 3);
     this.kFlareSparks = this.mkKind({
       name: "flareSparks",
@@ -500,6 +503,7 @@ export class Particles {
         [1, 1.8],
       ],
     });
+    this.kShieldChips.prefill = 6; // v35: glass shards and paint chips of car damage share it
     this.kPunctureSparks.prefill = 4; // up to four wheels at once
     this.kPunctureHiss.prefill = 4;
     // Smoke item (v23): a burst cloud is one system of soft grey puffs over the sphere of its volume (per-use box and sizes,
@@ -1318,6 +1322,13 @@ export class Particles {
       fire,
       steam: { ps: steam, emitterMesh: hoodMesh, rate: 0 },
       smokeTrail: { ps: smokeTrail, emitterMesh: trailMesh, rate: Math.round(3 / SMK.puffEveryS) },
+      exhaustMeshes: [exhaustMesh, ...flames.map((f) => f.emitterMesh)].map((m) => ({
+        mesh: m,
+        x: m.position.x,
+        y: m.position.y,
+        z: m.position.z,
+      })),
+      exhaustAt: [0, 0, 0],
       boostOn: false,
       driftOn: false,
       wasInWater: false,
@@ -1341,6 +1352,14 @@ export class Particles {
 
     for (const fx of this.cars) {
       const car = fx.car;
+      // a crushed tail moves the exhaust tips (v35 WP4): the emitters follow the panel under them
+      const eo = car.exhaustOffset;
+      if (eo && (eo[0] !== fx.exhaustAt[0] || eo[1] !== fx.exhaustAt[1] || eo[2] !== fx.exhaustAt[2])) {
+        fx.exhaustAt[0] = eo[0]!;
+        fx.exhaustAt[1] = eo[1]!;
+        fx.exhaustAt[2] = eo[2]!;
+        for (const e of fx.exhaustMeshes) e.mesh.position.set(e.x + eo[0]!, e.y + eo[1]!, e.z + eo[2]!);
+      }
       // exhaust: only while moving, denser with speed
       const speed = car.renderSpeedKmh;
       fx.exhaust.ps.emitRate = speed < 4 ? 0 : 6 + Math.min(speed / 190, 1) * 26;
@@ -1366,7 +1385,10 @@ export class Particles {
             car.renderPosition.y - this.viewer.y,
             car.renderPosition.z - this.viewer.z,
           );
-          const k = car === this.viewerCar || this.rainQuality === "off" || this.rainQuality === "low" ? 0 : mistAlpha(strength, dist) / TUNING.weather.spray.mistAlpha;
+          const k =
+            car === this.viewerCar || this.rainQuality === "off" || this.rainQuality === "low"
+              ? 0
+              : mistAlpha(strength, dist) / TUNING.weather.spray.mistAlpha;
           fx.mist.ps.emitRate = fx.mist.rate * k;
         }
       }
@@ -1911,6 +1933,27 @@ export class Particles {
     o.box!.direction1.set(nx - 0.5, ny - 0.2, nz - 0.5);
     o.box!.direction2.set(nx + 0.5, ny + 0.7, nz + 0.5);
     this.fire(o, 28);
+  }
+
+  /**
+   * v35 car damage (effects/PartDebris.ts): impact sparks on a car, from the pool the other sparks use. Only from a spare system: a
+   * burst never builds one during a race (false = none free, nothing drawn).
+   */
+  carSparks(position: Vector3, normal: Vector3): boolean {
+    if (this.kImpact.free.length === 0) return false;
+    this.sparks(position, normal);
+    return true;
+  }
+
+  /** v35: a handful of grey chips (paint flakes, glass shards) thrown out along `out` (unit, flat) from the shield-chip pool; false when none is spare. */
+  chipBurst(position: Vector3, out: Vector3, count: number): boolean {
+    if (this.kShieldChips.free.length === 0) return false;
+    const chips = this.take(this.kShieldChips);
+    chips.at.copyFrom(position);
+    chips.box!.direction1.set(out.x * 1 - 0.6, 0.2, out.z * 1 - 0.6);
+    chips.box!.direction2.set(out.x * 1 + 0.6, 1.1, out.z * 1 + 0.6);
+    this.fire(chips, count);
+    return true;
   }
 
   private sparkSpec(normal: Vector3): Spec {

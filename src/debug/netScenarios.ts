@@ -56,6 +56,7 @@ import type { InputState, ItemId, RacerSpec } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { Car } from "../vehicle/Car";
 import { CAR_CLASSES, isCarClassId, resolveCarSpec } from "../vehicle/CarClass";
+import { unpackLevels } from "../vehicle/bodyDamage";
 import type { CarClassId } from "../vehicle/CarClass";
 import { stateDivergence } from "../vehicle/CarState";
 import type { CarState } from "../vehicle/CarState";
@@ -2014,6 +2015,9 @@ const idleRetire: ScenarioFn = async (env, c) => {
     const idleReasons = new Map<BotClient, Set<RetireReason>>();
     for (const cl of all) cl.idleEstimate = new IdleEstimate(warnLimits, TUNING.race.idle, 1 / TICK_RATE);
     const silence = { at: NaN }; // race time the silence started
+    // Idler and Spinner never leave the grid: once retired, their cars are moved to the infield. Left there, the bot's next
+    // lap can knock one into the lane of Alice, whose waypoint autopilot cannot steer round it (then retired as stalled).
+    const toPark = new Set([idler, spin]);
     let aliceFinish: number | null = null;
     let aliceSeenMs = NaN;
     let resultMs = NaN;
@@ -2028,6 +2032,11 @@ const idleRetire: ScenarioFn = async (env, c) => {
         const set = idleReasons.get(cl) ?? new Set<RetireReason>();
         set.add(wn.reason);
         idleReasons.set(cl, set);
+      }
+      for (const cl of toPark) {
+        if (!w.at.has(cl.myIndex)) continue;
+        toPark.delete(cl);
+        rig.server.game.currentRace!.session.debug.teleportCar(cl.myIndex, 20, -150 + 12 * cl.myIndex, 0, 0, true);
       }
       const snap = a.lastSnap;
       if (snap && aliceFinish === null && (snap.racers[a.myIndex]?.finishTime ?? null) !== null) {
@@ -6970,6 +6979,181 @@ const longHaulRun: ScenarioFn = async (env, c) => {
   });
 };
 
+/**
+ * v35 `bodyDamageNet` (docs/PLAN-v35-car-damage.md WP1): body damage zones are the server's and cross the wire as `NetCar.bd` (10 levels
+ * packed). The server dents a racer's car; a predicting owner, a viewer replica and a spectator who joins AFTER the hit all show the
+ * server's levels (the owner never its own prediction: a made-up local dent on its car does not show); a repair kit and a wreck
+ * respawn clear it everywhere; and none of it makes the prediction replay for this field.
+ */
+const bodyDamageNet: ScenarioFn = async (env, c) => {
+  const rttMs = 60;
+  await withRig(env, { debug: true }, async (rig) => {
+    let viewer: Viewer | null = null;
+    let spectator: Viewer | null = null;
+    let spectatorStarted = false;
+    let phase = "wait" as "wait" | "hit" | "repair" | "wreck" | "respawn" | "done";
+    let phaseAt = 0;
+    let meIdx = -1;
+    let respawnAt = 0;
+    const F = {
+      srvHit: 0,
+      owner1: -1,
+      viewer1: -1,
+      spec1: -1,
+      boguslocal: -1,
+      bogusShown: -1,
+      srvRepair: -1,
+      owner2: -1,
+      viewer2: -1,
+      spec2: -1,
+      srvHit2: 0,
+      srvRespawn: -1,
+      owner3: -1,
+      viewer3: -1,
+      spec3: -1,
+      sawWreck: false,
+      firstSpecSnapBd: -1,
+    };
+    const res = await runPredictedDrive({
+      url: rig.url,
+      wasmBinary: env.wasmBinary,
+      rttMs,
+      jitterMs: rttMs / 10,
+      seconds: 40,
+      mapId: "test-oval",
+      laps: 5,
+      beforeStart: async () => {
+        viewer = await connectViewer(rig.url, env, "test-oval", rttMs, "Viewer");
+      },
+      stopWhen: () => phase === "done",
+      onFrame: (session, net, frame, dt) => {
+        const v = viewer!;
+        v.pump(dt);
+        spectator?.pump(dt);
+        const me = net.myIndex;
+        meIdx = me;
+        const car = session.racers[me]!;
+        const srv = rig.server.game.currentRace?.session;
+        if (!srv || v.index < 0 || !v.session) return;
+        const sc = srv.racers[me]!;
+        const now = performance.now();
+        const settled = (ms: number): boolean => now - phaseAt > ms + rttMs * 3;
+        const go = (p: typeof phase): void => {
+          phase = p;
+          phaseAt = now;
+        };
+        if (phase === "wait") {
+          if (car.speedKmh > 40 && frame > 300) {
+            sc.applyHit({ hp: 45, fromAngleDeg: 0, kind: "crash", partGain: 0.01 });
+            sc.applyHit({ hp: 10, fromAngleDeg: 90, kind: "crash", partGain: 0.01 });
+            F.srvHit = sc.bodyDamageBits;
+            // a made-up dent on the predicted own car: the display must stay the server's
+            car.hp.setBody(9, 100);
+            car.hp.setBody(8, 100);
+            F.boguslocal = car.hp.bodyBits();
+            go("hit");
+          }
+        } else if (phase === "hit") {
+          if (!spectatorStarted && now - phaseAt > 300) {
+            spectatorStarted = true;
+            void (async () => {
+              spectator = await connectViewer(rig.url, env, "test-oval", rttMs, "Spectator");
+              spectator.net.spectate();
+            })();
+          }
+          if (settled(1200) && spectator?.session && spectator.net.spectating) {
+            F.owner1 = car.bodyDamageBits;
+            F.viewer1 = v.session.racers[me]!.bodyDamageBits;
+            F.spec1 = spectator.session.racers[me]?.bodyDamageBits ?? -1;
+            F.bogusShown = car.bodyLevels[9]! * 8 + car.bodyLevels[8]!;
+            F.firstSpecSnapBd = spectator.net.snapshots()[0]?.cars[me]?.bd ?? 0;
+            sc.repairKit();
+            F.srvRepair = sc.bodyDamageBits;
+            go("repair");
+          }
+        } else if (phase === "repair") {
+          if (settled(900)) {
+            F.owner2 = car.bodyDamageBits;
+            F.viewer2 = v.session.racers[me]!.bodyDamageBits;
+            F.spec2 = spectator!.session!.racers[me]?.bodyDamageBits ?? -1;
+            sc.applyHit({ hp: 30, fromAngleDeg: 180, kind: "crash", partGain: 0.01 });
+            F.srvHit2 = sc.bodyDamageBits;
+            go("wreck");
+          }
+        } else if (phase === "wreck") {
+          if (settled(500)) {
+            srv.debug.setCarHealth(me, 0);
+            go("respawn");
+          }
+        } else if (phase === "respawn") {
+          if (sc.wrecked) F.sawWreck = true;
+          if (F.sawWreck && !sc.wrecked && respawnAt === 0) respawnAt = now;
+          if (respawnAt > 0 && now - respawnAt > 900 + rttMs * 3) {
+            F.srvRespawn = sc.bodyDamageBits;
+            F.owner3 = car.bodyDamageBits;
+            F.viewer3 = v.session.racers[me]!.bodyDamageBits;
+            F.spec3 = spectator!.session!.racers[me]?.bodyDamageBits ?? -1;
+            go("done");
+          }
+        }
+      },
+      log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
+    });
+    (viewer as Viewer | null)?.dispose();
+    (spectator as Viewer | null)?.dispose();
+    const lv = (b: number): string => (b < 0 ? "none" : unpackLevels(b, new Array<number>(10).fill(0)).join(""));
+    console.log(
+      `    [bodyDamageNet] server ${lv(F.srvHit)}; owner ${lv(F.owner1)}, viewer ${lv(F.viewer1)}, late spectator ${lv(F.spec1)}; after repair ` +
+        `${lv(F.owner2)}/${lv(F.viewer2)}/${lv(F.spec2)}; after the respawn ${lv(F.owner3)}/${lv(F.viewer3)}/${lv(F.spec3)}; replays ${JSON.stringify(res.reasons)}`,
+    );
+    c.check(`the run reached the end (${phase})`, phase === "done" && meIdx >= 0, phase);
+    c.check("the server's car shows body damage after the hits", F.srvHit > 0, `levels ${lv(F.srvHit)}`);
+    c.check(
+      "the predicting owner shows the server's levels",
+      F.owner1 === F.srvHit,
+      `${lv(F.owner1)} vs ${lv(F.srvHit)}`,
+    );
+    c.check(
+      "a viewer's replica shows the server's levels",
+      F.viewer1 === F.srvHit,
+      `${lv(F.viewer1)} vs ${lv(F.srvHit)}`,
+    );
+    c.check(
+      "a spectator who joined after the hit shows the server's levels (and its first snapshot carried them)",
+      F.spec1 === F.srvHit && F.firstSpecSnapBd === F.srvHit,
+      `${lv(F.spec1)} (first snapshot ${F.firstSpecSnapBd}) vs ${lv(F.srvHit)}`,
+    );
+    c.check(
+      "the owner's made-up local dent (roof and underbody 7) does not show",
+      F.boguslocal > 0 && F.bogusShown === 0 && F.owner1 === F.srvHit,
+      `shown roof/underbody ${F.bogusShown}`,
+    );
+    c.check("a repair kit clears the server's levels", F.srvRepair === 0, lv(F.srvRepair));
+    c.check(
+      "... and every client's: owner, viewer, spectator",
+      F.owner2 === 0 && F.viewer2 === 0 && F.spec2 === 0,
+      `${lv(F.owner2)}/${lv(F.viewer2)}/${lv(F.spec2)}`,
+    );
+    c.check("a second hit dents the server's car again", F.srvHit2 > 0, lv(F.srvHit2));
+    c.check(
+      "the car was wrecked and came back",
+      F.sawWreck && F.srvRespawn === 0,
+      `wrecked ${F.sawWreck}, levels ${lv(F.srvRespawn)}`,
+    );
+    c.check(
+      "the respawn clears the levels on every client",
+      F.owner3 === 0 && F.viewer3 === 0 && F.spec3 === 0,
+      `${lv(F.owner3)}/${lv(F.viewer3)}/${lv(F.spec3)}`,
+    );
+    const bodyReplays = Object.entries(res.reasons).filter(([k]) => k.includes("body"));
+    c.check(
+      "no prediction replay is caused by the body damage field",
+      bodyReplays.length === 0,
+      JSON.stringify(res.reasons),
+    );
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   ironGorgeNet,
   meridianNet,
@@ -7019,6 +7203,7 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   slowDriver,
   pingTimeout,
   spectateLate,
+  bodyDamageNet,
   countdownSync,
 };
 

@@ -6,6 +6,7 @@ import { TUNING } from "../config/tuning";
 import type { ItemId } from "../types";
 import type { HealthState } from "./CarState";
 import type { IceHoleQuery, IceHoles } from "../race/IceHoles";
+import { BODY_MAX, BODY_ZONE_COUNT, ZONE_ROOF, ZONE_UNDERBODY, bodyLevel, zoneWeights } from "./bodyDamage";
 
 /** What a car needs from the world: the map's water level and the ground height under a point. */
 export interface CarEnvironment {
@@ -306,6 +307,10 @@ export interface HitSpec {
   below?: boolean;
   /** A hit from straight above (the Skyhammer's direct hit, v26): bumper shield sectors do not intercept it. */
   fromAbove?: boolean;
+  /** v35: a roof landing (a knocked car touching down on its roof; also `below`): the body damage goes to the roof zone, not the underbody. */
+  roof?: boolean;
+  /** v35: dents no body zone (the chain wrap: its damage shows on the wheels, not as a dent). */
+  noDent?: boolean;
   /** Index of the car credited with the hit (-1 / undefined = the world: crashes, debug). */
   source?: number;
   /** The weapon that caused it (the per-weapon stats; HitKind lumps several weapons together). */
@@ -347,6 +352,12 @@ export class CarHealth implements RampGraceState {
   protectLeft = 0;
   /** Seconds of the wreck left (sim time). */
   wreckLeft = 0;
+  /**
+   * v35 body damage per zone (bodyDamage.ts BODY_ZONES order), 0..100: presentation only, never read by handling. Fed by
+   * `dent` from the health a hit really cost; cleared by reset() and the repair kit.
+   */
+  readonly body: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
+  private readonly bodyW: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
   /** Ticks for which the impact check is skipped (teleport, missile impulse). */
   skipImpact = 0;
   /** Seconds of crash-damage grace left after a missile hit (0 = none): the tumble is not a second crash. */
@@ -423,6 +434,7 @@ export class CarHealth implements RampGraceState {
       crashHp: this.crashHp,
       crashTicks: this.crashTicks,
       parts: [...this.parts],
+      ...(this.bodyAny() ? { body: [...this.body] } : {}),
     };
   }
 
@@ -450,6 +462,10 @@ export class CarHealth implements RampGraceState {
     this.crashHp = s.crashHp ?? 0;
     this.crashTicks = s.crashTicks ?? 0;
     for (let i = 0; i < PART_COUNT; i++) this.parts[i] = s.parts?.[i] ?? 0;
+    for (let i = 0; i < BODY_ZONE_COUNT; i++) {
+      const v = s.body?.[i] ?? 0;
+      this.body[i] = v > 0 ? Math.min(BODY_MAX, v) : 0; // a bad value reads as none
+    }
   }
 
   reset(): void {
@@ -480,6 +496,50 @@ export class CarHealth implements RampGraceState {
 
   repairAll(): void {
     this.parts.fill(0);
+    this.body.fill(0);
+  }
+
+  private bodyAny(): boolean {
+    for (let i = 0; i < BODY_ZONE_COUNT; i++) if (this.body[i]! > 0) return true;
+    return false;
+  }
+
+  /** The 10 body levels packed into one integer (bodyDamage.ts packLevels), no allocation. */
+  bodyBits(): number {
+    let bits = 0;
+    let mul = 1;
+    for (let i = 0; i < BODY_ZONE_COUNT; i++) {
+      bits += bodyLevel(this.body[i]!) * mul;
+      mul *= 8;
+    }
+    return bits;
+  }
+
+  /** Sets one body zone's value (clamped to 0..BODY_MAX). Debug and tests. */
+  setBody(zone: number, value: number): void {
+    if (zone < 0 || zone >= BODY_ZONE_COUNT) return;
+    this.body[zone] = value > 0 ? Math.min(BODY_MAX, value) : 0;
+  }
+
+  /**
+   * v35: shows `lost` health (what the hit really cost, after shields and armour) as body damage:
+   * zone += lost / maxHealth * 100 * weight * gain. A roof landing and a hit from above go to the roof, any other hit from below
+   * to the underbody (the same share as the struck sector of a side hit: `centreWeight`), the rest to the sectors round `angleDeg`
+   * (bodyDamage.ts zoneWeights).
+   */
+  private dent(lost: number, h: HitSpec): void {
+    if (!(lost > 0) || h.noDent) return;
+    const B = TUNING.damage.body;
+    const k = (lost / this.maxHealth) * 100 * B.gain;
+    if (h.roof || h.fromAbove) {
+      this.body[ZONE_ROOF] = Math.min(BODY_MAX, this.body[ZONE_ROOF]! + k * B.centreWeight);
+    } else if (h.below) {
+      this.body[ZONE_UNDERBODY] = Math.min(BODY_MAX, this.body[ZONE_UNDERBODY]! + k * B.centreWeight);
+    } else {
+      const w = zoneWeights(h.fromAngleDeg, this.bodyW);
+      for (let i = 0; i < BODY_ZONE_COUNT; i++)
+        if (w[i]! > 0) this.body[i] = Math.min(BODY_MAX, this.body[i]! + k * w[i]!);
+    }
   }
 
   /** HP below the class maximum or any part damaged: a repair kit would change something. */
@@ -581,6 +641,7 @@ export class CarHealth implements RampGraceState {
     }
     const was = this.wreckPending();
     const lost = this.hit(hp, h.fromAngleDeg, h.below === true, h.partGain);
+    this.dent(lost, h);
     this.record(h.source ?? -1, h.item, h.kind, lost, absorbed, !was && this.wreckPending());
     return { lost, absorbed };
   }
@@ -686,6 +747,7 @@ export class CarHealth implements RampGraceState {
       kind: "crash",
       partGain: TUNING.damage.parts.hitGain * 0.25,
       below: true,
+      roof: true,
       source: this.knockSource,
       item: this.knockItem,
     });

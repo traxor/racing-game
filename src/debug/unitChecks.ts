@@ -78,6 +78,11 @@ import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
 import { garageSuites } from "./unitChecksGarage";
 import { weaponModelSuites } from "./unitChecksWeaponModels";
+import { damagePartsSuites } from "./unitChecksDamageParts";
+import { damageOpeningSuites } from "./unitChecksDamageOpenings";
+import { deformSuites } from "./unitChecksDeform";
+import { damageWireSuites } from "./unitChecksDamageWire";
+import { damageSurfaceSuites } from "./unitChecksDamageSurface";
 import { sceneryBuildSuites } from "./unitChecksSceneryBuild";
 import { slicingSuites } from "./unitChecksSlicing";
 import { mapSuites } from "./unitChecksMaps";
@@ -127,6 +132,8 @@ import { predictSuites } from "./unitChecksPredict";
 import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { spectateSuites } from "./unitChecksSpectate";
+import { bodyDamageSuites } from "./unitChecksBodyDamage";
+import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { sunSuites } from "./unitChecksSun";
 import { gunFxSuites } from "./unitChecksGunFx";
@@ -1064,6 +1071,8 @@ export function unitSuites(): UnitSuite[] {
     ...hostLoadSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
+    ...bodyDamageSuites(),
+    ...partDebrisSuites(),
     ...predictSuites(),
     ...predictionSuites(),
     ...predictedFireSuites(),
@@ -1133,6 +1142,11 @@ export function unitSuites(): UnitSuite[] {
     ...sceneryBuildSuites(),
     ...garageSuites(),
     ...weaponModelSuites(),
+    ...damagePartsSuites(),
+    ...damageOpeningSuites(),
+    ...deformSuites(),
+    ...damageWireSuites(),
+    ...damageSurfaceSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),
     ...skyhammerSuites(),

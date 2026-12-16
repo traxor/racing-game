@@ -102,6 +102,9 @@ import { loadHudIcons } from "../ui/hud/iconCache";
 import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions, SpectateBanner } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
+import { packLevels } from "../vehicle/bodyDamage";
+import { DAMAGE_NEAR_M, DAMAGE_STEP_MS, damageModeOf, newCandidate, pickDamageUpdate } from "../vehicle/damageSchedule";
+import type { DamageCandidate } from "../vehicle/damageSchedule";
 import type { ShieldEvent } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
 import type { CarEnvironment, DamageEvent } from "../vehicle/Damage";
@@ -273,6 +276,10 @@ import {
 } from "../net/predictedFire";
 import type { Shot, ShotKind } from "../net/predictedFire";
 import { Debris } from "../effects/Debris";
+import { PartDebris } from "../effects/PartDebris";
+import type { PartDebrisStats } from "../effects/PartDebris";
+import type { BodyBuffers } from "../vehicle/CarModel";
+import type { DamageGeometry } from "../vehicle/carBody/damageBuild";
 import { GunFx } from "../effects/GunFx";
 import { Spectator, shouldSpectate } from "./spectate";
 import type { SpectateRacer } from "./spectate";
@@ -502,6 +509,10 @@ function warmVariantKey(m: AbstractMesh, casters: ReadonlySet<AbstractMesh>): st
   ].join(":");
 }
 
+/** Levels the warm-up draws on every deformable body (a mixed and a heavy one, so the hanging, gone and dented paths all run once). */
+const WARM_LEVELS_A: readonly number[] = [3, 5, 2, 0, 4, 6, 1, 0, 3, 0];
+const WARM_LEVELS_B: readonly number[] = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7];
+
 export class RaceSession implements GameContext {
   static async create(opts: RaceSessionOptions): Promise<RaceSession> {
     // Babylon unregisters observers on dispose through setTimeout(0) (Observable._deferUnregister), and those pending
@@ -706,6 +717,10 @@ export class RaceSession implements GameContext {
   private gunFx: GunFx | null = null;
   /** WP5 (v27): explosion debris + shock shell, browser only. */
   private debris: Debris | null = null;
+  /** v35 WP5: the parts that come off a damaged car and the wheels of a wreck, browser only (effects/PartDebris.ts). */
+  private partDebris: PartDebris | null = null;
+  /** A snapshot was applied (a replica: the damage of the first one is old news, nothing is thrown for it). */
+  private snapshotSeen = false;
   /** Night maps (theme.night), browser only: headlight spots, the effect light pool and the fake light pools. */
   private nightLights: NightLights | null = null;
   /** Day maps with tunnels, browser only: the headlights are the same pool in "tunnel mode" (enabled only near a tunnel). */
@@ -1115,6 +1130,7 @@ export class RaceSession implements GameContext {
         carClass: spec.carClass,
         // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
         ...(assist ? { assist } : {}),
+        damage: this.carDamageMode(),
       });
       if (spec.noPickups) car.noPickups = true;
       this.racers.push(car);
@@ -1124,7 +1140,9 @@ export class RaceSession implements GameContext {
     if (this.withDummies)
       this.track.dummySpots.forEach((spot, i) => {
         const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
-        this.cars.push(new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env }));
+        this.cars.push(
+          new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env, damage: this.carDamageMode() }),
+        );
         this.carColors.push(c);
       });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
@@ -1136,6 +1154,16 @@ export class RaceSession implements GameContext {
     this.ledger = new DamageLedger(this.racers.length, (i) => this.raceManager.finishTime(this.racers[i]!) !== null);
     this.wreckSeen = this.cars.map(() => false);
     this.wreckBlasts.length = 0;
+    if (!this.headless && this.carDamageMode() !== "off") {
+      this.partDebris = new PartDebris(
+        scene,
+        (x, z, y) => track.heightAt(x, z, y),
+        this.particles ?? null,
+        (car, glass) => this.audio?.partOff(car, glass),
+        !!this.map.theme?.night,
+      );
+      this.partDebris.prepare(this.cars, this.graphics.carDamage);
+    }
     this.hazardCars = this.cars.map((c, i) => ({
       index: i,
       wrecked: false,
@@ -1383,6 +1411,117 @@ export class RaceSession implements GameContext {
   }
   private readonly weaponFar: boolean[] = [];
 
+  // ---- v35 visible body damage (vehicle/damageSchedule.ts)
+  /** The geometry a race car is built with at this race start: off (headless, the setting off), plain or dense vertices (touch: plain). */
+  private carDamageMode(): "off" | "base" | "dense" {
+    return this.headless ? "off" : damageModeOf(this.graphics.carDamage, getDeviceFormFactor() !== "desktop");
+  }
+  private readonly damageCands: DamageCandidate[] = [];
+  // the redraw in progress for the flying parts (effects/PartDebris.ts), kept in fields so the hook allocates nothing
+  private pdCar: Car | null = null;
+  private pdIndex = 0;
+  private pdPrev = 0;
+  private pdNext = 0;
+  private pdDist = 0;
+  private pdTick = 0;
+  private readonly pdHook = (cur: readonly BodyBuffers[], geo: DamageGeometry): void => {
+    if (this.pdCar)
+      this.partDebris?.onDraw(this.pdCar, this.pdIndex, this.pdPrev, this.pdNext, cur, geo, this.pdTick, this.pdDist);
+  };
+  /** The tick the wreck and part throws are seeded with (a replica: the tick it shows). */
+  private partTick(): number {
+    return Math.floor(this.replica ? this.iceDisplayTick : this.tickCount);
+  }
+  /** Body redraw work: ms per frame that did any (a redraw takes 1 to about 6 frames), most recent 600. Debug (`bodyDamageStats`). */
+  private readonly damageMs: number[] = [];
+  private damageUpdates = 0;
+  /** The car whose body redraw is under way (Car.beginBody / stepBody), null = none. */
+  private damageCar: Car | null = null;
+
+  /**
+   * One car redraws its body damage per frame at most: the viewed car first, then the nearest within DAMAGE_NEAR_M. The setting off
+   * puts every car back to the undamaged body at once (turning it on again shows the current levels, through the same rule).
+   */
+  private updateCarDamage(): void {
+    const cars = this.cars;
+    const on = this.graphics.carDamage !== "off";
+    const mode = this.carDamageMode();
+    const wear = this.graphics.carDamage === "high" && mode === "dense"; // paint wear: high on a desktop only (v35 WP4)
+    const cands = this.damageCands;
+    const view = this.viewCar;
+    const vp = view ? view.renderPosition : (this.chase?.camera.position ?? null);
+    this.partDebris?.observe(view, this.partTick());
+    let any = false;
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]!;
+      const c = (cands[i] ??= newCandidate());
+      if (!car.hasBodyShape) {
+        c.wanted = c.drawn = 0;
+        continue;
+      }
+      if (!on) {
+        car.restoreBody();
+        c.wanted = c.drawn = 0;
+        continue;
+      }
+      any = true;
+      car.setSurfaceWear(wear);
+      c.wanted = car.bodyShownBits;
+      c.drawn = car.bodyDrawnBits;
+      c.isView = car === view;
+      const p = car.renderPosition;
+      c.distSq = vp ? (p.x - vp.x) ** 2 + (p.y - vp.y) ** 2 + (p.z - vp.z) ** 2 : 0;
+    }
+    if (!any) return;
+    const t0 = performance.now();
+    // one redraw at a time, in slices: the next car is picked when the last one is done
+    if (!this.damageCar) {
+      const k = pickDamageUpdate(cands, cars.length, DAMAGE_NEAR_M);
+      if (k < 0) return;
+      const car = (this.damageCar = cars[k]!);
+      const pd = this.partDebris;
+      if (pd) {
+        this.pdCar = car;
+        this.pdIndex = k;
+        this.pdPrev = car.bodyDrawnBits;
+        this.pdNext = cands[k]!.wanted;
+        this.pdDist = Math.sqrt(cands[k]!.distSq);
+        this.pdTick = this.partTick();
+        car.beginBody(cands[k]!.wanted, this.pdHook);
+      } else car.beginBody(cands[k]!.wanted);
+    }
+    if (this.damageCar.stepBody(DAMAGE_STEP_MS[mode === "base" ? "base" : "dense"])) this.damageCar = null;
+    const ms = performance.now() - t0;
+    this.damageUpdates++;
+    if (this.damageMs.length >= 600) this.damageMs.shift();
+    this.damageMs.push(ms);
+  }
+  /** Debug: the damage update count and cost (ms) since the last reset; `reset` clears it. */
+  bodyDamageStats(reset = false): {
+    updates: number;
+    meanMs: number;
+    p95Ms: number;
+    maxMs: number;
+    shapes: number;
+    parts: PartDebrisStats | null;
+  } {
+    const a = [...this.damageMs].sort((x, y) => x - y);
+    const n = a.length;
+    const out = {
+      updates: this.damageUpdates,
+      meanMs: n ? a.reduce((x, y) => x + y, 0) / n : 0,
+      p95Ms: n ? a[Math.min(n - 1, Math.floor(n * 0.95))]! : 0,
+      maxMs: n ? a[n - 1]! : 0,
+      shapes: this.cars.filter((c) => c.hasBodyShape).length,
+      parts: this.partDebris?.stats(reset) ?? null,
+    };
+    if (reset) {
+      this.damageMs.length = 0;
+      this.damageUpdates = 0;
+    }
+    return out;
+  }
+
   private async warmUp(): Promise<void> {
     const P = this.loadProfiler;
     const scene = this.scene;
@@ -1392,6 +1531,17 @@ export class RaceSession implements GameContext {
       // the weapon models (every item at both detail levels): shared geometry, built here and never in a race
       for (const [id, detail] of WEAPON_PREFILL) {
         prefillWeaponModel(scene, id, detail);
+        await yieldToMain();
+        if (this.disposed) return;
+      }
+      // the damaged bodies: two updates of every deformable car (the code is warm, both vertex buffers have been written once),
+      // then back to the undamaged body. A race then does no first-time work for damage (docs/PLAN-v35-car-damage.md "Rendering")
+      for (const car of this.cars) {
+        if (!car.hasBodyShape) continue;
+        car.drawBody(packLevels(WARM_LEVELS_A));
+        await yieldToMain();
+        car.drawBody(packLevels(WARM_LEVELS_B));
+        car.restoreBody();
         await yieldToMain();
         if (this.disposed) return;
       }
@@ -1424,6 +1574,7 @@ export class RaceSession implements GameContext {
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
       if (this.particles) this.particles.warmAll(far);
       this.debris?.warm(far);
+      this.partDebris?.warm(far);
       this.gunFx?.warm(far);
       this.tetherFx?.warm(far);
       this.chainWrapFx?.warm(far);
@@ -1600,6 +1751,7 @@ export class RaceSession implements GameContext {
         this.particles?.endWarm();
         this.gunFx?.endWarm();
         this.debris?.endWarm();
+        this.partDebris?.endWarm();
         this.tetherFx?.endWarm();
         this.chainWrapFx?.endWarm();
         this.iceFx?.endWarm();
@@ -1892,6 +2044,7 @@ export class RaceSession implements GameContext {
 
     if (changed("gpuParticles")) this.particles?.setGpu(next.gpuParticles);
     this.syncBlastQuality(next);
+    this.partDebris?.setSetting(next.carDamage);
 
     if ((this.nightLights || this.tunnelLights) && changed("nightCarLights")) this.buildNightLights(next);
 
@@ -2671,6 +2824,7 @@ export class RaceSession implements GameContext {
     this.carProbe?.setView(car);
     this.audio?.setViewCar(car);
     this.hud?.setViewCar(this.cars.indexOf(car));
+    this.partDebris?.noteViewChange();
     return true;
   }
 
@@ -4425,6 +4579,7 @@ export class RaceSession implements GameContext {
         f,
         hp: round(car.health, 2),
         dm: car.damage.map((d) => Math.round(d)),
+        ...(car.bodyDamageBits > 0 ? { bd: car.bodyDamageBits } : {}),
         ld: encodeLoadout(car.loadout),
       };
     });
@@ -4885,6 +5040,8 @@ export class RaceSession implements GameContext {
     this.predSamples.length = 0;
     src.drainSampledInputs?.(this.predSamples);
     for (const s of this.predSamples) this.noteSampled(pred, s);
+    // v35 body damage is the server's, never the prediction's: the newest snapshot's value, whatever the predicted steps and replays dented
+    if (snaps.length > 0) car.setNetBodyBits(snaps[snaps.length - 1]!.cars[own]?.bd);
     this.updateNearSet(pred, snaps, own, car);
     const me = this.newestMe(snaps, this.predLastMeTick);
     if (me?.me) this.reconcile(pred, car, own, me, snaps);
@@ -6187,6 +6344,10 @@ export class RaceSession implements GameContext {
 
   /** Applies one snapshot's state; `events` false skips its events (a late spectator's catch-up, see updateReplica). */
   private processSnapshot(s: NetSnapshot, events = true): void {
+    if (!this.snapshotSeen) {
+      this.snapshotSeen = true;
+      this.partDebris?.settle(); // the damage of the first snapshot is history, not news
+    }
     const rm = this.raceManager;
     s.race?.forEach((state, i) => {
       const car = this.racers[i];
@@ -6387,7 +6548,10 @@ export class RaceSession implements GameContext {
 
     if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
-    if (!this.headless) this.updateWeaponDetail();
+    if (!this.headless) {
+      this.updateWeaponDetail();
+      this.updateCarDamage();
+    }
     const nightBlend = this.map.theme?.night?.blend;
     if (nightBlend && this.scenery) {
       const level = Math.round(nightLevelAt(this.clock.raceTime, nightBlend) * 64) / 64;
@@ -6420,6 +6584,7 @@ export class RaceSession implements GameContext {
     this.particles?.update(dt);
     this.gunFx?.update(dt, this.racers);
     this.debris?.update(dt);
+    this.partDebris?.update(dt);
     this.tetherFx?.sync(this.tethers.slots, this.cars, dt);
     this.chainWrapFx?.sync(this.cars, this.time);
     if (this.snowfall && this.chase) this.snowfall.update(dt, this.chase.camera);
@@ -6466,7 +6631,9 @@ export class RaceSession implements GameContext {
       this.tunnelHints[ci] = n.index;
       const s = n.progress * L;
       const near = n.distance < 25;
-      car.setTunnelDark(near ? track.inTunnel(s) : 0);
+      const dark = near ? track.inTunnel(s) : 0;
+      car.setTunnelDark(dark);
+      if (car === view) this.partDebris?.setDark(dark); // parts lying in a tunnel are dark too
       if (car === view && n.distance < 60) viewS = s;
     }
     const lights = this.nightLights;
@@ -6971,6 +7138,8 @@ export class RaceSession implements GameContext {
     this.gunFx = null;
     this.debris?.dispose();
     this.debris = null;
+    this.partDebris?.dispose();
+    this.partDebris = null;
     this.tetherFx?.dispose();
     this.tetherFx = null;
     this.chainWrapFx?.dispose();
@@ -7159,6 +7328,7 @@ export class RaceSession implements GameContext {
         });
       },
       damageStats: () => s.racers.map((_, i) => structuredClone(s.ledger.stats(i)) as RacerDamageStats),
+      bodyDamageStats: (reset) => s.bodyDamageStats(reset),
       get pickups() {
         return s.pickups;
       },

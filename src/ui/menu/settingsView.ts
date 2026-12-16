@@ -337,6 +337,12 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       "Rain maps: falling rain, tyre spray and mist behind the cars. Light has fewer layers and less spray. One cheap full-screen pass",
     ),
     sw("rainLens", "Rain on the lens", "Rain maps: droplets that build up on the screen at low speed and blow off at speed"),
+    seg(
+      "carDamage",
+      "Car damage",
+      { off: "Off", low: "Low", high: "High" },
+      "Dents, folds and broken-off parts on the race cars. Off shows undamaged cars. Applies at once; High adds vertices to the cars from the next race (phones always use Low). Costs a little CPU on the frame a car is hit",
+    ),
     heading("World"),
     sl("foliageDensity", "Foliage density", 0.05, "Trees, bushes and rocks you can't hit (obstacles are always there)"),
     sl("grassDensity", "Grass density", 0.05, "Grass, flowers and ferns near the road. 0% turns grass off"),

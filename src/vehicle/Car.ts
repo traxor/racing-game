@@ -9,7 +9,10 @@ import { PhysicsMotionType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlug
 import { PhysicsRaycastResult } from "@babylonjs/core/Physics/physicsRaycastResult";
 import { PhysicsPrestepType } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import { PhysicsShapeBox } from "@babylonjs/core/Physics/v2/physicsShape";
-import { Quaternion } from "@babylonjs/core/Maths/math.vector";
+import { Matrix, Quaternion } from "@babylonjs/core/Maths/math.vector";
+import type { Node } from "@babylonjs/core/node";
+import type { BodyBuffers } from "./CarModel";
+import type { DamageGeometry } from "./carBody/damageBuild";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -46,6 +49,15 @@ import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { DamageEvent, HitKind, HitResult, HitSpec } from "./Damage";
+import {
+  BODY_BITS_PER_ZONE,
+  BODY_LEVEL_MAX,
+  BODY_LEVEL_AT,
+  BODY_ZONE_COUNT,
+  unpackLevels,
+  validBodyBits,
+} from "./bodyDamage";
+import { wreckBits } from "./damageSchedule";
 import {
   CarHealth,
   PART_COUNT,
@@ -102,6 +114,8 @@ export interface CarOptions {
   carClass?: CarClassId;
   /** Performance bonus of an expert AI bot (CarClass.ts `CarAssist`); absent = the plain class. */
   assist?: CarAssist;
+  /** v35: the body geometry that can show damage (damageSchedule.ts `damageModeOf`); absent / "off" = the plain body (the sim, the server). */
+  damage?: "off" | "base" | "dense";
 }
 
 type WheelVisual = WheelParts;
@@ -338,6 +352,9 @@ export class Car {
   }
   private readonly materials: PBRMaterial[] = [];
   private disposed = false;
+  private damageOpt: "off" | "base" | "dense" = "off";
+  /** The paint colour the car was built with (flying parts copy it). */
+  readonly paintColor: Color3;
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -387,6 +404,8 @@ export class Car {
     this.body.setAngularDamping(c.angularDamping);
     this.body.disablePreStep = true; // physics drives the node; teleport() toggles this briefly
 
+    this.damageOpt = opts.damage ?? "off";
+    this.paintColor = opts.color.clone();
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     this.vehicle.setSnowSurface(this.env?.surface === "alpine");
@@ -567,6 +586,170 @@ export class Car {
     return this.hp.parts;
   }
 
+  /**
+   * v35 body damage as a packed integer of 10 levels (bodyDamage.ts packLevels), right in every mode: a replica (online client,
+   * spectator, own predicted car) shows what the SERVER said (`netBody`, never its own prediction); an offline car and the server
+   * read their own zones. No allocation: read it every frame.
+   */
+  get bodyDamageBits(): number {
+    return this.netBody >= 0 ? this.netBody : this.hp.bodyBits();
+  }
+
+  /** The 10 body levels (0..7, BODY_ZONES order) of `bodyDamageBits`. The array is reused: read it, do not keep it. */
+  get bodyLevels(): readonly number[] {
+    const bits = this.bodyDamageBits;
+    if (bits !== this.bodyLevelsOf) {
+      unpackLevels(bits, this.bodyLevelsArr);
+      this.bodyLevelsOf = bits;
+    }
+    return this.bodyLevelsArr;
+  }
+  /** The server's packed body levels (NetCar.bd), or -1 = this car is not a replica: its own zones count. */
+  private netBody = -1;
+  private bodyLevelsOf = 0;
+  private readonly bodyLevelsArr: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
+
+  /** Replica: the server's body levels (a missing or bad value = none). Every path that shows a snapshot goes through here. */
+  setNetBodyBits(bits: number | undefined): void {
+    this.netBody = bits !== undefined && validBodyBits(bits) ? bits : 0;
+  }
+
+  // ---- v35 body damage on screen (vehicle/damageSchedule.ts): what the mesh shows follows what the car is
+  /** True when this car was built with the deformable body (a race car with the setting on at the race start). */
+  get hasBodyShape(): boolean {
+    return this.model.bodyShape !== null;
+  }
+  /** The packed body levels the mesh shows now. */
+  get bodyDrawnBits(): number {
+    return this.drawnBits;
+  }
+  /** The packed levels the car must show: its body levels, or what a wreck shows (bodyDamage.ts wreckLevels) while wrecked. */
+  get bodyShownBits(): number {
+    return this.hp.wrecked ? wreckBits(this.bodyDamageBits) : this.bodyDamageBits;
+  }
+  /**
+   * Draws the body with the packed levels `bits` (one damage update: rewrites the vertex buffers). No-op without a deformable body.
+   * `before` (flying parts, effects/PartDebris.ts) runs just ahead of the rewrite with what the body shows NOW (dents, hanging
+   * pose), the one moment a part that is about to come off can still be copied.
+   */
+  drawBody(bits: number, before?: (shown: readonly BodyBuffers[], geo: DamageGeometry) => void): void {
+    const shape = this.model.bodyShape;
+    if (!shape || bits === this.drawnBits) return;
+    if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
+    shape.apply(unpackLevels(bits, this.drawLevels));
+    this.bodyDrawn(bits);
+  }
+  /**
+   * `drawBody` spread over frames (the race): begins here, `stepBody` does the work. `before` runs now: the loose parts fly at the
+   * moment of the hit, the body follows a few frames later. The mesh and `bodyDrawnBits` change only when the work is done.
+   */
+  beginBody(bits: number, before?: (shown: readonly BodyBuffers[], geo: DamageGeometry) => void): void {
+    const shape = this.model.bodyShape;
+    if (!shape || bits === this.drawnBits) return;
+    if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
+    shape.begin(unpackLevels(bits, this.drawLevels));
+    this.pendingBits = bits;
+  }
+  /** Works about `budgetMs` on a begun redraw; true when nothing is left to do. */
+  stepBody(budgetMs: number): boolean {
+    if (this.pendingBits < 0) return true;
+    if (!this.model.bodyShape!.step(budgetMs)) return false;
+    this.bodyDrawn(this.pendingBits);
+    return true;
+  }
+  private bodyDrawn(bits: number): void {
+    this.model.surface?.set(unpackLevels(bits, this.drawLevels), this.hp.wrecked);
+    this.drawnBits = bits;
+    this.pendingBits = -1;
+  }
+  /** The damage geometry of the deformable body (null without one): part ranges for the flying parts. */
+  get bodyGeometry(): DamageGeometry | null {
+    return this.model.damageGeometry;
+  }
+  /** The model frame's world matrix, current (the flying parts start from it). */
+  modelWorld(out: Matrix): Matrix {
+    const m = this.model.damageGeometry?.meshes[0]?.mesh;
+    if (!m) return out.copyFrom(Matrix.IdentityReadOnly);
+    // parents first: a stale ancestor would give last frame's pose
+    const chain: TransformNode[] = [];
+    for (let n: Node | null = m; n; n = n.parent) if (n instanceof TransformNode) chain.push(n);
+    for (let i = chain.length - 1; i >= 0; i--) chain[i]!.computeWorldMatrix(true);
+    return out.copyFrom(m.getWorldMatrix());
+  }
+
+  // ---- v35 wheels that come off a wreck (effects/PartDebris.ts drives them; visual only: the physics wheel never leaves)
+  private readonly wheelOff: boolean[] = [false, false, false, false];
+  private readonly wheelHome: (Node | null)[] = [null, null, null, null];
+  /** Takes wheel visual `i` off the car (it keeps its world pose; the caller moves it). False when it is off already or the car has no visual wheel. */
+  detachWheel(i: number): boolean {
+    const v = this.wheelVisuals[i];
+    if (!v || this.wheelOff[i]) return false;
+    v.pivot.computeWorldMatrix(true);
+    this.wheelHome[i] = v.pivot.parent;
+    v.pivot.setParent(null);
+    if (!v.pivot.rotationQuaternion) v.pivot.rotationQuaternion = Quaternion.Identity();
+    this.wheelOff[i] = true;
+    return true;
+  }
+  /** Puts every detached wheel back (respawn, reset, dispose, the setting going off). */
+  attachWheels(): void {
+    for (let i = 0; i < 4; i++) {
+      if (!this.wheelOff[i]) continue;
+      const v = this.wheelVisuals[i]!;
+      v.pivot.parent = this.wheelHome[i] as TransformNode | null;
+      v.pivot.rotationQuaternion = null;
+      v.pivot.rotation.set(0, 0, 0);
+      v.spin.rotation.set(0, 0, 0);
+      this.wheelOff[i] = false;
+    }
+  }
+  wheelDetached(i: number): boolean {
+    return this.wheelOff[i] === true;
+  }
+  get wheelsOff(): number {
+    return (
+      (this.wheelOff[0] ? 1 : 0) + (this.wheelOff[1] ? 1 : 0) + (this.wheelOff[2] ? 1 : 0) + (this.wheelOff[3] ? 1 : 0)
+    );
+  }
+  /** The visual wheel `i` (pivot = hub, spin = the turning part). */
+  wheelVisual(i: number): WheelParts | undefined {
+    return this.wheelVisuals[i];
+  }
+  /** Draws the undamaged body (the damage setting went off). */
+  restoreBody(): void {
+    const shape = this.model.bodyShape;
+    this.pendingBits = -1; // a begun redraw is dropped (the deformer finishes it before its next run)
+    if (!shape || this.drawnBits === 0) return;
+    shape.restore();
+    this.model.surface?.set(null, false);
+    this.drawnBits = 0;
+  }
+  /** v35 WP4: paint wear on / off (the setting is high); the lights and cracked glass follow the drawn levels in any setting. */
+  setSurfaceWear(on: boolean): void {
+    this.model.surface?.setWear(on);
+  }
+  /** v35 WP4: how far the crushed tail has moved the exhaust tips (x y z, model frame, m); null = a car without damage geometry. Live array. */
+  get exhaustOffset(): readonly number[] | null {
+    return this.model.bodyShape?.exhaustOffset ?? null;
+  }
+  /** v35 WP4: the four lamps as drawn (head L, head R, tail L, tail R: 0 whole, 1 cracked, 2 out); null = a car without damage geometry. */
+  get lampStates(): readonly (0 | 1 | 2)[] | null {
+    return this.model.surface?.lamps ?? null;
+  }
+  private drawnBits = 0;
+  private pendingBits = -1; // the levels a begun redraw is working towards, -1 = none
+  private readonly drawLevels: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
+
+  /** Debug: sets one body zone to `level` 0..7 (a replica changes what it shows; the server's next snapshot replaces it). */
+  setBodyLevel(zone: number, level: number): void {
+    if (zone < 0 || zone >= BODY_ZONE_COUNT) return;
+    const l = level > 0 ? Math.min(BODY_LEVEL_MAX, Math.floor(level)) : 0;
+    if (this.netBody >= 0) {
+      const sh = 2 ** (BODY_BITS_PER_ZONE * zone);
+      this.netBody += (l - (Math.floor(this.netBody / sh) & 7)) * sh;
+    } else this.hp.setBody(zone, BODY_LEVEL_AT[l]!);
+  }
+
   /** Current top speed without boost after engine damage, km/h. */
   get topSpeedKmh(): number {
     return this.spec.maxSpeedKmh * this.mods.topSpeed;
@@ -647,6 +830,7 @@ export class Car {
 
   /** Full health, not wrecked (respawn, reset). The next impact check is skipped. */
   restore(): void {
+    this.attachWheels();
     this.resetIce();
     this.wreckCause = null;
     this.fellJump = -1;
@@ -935,6 +1119,7 @@ export class Car {
 
   /** Replica: make the body a kinematic proxy (no simulation reacts to it; the static world stays raycastable). */
   makeReplicaProxy(): void {
+    this.netBody = 0; // a replica shows the server's body damage from now on (setNetBodyBits)
     this.body.setMotionType(PhysicsMotionType.ANIMATED);
     this.body.disablePreStep = false;
   }
@@ -975,9 +1160,10 @@ export class Car {
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
   applyNetState(
-    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr">,
+    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr" | "bd">,
     dt: number,
   ): void {
+    this.setNetBodyBits(s.bd);
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -1042,9 +1228,10 @@ export class Car {
    * and the flags of the car are the simulation's own.
    */
   applyNetPresentation(
-    s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>,
+    s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr" | "bd">>,
     dt: number,
   ): void {
+    this.setNetBodyBits(s.bd);
     this.applyNetItems(s, dt);
     this.applyNetProtect(s.f, dt);
     // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
@@ -1423,6 +1610,7 @@ export class Car {
       fromAngleDeg: hitAngle(fromRight, fromFwd),
       kind: "bullet", // no knock, no slide of its own (a "rocket" / "missile" hit would start one)
       partGain: 0, // the wheels are damaged below, not the part the angle points at
+      noDent: true, // v35: the wrap shows on the wheels and the chain, not as a body dent
       below, // a chain lying on the road comes from under the wheels: no shield sector
       source,
       item,
@@ -1519,7 +1707,7 @@ export class Car {
   nudgePoseVel(
     pv: { [i: number]: number },
     off: number,
-    net?: { st: number; hp: number; dm?: readonly number[] },
+    net?: { st: number; hp: number; dm?: readonly number[]; bd?: number },
   ): void {
     this.restorePhysicsPose();
     const q = this.root.rotationQuaternion as Quaternion;
@@ -1567,6 +1755,7 @@ export class Car {
       hp.wreckLeft = 0;
       for (let i = 0; i < hp.parts.length; i++) hp.parts[i] = net.dm?.[i] ?? 0;
       handlingMods(hp.parts, this.mods);
+      this.setNetBodyBits(net.bd);
     }
     this.vehicle.probeAndSettle(); // the damper memory at the new pose: a nudge of a few cm must not read as a compression speed
     this.rCurrPos.copyFrom(this.root.position);
@@ -1657,6 +1846,7 @@ export class Car {
   updateVisuals(dt: number): void {
     const c = this.spec;
     this.model.setBraking(this.braking, dt);
+    this.model.surface?.tick(dt, this.hp.wrecked);
     this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
     this.model.setWeapons(roof, this.loadout.front, this.loadout.rear);
@@ -1669,6 +1859,7 @@ export class Car {
       const w = this.vehicle.wheels[i];
       const v = this.wheelVisuals[i];
       w.spin += (speed / c.wheelRadius) * dt;
+      if (this.wheelOff[i]) continue; // a wreck threw it off (PartDebris moves it)
       const len = this.renderPoseApplied
         ? this.rPrevLen[i] + (this.rCurrLen[i] - this.rPrevLen[i]) * this.renderAlpha
         : w.grounded
@@ -1692,6 +1883,7 @@ export class Car {
     this.disposed = true;
     if (this.collisionObserver) this.body.getCollisionObservable().remove(this.collisionObserver);
     this.collisionObserver = null;
+    this.attachWheels();
     this.contactShadow?.dispose();
     this.contactShadow = null;
     this.body.dispose();
@@ -1739,7 +1931,9 @@ export class Car {
 
   private buildVisuals(color: Color3): void {
     const anchors = [0, 1, 2, 3].map((i) => this.wheelAnchor(i));
-    this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors);
+    this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors, {
+      damage: this.damageOpt,
+    });
     this.meshes.push(...this.model.meshes);
     this.materials.push(...this.model.materials);
     this.wheelVisuals.push(...this.model.wheels);

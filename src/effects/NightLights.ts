@@ -32,6 +32,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { NIGHT_LIGHT_SLOTS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import type { Car } from "../vehicle/Car";
+import { headlightBeam } from "../vehicle/surfaceWear";
 import { projectileLook } from "../weapons/MissileVisual";
 import type { Particles } from "./Particles";
 import { gunFlashActive } from "./gunFxMath";
@@ -125,6 +126,8 @@ export class NightLights {
   private readonly assigned: Uint8Array;
   private readonly spotLevel: Float32Array;
   private readonly muzzleCd: Float32Array;
+  /** v35 WP4: what the car's headlamps leave of its beam (scratch for `beamOf`). */
+  private readonly beam = { k: 1, side: 0 };
   private readonly tmpA = new Vector3();
   private readonly tmpTip = new Vector3();
   private readonly tmpDir = new Vector3();
@@ -517,6 +520,21 @@ export class NightLights {
     }
   }
 
+  /**
+   * The beam a car's lamps give (v35 WP4, vehicle/surfaceWear.ts headlightBeam): the spot and the fake pool are one light per car
+   * between the two lamps, so a lamp that is cracked or out lowers their INTENSITY (the light count never changes: that would
+   * recompile every material) and with one lamp out the light moves to the lamp that works (`side`, in 0.28 car widths).
+   */
+  private beamOf(car: Car): { k: number; side: number } {
+    const l = car.lampStates;
+    if (!l) {
+      this.beam.k = 1;
+      this.beam.side = 0;
+      return this.beam;
+    }
+    return headlightBeam(l[0]!, l[1]!, this.beam);
+  }
+
   private updateSpots(dt: number, cam: Vector3, viewCar: Car | null): void {
     const cars = this.racers;
     const n = cars.length;
@@ -585,9 +603,15 @@ export class NightLights {
       const p = car.renderPosition;
       const ahead = car.spec.length * NL.spotAhead - 0.1;
       const l = s.light;
-      l.position.set(p.x + f.x * ahead, p.y - car.rideHeight + NL.spotHeight, p.z + f.z * ahead);
+      const bm = this.beamOf(car);
+      const lat = bm.side * car.spec.width * 0.28;
+      l.position.set(
+        p.x + f.x * ahead + f.z * lat,
+        p.y - car.rideHeight + NL.spotHeight,
+        p.z + f.z * ahead - f.x * lat,
+      );
       l.direction.set(f.x, f.y + NL.spotTilt, f.z);
-      l.intensity = (car === viewCar ? NL.spotViewIntensity : NL.spotOtherIntensity) * s.level;
+      l.intensity = (car === viewCar ? NL.spotViewIntensity : NL.spotOtherIntensity) * s.level * bm.k;
     }
   }
 
@@ -599,9 +623,10 @@ export class NightLights {
       const m = pools[i]!;
       const d = Math.sqrt(this.d2[i]!);
       const fade = (NL.poolFadeEnd - d) / (NL.poolFadeEnd - NL.poolFadeStart);
+      const bm = this.beamOf(car);
       const k = car.wrecked
         ? 0
-        : Math.min(1, fade) * (NL.poolAlone + (NL.poolWithSpot - NL.poolAlone) * this.spotLevel[i]!);
+        : Math.min(1, fade) * (NL.poolAlone + (NL.poolWithSpot - NL.poolAlone) * this.spotLevel[i]!) * bm.k;
       if (k < 0.01) {
         if (m.isVisible) m.isVisible = false;
         continue;
@@ -612,8 +637,9 @@ export class NightLights {
       const fx = f.x / hl;
       const fz = f.z / hl;
       const dist = car.spec.length * 0.5 + NL.poolLength * 0.5 - 0.5;
-      const x = p.x + fx * dist;
-      const z = p.z + fz * dist;
+      const lat = bm.side * car.spec.width * 0.28;
+      const x = p.x + fx * dist + fz * lat;
+      const z = p.z + fz * dist - fx * lat;
       m.position.set(x, this.heightAt(x, z, p.y - car.rideHeight) + 0.06, z);
       m.rotation.y = Math.atan2(fx, fz);
       m.visibility = k;

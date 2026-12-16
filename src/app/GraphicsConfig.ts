@@ -23,6 +23,10 @@ export type SnowfallQuality = "off" | "low" | "high";
 /** Rain maps (theme.weather.rain, v31 WP5): the rain overlay (effects/Rainfall.ts, layer counts in TUNING.weather.rain.layers) and the
  *  tyre spray. low: light streaks, light spray, no lens; medium / high: more layers and spray (the lens droplets are `rainLens`). */
 export type RainQuality = "off" | "low" | "medium" | "high";
+/** Visible body damage on the race cars (v35, docs/PLAN-v35-car-damage.md). off: undamaged cars, no damage geometry; low:
+ *  the car's own vertices only (no added vertices, no paint wear, fewer flying parts); high: added vertices for crisper folds.
+ *  The toggle applies live; the vertex density from the next race. Touch devices always use the low geometry. */
+export type CarDamageQuality = "off" | "low" | "high";
 
 export interface GraphicsConfig {
   preset: GraphicsPreset;
@@ -64,6 +68,8 @@ export interface GraphicsConfig {
   rain: RainQuality;
   /** Rain maps only: droplets on the lens that build up at low speed and blow off at speed (needs `rain` above "low"). */
   rainLens: boolean;
+  /** v35: visible body damage on the race cars (see CarDamageQuality). */
+  carDamage: CarDamageQuality;
   /** Post-processing pipeline at all (debug ?off=post). */
   post: boolean;
 }
@@ -93,6 +99,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     snowCover: false,
     rain: "low",
     rainLens: false,
+    carDamage: "low",
     post: true,
   },
   medium: {
@@ -119,6 +126,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     snowCover: true,
     rain: "medium",
     rainLens: true,
+    carDamage: "high",
     post: true,
   },
   high: {
@@ -145,6 +153,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     snowCover: true,
     rain: "high",
     rainLens: true,
+    carDamage: "high",
     post: true,
   },
   ultra: {
@@ -171,6 +180,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsPreset, GraphicsConfig> = {
     snowCover: true,
     rain: "high",
     rainLens: true,
+    carDamage: "high",
     post: true,
   },
 };
@@ -184,6 +194,7 @@ export const GRAPHICS_ENUMS = {
   textureQuality: ["low", "high"],
   snowfall: ["off", "low", "high"],
   rain: ["off", "low", "medium", "high"],
+  carDamage: ["off", "low", "high"],
 } as const satisfies Partial<Record<keyof GraphicsConfig, readonly string[]>>;
 
 /** Ranges of the numeric keys (Settings clamps stored values into them; the menu sliders use them). */
@@ -256,6 +267,7 @@ export function applyOffFlags(cfg: GraphicsConfig, off: readonly string[]): Grap
     else if (key === "dynres") out.dynamicResolution = false;
     else if (key === "snow" || key === "snowfall") out.snowfall = "off";
     else if (key === "rain") out.rain = "off";
+    else if (key === "carDamage" || key === "damage") out.carDamage = "off";
     else if (key in out && typeof (out as unknown as Record<string, unknown>)[key] === "boolean") {
       (out as unknown as Record<string, boolean>)[key] = false;
     }
@@ -279,4 +291,5 @@ export const HEADLESS_GRAPHICS: GraphicsConfig = {
   snowCover: false,
   rain: "off",
   rainLens: false,
+  carDamage: "off",
 };
