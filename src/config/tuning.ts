@@ -2201,7 +2201,7 @@ export const TUNING = {
     // Body damage zones (src/vehicle/bodyDamage.ts, v35): what the car looks like. Presentation only: never read by handling.
     // A hit adds to a zone: lost / maxHealth * 100 * weight * gain (lost = the health the car really lost, after shields and armour).
     body: {
-      gain: 2.2, // one Seeker (45 HP) in the nose of a 100 HP car = front level 4
+      gain: 2.6, // one Seeker (45 HP) in the nose of a 100 HP car = front level 6: bumper and hood off (steps: vehicle/bodyDamage.ts BODY_LEVEL_AT)
       centreWeight: 0.6, // share of the struck 45 degree sector at its centre
       neighbourWeight: 0.2, // share of each of its two neighbours (the three sum to 1)
       // The deformer (carBody/deform.ts, v35 WP3): what a level looks like. Tables are indexed by level 0..7.

@@ -11,7 +11,7 @@
 import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
 import { cloneLoadout } from "../weapons/loadout";
-import { BODY_LEVEL_STEP, BODY_ZONE_COUNT, unpackLevels, validBodyBits } from "../vehicle/bodyDamage";
+import { BODY_LEVEL_AT, BODY_ZONE_COUNT, unpackLevels, validBodyBits } from "../vehicle/bodyDamage";
 import type { CarState, VehicleState } from "../vehicle/CarState";
 import { DRIFT_ENTERING, DRIFT_EXITING, DRIFT_HOLDING, DRIFT_IDLE, isDriftActive } from "../vehicle/driftModel";
 import {
@@ -256,7 +256,7 @@ export function carStateFromNet(
   if (c.bd !== undefined && validBodyBits(c.bd)) {
     const lv = unpackLevels(c.bd, bodyScratch);
     const body = new Array<number>(BODY_ZONE_COUNT);
-    for (let i = 0; i < BODY_ZONE_COUNT; i++) body[i] = lv[i]! * BODY_LEVEL_STEP;
+    for (let i = 0; i < BODY_ZONE_COUNT; i++) body[i] = BODY_LEVEL_AT[lv[i]!]!;
     if (c.bd > 0) hp.body = body;
   }
   // a Chain shot wrap (v23): the near car steers and grips by it like the server's does

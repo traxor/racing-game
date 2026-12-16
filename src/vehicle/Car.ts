@@ -52,7 +52,7 @@ import type { DamageEvent, HitKind, HitResult, HitSpec } from "./Damage";
 import {
   BODY_BITS_PER_ZONE,
   BODY_LEVEL_MAX,
-  BODY_LEVEL_STEP,
+  BODY_LEVEL_AT,
   BODY_ZONE_COUNT,
   unpackLevels,
   validBodyBits,
@@ -747,7 +747,7 @@ export class Car {
     if (this.netBody >= 0) {
       const sh = 2 ** (BODY_BITS_PER_ZONE * zone);
       this.netBody += (l - (Math.floor(this.netBody / sh) & 7)) * sh;
-    } else this.hp.setBody(zone, l * BODY_LEVEL_STEP);
+    } else this.hp.setBody(zone, BODY_LEVEL_AT[l]!);
   }
 
   /** Current top speed without boost after engine damage, km/h. */

@@ -93,11 +93,11 @@ function weights(r: UnitRecorder): void {
 
 function levelsAndPacking(r: UnitRecorder): void {
   r.eq("level of 0", bodyLevel(0), 0);
-  r.eq("level just under 12.5", bodyLevel(12.49), 0);
-  r.eq("level at 12.5", bodyLevel(12.5), 1);
-  r.eq("level at 24.9", bodyLevel(24.9), 1);
-  r.eq("level at 25", bodyLevel(25), 2);
-  r.eq("level at 87.5", bodyLevel(87.5), 7);
+  r.eq("level just under 5", bodyLevel(4.99), 0);
+  r.eq("level at 5", bodyLevel(5), 1);
+  r.eq("level at 43.9", bodyLevel(43.9), 4);
+  r.eq("level at 44: bumpers and glass go", bodyLevel(44), 5);
+  r.eq("levels at 58 and 85", [bodyLevel(58), bodyLevel(84.9), bodyLevel(85)], [6, 6, 7]);
   r.eq("level at 100", bodyLevel(100), 7);
   r.eq("level of 1000 stays 7", bodyLevel(1000), 7);
   r.eq("level of NaN / negative is 0", [bodyLevel(Number.NaN), bodyLevel(-5)], [0, 0]);
@@ -173,12 +173,16 @@ function feed(r: UnitRecorder): void {
   r.eq("a new car packs to 0", h.bodyBits(), 0);
   const res = h.applyHit(hit());
   r.eq("a 45 HP frontal hit costs 45", res.lost, 45);
-  r.eq("a frontal 45 HP hit on a 100 HP car gives front level 4", bodyLevel(h.body[ZONE_FRONT]!), 4);
-  r.near("front value = lost / max * 100 * 0.6 * 2.2", h.body[ZONE_FRONT]!, 45 * 0.6 * TUNING.damage.body.gain);
   r.eq(
-    "its neighbours get level 1",
+    "a frontal 45 HP hit on a 100 HP car gives front level 6 (bumper and hood off)",
+    bodyLevel(h.body[ZONE_FRONT]!),
+    6,
+  );
+  r.near("front value = lost / max * 100 * 0.6 * gain", h.body[ZONE_FRONT]!, 45 * 0.6 * TUNING.damage.body.gain);
+  r.eq(
+    "its neighbours get level 3",
     [bodyLevel(h.body[ZONE_FRONT_RIGHT]!), bodyLevel(h.body[ZONE_FRONT_LEFT]!)],
-    [1, 1],
+    [3, 3],
   );
   r.eq(
     "nothing else is touched",

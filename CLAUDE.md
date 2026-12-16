@@ -7,7 +7,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 **Status:** the vertical slice and the plans since (v2 to v35, `docs/PLAN-v*.md`) are done:
 - **Car damage v35 (`docs/PLAN-v35-car-damage.md`):** cars crumple where they were hit, presentation only (never read by handling, HP or hits). 10 body zones
   (`vehicle/bodyDamage.ts`: 8 sectors of 45 degrees, roof, underbody; `CarHealth.body` 0..100, shown as levels 0..7, packed in 30 bits, `NetCar.bd`, additive), fed by the
-  health a hit really cost (`TUNING.damage.body.gain`). Geometry (`vehicle/carBody/`: `damageBuild.ts` cut and split meshes cached per class, `damageParts.ts` part table with
+  health a hit really cost (`TUNING.damage.body.gain`; level steps `BODY_LEVEL_AT`: one Seeker in the nose takes bumper and hood off). Geometry (`vehicle/carBody/`: `damageBuild.ts` cut and split meshes cached per class, `damageParts.ts` part table with
   hang / crack / gone levels, `innerStructure.ts` bay, beams and cabin behind missing panels, `foldModel.ts` + `deform.ts` the pure deformer): the same meshes and draw calls as an
   undamaged car; a level change rewrites vertex buffers in place (`VertexBuffer.update`, never `updateVerticesData`), one car per frame (`vehicle/damageSchedule.ts`: the viewed
   car first, then the nearest within 60 m; a repaired car at any distance). Wheels, colliders and mounts' physics never move; weapon mounts follow their panel (`damageFollow.ts`).

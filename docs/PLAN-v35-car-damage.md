@@ -160,6 +160,10 @@ One whole-car update (dents + normals + upload), direct buffer writes, mean / p9
   by metal (Wasp, Bulwark, level 7); the Lance's stepped grille when its rear bumper hangs; scrapes are subtle on blue, red and black paint; a race
   started with the setting off shows damage only from the next race.
 
+**Earlier panels (after the first play test):** uneven level steps `BODY_LEVEL_AT` (parts go at zone value 44 and 58, were 62.5 and 75; full crush at 85)
+and gain 2.6 (was 2.2). Same 6 bot races: level 5 is first reached at 47% health (was 29%) and about twice as often; level 6 at 43% (was 26%).
+The shares of car time listed above are from before this change.
+
 ## Accepted when
 
 - Same number of draws per car, damaged or not; at most 12 more for flying parts.

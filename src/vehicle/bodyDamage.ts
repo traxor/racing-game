@@ -36,8 +36,11 @@ export const ZONE_UNDERBODY = 9;
 export const BODY_MAX = 100;
 /** Highest shown level; a level is a 3 bit number. */
 export const BODY_LEVEL_MAX = 7;
-/** Zone value per level (100 / 8): level = min(7, floor(value / step)). */
-export const BODY_LEVEL_STEP = 12.5;
+/**
+ * The zone value (0..100) where each level 0..7 begins. Not even steps: parts come off at 5 (bumpers, glass, mirrors) and 6 (hood,
+ * doors, boot lid, wing) and should fly while the car still has much of its health; the full crush (7) stays rare.
+ */
+export const BODY_LEVEL_AT = [0, 5, 12, 22, 33, 44, 58, 85] as const;
 /** Bits per zone in the packed form, and the largest packed number (30 bits: always a non-negative 32 bit integer). */
 export const BODY_BITS_PER_ZONE = 3;
 export const BODY_BITS_MAX = 2 ** (BODY_ZONE_COUNT * BODY_BITS_PER_ZONE) - 1;
@@ -76,7 +79,9 @@ export function zoneWeights(angleDeg: number, out: number[]): number[] {
 /** Shown level 0..7 of a zone value (garbage reads as 0). */
 export function bodyLevel(value: number): number {
   if (!(value > 0)) return 0;
-  return Math.min(BODY_LEVEL_MAX, Math.floor(value / BODY_LEVEL_STEP));
+  let l = 0;
+  while (l < BODY_LEVEL_MAX && value >= BODY_LEVEL_AT[l + 1]!) l++;
+  return l;
 }
 
 /** Packs 10 levels (each clamped to 0..7, fractions dropped) into one non-negative 30 bit integer: zone i at bits 3 * i. */
