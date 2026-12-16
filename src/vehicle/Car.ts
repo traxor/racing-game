@@ -54,6 +54,7 @@ import {
   unpackLevels,
   validBodyBits,
 } from "./bodyDamage";
+import { wreckBits } from "./damageSchedule";
 import {
   CarHealth,
   PART_COUNT,
@@ -110,6 +111,8 @@ export interface CarOptions {
   carClass?: CarClassId;
   /** Performance bonus of an expert AI bot (CarClass.ts `CarAssist`); absent = the plain class. */
   assist?: CarAssist;
+  /** v35: the body geometry that can show damage (damageSchedule.ts `damageModeOf`); absent / "off" = the plain body (the sim, the server). */
+  damage?: "off" | "base" | "dense";
 }
 
 type WheelVisual = WheelParts;
@@ -346,6 +349,7 @@ export class Car {
   }
   private readonly materials: PBRMaterial[] = [];
   private disposed = false;
+  private damageOpt: "off" | "base" | "dense" = "off";
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -395,6 +399,7 @@ export class Car {
     this.body.setAngularDamping(c.angularDamping);
     this.body.disablePreStep = true; // physics drives the node; teleport() toggles this briefly
 
+    this.damageOpt = opts.damage ?? "off";
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     this.vehicle.setSnowSurface(this.env?.surface === "alpine");
@@ -602,6 +607,36 @@ export class Car {
   setNetBodyBits(bits: number | undefined): void {
     this.netBody = bits !== undefined && validBodyBits(bits) ? bits : 0;
   }
+
+  // ---- v35 body damage on screen (vehicle/damageSchedule.ts): what the mesh shows follows what the car is
+  /** True when this car was built with the deformable body (a race car with the setting on at the race start). */
+  get hasBodyShape(): boolean {
+    return this.model.bodyShape !== null;
+  }
+  /** The packed body levels the mesh shows now. */
+  get bodyDrawnBits(): number {
+    return this.drawnBits;
+  }
+  /** The packed levels the car must show: its body levels, or what a wreck shows (bodyDamage.ts wreckLevels) while wrecked. */
+  get bodyShownBits(): number {
+    return this.hp.wrecked ? wreckBits(this.bodyDamageBits) : this.bodyDamageBits;
+  }
+  /** Draws the body with the packed levels `bits` (one damage update: rewrites the vertex buffers). No-op without a deformable body. */
+  drawBody(bits: number): void {
+    const shape = this.model.bodyShape;
+    if (!shape || bits === this.drawnBits) return;
+    shape.apply(unpackLevels(bits, this.drawLevels));
+    this.drawnBits = bits;
+  }
+  /** Draws the undamaged body (the damage setting went off). */
+  restoreBody(): void {
+    const shape = this.model.bodyShape;
+    if (!shape || this.drawnBits === 0) return;
+    shape.restore();
+    this.drawnBits = 0;
+  }
+  private drawnBits = 0;
+  private readonly drawLevels: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
 
   /** Debug: sets one body zone to `level` 0..7 (a replica changes what it shows; the server's next snapshot replaces it). */
   setBodyLevel(zone: number, level: number): void {
@@ -1790,7 +1825,9 @@ export class Car {
 
   private buildVisuals(color: Color3): void {
     const anchors = [0, 1, 2, 3].map((i) => this.wheelAnchor(i));
-    this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors);
+    this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors, {
+      damage: this.damageOpt,
+    });
     this.meshes.push(...this.model.meshes);
     this.materials.push(...this.model.materials);
     this.wheelVisuals.push(...this.model.wheels);

@@ -33,6 +33,8 @@ export interface WeaponMounts {
   gunMuzzle(pos: Vector3, dir: Vector3, right: Vector3, up: Vector3): boolean;
   /** Far models (a distant car, the low preset) instead of the near ones. */
   setFar(far: boolean): void;
+  /** Body damage (v35): moves the three mounts from their rest places by these model-frame offsets (x y z each), so they follow the panel they stand on. Looks only. */
+  setOffsets(roof: ArrayLike<number>, front: ArrayLike<number>, rear: ArrayLike<number>): void;
   readonly meshes: Mesh[];
   readonly nodes: TransformNode[];
   readonly materials: StandardMaterial[];
@@ -43,6 +45,7 @@ export const NO_WEAPON_MOUNTS: WeaponMounts = {
   setGun: (): void => {},
   gunMuzzle: (): boolean => false,
   setFar: (): void => {},
+  setOffsets: (): void => {},
   meshes: [],
   nodes: [],
   materials: [],
@@ -220,7 +223,14 @@ export function buildWeaponMounts(
     if (v === far) return;
     far = v;
   };
-  return { set, setGun, setFar, gunMuzzle, meshes, nodes, materials: [] };
+  const rest = [roofRoot, frontRoot, rearRoot].map((n) => n.position.clone());
+  const setOffsets = (r: ArrayLike<number>, f: ArrayLike<number>, b: ArrayLike<number>): void => {
+    [roofRoot, frontRoot, rearRoot].forEach((n, i) => {
+      const o = i === 0 ? r : i === 1 ? f : b;
+      n.position.set(rest[i]!.x + o[0]!, rest[i]!.y + o[1]!, rest[i]!.z + o[2]!);
+    });
+  };
+  return { set, setGun, setFar, setOffsets, gunMuzzle, meshes, nodes, materials: [] };
 }
 
 /** Every model and detail level the mounts can show: warm-up builds them all (one per task) so a race builds none. */

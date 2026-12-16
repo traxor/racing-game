@@ -15,8 +15,13 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 import { CarPaintPlugin } from "./CarPaintPlugin";
 import { buildBody, makeCtx } from "./carBody/body";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { buildDamageMeshes } from "./carBody/damageBuild";
 import type { DamageGeometry, DamageMode } from "./carBody/damageBuild";
+import { deformDimsOf, prepareDeform } from "./carBody/deform";
+import { buildFollow, followOffset } from "./damageFollow";
+import type { FollowTarget } from "./damageFollow";
 import { buildDetails } from "./carBody/details";
 import { merge } from "./carBody/geom";
 import { NO_BUMPERS, buildBumperMounts } from "./carBody/bumpers";
@@ -40,7 +45,17 @@ export interface WheelParts {
   spin: TransformNode;
 }
 
+/** v35: the shape of a body built with damage geometry (see CarModel `bodyShape`). */
+export interface BodyShape {
+  /** Draws the body with these 10 levels (0..7): rewrites the vertex buffers in place (never updateVerticesData: it re-prepares every material) and moves the mounts. */
+  apply(levels: ArrayLike<number>): void;
+  /** The undamaged body (the buffers it was built with). */
+  restore(): void;
+}
+
 export interface CarModel {
+  /** The deformable body (v35): null unless built with `damage`. */
+  bodyShape: BodyShape | null;
   meshes: Mesh[];
   /** The body's damage geometry (part ranges, rest buffers, inner structure); null unless built with `damage`. */
   damageGeometry: DamageGeometry | null;
@@ -296,6 +311,9 @@ export function buildCarModel(
     : NO_BUMPERS;
   meshes.push(...bumpers.meshes);
   nodes.push(...bumpers.nodes);
+  const bodyShape = damageGeometry
+    ? makeBodyShape(damageGeometry, c, weaponMounts, bumpers.nodes, `${n}_`, weaponMat !== null)
+    : null;
   // With the dynamic probe or the environment reflection map the reflections are real (the reflected direction, not
   // the old sky look-up by vertex position that the base values were tuned for), so the paint and glass get the
   // probe* multipliers from tuning.ts. The base values only apply before the environment is ready.
@@ -398,6 +416,7 @@ export function buildCarModel(
     }
   };
   return {
+    bodyShape,
     meshes,
     damageGeometry,
     nodes,
@@ -421,3 +440,94 @@ export function buildCarModel(
     setProbeOverride,
   };
 }
+
+/**
+ * The deformable body of a damage build. The meshes were created updatable; every apply writes the deformer's arrays into
+ * the position and normal vertex buffers directly (VertexBuffer.update), which does not touch a material. The bounding
+ * boxes are widened once at build so culling stays right without a refresh per update. The weapon mounts and the bumper
+ * shield mounts move with the panel under them (damageFollow.ts).
+ */
+function makeBodyShape(
+  geo: DamageGeometry,
+  spec: CarSpec,
+  weaponMounts: ReturnType<typeof buildWeaponMounts>,
+  bumperNodes: readonly TransformNode[],
+  prefix: string,
+  withMounts: boolean,
+): BodyShape {
+  const deformer = prepareDeform(geo, deformDimsOf(spec));
+  const pos = geo.meshes.map((d) => d.mesh.getVertexBuffer(VertexBuffer.PositionKind)!);
+  const nor = geo.meshes.map((d) => d.mesh.getVertexBuffer(VertexBuffer.NormalKind)!);
+  // culling: the rest bounds of every vertex (inner structure unfolded) plus room for a hanging part
+  for (const d of geo.meshes) {
+    const lo = new Vector3(Infinity, Infinity, Infinity);
+    const hi = new Vector3(-Infinity, -Infinity, -Infinity);
+    for (let i = 0; i < d.rest.length; i += 3) {
+      lo.x = Math.min(lo.x, d.rest[i]!);
+      lo.y = Math.min(lo.y, d.rest[i + 1]!);
+      lo.z = Math.min(lo.z, d.rest[i + 2]!);
+      hi.x = Math.max(hi.x, d.rest[i]!);
+      hi.y = Math.max(hi.y, d.rest[i + 1]!);
+      hi.z = Math.max(hi.z, d.rest[i + 2]!);
+    }
+    const pad = 0.5;
+    d.mesh.setBoundingInfo(
+      new BoundingInfo(
+        new Vector3(lo.x - pad, lo.y - pad, lo.z - pad),
+        new Vector3(hi.x + pad, hi.y + pad, hi.z + pad),
+      ),
+    );
+  }
+  const place = weaponPlacement(spec);
+  const mp = mountPoints(spec);
+  const at = (p: { x: number; y: number; z: number }): [number, number, number] => [p.x, p.y, p.z];
+  const targets: FollowTarget[] = [
+    buildFollow(geo, at(place.roof), null),
+    buildFollow(geo, at(place.front), "railF"),
+    buildFollow(geo, at(place.rear), "railR"),
+  ];
+  const bumperTargets = [
+    { node: bumperNodes.find((x) => x.name === `${prefix}frontMount`), t: buildFollow(geo, at(mp.front), null) },
+    { node: bumperNodes.find((x) => x.name === `${prefix}rearMount`), t: buildFollow(geo, at(mp.rear), null) },
+  ];
+  const bumperRest = bumperTargets.map((b) => b.node?.position.clone() ?? null);
+  const o = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  const upload = (out: readonly { positions: Float32Array; normals: Float32Array }[]): void => {
+    for (let i = 0; i < out.length; i++) {
+      pos[i]!.update(out[i]!.positions);
+      nor[i]!.update(out[i]!.normals);
+    }
+  };
+  const follow = (
+    levels: ArrayLike<number>,
+    out: readonly { positions: Float32Array; normals: Float32Array }[],
+  ): void => {
+    if (withMounts) {
+      for (let i = 0; i < 3; i++) followOffset(targets[i]!, geo, out, levels, o[i]!);
+      weaponMounts.setOffsets(o[0]!, o[1]!, o[2]!);
+    }
+    bumperTargets.forEach((b, i) => {
+      if (!b.node) return;
+      followOffset(b.t, geo, out, levels, o[0]!);
+      const r = bumperRest[i]!;
+      b.node.position.set(r.x + o[0]![0]!, r.y + o[0]![1]!, r.z + o[0]![2]!);
+    });
+  };
+  return {
+    apply: (levels) => {
+      deformer.apply(levels);
+      upload(deformer.out);
+      follow(levels, deformer.out);
+    },
+    restore: () => {
+      upload(deformer.initial);
+      follow(ZERO_LEVELS, deformer.initial);
+    },
+  };
+}
+
+const ZERO_LEVELS: readonly number[] = new Array<number>(10).fill(0);

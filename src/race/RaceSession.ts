@@ -102,6 +102,9 @@ import { loadHudIcons } from "../ui/hud/iconCache";
 import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions, SpectateBanner } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
+import { packLevels } from "../vehicle/bodyDamage";
+import { DAMAGE_NEAR_M, damageModeOf, newCandidate, pickDamageUpdate } from "../vehicle/damageSchedule";
+import type { DamageCandidate } from "../vehicle/damageSchedule";
 import type { ShieldEvent } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
 import type { CarEnvironment, DamageEvent } from "../vehicle/Damage";
@@ -501,6 +504,10 @@ function warmVariantKey(m: AbstractMesh, casters: ReadonlySet<AbstractMesh>): st
     kinds,
   ].join(":");
 }
+
+/** Levels the warm-up draws on every deformable body (a mixed and a heavy one, so the hanging, gone and dented paths all run once). */
+const WARM_LEVELS_A: readonly number[] = [3, 5, 2, 0, 4, 6, 1, 0, 3, 0];
+const WARM_LEVELS_B: readonly number[] = [7, 7, 7, 7, 7, 7, 7, 7, 7, 7];
 
 export class RaceSession implements GameContext {
   static async create(opts: RaceSessionOptions): Promise<RaceSession> {
@@ -1115,6 +1122,7 @@ export class RaceSession implements GameContext {
         carClass: spec.carClass,
         // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
         ...(assist ? { assist } : {}),
+        damage: this.carDamageMode(),
       });
       if (spec.noPickups) car.noPickups = true;
       this.racers.push(car);
@@ -1124,7 +1132,9 @@ export class RaceSession implements GameContext {
     if (this.withDummies)
       this.track.dummySpots.forEach((spot, i) => {
         const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
-        this.cars.push(new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env }));
+        this.cars.push(
+          new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env, damage: this.carDamageMode() }),
+        );
         this.carColors.push(c);
       });
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
@@ -1383,6 +1393,74 @@ export class RaceSession implements GameContext {
   }
   private readonly weaponFar: boolean[] = [];
 
+  // ---- v35 visible body damage (vehicle/damageSchedule.ts)
+  /** The geometry a race car is built with at this race start: off (headless, the setting off), plain or dense vertices (touch: plain). */
+  private carDamageMode(): "off" | "base" | "dense" {
+    return this.headless ? "off" : damageModeOf(this.graphics.carDamage, getDeviceFormFactor() !== "desktop");
+  }
+  private readonly damageCands: DamageCandidate[] = [];
+  /** Damage updates done so far: how long each took (ms), most recent 600. Debug (`bodyDamageStats`). */
+  private readonly damageMs: number[] = [];
+  private damageUpdates = 0;
+
+  /**
+   * One car redraws its body damage per frame at most: the viewed car first, then the nearest within DAMAGE_NEAR_M. The setting off
+   * puts every car back to the undamaged body at once (turning it on again shows the current levels, through the same rule).
+   */
+  private updateCarDamage(): void {
+    const cars = this.cars;
+    const on = this.graphics.carDamage !== "off";
+    const cands = this.damageCands;
+    const view = this.viewCar;
+    const vp = view ? view.renderPosition : (this.chase?.camera.position ?? null);
+    let any = false;
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]!;
+      const c = (cands[i] ??= newCandidate());
+      if (!car.hasBodyShape) {
+        c.wanted = c.drawn = 0;
+        continue;
+      }
+      if (!on) {
+        car.restoreBody();
+        c.wanted = c.drawn = 0;
+        continue;
+      }
+      any = true;
+      c.wanted = car.bodyShownBits;
+      c.drawn = car.bodyDrawnBits;
+      c.isView = car === view;
+      const p = car.renderPosition;
+      c.distSq = vp ? (p.x - vp.x) ** 2 + (p.y - vp.y) ** 2 + (p.z - vp.z) ** 2 : 0;
+    }
+    if (!any) return;
+    const k = pickDamageUpdate(cands, cars.length, DAMAGE_NEAR_M);
+    if (k < 0) return;
+    const t0 = performance.now();
+    cars[k]!.drawBody(cands[k]!.wanted);
+    const ms = performance.now() - t0;
+    this.damageUpdates++;
+    if (this.damageMs.length >= 600) this.damageMs.shift();
+    this.damageMs.push(ms);
+  }
+  /** Debug: the damage update count and cost (ms) since the last reset; `reset` clears it. */
+  bodyDamageStats(reset = false): { updates: number; meanMs: number; p95Ms: number; maxMs: number; shapes: number } {
+    const a = [...this.damageMs].sort((x, y) => x - y);
+    const n = a.length;
+    const out = {
+      updates: this.damageUpdates,
+      meanMs: n ? a.reduce((x, y) => x + y, 0) / n : 0,
+      p95Ms: n ? a[Math.min(n - 1, Math.floor(n * 0.95))]! : 0,
+      maxMs: n ? a[n - 1]! : 0,
+      shapes: this.cars.filter((c) => c.hasBodyShape).length,
+    };
+    if (reset) {
+      this.damageMs.length = 0;
+      this.damageUpdates = 0;
+    }
+    return out;
+  }
+
   private async warmUp(): Promise<void> {
     const P = this.loadProfiler;
     const scene = this.scene;
@@ -1392,6 +1470,17 @@ export class RaceSession implements GameContext {
       // the weapon models (every item at both detail levels): shared geometry, built here and never in a race
       for (const [id, detail] of WEAPON_PREFILL) {
         prefillWeaponModel(scene, id, detail);
+        await yieldToMain();
+        if (this.disposed) return;
+      }
+      // the damaged bodies: two updates of every deformable car (the code is warm, both vertex buffers have been written once),
+      // then back to the undamaged body. A race then does no first-time work for damage (docs/PLAN-v35-car-damage.md "Rendering")
+      for (const car of this.cars) {
+        if (!car.hasBodyShape) continue;
+        car.drawBody(packLevels(WARM_LEVELS_A));
+        await yieldToMain();
+        car.drawBody(packLevels(WARM_LEVELS_B));
+        car.restoreBody();
         await yieldToMain();
         if (this.disposed) return;
       }
@@ -6390,7 +6479,10 @@ export class RaceSession implements GameContext {
 
     if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
-    if (!this.headless) this.updateWeaponDetail();
+    if (!this.headless) {
+      this.updateWeaponDetail();
+      this.updateCarDamage();
+    }
     const nightBlend = this.map.theme?.night?.blend;
     if (nightBlend && this.scenery) {
       const level = Math.round(nightLevelAt(this.clock.raceTime, nightBlend) * 64) / 64;
@@ -7162,6 +7254,7 @@ export class RaceSession implements GameContext {
         });
       },
       damageStats: () => s.racers.map((_, i) => structuredClone(s.ledger.stats(i)) as RacerDamageStats),
+      bodyDamageStats: (reset) => s.bodyDamageStats(reset),
       get pickups() {
         return s.pickups;
       },

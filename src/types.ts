@@ -425,6 +425,10 @@ export interface DebugApi {
   setCarDamage(car: number, part: DamagePart | "all", pct: number): void;
   /** v35: sets one body damage zone (BODY_ZONES name or index) to a level 0..7 on `car` (default 0, the player's). Looks only: no HP, part or handling change. */
   setBodyDamage(zone: BodyZone | number, level: number, car?: number): void;
+  /** v35 debug: sets EVERY body zone of `car` (default 0, the player's) to `level` (default 4), to look at damage without crashing. Level 0 repairs the body. */
+  damageDemo(level?: number, car?: number): void;
+  /** v35 debug: how many body damage updates ran and what each cost in ms (mean, p95, max of the last 600), and how many cars have a deformable body (the Car damage setting at the race start). `reset` clears the counts. */
+  bodyDamageStats(reset?: boolean): { updates: number; meanMs: number; p95Ms: number; maxMs: number; shapes: number };
   /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right, 180 rear, -90 left), through the crash
    *  attribution path (HP pool + parts) without physics. */
   applyImpactAt(car: number, angleDeg: number, hp: number): void;
