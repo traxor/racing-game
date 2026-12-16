@@ -4425,6 +4425,7 @@ export class RaceSession implements GameContext {
         f,
         hp: round(car.health, 2),
         dm: car.damage.map((d) => Math.round(d)),
+        ...(car.bodyDamageBits > 0 ? { bd: car.bodyDamageBits } : {}),
         ld: encodeLoadout(car.loadout),
       };
     });
@@ -4885,6 +4886,8 @@ export class RaceSession implements GameContext {
     this.predSamples.length = 0;
     src.drainSampledInputs?.(this.predSamples);
     for (const s of this.predSamples) this.noteSampled(pred, s);
+    // v35 body damage is the server's, never the prediction's: the newest snapshot's value, whatever the predicted steps and replays dented
+    if (snaps.length > 0) car.setNetBodyBits(snaps[snaps.length - 1]!.cars[own]?.bd);
     this.updateNearSet(pred, snaps, own, car);
     const me = this.newestMe(snaps, this.predLastMeTick);
     if (me?.me) this.reconcile(pred, car, own, me, snaps);

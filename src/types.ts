@@ -22,6 +22,7 @@ import type { Car } from "./vehicle/Car";
 import type { CarAssist, CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
+import type { BodyZone } from "./vehicle/bodyDamage";
 import type { Concealment } from "./weapons/concealment";
 import type { Loadout } from "./weapons/loadout";
 import type { Weapon } from "./weapons/Weapon";
@@ -264,6 +265,8 @@ export interface CarSnapshot {
   wrecked: boolean;
   /** Damage per part, 0..100 (src/vehicle/Damage.ts): scenario paths like "racers.1.damage.fl". */
   damage: Record<DamagePart, number>;
+  /** v35 body damage level 0..7 per zone (src/vehicle/bodyDamage.ts BODY_ZONES): what the car shows (a client: the server's value). Paths like "racers.1.bodyDamage.front". */
+  bodyDamage: Record<BodyZone, number>;
   /** Top speed without boost after engine damage, km/h. */
   topSpeedKmh: number;
   /** Water depth at the car (water level - ground height under the car), metres; 0 on dry land. */
@@ -420,6 +423,8 @@ export interface DebugApi {
   setCarHealth(car: number, hp: number): void;
   /** setDamage() for any car. */
   setCarDamage(car: number, part: DamagePart | "all", pct: number): void;
+  /** v35: sets one body damage zone (BODY_ZONES name or index) to a level 0..7 on `car` (default 0, the player's). Looks only: no HP, part or handling change. */
+  setBodyDamage(zone: BodyZone | number, level: number, car?: number): void;
   /** A hit of `hp` struck from `angleDeg` in the car frame (0 front, 90 right, 180 rear, -90 left), through the crash
    *  attribution path (HP pool + parts) without physics. */
   applyImpactAt(car: number, angleDeg: number, hp: number): void;

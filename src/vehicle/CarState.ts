@@ -70,6 +70,8 @@ export interface HealthState {
   crashTicks?: number;
   /** Damage per part (src/vehicle/Damage.ts DAMAGE_PARTS order), 0..100. */
   parts: number[];
+  /** v35 body damage per zone (src/vehicle/bodyDamage.ts BODY_ZONES order), 0..100; absent = all 0. Presentation only. */
+  body?: number[];
 }
 
 /** StuckDetector (src/vehicle/stuckDetector.ts): seconds undrivable and still, seconds drivable since, anchor x/z. */

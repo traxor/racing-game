@@ -30,6 +30,8 @@ import type { TetherSystem } from "./Tethers";
 import type { JumpState } from "./Jumps";
 import { cloneLoadout } from "../weapons/loadout";
 import { partIndex, partsRecord } from "../vehicle/Damage";
+import { BODY_ZONES, bodyZoneIndex } from "../vehicle/bodyDamage";
+import type { BodyZone } from "../vehicle/bodyDamage";
 import type { DamagePart } from "../vehicle/Damage";
 
 export interface DebugHost {
@@ -104,6 +106,13 @@ export interface DebugHost {
   readonly tethers: TetherSystem;
 }
 
+/** The 10 body levels as a record by zone name (snapshot field `bodyDamage`). */
+function bodyRecord(levels: readonly number[]): Record<BodyZone, number> {
+  const out = {} as Record<BodyZone, number>;
+  for (let i = 0; i < BODY_ZONES.length; i++) out[BODY_ZONES[i]!] = levels[i] ?? 0;
+  return out;
+}
+
 function carSnapshot(c: Car): CarSnapshot {
   return {
     name: c.name,
@@ -130,6 +139,7 @@ function carSnapshot(c: Car): CarSnapshot {
     health: c.health,
     wrecked: c.wrecked,
     damage: partsRecord(c.damage),
+    bodyDamage: bodyRecord(c.bodyLevels),
     topSpeedKmh: c.topSpeedKmh,
     waterDepth: c.waterDepth,
     iceState: c.iceState,
@@ -227,6 +237,11 @@ export function createDebugApi(host: DebugHost): DebugApi {
     teleportCar,
     setCarHealth: (i, hp) => car(i).setHealth(hp),
     setCarDamage: (i, part, pct) => setCarDamage(i, part, pct),
+    setBodyDamage: (zone, level, i = 0) => {
+      const idx = typeof zone === "number" ? zone : bodyZoneIndex(zone);
+      if (idx < 0 || idx >= BODY_ZONES.length) throw new Error(`No body zone ${String(zone)}`);
+      car(i).setBodyLevel(idx, level);
+    },
     applyImpactAt: (i, angleDeg, hp) => car(i).applyImpactAt(angleDeg, hp),
     missileHit: (i, fromAngleDeg = 180) => {
       const c = car(i);
