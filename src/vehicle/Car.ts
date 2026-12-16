@@ -1654,7 +1654,7 @@ export class Car {
     this.model.setBraking(this.braking, dt);
     this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
-    this.model.setRoof(roof ? roof.id : null);
+    this.model.setWeapons(roof, this.loadout.front, this.loadout.rear);
     this.model.setShields(shieldView(this.loadout.front), shieldView(this.loadout.rear), dt);
     if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel, this.gun.flash > 0);
     const L0 = suspensionFullLength(this.spec);
@@ -1719,6 +1719,11 @@ export class Car {
   /** Tunnel maps: 0 = daylight .. 1 = deep inside a tunnel; the car's reflections and direct light drop (CarModel). */
   setTunnelDark(k: number): void {
     this.model.setTunnelDark(k);
+  }
+
+  /** Far (reduced) weapon models: a distant car or the low preset (CarModel.setWeaponsFar). */
+  setWeaponsFar(far: boolean): void {
+    this.model.setWeaponsFar(far);
   }
 
   /** Per-map paint look: scales the HDR reflection on the body paint. */

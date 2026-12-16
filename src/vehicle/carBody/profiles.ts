@@ -675,3 +675,45 @@ export function mountPoints(spec: Pick<CarSpec, "width" | "length" | "classId">)
     rear: { x: 0, y: 0.5, z: -spec.length / 2 + 0.1 },
   };
 }
+
+/** Where a weapon MODEL sits (the bumper-height mount points above are the gameplay anchors and stay as they are). */
+export interface WeaponPlacement {
+  roof: MountPoint;
+  /** On the hood just behind the nose, `pitch` rad nose down (the hood slope). */
+  front: MountPoint & { pitch: number };
+  /** On the rear deck behind the cabin. */
+  rear: MountPoint & { pitch: number };
+}
+
+/** Height of the body shoulder at the centre line at z (model frame, spec-scaled), clamped to the table. */
+function shoulderAt(p: CarProfile, sz: number, z: number): number {
+  const rows = p.body;
+  const zn = z / sz;
+  if (zn >= rows[0]![0]!) return rows[0]![3]!;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1]!;
+    const b = rows[i]!;
+    if (zn >= b[0]!) {
+      const t = (zn - b[0]!) / (a[0]! - b[0]!);
+      return b[3]! + (a[3]! - b[3]!) * t;
+    }
+  }
+  return rows[rows.length - 1]![3]!;
+}
+
+/** Roof as mountPoints; the nose and tail models on the hood and the rear deck, where the chase camera sees them. */
+export function weaponPlacement(spec: Pick<CarSpec, "width" | "length" | "classId">): WeaponPlacement {
+  const p = carProfile(spec.classId);
+  const sz = spec.length / p.nomLength;
+  const mp = mountPoints(spec);
+  const noseZ = p.body[0]![0]! * sz;
+  const fz = noseZ - 0.55 * sz;
+  const slope = (shoulderAt(p, sz, fz + 0.25) - shoulderAt(p, sz, fz - 0.25)) / 0.5; // rises toward the cabin: > 0
+  const last = p.cabin[p.cabin.length - 1]!;
+  const rz = last[0]! * sz - 0.2 * sz;
+  return {
+    roof: mp.roof,
+    front: { x: 0, y: shoulderAt(p, sz, fz) + 0.02, z: fz, pitch: Math.atan(slope) },
+    rear: { x: 0, y: shoulderAt(p, sz, rz) + 0.02, z: rz, pitch: 0 },
+  };
+}

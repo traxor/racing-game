@@ -44,6 +44,8 @@ import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import type { Environment } from "../effects/Environment";
 import { Particles } from "../effects/Particles";
 import { HazardFx, buildBarrierMesh, prefillBarrierPool } from "../effects/HazardFx";
+import { WEAPON_PREFILL, prefillWeaponModel } from "../vehicle/carBody/weaponMounts";
+import { nextFar } from "../weapons/models/detailSwitch";
 import type { HazardView } from "../effects/HazardFx";
 import { SkidMarks } from "../effects/SkidMarks";
 import { PostProcessing } from "../effects/PostProcessing";
@@ -1359,12 +1361,40 @@ export class RaceSession implements GameContext {
     };
   }
 
+  /** Near / far weapon models per car: far on the low preset, and for cars beyond ~35 m from the camera (hysteresis). */
+  private updateWeaponDetail(): void {
+    const cam = this.chase?.camera.position;
+    if (!cam) return;
+    const low = this.graphics.preset === "low";
+    const cars = this.cars;
+    const far = this.weaponFar;
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]!;
+      let f = low;
+      if (!f && car !== this.viewCar) {
+        const p = car.renderPosition;
+        const dx = p.x - cam.x;
+        const dz = p.z - cam.z;
+        f = nextFar(far[i] ?? false, dx * dx + dz * dz);
+      }
+      far[i] = f;
+      car.setWeaponsFar(f);
+    }
+  }
+  private readonly weaponFar: boolean[] = [];
+
   private async warmUp(): Promise<void> {
     const P = this.loadProfiler;
     const scene = this.scene;
     P?.begin("warmup");
     const temps: { dispose(): void }[] = [];
     try {
+      // the weapon models (every item at both detail levels): shared geometry, built here and never in a race
+      for (const [id, detail] of WEAPON_PREFILL) {
+        prefillWeaponModel(scene, id, detail);
+        await yieldToMain();
+        if (this.disposed) return;
+      }
       const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
       // (1) effect templates, far below the world
       const NEAR = this.track.gridSpot(0, Math.max(1, this.specs.length));
@@ -6355,6 +6385,7 @@ export class RaceSession implements GameContext {
 
     if (this.worldFx || this.forces.count > 0) this.updateWorldFx(dt);
     for (const car of this.cars) car.updateVisuals(dt);
+    if (!this.headless) this.updateWeaponDetail();
     const nightBlend = this.map.theme?.night?.blend;
     if (nightBlend && this.scenery) {
       const level = Math.round(nightLevelAt(this.clock.raceTime, nightBlend) * 64) / 64;

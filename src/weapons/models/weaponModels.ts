@@ -1,0 +1,526 @@
+// The weapon models of the race: what a car carries on its roof / nose / tail, what flies and what lies on the road.
+// Pure maths (GeoSet -> one vertex-coloured buffer per part, no Babylon): the shapes come from shapes.ts (shared with the
+// menu garage), the compositions here are sized for the car (a ~1 m launcher on a 4.4 m body) and for a chase camera
+// 7 m behind: bold silhouettes, colour bands instead of small detail.
+//
+// Frame: +z forward, +y up, x right, origin at the mount point (roof / front / rear, `carBody/profiles.ts mountPoints`).
+// Loaded rounds are written LAST in the buffer, one by one (`ModelBuf.roundEnd`): showing n rounds = cutting the
+// sub-mesh's indexCount to roundEnd[n], so a half-empty rack is the same mesh with a shorter index range.
+import { GeoSet } from "../../core/geo/GeoSet";
+import type { RGB } from "../../core/geo/GeoSet";
+import { assemble } from "../../core/geo/flatten";
+import type { KeyTints, ModelBuf } from "../../core/geo/flatten";
+import { harpoon, rocket } from "./shapes";
+import type { Detail } from "./shapes";
+
+const PI = Math.PI;
+const TAU = PI * 2;
+
+/** One material carries every part, so the garage's material keys become colour multipliers. */
+export const KEY_TINTS: KeyTints = {
+  paint: [1, 1, 1],
+  steel: [0.8, 0.82, 0.86],
+  darkMetal: [0.28, 0.29, 0.31],
+  rubber: [0.07, 0.07, 0.075],
+};
+
+/** Bakes a little occlusion: darker where a part meets the plate or the car (`h` metres up), full above. */
+const aoUp =
+  (h: number) =>
+  (_x: number, y: number): number =>
+    0.7 + 0.3 * Math.min(1, Math.max(0, (y + 0.03) / h));
+
+function newSet(detail: Detail, aoH = 0.16): GeoSet {
+  const S = new GeoSet(aoUp(aoH));
+  S.segScale = detail === "far" ? 0.7 : 1;
+  return S;
+}
+
+/** Which node of the mount a part hangs on (the gatling's turret yaws, its barrels spin inside it). */
+export type PartNode = "root" | "turret" | "barrels";
+
+export interface ModelPart {
+  readonly node: PartNode;
+  readonly data: ModelBuf;
+}
+
+export interface WeaponModel {
+  readonly id: string;
+  readonly detail: Detail;
+  readonly parts: readonly ModelPart[];
+  /** Discrete rounds shown by charges (0 = the model has none: it shows whole). */
+  readonly rounds: number;
+}
+
+/** Local origin of the gatling's turret pivot (in the mount frame) and the barrels' pivot (in the turret frame). */
+export const GATLING_TURRET_AT: readonly [number, number, number] = [0, 0.2, 0];
+export const GATLING_BARRELS_AT: readonly [number, number, number] = [0, 0.02, 0.3];
+/** Where the muzzle flash sits in the turret frame. */
+export const GATLING_FLASH_Z = 0.92;
+
+// ---------------------------------------------------------------- palettes
+const GREY_OLIVE: RGB = [0.34, 0.38, 0.28];
+const OFF_WHITE: RGB = [0.82, 0.82, 0.78];
+const ORANGE: RGB = [0.95, 0.38, 0.06];
+const YELLOW: RGB = [0.92, 0.7, 0.05];
+const RED: RGB = [0.78, 0.09, 0.05];
+const CYAN: RGB = [0.1, 0.72, 0.95];
+const PLATE: RGB = [0.16, 0.17, 0.19];
+const STEEL: RGB = [0.62, 0.64, 0.68];
+const DARKEST: RGB = [0.04, 0.04, 0.05];
+
+type Cols = readonly [RGB, RGB, RGB];
+/** The look of a flying missile kind (`weapons/MissileVisual.ts` PROJECTILE_LOOKS names the same kinds): body, nose, band. */
+export const MISSILE_COLOURS: Readonly<Record<string, Cols>> = {
+  missile: [GREY_OLIVE, OFF_WHITE, ORANGE],
+  tailgunner: [[0.28, 0.36, 0.46], OFF_WHITE, CYAN],
+  hornet: [
+    [0.66, 0.52, 0.08],
+    [0.14, 0.14, 0.15],
+    [0.08, 0.08, 0.09],
+  ],
+  dart: [[0.62, 0.14, 0.08], OFF_WHITE, YELLOW],
+  skyhammer: [[0.56, 0.58, 0.6], [0.14, 0.14, 0.16], RED],
+};
+
+/** A rocket along +z (or -z when `back`) from its tail at (x, y, z0). */
+function rocketZ(
+  S: GeoSet,
+  at: readonly [number, number, number],
+  len: number,
+  r: number,
+  cols: Cols,
+  detail: Detail,
+  back = false,
+  finSpan = 2.2,
+): void {
+  S.push()
+    .translate(at[0], at[1], at[2])
+    .rotX(back ? -PI / 2 : PI / 2);
+  rocket(S, len, r, cols[0], cols[1], cols[2], finSpan, detail);
+  S.pop();
+}
+
+function plate(S: GeoSet, w: number, d: number, y = 0.02, z = 0): void {
+  S.mat("darkMetal").box(0, y, z, w, 0.04, d, { c: PLATE, bevel: 0.008 });
+}
+
+function finish(
+  id: string,
+  detail: Detail,
+  statics: GeoSet | null,
+  rounds: readonly GeoSet[],
+  count = rounds.length,
+): WeaponModel {
+  return { id, detail, parts: [{ node: "root", data: assemble(statics, rounds, KEY_TINTS) }], rounds: count };
+}
+
+// ---------------------------------------------------------------- roof
+function seeker(detail: Detail, back: boolean): WeaponModel {
+  const cols = MISSILE_COLOURS[back ? "tailgunner" : "missile"]!;
+  const len = back ? 0.92 : 1.05;
+  const r = back ? 0.068 : 0.078;
+  const S = newSet(detail);
+  plate(S, 0.34, len * 0.9);
+  for (const z of [-len * 0.2, len * 0.22])
+    for (const sx of [-1, 1])
+      S.mat("darkMetal").box(sx * (r + 0.014), 0.1, z, 0.026, 0.12, 0.07, { c: PLATE, bevel: 0.005 });
+  const R = newSet(detail);
+  rocketZ(R, [0, 0.145, back ? len / 2 : -len / 2], len, r, cols, detail, back);
+  return finish(back ? "tailgunner" : "missile", detail, S, [R]);
+}
+
+function darts(detail: Detail): WeaponModel {
+  const cols = MISSILE_COLOURS.dart!;
+  const S = newSet(detail);
+  plate(S, 0.44, 0.9);
+  const pos: [number, number][] = [
+    [-0.09, 0.115],
+    [0.09, 0.115],
+    [0, 0.21],
+  ];
+  for (const z of [-0.16, 0.22]) {
+    S.push()
+      .translate(0, 0.14, z)
+      .rotX(PI / 2);
+    S.mat("darkMetal").torus(0.145, 0.014, 18, 5, { c: PLATE });
+    S.pop();
+  }
+  const rounds = pos.map(([x, y]) => {
+    const R = newSet(detail);
+    rocketZ(R, [x, y, -0.45], 0.92, 0.052, cols, detail, false, 2.4);
+    return R;
+  });
+  return finish("darts", detail, S, rounds);
+}
+
+function hornet(detail: Detail): WeaponModel {
+  const S = newSet(detail);
+  plate(S, 0.52, 0.68, 0.02, 0);
+  // the pod: a yellow block with a black band, six tubes on the front face with a missile nose in each
+  S.mat("paint").box(0, 0.165, -0.02, 0.5, 0.24, 0.62, { c: [0.7, 0.54, 0.07], bevel: 0.025 });
+  S.mat("paint").box(0, 0.165, -0.12, 0.505, 0.245, 0.07, { c: [0.08, 0.08, 0.09] });
+  S.mat("darkMetal").box(0, 0.3, -0.02, 0.4, 0.02, 0.5, { c: PLATE, bevel: 0.004 });
+  const noseCol = MISSILE_COLOURS.hornet!;
+  for (const x of [-0.155, 0, 0.155]) {
+    for (const y of [0.115, 0.215]) {
+      S.mat("darkMetal").cyl([x, y, 0.28], [x, y, 0.3], 0.062, 0.062, 12, true, { c: DARKEST });
+      S.push()
+        .translate(x, y, 0.3)
+        .rotX(PI / 2);
+      // a small ogive nose standing out of the tube
+      S.mat("paint").lathe(
+        [
+          [0.048, -0.04, 0],
+          [0.046, 0.0],
+          [0.036, 0.04],
+          [0.02, 0.07],
+          [0.0, 0.085],
+        ],
+        10,
+        { c: ORANGE },
+      );
+      S.pop();
+      S.mat("steel").torus(0.064, 0.007, 14, 4, { c: STEEL });
+    }
+  }
+  void noseCol;
+  return finish("hornet", detail, S, [], 0);
+}
+
+function skyhammer(detail: Detail): WeaponModel {
+  const cols = MISSILE_COLOURS.skyhammer!;
+  const S = newSet(detail, 0.3);
+  plate(S, 0.5, 0.5);
+  // a collar and two braces standing the missile up
+  S.mat("darkMetal").cyl([0, 0.04, 0], [0, 0.14, 0], 0.16, 0.13, 16, true, { c: PLATE });
+  for (const sx of [-1, 1]) {
+    S.mat("darkMetal").cyl([sx * 0.2, 0.04, 0], [sx * 0.085, 0.4, 0], 0.022, 0.022, 7, true, { c: PLATE });
+    S.mat("darkMetal").box(sx * 0.1, 0.4, 0, 0.05, 0.05, 0.1, { c: PLATE, bevel: 0.006 });
+  }
+  const R = newSet(detail, 0.3);
+  R.push().translate(0, 0.13, 0);
+  rocket(R, 0.82, 0.105, cols[0], cols[1], cols[2], 1.9, detail);
+  // a second, thin warning band low on the body
+  R.mat("paint").lathe(
+    [
+      [0.1055, 0.13],
+      [0.1055, 0.17],
+    ],
+    20,
+    { c: cols[2] },
+  );
+  R.pop();
+  return finish("skyhammer", detail, S, [R]);
+}
+
+function gatling(detail: Detail): WeaponModel {
+  const base = newSet(detail);
+  base.mat("darkMetal").box(0, 0.03, 0, 0.42, 0.06, 0.42, { c: PLATE, bevel: 0.01 });
+  base.mat("darkMetal").cyl([0, 0.06, 0], [0, 0.16, 0], 0.115, 0.1, 16, true, { c: [0.2, 0.21, 0.24] });
+  base.mat("steel").torus(0.115, 0.012, 16, 4, { c: STEEL });
+
+  // the turret frame: origin at GATLING_TURRET_AT
+  const turret = newSet(detail, 0.3);
+  turret.mat("paint").box(0, 0.06, -0.02, 0.27, 0.2, 0.34, { c: [0.3, 0.34, 0.22], bevel: 0.025 });
+  turret.mat("paint").box(0, 0.19, -0.04, 0.2, 0.05, 0.26, { c: [0.22, 0.25, 0.17], bevel: 0.012 });
+  turret.mat("paint").box(0.17, 0.08, -0.02, 0.1, 0.12, 0.2, { c: [0.7, 0.52, 0.12], bevel: 0.015 }); // the ammo box
+  turret.mat("darkMetal").cyl([0, 0.02, 0.15], [0, 0.02, 0.3], 0.09, 0.08, 14, true, { c: [0.14, 0.15, 0.17] });
+  turret.mat("steel").box(0, 0.045, -0.2, 0.16, 0.1, 0.06, { c: [0.45, 0.46, 0.5], bevel: 0.01 });
+
+  // the barrels' frame: origin at GATLING_BARRELS_AT, spinning about z
+  const barrels = newSet(detail, 0.3);
+  barrels.mat("steel").cyl([0, 0, -0.12], [0, 0, 0.52], 0.04, 0.04, 12, true, { c: [0.35, 0.36, 0.4] });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * TAU;
+    const y = Math.sin(a) * 0.062;
+    const x = Math.cos(a) * 0.062;
+    barrels.mat("steel").cyl([x, y, -0.1], [x, y, 0.58], 0.02, 0.018, 8, true, { c: [0.2, 0.21, 0.24] });
+    barrels.mat("darkMetal").cyl([x, y, 0.58], [x, y, 0.6], 0.016, 0.016, 8, true, { c: DARKEST });
+  }
+  for (const z of [0.0, 0.3, 0.5]) {
+    barrels.mat("darkMetal").cyl([0, 0, z], [0, 0, z + 0.035], 0.095, 0.095, 16, true, { c: [0.22, 0.23, 0.26] });
+  }
+  return {
+    id: "gatling",
+    detail,
+    parts: [
+      { node: "root", data: assemble(base, [], KEY_TINTS) },
+      { node: "turret", data: assemble(turret, [], KEY_TINTS) },
+      { node: "barrels", data: assemble(barrels, [], KEY_TINTS) },
+    ],
+    rounds: 0,
+  };
+}
+
+function chainshot(detail: Detail): WeaponModel {
+  const S = newSet(detail);
+  plate(S, 0.52, 0.7, 0.02, -0.02);
+  S.mat("paint").box(0, 0.12, -0.18, 0.46, 0.15, 0.34, { c: [0.3, 0.33, 0.26], bevel: 0.02 });
+  S.mat("paint").box(0, 0.12, -0.18, 0.465, 0.04, 0.345, { c: YELLOW });
+  const rounds: GeoSet[] = [];
+  for (const sx of [-1, 1]) {
+    S.mat("darkMetal").cyl([sx * 0.125, 0.17, -0.05], [sx * 0.125, 0.17, 0.3], 0.082, 0.085, 14, true, {
+      c: [0.2, 0.21, 0.24],
+    });
+    S.mat("darkMetal").cyl([sx * 0.125, 0.17, 0.3], [sx * 0.125, 0.17, 0.32], 0.095, 0.095, 14, true, { c: DARKEST });
+    // the loaded weight in the muzzle and its chain looped back over the block to a ring bolt
+    const W = newSet(detail);
+    W.push().translate(sx * 0.125, 0.17, 0.3);
+    W.mat("steel").lathe(
+      [
+        [0.0, -0.085, 1],
+        [0.06, -0.06],
+        [0.082, -0.01],
+        [0.075, 0.03],
+        [0.04, 0.07],
+        [0.0, 0.085],
+      ],
+      14,
+      { c: [0.66, 0.68, 0.72] },
+    );
+    W.pop();
+    const links = detail === "far" ? 4 : 7;
+    for (let i = 0; i < links; i++) {
+      const t = (i + 0.5) / links;
+      W.push().translate(sx * (0.125 * (1 - t)), 0.205 + 0.11 * Math.sin(t * PI), 0.3 - 0.52 * t);
+      W.rotX(-0.35 * Math.cos(t * PI));
+      if (i % 2) W.rotZ(PI / 2);
+      W.scale(1, 1, 1.5);
+      W.mat("steel").torus(0.026, 0.0075, 8, 4, { c: [0.55, 0.56, 0.6] });
+      W.pop();
+    }
+    rounds.push(W);
+  }
+  S.mat("steel").cyl([0, 0.2, -0.24], [0, 0.26, -0.24], 0.022, 0.022, 8, true, { c: STEEL });
+  return finish("chainshot", detail, S, rounds);
+}
+
+// ---------------------------------------------------------------- front
+function grapple(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.2);
+  // a low launcher in the nose: a flat housing with two bores and a hinge bar
+  S.mat("paint").box(0, 0.0, -0.02, 0.44, 0.1, 0.34, { c: [0.22, 0.24, 0.2], bevel: 0.02 });
+  S.mat("paint").box(0, 0.055, -0.02, 0.445, 0.02, 0.345, { c: ORANGE });
+  const rounds: GeoSet[] = [];
+  for (const sx of [-1, 1]) {
+    S.mat("darkMetal").cyl([sx * 0.12, 0.01, 0.14], [sx * 0.12, 0.01, 0.17], 0.055, 0.055, 12, true, { c: DARKEST });
+    S.mat("steel").torus(0.058, 0.007, 14, 4, { c: STEEL });
+    const R = newSet(detail, 0.2);
+    // the loaded harpoon points forward out of the bore
+    R.push()
+      .translate(sx * 0.12, 0.01, -0.25)
+      .rotY(-PI / 2)
+      .scale(0.8);
+    harpoon(R, 0.5);
+    R.pop();
+    rounds.push(R);
+  }
+  return finish("grapple", detail, S, rounds);
+}
+
+// ---------------------------------------------------------------- rear
+function mineRack(detail: Detail, body: RGB = [0.5, 0.06, 0.04]): WeaponModel {
+  const S = newSet(detail, 0.12);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.5, 0.03, 0.4, { c: PLATE, bevel: 0.006 });
+  for (const sx of [-1, 1]) S.mat("darkMetal").box(sx * 0.235, 0.05, 0, 0.03, 0.06, 0.4, { c: PLATE, bevel: 0.006 });
+  S.mat("darkMetal").box(0, 0.05, 0.19, 0.5, 0.06, 0.03, { c: PLATE, bevel: 0.006 });
+  const R = newSet(detail, 0.12);
+  R.push().translate(0, 0.03, 0).scale(0.68);
+  mineModel(R, body);
+  R.pop();
+  return finish("mine", detail, S, [R]);
+}
+
+/** A mine: a dome on a disc, a ring, a sensor and three lugs, centred on the origin, 0.48 m wide. */
+export function mineModel(S: GeoSet, body: RGB, ring: RGB = YELLOW): void {
+  S.mat("paint").lathe(
+    [
+      [0, 0.0, 1],
+      [0.23, 0.0, 0],
+      [0.24, 0.02],
+      [0.235, 0.05],
+      [0.2, 0.065],
+      [0.12, 0.085],
+      [0.05, 0.1],
+      [0, 0.105],
+    ],
+    28,
+    { c: body },
+  );
+  S.mat("paint").torus(0.17, 0.008, 28, 5, { c: ring });
+  S.mat("darkMetal").cyl([0, 0.1, 0], [0, 0.125, 0], 0.03, 0.025, 12, true, { c: [0.1, 0.1, 0.1] });
+  S.mat("steel").cyl([0, 0.125, 0], [0, 0.135, 0], 0.012, 0.012, 8, true, { c: STEEL });
+  for (let i = 0; i < 3; i++) {
+    S.push().rotY((i / 3) * TAU);
+    S.mat("steel").box(0.2, 0.045, 0, 0.04, 0.03, 0.05, { c: STEEL, bevel: 0.005 });
+    S.pop();
+  }
+}
+
+function spikesRack(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.12);
+  S.mat("darkMetal").box(0, 0.02, 0, 0.5, 0.04, 0.24, { c: PLATE, bevel: 0.006 });
+  // two folded yellow plates with black chevrons, spikes on the top one
+  S.mat("paint").box(0, 0.058, 0, 0.48, 0.035, 0.22, { c: YELLOW, bevel: 0.006 });
+  S.mat("paint").box(0, 0.094, -0.02, 0.46, 0.035, 0.18, { c: [0.85, 0.65, 0.05], bevel: 0.006 });
+  for (let i = 0; i < 6; i++)
+    S.mat("paint").box(-0.2 + i * 0.08, 0.1135, -0.02, 0.035, 0.004, 0.18, { c: [0.06, 0.06, 0.07] });
+  const n = detail === "far" ? 6 : 12;
+  for (let i = 0; i < n; i++) {
+    const x = -0.21 + (i * 0.42) / (n - 1);
+    S.mat("steel").cyl([x, 0.112, -0.02], [x, 0.2, -0.02], 0.016, 0.002, 6, false, { c: [0.9, 0.92, 0.96] });
+  }
+  return finish("spikes", detail, S, [], 0);
+}
+
+function oilDrum(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.25);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.3, 0.03, 0.3, { c: PLATE, bevel: 0.006 });
+  S.mat("paint").cyl([0, 0.03, 0.02], [0, 0.31, 0.02], 0.115, 0.115, 16, true, { c: [0.08, 0.08, 0.09] });
+  S.mat("paint").cyl([0, 0.14, 0.02], [0, 0.2, 0.02], 0.1165, 0.1165, 16, false, { c: [0.9, 0.55, 0.05] });
+  S.mat("steel").cyl([0, 0.31, 0.02], [0, 0.34, 0.02], 0.04, 0.03, 10, true, { c: STEEL });
+  // a nozzle pointing back and down
+  S.push()
+    .translate(0, 0.33, 0.02)
+    .rotX(-PI / 2 - 0.5);
+  S.mat("steel").cyl([0, 0, 0], [0, 0.2, 0], 0.022, 0.026, 8, true, { c: STEEL });
+  S.pop();
+  S.mat("darkMetal").cyl([0.115, 0.14, 0.02], [-0.115, 0.14, 0.02], 0.004, 0.004, 4, false, { c: PLATE });
+  return finish("oil", detail, S, [], 0);
+}
+
+function barrierBlock(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.2);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.5, 0.03, 0.24, { c: PLATE, bevel: 0.006 });
+  S.mat("paint").box(0, 0.12, 0, 0.5, 0.18, 0.2, { c: [0.9, 0.9, 0.86], bevel: 0.012 });
+  for (let i = 0; i < 4; i++) {
+    S.mat("paint").box(-0.1875 + i * 0.125, 0.12, 0, 0.0625, 0.182, 0.202, { c: ORANGE });
+  }
+  S.mat("darkMetal").cyl([-0.26, 0.22, 0], [0.26, 0.22, 0], 0.016, 0.016, 8, true, { c: PLATE });
+  S.mat("darkMetal").box(0, 0.12, 0.103, 0.46, 0.03, 0.008, { c: PLATE });
+  return finish("barrier", detail, S, [], 0);
+}
+
+function smokeRow(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.12);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.44, 0.03, 0.4, { c: PLATE, bevel: 0.006 });
+  for (const x of [-0.115, 0, 0.115]) {
+    S.mat("paint").cyl([x, 0.08, -0.17], [x, 0.08, 0.15], 0.052, 0.052, 12, true, { c: [0.66, 0.68, 0.7] });
+    S.mat("paint").cyl([x, 0.08, -0.17], [x, 0.08, -0.12], 0.054, 0.054, 12, true, { c: YELLOW });
+    S.mat("darkMetal").cyl([x, 0.08, 0.15], [x, 0.08, 0.17], 0.03, 0.03, 8, true, { c: DARKEST });
+  }
+  for (const z of [-0.06, 0.1]) S.mat("darkMetal").box(0, 0.075, z, 0.4, 0.016, 0.025, { c: PLATE });
+  return finish("smoke", detail, S, [], 0);
+}
+
+function flareBlock(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.2);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.34, 0.03, 0.26, { c: PLATE, bevel: 0.006 });
+  // the block leans back: tubes point up and to the rear
+  S.push().translate(0, 0.05, 0).rotX(-0.62);
+  S.mat("paint").box(0, 0.09, 0, 0.3, 0.11, 0.2, { c: [0.3, 0.34, 0.28], bevel: 0.012 });
+  const rounds: GeoSet[] = [];
+  for (const sx of [-1, 1]) {
+    S.mat("darkMetal").cyl([sx * 0.07, 0.14, 0], [sx * 0.07, 0.17, 0], 0.05, 0.05, 12, true, { c: DARKEST });
+
+    const R = newSet(detail, 0.2);
+    R.push()
+      .translate(0, 0.05, 0)
+      .rotX(-0.62)
+      .translate(sx * 0.07, 0.14, 0);
+    R.mat("paint").cyl([0, 0, 0], [0, 0.12, 0], 0.032, 0.032, 10, true, { c: [0.7, 0.1, 0.06] });
+    R.mat("paint").cyl([0, 0.12, 0], [0, 0.16, 0], 0.032, 0.02, 10, true, { c: ORANGE });
+    R.pop();
+    rounds.push(R);
+  }
+  S.pop();
+  return finish("flares", detail, S, rounds);
+}
+
+function boostBottle(detail: Detail): WeaponModel {
+  const S = newSet(detail, 0.2);
+  S.mat("darkMetal").box(0, 0.015, 0, 0.3, 0.03, 0.42, { c: PLATE, bevel: 0.006 });
+  const blue: RGB = [0.1, 0.26, 0.6];
+  S.mat("paint").cyl([0, 0.115, -0.1], [0, 0.115, 0.17], 0.085, 0.085, 16, true, { c: blue });
+  S.mat("paint").lathe(
+    [
+      [0.085, 0.0],
+      [0.07, 0.04],
+      [0.04, 0.075],
+      [0.0, 0.09],
+    ],
+    16,
+    { c: blue },
+  ); // (the dome is added below at the front via rotation)
+  S.mat("paint").cyl([0, 0.115, 0.0], [0, 0.115, 0.05], 0.0865, 0.0865, 16, false, { c: OFF_WHITE });
+  // a bell nozzle at the back and a valve on top
+  S.mat("steel").lathe(
+    [
+      [0.03, 0.0],
+      [0.045, 0.04],
+      [0.075, 0.13],
+    ],
+    14,
+    { c: [0.35, 0.36, 0.4] },
+  );
+  S.mat("darkMetal").cyl([0, 0.2, 0.05], [0, 0.24, 0.05], 0.014, 0.014, 6, true, { c: [0.7, 0.1, 0.06] });
+  for (const z of [-0.04, 0.12]) S.mat("darkMetal").box(0, 0.1, z, 0.2, 0.02, 0.025, { c: PLATE });
+  return finish("boost", detail, S, [], 0);
+}
+
+// ---------------------------------------------------------------- registry
+export const WEAPON_MODEL_IDS = [
+  "missile",
+  "tailgunner",
+  "darts",
+  "hornet",
+  "skyhammer",
+  "gatling",
+  "chainshot",
+  "grapple",
+  "mine",
+  "spikes",
+  "oil",
+  "barrier",
+  "smoke",
+  "flares",
+  "boost",
+] as const;
+export type WeaponModelId = (typeof WEAPON_MODEL_IDS)[number];
+
+/** Builds the model of a mounted item at a detail level (a pure function of its arguments). */
+export function buildWeaponModel(id: WeaponModelId, detail: Detail): WeaponModel {
+  switch (id) {
+    case "missile":
+      return seeker(detail, false);
+    case "tailgunner":
+      return seeker(detail, true);
+    case "darts":
+      return darts(detail);
+    case "hornet":
+      return hornet(detail);
+    case "skyhammer":
+      return skyhammer(detail);
+    case "gatling":
+      return gatling(detail);
+    case "chainshot":
+      return chainshot(detail);
+    case "grapple":
+      return grapple(detail);
+    case "mine":
+      return mineRack(detail);
+    case "spikes":
+      return spikesRack(detail);
+    case "oil":
+      return oilDrum(detail);
+    case "barrier":
+      return barrierBlock(detail);
+    case "smoke":
+      return smokeRow(detail);
+    case "flares":
+      return flareBlock(detail);
+    case "boost":
+      return boostBottle(detail);
+  }
+}

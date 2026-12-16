@@ -19,9 +19,10 @@ import { buildDetails } from "./carBody/details";
 import { merge } from "./carBody/geom";
 import { NO_BUMPERS, buildBumperMounts } from "./carBody/bumpers";
 import type { ShieldView } from "./carBody/bumpers";
-import { buildRoofMounts } from "./carBody/mounts";
-import { carProfile, mountPoints } from "./carBody/profiles";
-import type { ItemId } from "../types";
+import { NO_WEAPON_MOUNTS, buildWeaponMounts } from "./carBody/weaponMounts";
+import type { MountItem } from "./carBody/weaponMounts";
+import { createMountMaterial } from "../weapons/models/weaponMesh";
+import { carProfile, mountPoints, weaponPlacement } from "./carBody/profiles";
 import { wheelGeometry } from "./carBody/wheel";
 
 /** Cars inside a tunnel (render only): how far the env reflections (all materials) and the direct lights (sun, fill) drop
@@ -42,8 +43,10 @@ export interface CarModel {
   nodes: TransformNode[];
   wheels: WheelParts[];
   materials: PBRMaterial[];
-  /** Shows the roof mount mesh of item `id` (a launcher pod or the gatling turret); null = nothing mounted. */
-  setRoof(id: ItemId | null): void;
+  /** Shows the mounted items (roof / nose / tail) with their loaded rounds; null or a shield item = nothing on that mount. */
+  setWeapons(roof: MountItem | null, front: MountItem | null, rear: MountItem | null): void;
+  /** Far (reduced) weapon models for a distant car or the low preset; near ones otherwise. */
+  setWeaponsFar(far: boolean): void;
   /** The gatling turret pose: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
   setGun(yaw: number, barrel: number, flash: boolean): void;
   /** Shows the front / rear bumper shield (null = none mounted) by item and hit point fraction; `dt` fades the hit flashes. */
@@ -86,6 +89,13 @@ function put<T extends object, K extends keyof T>(o: T, k: K, val: T[K]): void {
 /** Mesh.metadata flag: the mesh is too small to be worth a shadow-map draw (Environment.addShadowCasters skips it). */
 export const NO_SHADOW_CASTER = { noShadowCaster: true } as const;
 
+export interface CarModelOptions {
+  /** Build the weapon mounts (default true: the garage showroom never shows any). */
+  weapons?: boolean;
+  /** Start with the far (reduced) weapon models. */
+  weaponsFar?: boolean;
+}
+
 export function buildCarModel(
   scene: Scene,
   parent: TransformNode,
@@ -94,6 +104,7 @@ export function buildCarModel(
   color: Color3,
   groundY: number,
   wheelAnchors: Vector3[],
+  options: CarModelOptions = {},
 ): CarModel {
   const c = spec;
   const v = c.visual;
@@ -168,6 +179,10 @@ export function buildCarModel(
   caliperMat.metallic = 0.25;
   caliperMat.roughness = 0.38;
   const materials = [paint, glass, trim, rubber, metal, tail, head, tailLens, caliperMat];
+  // the weapons' own material (vertex-coloured PBR, one per car so reflections, night and the tunnel dark reach it)
+  const withWeapons = (options.weapons ?? true) && !!scene.getEngine().getRenderingCanvas();
+  const weaponMat = withWeapons ? createMountMaterial(scene, `${n}_weapons`) : null;
+  if (weaponMat) materials.push(weaponMat);
   let tailGlow = v.tailIdle;
   let night = false;
   const setBraking = (on: boolean, dt = 1): void => {
@@ -236,16 +251,14 @@ export function buildCarModel(
   }
   // ---------------------------------------------------------------- weapon mounts (hidden until an item is mounted)
   // browser only: a headless (NullEngine) session draws nothing, so it builds no mount meshes (the sim never reads them)
-  const roofMounts = scene.getEngine().getRenderingCanvas()
-    ? buildRoofMounts(scene, n, root, mountPoints(c).roof, trim, metal)
-    : { set: (): void => {}, setGun: (): void => {}, meshes: [], nodes: [], materials: [] };
-  meshes.push(...roofMounts.meshes);
-  nodes.push(...roofMounts.nodes);
+  const mp = mountPoints(c);
+  const weaponMounts = weaponMat
+    ? buildWeaponMounts(scene, n, root, weaponPlacement(c), weaponMat, options.weaponsFar ?? false)
+    : NO_WEAPON_MOUNTS;
+  meshes.push(...weaponMounts.meshes);
+  nodes.push(...weaponMounts.nodes);
   const bumpers = scene.getEngine().getRenderingCanvas()
-    ? (() => {
-        const mp = mountPoints(c);
-        return buildBumperMounts(scene, n, root, c.width, mp.front, mp.rear, trim, metal);
-      })()
+    ? buildBumperMounts(scene, n, root, c.width, mp.front, mp.rear, trim, metal)
     : NO_BUMPERS;
   meshes.push(...bumpers.meshes);
   nodes.push(...bumpers.nodes);
@@ -354,8 +367,9 @@ export function buildCarModel(
     nodes,
     wheels,
     materials,
-    setRoof: (id) => roofMounts.set(id),
-    setGun: (yaw, barrel, flash) => roofMounts.setGun(yaw, barrel, flash),
+    setWeapons: (r, f, b) => weaponMounts.set(r, f, b),
+    setWeaponsFar: (far) => weaponMounts.setFar(far),
+    setGun: (yaw, barrel, flash) => weaponMounts.setGun(yaw, barrel, flash),
     setShields: (f, r, dt) => bumpers.set(f, r, dt),
     flashShield: (slot) => bumpers.flash(slot),
     setBraking,
