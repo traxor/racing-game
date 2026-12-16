@@ -574,7 +574,7 @@ export class CarHealth implements RampGraceState {
   }
 
   /** Health 0 or a destroyed engine: the car is (or is about to be) wrecked. */
-  private wreckPending(): boolean {
+  wreckPending(): boolean {
     return this.wrecked || this.health <= 0 || this.parts[PART_ENGINE]! >= PART_MAX;
   }
 

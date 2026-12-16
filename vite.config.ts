@@ -176,6 +176,23 @@ export default defineConfig(({ command, mode }) => ({
     assetsDir: "build",
     // Babylon (engine + PBR + post-processing + Havok glue) is ~2.7 MB minified even when tree-shaken.
     chunkSizeWarningLimit: 3000,
+    rolldownOptions: {
+      output: {
+        // The Babylon modules the entry loads anyway go into their own file: its hash only changes when Babylon (or what we
+        // use of it) does, so a game update does not make returning players download the engine again. `$initial` keeps the
+        // lazily imported modules (shader variants, loaders) out of it.
+        codeSplitting: {
+          groups: [
+            {
+              name: "babylon",
+              test: /node_modules[\\/]@babylonjs[\\/]/,
+              tags: ["$initial"],
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+    },
   },
   // Havok ships a .wasm file; keep it out of dep pre-bundling so it loads correctly.
   optimizeDeps: {

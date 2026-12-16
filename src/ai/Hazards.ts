@@ -4,7 +4,7 @@
 // A query looks at the 3x3 cells around a point, so a clearance must stay below `CELL` metres.
 import { orientedBoxDistance } from "../track/City";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
-import { rampObstacles } from "./Ramps";
+import { rampObstacleBits, rampObstacles } from "./Ramps";
 
 /** Cell edge (m). Queries reach at most this far from a point. */
 export const HAZARD_CELL = 12;
@@ -32,9 +32,20 @@ export class HazardGrid {
   private readonly segmentCells = new Map<number, number[]>();
   readonly circleCount: number;
   readonly segmentCount: number;
+  /** Per obstacle: the `rampsOff` bit of a jump kicker that is gone while its conditional jump is off (ai/Ramps `rampGone`), else -1. */
+  private readonly goneBit: Int8Array;
+  /** Conditional jumps taken as FREE right now (scratch the caller sets before its queries: the grid is shared per layout, the sim is one thread). */
+  rampsOff = 0;
 
-  constructor(obstacles: readonly SolidObstacle[], contours: readonly (readonly { x: number; z: number }[])[]) {
+  constructor(
+    obstacles: readonly SolidObstacle[],
+    contours: readonly (readonly { x: number; z: number }[])[],
+    /** Obstacle index -> `rampsOff` bit (see `goneBit`); absent = every obstacle always stands. */
+    goneBits?: ReadonlyMap<number, number>,
+  ) {
     this.circleCount = obstacles.length;
+    this.goneBit = new Int8Array(obstacles.length).fill(-1);
+    goneBits?.forEach((bit, i) => (this.goneBit[i] = bit));
     this.cx = new Float64Array(obstacles.length);
     this.cz = new Float64Array(obstacles.length);
     this.cr = new Float64Array(obstacles.length);
@@ -113,6 +124,8 @@ export class HazardGrid {
         if (circles) {
           for (let n = 0; n < circles.length; n++) {
             const i = circles[n]!;
+            const gone = this.goneBit[i]!;
+            if (gone >= 0 && ((this.rampsOff >> gone) & 1) === 1) continue;
             const bw = this.bw[i]!;
             const d =
               bw === bw
@@ -163,7 +176,17 @@ export function hazardGrid(track: TrackLayout): HazardGrid {
   let g = grids.get(track);
   if (!g) {
     const ramps = track.ramps && track.ramps.length > 0 ? rampObstacles(track) : [];
-    g = new HazardGrid(ramps.length > 0 ? [...track.obstacles, ...ramps] : track.obstacles, track.boundary);
+    // the ramp obstacles follow the track's: a kicker that exists only while its jump is on is skipped while it is off
+    let gone: Map<number, number> | undefined;
+    if (ramps.length > 0) {
+      const bits = rampObstacleBits(track);
+      bits.forEach((b, k) => {
+        if (b < 0) return;
+        gone ??= new Map<number, number>();
+        gone.set(track.obstacles.length + k, b);
+      });
+    }
+    g = new HazardGrid(ramps.length > 0 ? [...track.obstacles, ...ramps] : track.obstacles, track.boundary, gone);
     grids.set(track, g);
   }
   return g;

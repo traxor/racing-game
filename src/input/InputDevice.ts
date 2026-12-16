@@ -58,6 +58,25 @@ export class InputDeviceTracker {
     this.dev = "touch";
   }
 
+  /** The same as `notePadSample` straight from a Gamepad: no arrays are copied (one call per pad per poll). */
+  notePad(pad: {
+    readonly id: string;
+    readonly buttons: ArrayLike<{ readonly value: number }>;
+    readonly axes: ArrayLike<number>;
+  }): void {
+    let active = false;
+    for (let i = 0; i < pad.buttons.length; i++) {
+      if (pad.buttons[i]!.value > (i === 6 || i === 7 ? TRIGGER_THRESHOLD : BUTTON_THRESHOLD)) {
+        active = true;
+        break;
+      }
+    }
+    if (!active) for (let i = 0; i < pad.axes.length; i++) if (Math.abs(pad.axes[i]!) > STICK_THRESHOLD) active = true;
+    if (!active) return;
+    this.dev = "pad";
+    this.style = padStyleFromId(pad.id);
+  }
+
   /** One gamepad sample per poll; switches to the pad only on a real action (stick drift and light touches don't). */
   notePadSample(sample: PadSample): void {
     let active = false;

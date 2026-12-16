@@ -39,6 +39,8 @@ export class TrafficFrame {
   readonly racePos: Int32Array;
   /** Track waypoint index (hint for the next `nearest`). */
   readonly index: Int32Array;
+  /** The route piece the car stands on (0 = the main road, a branch's piece on a branch): `s` / `d` are that road's (ai/forks.ts). */
+  readonly piece: Uint8Array;
 
   constructor(capacity: number) {
     const f = (): Float64Array => new Float64Array(capacity);
@@ -60,6 +62,7 @@ export class TrafficFrame {
     this.protect = new Uint8Array(capacity);
     this.racePos = new Int32Array(capacity);
     this.index = new Int32Array(capacity);
+    this.piece = new Uint8Array(capacity);
   }
 }
 
@@ -317,6 +320,7 @@ export class Traffic {
       if (hint >= 0 && near.distance > 25) near = track.nearest(p);
       this.hints[i] = near.index;
       f.index[i] = near.index;
+      f.piece[i] = near.piece ?? 0;
       f.s[i] = near.progress * len;
       f.d[i] = near.lateral;
       const h = near.heading;

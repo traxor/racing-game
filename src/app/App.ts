@@ -6,6 +6,8 @@ import type { formatResults, runScenarios } from "../debug/scenarios";
 import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
 import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
+import { sharedPadGate } from "../input/padGate";
+import { selectionAfterStart } from "./mapSelection";
 import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
@@ -22,7 +24,8 @@ import { Scoreboard } from "../ui/hud/Scoreboard";
 import { TUNING } from "../config/tuning";
 import { IdleWarningOverlay } from "../ui/hud/IdleWarningOverlay";
 import { idleWarningText } from "../race/idleWarning";
-import { NetClient } from "../net/NetClient";
+import { SliceCancelled } from "../core/slicing";
+import { NetClient, isConnectCancelled } from "../net/NetClient";
 import type { NetStats } from "../net/NetClient";
 import type { ChatLine } from "../net/protocol";
 import { LagTransport, WebSocketTransport } from "../net/Transport";
@@ -511,6 +514,7 @@ export class App {
     } else if (opts.online) {
       this.showMenu("multiplayer");
       this.connectOnline(opts.online.url, opts.online.name).catch((e: unknown) => {
+        if (isConnectCancelled(e)) return;
         console.error("[App] online connect failed", e);
         this.dispatch({
           type: "disconnected",
@@ -676,15 +680,7 @@ export class App {
 
   private pollGamepad(): void {
     if (typeof navigator === "undefined" || !navigator.getGamepads) return;
-    let pad: Gamepad | null | undefined;
-    const pads = navigator.getGamepads();
-    for (let i = 0; i < pads.length; i++) {
-      const g = pads[i];
-      if (g?.connected) {
-        pad = g;
-        break;
-      }
-    }
+    const pad = sharedPadGate().first(navigator.getGamepads()); // standard pads, and others once a button was pressed
     const down = !!pad?.buttons[GAMEPAD_START]?.pressed;
     if (down && !this.prevGamepadStart) this.togglePause();
     this.prevGamepadStart = down;
@@ -775,7 +771,11 @@ export class App {
     const token = ++this.raceToken;
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
-    if (getMap(setup.mapId)) this._selectedMapId = setup.mapId;
+    this._selectedMapId = selectionAfterStart(
+      menuMaps(this._debug).map((m) => m.id),
+      this._selectedMapId,
+      setup.mapId,
+    );
     const tutorial = setup.mode === "tutorial";
     const sandbox = setup.mode === "sandbox" ? setup.sandbox : undefined;
     if (setup.mode === "sandbox" && !sandbox) throw new Error("sandbox setup without a scenario");
@@ -796,6 +796,7 @@ export class App {
     if (sandbox?.def.mode === "online") {
       this.dropNet();
       this.startSandboxOnline(sandbox, token).catch((e: unknown) => {
+        if (isConnectCancelled(e)) return;
         console.error("[App] online sandbox failed", e);
         if (token === this.raceToken)
           this.handleDisconnect(e instanceof Error ? e.message : "Could not start the online sandbox.");
@@ -820,6 +821,7 @@ export class App {
       sink.end("assets");
       session = await RaceSession.create({
         profiler: sink,
+        cancelled: () => token !== this.raceToken, // Cancel, Escape or another race: the build stops and frees what it made
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
@@ -844,6 +846,7 @@ export class App {
         audio: this.audio ?? undefined,
       });
     } catch (e) {
+      if (e instanceof SliceCancelled) return; // superseded while loading: the session freed itself, nothing to show
       if (token === this.raceToken) {
         this.loadProfiler.abort();
         this.dispatch({ type: "loadFailed" });
@@ -1233,7 +1236,7 @@ export class App {
     try {
       await net.connect(url, name, this.sessionCar);
     } catch (e) {
-      if (this._net === net) this.dropNet();
+      if (this._net === net) this.dropNet(); // not when the player moved on (or began a second connect): that already dropped it
       throw e instanceof Error ? e : new Error(String(e));
     }
   }
@@ -1434,6 +1437,7 @@ export class App {
       sink.end("assets");
       session = await RaceSession.create({
         profiler: sink,
+        cancelled: () => token !== this.raceToken || this._net !== net,
         engine: this.engine,
         map,
         graphics: resolveGraphics(this._settings, this.offFlags),
@@ -1447,6 +1451,7 @@ export class App {
         ...(sb || spectator ? {} : { idleWarn: TUNING.race.idle }),
       });
     } catch (e) {
+      if (e instanceof SliceCancelled) return; // superseded while loading: nothing to show
       if (token === this.raceToken && this._net === net) this.handleDisconnect("Could not load the race.");
       throw e;
     }

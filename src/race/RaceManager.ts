@@ -464,6 +464,21 @@ export class RaceManager {
     return this.states.get(car)?.finishPosition ?? 0;
   }
 
+  /**
+   * Order of two cars that both finished: negative = `a` first. By finish time, and for the same tick by `finishPosition` (who
+   * was further past the line on that tick: the standings, the live positions and the results agree). 0 = no order known
+   * (a replica that has no finishPosition yet); callers fall back to progress / car index.
+   */
+  compareFinished(a: Car, b: Car): number {
+    const ta = this.finishTime(a);
+    const tb = this.finishTime(b);
+    if (ta === null || tb === null) return 0;
+    if (ta !== tb) return ta - tb;
+    const pa = this.finishPosition(a);
+    const pb = this.finishPosition(b);
+    return pa > 0 && pb > 0 ? pa - pb : 0;
+  }
+
   /** Laps completed; stops at totalLaps once the car finished (cool-down laps do not count). */
   lap(car: Car): number {
     const s = this.states.get(car);
@@ -503,7 +518,7 @@ export class RaceManager {
     return this.states.get(car)?.p ?? 0;
   }
 
-  /** 1-based: finished cars in finish order, then by progress; ties keep the order of the cars array. */
+  /** 1-based: finished cars in finish order (same-tick finishers: who was further past the line, `finishPosition`), then by progress; ties keep the order of the cars array. */
   position(car: Car): number {
     const ci = this.carIndex.get(car);
     if (ci === undefined) return this.computePosition(car);
@@ -529,6 +544,14 @@ export class RaceManager {
         // a finished car is ahead of every car still racing, and of every car that finished later
         if (of !== null && (myFinish === null || of < myFinish)) pos++;
         continue;
+      }
+      if (of !== null) {
+        // finished on the same tick: the order fixed on that tick stands, however far each has driven since
+        const order = this.compareFinished(other, car);
+        if (order !== 0) {
+          if (order < 0) pos++;
+          continue;
+        }
       }
       const o = this.progress(other);
       if (o > mine || (o === mine && k < me)) pos++;

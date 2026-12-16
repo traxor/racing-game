@@ -10,6 +10,10 @@ primary_region = "arn"       # Stockholm: the nearest region to you (fly platfor
   # Pages sites allowed to connect (the production site plus its preview deploys). Add a custom domain here too.
   ALLOWED_ORIGINS = "https://racing-game-eft.pages.dev,https://*.racing-game-eft.pages.dev"
   MAX_CONNECTIONS = "32"
+  # Open sockets per client address: friends in one household share one, but one address cannot fill the 8 seats alone.
+  MAX_CONNECTIONS_PER_IP = "6"
+  # Fly's proxy is every socket's peer: the client address is its fly-client-ip header (never set this off Fly).
+  TRUST_FLY_CLIENT_IP = "1"
 
 [http_service]
   internal_port = 8080

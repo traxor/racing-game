@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { MAX_CLIENT_MESSAGE_BYTES, PROTOCOL_VERSION } from "../net/protocol";
+import { AddressCounter, clientKey } from "./clientAddress";
 import { isOriginAllowed } from "./origin";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -39,8 +40,13 @@ export interface WsConnection {
 
 export interface WsServer {
   readonly port: number;
+  /** TCP connections the listener holds right now (accepted WebSockets, rejected upgrades still lingering, plain HTTP). */
+  openConnections(): Promise<number>;
   close(): Promise<void>;
 }
+
+/** How long a closing socket may linger for the peer's side of the close handshake before the TCP connection is destroyed. */
+const CLOSE_GRACE_MS = 1000;
 
 /** Default cap on open sockets: 8 players + up to 7 server bots + spectators/lobby clients, with headroom. */
 export const DEFAULT_MAX_CONNECTIONS = 32;
@@ -132,14 +138,27 @@ class SocketConnection implements WsConnection {
   }
 
   close(code = 1000): void {
-    if (this.closing || this.closed) return;
+    if (this.closed) return;
+    if (this.closing) {
+      // already closing (the peer sent its close frame first): make sure the TCP connection cannot outlive the grace
+      this.armDestroy();
+      return;
+    }
     this.closing = true;
     this.closeCode = code;
     const payload = Buffer.alloc(2);
     payload.writeUInt16BE(code, 0);
     this.socket.write(encodeFrame(8, payload));
     // Wait briefly for the peer's close frame, then drop the TCP connection.
-    this.closeTimer = setTimeout(() => this.socket.destroy(), 1000);
+    this.armDestroy();
+  }
+
+  /** Destroys the socket after the grace period unless it closed by then. A peer that sent a close frame (or never
+   *  answers ours) and keeps its TCP connection open would otherwise stay "connected" for ever: no 'end', no 'close',
+   *  so its seat and the host role could never be freed. */
+  private armDestroy(): void {
+    if (this.closeTimer || this.closed) return;
+    this.closeTimer = setTimeout(() => this.socket.destroy(), CLOSE_GRACE_MS);
     this.closeTimer.unref();
   }
 
@@ -230,6 +249,7 @@ class SocketConnection implements WsConnection {
           this.socket.write(encodeFrame(8, payload.subarray(0, 2)));
         }
         this.socket.end();
+        this.armDestroy();
         return;
       }
       case 9:
@@ -253,7 +273,13 @@ class SocketConnection implements WsConnection {
       this.fail(1007, "invalid utf-8");
       return;
     }
-    this.messageCb(text);
+    try {
+      this.messageCb(text);
+    } catch {
+      // the handler (GameServer) logs and drops its client itself; this only keeps a throw out of the socket's 'data'
+      // event, where it would be an uncaught exception that takes every session down
+      this.close(1011);
+    }
   }
 }
 
@@ -268,6 +294,11 @@ export function startWsServer(opts: {
   /** Open WebSocket cap (default DEFAULT_MAX_CONNECTIONS); further upgrades get 503. Server-side bot seats connect
    *  through this listener too, so keep it well above MAX_PLAYERS. */
   maxConnections?: number;
+  /** Open WebSockets per client address (MAX_CONNECTIONS_PER_IP); further upgrades get 429. 0/absent = no cap. */
+  maxConnectionsPerIp?: number;
+  /** The server runs behind Fly's proxy: the client address is the `fly-client-ip` header (TRUST_FLY_CLIENT_IP). Never
+   *  set it on a directly exposed server: a client could write any address into the header. */
+  trustFlyClientIp?: boolean;
 }): Promise<WsServer> {
   const allowed = opts.allowedOrigins ?? null;
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
@@ -287,34 +318,52 @@ export function startWsServer(opts: {
     res.end("racing-game server: connect with a WebSocket\n");
   });
   const sockets = new Set<Duplex>();
+  const perIp = new AddressCounter(opts.maxConnectionsPerIp ?? 0);
+  /** Rejected upgrades still lingering (not in `sockets`): destroyed on close() too. */
+  const rejected = new Set<Duplex>();
+  /** Answers a rejected upgrade and makes sure the socket goes away: `end` alone leaves a half-open peer (no FIN, no
+   *  reset) holding the file descriptor for ever. */
+  const reject = (socket: Duplex, status: string): void => {
+    socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    rejected.add(socket);
+    socket.once("close", () => rejected.delete(socket));
+    setTimeout(() => socket.destroy(), CLOSE_GRACE_MS).unref();
+  };
   http.on("upgrade", (req: IncomingMessage, socket: Duplex) => {
     // after 'upgrade' Node no longer handles this socket's errors: a reset on a rejected upgrade would otherwise be an
     // uncaught exception (SocketConnection adds its own listener on the accepted path)
     socket.on("error", () => socket.destroy());
     const origin = req.headers.origin;
     if (allowed !== null && typeof origin === "string" && !isOriginAllowed(origin, allowed)) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
+      return reject(socket, "403 Forbidden");
     }
-    if (sockets.size >= maxConnections) {
-      socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
-    }
-    const key = req.headers["sec-websocket-key"];
+    const key = clientKey(
+      (socket as { remoteAddress?: string }).remoteAddress,
+      req.headers["fly-client-ip"],
+      opts.trustFlyClientIp ?? false,
+    );
+    if (!perIp.tryAdd(key)) return reject(socket, "429 Too Many Requests");
+    const refuse = (status: string): void => {
+      perIp.remove(key);
+      reject(socket, status);
+    };
+    if (sockets.size >= maxConnections) return refuse("503 Service Unavailable");
+    const wsKey = req.headers["sec-websocket-key"];
     const version = req.headers["sec-websocket-version"];
-    if (typeof key !== "string" || version !== "13" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket") {
-      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-      return;
-    }
+    if (typeof wsKey !== "string" || version !== "13" || (req.headers.upgrade ?? "").toLowerCase() !== "websocket")
+      return refuse("400 Bad Request");
     const accept = createHash("sha1")
-      .update(key + GUID)
+      .update(wsKey + GUID)
       .digest("base64");
     socket.write(
       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
     sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
+    socket.on("close", () => {
+      sockets.delete(socket);
+      perIp.remove(key);
+    });
     opts.onConnection(new SocketConnection(socket as ConstructorParameters<typeof SocketConnection>[0]));
   });
   return new Promise((resolve, reject) => {
@@ -324,9 +373,11 @@ export function startWsServer(opts: {
       const port = typeof addr === "object" && addr ? addr.port : opts.port;
       resolve({
         port,
+        openConnections: () => new Promise((res) => http.getConnections((_e, n) => res(n))),
         close: () =>
           new Promise<void>((res) => {
             for (const s of sockets) s.destroy();
+            for (const s of rejected) s.destroy();
             http.close(() => res());
           }),
       });

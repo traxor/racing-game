@@ -107,6 +107,12 @@ const TIMEOUT_MS = 6000;
 export const CONNECT_TIMEOUT_MS = 30000;
 /** A connect still pending after this long is probably waking a stopped server: the menu says so. */
 export const SLOW_CONNECT_HINT_MS = 3000;
+/** The message of the error a `leave()` during a pending `connect()` rejects with (the player moved on: show nothing). */
+export const CONNECT_CANCELLED = "cancelled";
+/** True for the rejection of a connect that `leave()` cancelled. */
+export function isConnectCancelled(e: unknown): boolean {
+  return e instanceof Error && e.message === CONNECT_CANCELLED;
+}
 /** Chat lines a client keeps. */
 const CHAT_KEEP = 100;
 const SNAPSHOT_KEEP_TICKS = 120;
@@ -373,6 +379,12 @@ export class NetClient implements ReplicaSource {
     if (this.closedFlag) return;
     if (this.connected) this.rawSend({ type: "leave" });
     this.teardown();
+    // a connect still waiting for the welcome would never settle (the closed flag swallows the transport's close)
+    const pending = this.connectSettle;
+    if (pending) {
+      this.connectSettle = null;
+      pending.reject(new Error(CONNECT_CANCELLED));
+    }
     this.transport?.close();
   }
 

@@ -29,6 +29,8 @@ export function* primeBotCaches(
   // v31 WP4b: a map with route branches primes the view of every route (a closed branch only leaves the main view)
   const pieces = hasBranches(track) ? track.branches!.length + 1 : 1;
   for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p), bots, shared);
+  // the lap times of each route (the first fork window's choice), from the profiles of the views primed above
+  for (const bot of bots) yield* bot.primeRoutes(track);
   for (const v of variants) {
     const key = closureKey(v);
     for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p, v, key), bots, shared);
@@ -43,6 +45,7 @@ function* primeRoute(track: TrackLayout, bots: readonly BotDriver[], shared?: Ma
   cornersOf(track);
   wallLimits(track);
   const plan = driftPlan(track);
+  const condCount = Math.min(rampPlan(track).condCount, 4);
   grappleCorners(track); // the listed anchor corners (Grapple bots)
   coverMap(track); // the arc ranges under a roof (Skyhammer bots; from the track data, no physics needed)
   yield 0.1;
@@ -53,14 +56,17 @@ function* primeRoute(track: TrackLayout, bots: readonly BotDriver[], shared?: Ma
     // the grid points under every budget the bot reaches while undamaged: its table grip down to the adaptive grip floor
     const sk = bot.skill;
     const budget = bot.driftUsable ? plan.zoneSetFor(bot.carClass, sk.driftUse).budget : undefined;
-    yield* primeProfileGrid(
-      line,
-      spec,
-      aLatBase * TUNING.ai.control.gripMin,
-      aLatBase * TUNING.ai.control.gripMax,
-      sk.highSpeedFear,
-      budget,
-    );
+    // a map with a conditional mandatory jump (Tower Bridge) has a profile variant per combination of jumps taken free (ai/jumpState.ts)
+    for (let mask = 0; mask < 1 << condCount; mask++)
+      yield* primeProfileGrid(
+        line,
+        spec,
+        aLatBase * TUNING.ai.control.gripMin,
+        aLatBase * TUNING.ai.control.gripMax,
+        sk.highSpeedFear,
+        budget,
+        mask,
+      );
     bot.combat.prime(track, aLatBase);
     done++;
     yield 0.1 + (0.9 * done) / bots.length;

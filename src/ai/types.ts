@@ -83,6 +83,8 @@ export interface BotRaceView {
   closedPieces?: ReadonlySet<number>;
   /** Will route piece `piece` be blocked by a crane's container `aheadS` seconds from now (v31 Container Port)? The route choice at a fork asks it for the moment the bot reaches the lane (ai/routes.ts); from / to: the fork's lap range. */
   routeClosedAt?: (piece: number, aheadS: number, from: number, to: number) => boolean;
+  /** v32+: is conditional mandatory jump `jumpIndex` (track.jumps order) enabled `aheadS` seconds from now (0 = now)? The bots drive the pinned or the free speed profile by it (ai/jumpState.ts). */
+  jumpOn?: (jumpIndex: number, aheadS: number) => boolean;
   /** Lane spans a course phase has closed, and their key (v31 WP4a): the bot drives the racing-line variant that avoids them. */
   closures?: readonly LaneClosure[];
   closureKey?: string;

@@ -127,6 +127,8 @@ interface Rig {
   ticks: { tick: number; at: number }[];
   /** Called after every server tick (the tick number before the step). */
   tickHooks: ((tick: number) => void)[];
+  /** Every line the server logged. */
+  logs: string[];
   connect(
     name: string,
     link?: LinkOpts,
@@ -149,17 +151,26 @@ async function withRig(
     allowedOrigins?: string[];
     /** Fixed start-grid seed for every race (default: random per race). */
     gridSeed?: number;
+    /** Open sockets per client address (default: no cap) and whether `fly-client-ip` names the client. */
+    maxConnectionsPerIp?: number;
+    trustFlyClientIp?: boolean;
   },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
   const ended: ServerRace[] = [];
   const ticks: { tick: number; at: number }[] = [];
   const tickHooks: ((tick: number) => void)[] = [];
+  const logs: string[] = [];
   const server = await startServer({
     wasmBinary: env.wasmBinary,
     port: 0,
     host: "127.0.0.1",
-    log: env.verbose ? (m) => console.log(`    [server] ${m}`) : () => {},
+    log: (m) => {
+      logs.push(m);
+      if (env.verbose) console.log(`    [server] ${m}`);
+    },
+    maxConnectionsPerIp: opts.maxConnectionsPerIp,
+    trustFlyClientIp: opts.trustFlyClientIp,
     recordInputs: opts.recordInputs,
     debug: opts.debug,
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
@@ -181,6 +192,7 @@ async function withRig(
     ended,
     ticks,
     tickHooks,
+    logs,
     connect: async (name, link, o) => {
       const c = await BotClient.connect(rig.url, name, link, o);
       clients.push(c);
@@ -302,6 +314,108 @@ function serverCloseCode(data: Buffer): number | null {
     off += head + len;
   }
   return null;
+}
+
+/** A raw WebSocket peer for hostile-client scenarios: the upgrade done by hand, over a half-open TCP socket (the peer
+ *  never ends its side by itself), optionally reading at a limited bandwidth. Keeps no data (a flood answers with
+ *  megabytes), only counts it. */
+interface WsPeer {
+  socket: Socket;
+  /** The response head (status line and headers). */
+  head: () => string;
+  bytes: () => number;
+  closed: () => boolean;
+  /** Sends one masked text frame (payloads under 126 bytes). */
+  text: (payload: string) => void;
+}
+
+async function wsPeer(port: number, headers: Record<string, string> = {}, readBytesPerSec = 0): Promise<WsPeer> {
+  const socket = tcpConnect({ port, host: "127.0.0.1", allowHalfOpen: true });
+  let head = "";
+  let bytes = 0;
+  let closed = false;
+  socket.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (head.length < 2048) head += chunk.toString("latin1", 0, 2048);
+    if (readBytesPerSec > 0) {
+      socket.pause();
+      setTimeout(() => socket.resume(), (chunk.length * 1000) / readBytesPerSec);
+    }
+  });
+  socket.on("error", () => {});
+  // half-open: the server's FIN ends our read side only; "closed" here means the server let go of its end
+  socket.on("end", () => (closed = true));
+  socket.on("close", () => (closed = true));
+  const lines = [
+    "GET / HTTP/1.1",
+    `Host: 127.0.0.1:${port}`,
+    ...Object.entries({
+      ...UPGRADE_HEADERS,
+      "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+      ...headers,
+    }).map(([k, v]) => `${k}: ${v}`),
+  ];
+  socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+  await until(() => closed || head.includes("\r\n\r\n"), 3000, "upgrade response");
+  return {
+    socket,
+    head: () => head,
+    bytes: () => bytes,
+    closed: () => closed,
+    text: (payload) => socket.write(clientFrame(true, 1, [...Buffer.from(payload, "utf8")])),
+  };
+}
+
+/** A raw peer that has said hello (a player in the lobby, host if first). */
+async function helloPeer(port: number, name: string, readBytesPerSec = 0): Promise<WsPeer> {
+  const p = await wsPeer(port, {}, readBytesPerSec);
+  p.text(JSON.stringify({ type: "hello", version: PROTOCOL_VERSION, name }));
+  return p;
+}
+
+/** True once `cond` holds, false after `ms` (a failed check instead of a thrown timeout). */
+async function waitFor(cond: () => boolean, ms: number): Promise<boolean> {
+  const t0 = performance.now();
+  while (!cond()) {
+    if (performance.now() - t0 > ms) return false;
+    await sleep(10);
+  }
+  return true;
+}
+
+/** Many masked frames in one buffer. */
+function frames(payloads: Iterable<string>): Uint8Array {
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (const p of payloads) {
+    const f = clientFrame(true, 1, [...Buffer.from(p, "utf8")]);
+    parts.push(f);
+    n += f.length;
+  }
+  const out = new Uint8Array(n);
+  let off = 0;
+  for (const f of parts) {
+    out.set(f, off);
+    off += f.length;
+  }
+  return out;
+}
+
+/** Longest gap between two ticks of a 5 ms timer (the event loop's worst stall) until `stop()`. */
+function watchLoop(): { stop: () => number } {
+  let last = performance.now();
+  let worst = 0;
+  const t = setInterval(() => {
+    const now = performance.now();
+    worst = Math.max(worst, now - last - 5);
+    last = now;
+  }, 5);
+  return {
+    stop: () => {
+      clearInterval(t);
+      return worst;
+    },
+  };
 }
 
 // ------------------------------------------------------------------ scenarios
@@ -7154,6 +7268,338 @@ const bodyDamageNet: ScenarioFn = async (env, c) => {
   });
 };
 
+/** closeFrameGhost: a client that sends a WebSocket close frame and keeps its TCP connection open (half-open) must not
+ *  hold its seat and the host role for ever, and a rejected upgrade on a half-open peer must not leak its socket. */
+const closeFrameGhost: ScenarioFn = async (env, c) => {
+  await withRig(env, { allowedOrigins: ["https://ok.example"] }, async (rig) => {
+    const port = rig.server.port;
+    const ghost = await helloPeer(port, "Ghost"); // first in: the host
+    const bob = await rig.connect("Bob", LAN_LINK);
+    await until(() => bob.lobby?.players.length === 2, 3000, "two players");
+    c.check("the ghost is the host", bob.lobby!.hostId !== bob.playerId, `host ${bob.lobby!.hostId}`);
+    const t0 = performance.now();
+    ghost.socket.write(clientFrame(true, 8, [0x03, 0xe8])); // close 1000, then nothing: the TCP connection stays open
+    const gone = await waitFor(() => bob.lobby?.players.length === 1 && bob.lobby.hostId === bob.playerId, 4000);
+    const ms = performance.now() - t0;
+    c.check("seat and host role are freed after the close frame", gone, `${Math.round(ms)} ms`);
+    c.range("... within about 2 s", gone ? ms : 9999, 0, 2200, " ms");
+    c.check("the ghost's socket is closed by the server", await waitFor(ghost.closed, 1500), "");
+    if (gone) {
+      await startRace(bob, [bob], "test-oval", 1);
+      c.check("the remaining player starts a race", rig.server.game.phase === "race", rig.server.game.phase);
+      rig.server.game.abortRace();
+    }
+
+    // rejected upgrades on half-open peers (403 Origin, 400 no key): the server must destroy those sockets too
+    const bad = await Promise.all([
+      wsPeer(port, { Origin: "https://evil.example" }),
+      wsPeer(port, { Origin: "https://evil.example" }),
+      wsPeer(port, { "Sec-WebSocket-Key": "", Origin: "https://ok.example", "Sec-WebSocket-Version": "8" }),
+    ]);
+    c.check(
+      "403 and 400 answers",
+      bad[0]!.head().startsWith("HTTP/1.1 403") && bad[2]!.head().startsWith("HTTP/1.1 400"),
+      bad.map((p) => p.head().split("\r\n")[0]).join(" | "),
+    );
+    // the client's side cannot tell (it sees the server's FIN at once): ask the listener how many TCP connections it holds
+    const held = (): Promise<number> => rig.server.openConnections();
+    let open = await held();
+    for (let i = 0; i < 40 && open > 1; i++) {
+      await sleep(100);
+      open = await held();
+    }
+    c.check(
+      "rejected half-open peers are destroyed by the server (only Bob's socket is left)",
+      open <= 1,
+      `${open} TCP connections held`,
+    );
+    for (const p of bad) p.socket.destroy();
+    ghost.socket.destroy();
+  });
+};
+
+/** voteFlood: 20000 alternating votes in one write. The flooder is kicked, the other players (some reading at about
+ *  10 Mbit/s) stay connected, nobody is "not keeping up", and the event loop is never blocked for long. */
+const voteFlood: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const port = rig.server.port;
+    const alice = await rig.connect("Alice", LAN_LINK);
+    const victims = [
+      await helloPeer(port, "Slow1", 1.25e6),
+      await helloPeer(port, "Slow2", 1.25e6),
+      await helloPeer(port, "Slow3", 1.25e6),
+    ];
+    const flooder = await helloPeer(port, "Flooder");
+    await until(() => alice.lobby?.players.length === 5, 3000, "five players");
+    const msgs: string[] = [];
+    for (let i = 0; i < 20000; i++)
+      msgs.push(i % 2 === 0 ? '{"type":"vote","mapId":"frostline-pass"}' : '{"type":"vote","mapId":null}');
+    const payload = frames(msgs);
+    const loop = watchLoop();
+    flooder.socket.write(payload);
+    const kicked = await waitFor(() => rig.server.game.kickedCount >= 1, 8000);
+    await sleep(1500); // the old server broadcasts for seconds after the write: let the slow readers' buffers show it
+    const worst = loop.stop();
+    c.check(
+      "the flooder is kicked",
+      kicked && (await waitFor(flooder.closed, 3000)),
+      `kicked ${rig.server.game.kickedCount}`,
+    );
+    c.check(
+      "nobody else was dropped for not keeping up",
+      !rig.logs.some((l) => l.includes("not keeping up")),
+      rig.logs.filter((l) => l.includes("not keeping up")).join(" | "),
+    );
+    c.check(
+      "the slow readers and Alice are still in the lobby",
+      alice.lobby?.players.length === 4 && victims.every((v) => !v.closed()) && alice.closeCode === null,
+      `${alice.lobby?.players.map((p) => p.name).join(",")}`,
+    );
+    c.range("worst event-loop stall during the flood", worst, 0, 250, " ms");
+    // votes still work for everybody else afterwards
+    alice.send({ type: "vote", mapId: "sunset-canyon" });
+    c.check(
+      "an honest vote still shows after the flood",
+      await waitFor(() => alice.lobby?.players.find((p) => p.id === alice.playerId)?.vote === "sunset-canyon", 3000),
+      "",
+    );
+    // a vote during a race is ignored without an answer
+    await startRace(alice, [alice], "test-oval", 1);
+    const e0 = alice.errors.length;
+    const v0 = rig.server.game.violationCount;
+    alice.send({ type: "vote", mapId: "frostline-pass" });
+    await sleep(300);
+    c.check(
+      "a vote during a race is ignored (no error, no violation)",
+      alice.errors.length === e0 && rig.server.game.violationCount === v0,
+      "",
+    );
+    rig.server.game.abortRace();
+    for (const v of victims) v.socket.destroy();
+    flooder.socket.destroy();
+  });
+};
+
+/** inputBurst: ~1300 input messages (a 20 s stall's worth) arrive at once. An honest client is not kicked and gets no
+ *  violation; a client that really floods (6000 pings at once) is kicked. */
+const inputBurst: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", CLEAN_LINK);
+    await startRace(a, [a, b], "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    await until(() => (rig.server.game.currentRace?.session.currentTick ?? 0) > 200, 20000, "racing");
+    const race = rig.server.game.currentRace!;
+    const v0 = rig.server.game.violationCount;
+    const cur = race.session.currentTick;
+    const burst: string[] = [];
+    for (let k = 0; k < 1300; k++) {
+      const t = Math.max(0, cur - 1300 + k + 6);
+      const inputs = [];
+      for (let j = 3; j >= 0; j--)
+        inputs.push({
+          tick: Math.max(0, t - j),
+          steer: 0,
+          throttle: 1,
+          brake: 0,
+          drift: 0,
+          useItem: 0,
+          useSecondary: 0,
+          useFront: 0,
+          lookBack: 0,
+          reset: 0,
+        });
+      burst.push(JSON.stringify({ type: "input", inputs }));
+    }
+    for (const m of burst) b.sendRaw(m);
+    await sleep(1500);
+    const st = race.statsFor(b.playerId)!;
+    c.check(
+      "1300 queued input messages: no violation, not kicked",
+      rig.server.game.violationCount === v0 && b.closeCode === null && !b.errors.includes("kicked"),
+      `violations ${rig.server.game.violationCount - v0}, close ${b.closeCode}`,
+    );
+    c.check(
+      "... the current inputs were applied, nothing rate limited",
+      st.accepted > 0 && st.rateLimited === 0,
+      `accepted ${st.accepted}, rateLimited ${st.rateLimited}, outOfWindow ${st.outOfWindow}`,
+    );
+
+    // a real flood: 6000 pings in one write is past the burst and the sustained rate
+    const flooder = await helloPeer(rig.server.port, "Pinger");
+    const k0 = rig.server.game.kickedCount;
+    flooder.socket.write(frames(Array.from({ length: 6000 }, (_, i) => `{"type":"ping","t":${i}}`)));
+    const kicked = await waitFor(() => rig.server.game.kickedCount > k0, 5000);
+    c.check(
+      "6000 messages at once: the sender is kicked by the violation rule",
+      kicked,
+      `kicked ${rig.server.game.kickedCount - k0}`,
+    );
+    c.check("... and Alice is unaffected", a.closeCode === null && !a.errors.includes("kicked"), "");
+    flooder.socket.destroy();
+    rig.server.game.abortRace();
+  });
+};
+
+/** perIpCap: MAX_CONNECTIONS_PER_IP with the proxy header trusted: a fourth socket of one address gets 429, another
+ *  address and loopback clients without a header are not counted, a freed slot can be taken again. */
+const perIpCap: ScenarioFn = async (env, c) => {
+  await withRig(env, { maxConnectionsPerIp: 3, trustFlyClientIp: true }, async (rig) => {
+    const port = rig.server.port;
+    const ip = (a: string): Record<string, string> => ({ "fly-client-ip": a });
+    const status = (p: WsPeer): string => p.head().split("\r\n")[0] ?? "";
+    const house = [
+      await wsPeer(port, ip("203.0.113.7")),
+      await wsPeer(port, ip("203.0.113.7")),
+      await wsPeer(port, ip("203.0.113.7")),
+    ];
+    c.check(
+      "three sockets of one address are accepted",
+      house.every((p) => status(p).includes(" 101 ")),
+      house.map(status).join(" | "),
+    );
+    const fourth = await wsPeer(port, ip("203.0.113.7"));
+    c.check("the fourth gets 429", status(fourth).includes(" 429 "), status(fourth));
+    c.check("... and is closed", await waitFor(fourth.closed, 3000), "");
+    const other = await wsPeer(port, ip("203.0.113.8"));
+    c.check("another address is not affected", status(other).includes(" 101 "), status(other));
+    // IPv6: one /64 is one household
+    const v6 = [
+      await wsPeer(port, ip("2001:db8:1:2::1")),
+      await wsPeer(port, ip("2001:db8:1:2:aaaa::2")),
+      await wsPeer(port, ip("2001:DB8:1:2:0:0:0:3")),
+    ];
+    const v6x = await wsPeer(port, ip("2001:db8:1:2:ffff:ffff:ffff:ffff"));
+    c.check(
+      "an IPv6 /64 counts as one address",
+      v6.every((p) => status(p).includes(" 101 ")) && status(v6x).includes(" 429 "),
+      `${status(v6x)}`,
+    );
+    // loopback without the header (server-side bot seats, netsim clients) is exempt
+    const locals: BotClient[] = [];
+    for (let i = 0; i < 5; i++) locals.push(await rig.connect(`Local${i}`, LAN_LINK));
+    c.check(
+      "five loopback clients without the header are all accepted",
+      locals.every((l) => l.welcomed && l.closeCode === null),
+      "",
+    );
+    // a freed slot can be used again
+    house[0]!.socket.destroy();
+    const retries: WsPeer[] = [];
+    let freed = false;
+    for (let i = 0; i < 20 && !freed; i++) {
+      await sleep(100);
+      retries.push(await wsPeer(port, ip("203.0.113.7")));
+      freed = status(retries[retries.length - 1]!).includes(" 101 ");
+    }
+    c.check("a closed socket frees its slot", freed, retries.map(status).join(" | "));
+    for (const p of [...house, fourth, other, ...v6, v6x, ...retries]) p.socket.destroy();
+  });
+  // header not trusted: it counts for nothing (here every peer is loopback, so none is counted at all)
+  await withRig(env, { maxConnectionsPerIp: 2 }, async (rig) => {
+    const peers = [];
+    for (let i = 0; i < 4; i++) peers.push(await wsPeer(rig.server.port, { "fly-client-ip": "203.0.113.7" }));
+    c.check(
+      "without TRUST_FLY_CLIENT_IP the header is ignored",
+      peers.every((p) => p.head().startsWith("HTTP/1.1 101")),
+      peers.map((p) => p.head().split("\r\n")[0]).join(" | "),
+    );
+    for (const p of peers) p.socket.destroy();
+  });
+};
+
+/** tickThrow: a throw inside the race tick ends that race only (everybody back in the lobby, timers stopped), a
+ *  throw in a message handler drops that client only, and a new race starts afterwards. */
+const tickThrow: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await startRace(a, [a, b], "test-oval", 2);
+    void a.driveWithAutopilot(env);
+    void b.driveWithAutopilot(env);
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) >= 2, 30000, "racing");
+    const at = (rig.server.game.currentRace?.session.currentTick ?? 0) + 30;
+    let thrown = false;
+    rig.tickHooks.push((tick) => {
+      if (tick >= at && !thrown) {
+        thrown = true;
+        throw new Error("injected tick failure");
+      }
+    });
+    await until(() => rig.ended.length === 1, 10000, "the race to end");
+    c.check("the race was aborted", rig.ended[0]!.aborted, "");
+    c.check(
+      "the throw is logged with its stack",
+      rig.logs.some((l) => l.includes("injected tick failure") && l.includes("\n    at ")),
+      rig.logs
+        .filter((l) => l.includes("threw"))
+        .join(" | ")
+        .slice(0, 200),
+    );
+    await until(() => a.lobby?.phase === "lobby" && b.lobby?.phase === "lobby", 5000, "lobby");
+    c.check(
+      "everybody is back in the lobby, connected",
+      rig.server.game.phase === "lobby" &&
+        a.closeCode === null &&
+        b.closeCode === null &&
+        a.lobby!.players.length === 2,
+      `phase ${rig.server.game.phase}`,
+    );
+    const ticksAfter = rig.ended[0]!.ticksRun;
+    await sleep(400);
+    c.check(
+      "the loop is stopped (no more ticks)",
+      rig.ended[0]!.ticksRun === ticksAfter,
+      `${ticksAfter} -> ${rig.ended[0]!.ticksRun}`,
+    );
+    a.raceStart = null;
+    b.raceStart = null;
+    await startRace(a, [a, b], "test-oval", 1);
+    await until(
+      () => rig.server.game.currentRace !== null && rig.server.game.currentRace.session.currentTick > 30,
+      15000,
+      "the second race to run",
+    );
+    c.check("a new race starts and runs", rig.ended.length === 1 && rig.server.game.phase === "race", "");
+    rig.server.game.abortRace();
+  });
+  // a throw in a message handler drops that client only
+  await withRig(
+    env,
+    {
+      debug: true,
+      trust: () => {
+        throw new Error("injected handler failure");
+      },
+    },
+    async (rig) => {
+      const a = await rig.connect("Alice", LAN_LINK);
+      const b = await rig.connect("Bob", LAN_LINK);
+      await until(() => a.lobby?.players.length === 2, 3000, "two players");
+      b.sendDebug({ do: "probe" });
+      await until(() => b.closeCode !== null, 4000, "Bob dropped");
+      c.check(
+        "the client whose handler threw is dropped",
+        b.closeCode === 1011 || b.closeCode === 1006,
+        `close ${b.closeCode}`,
+      );
+      c.check(
+        "the throw is logged with its stack",
+        rig.logs.some((l) => l.includes("injected handler failure") && l.includes("\n    at ")),
+        "",
+      );
+      await until(() => a.lobby?.players.length === 1, 3000, "lobby after the drop");
+      c.check(
+        "the other player is untouched and the lobby goes on",
+        a.closeCode === null && a.lobby!.players.length === 1,
+        "",
+      );
+      const d = await rig.connect("Dora", LAN_LINK);
+      c.check("new clients can join", d.welcomed, "");
+    },
+  );
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   ironGorgeNet,
   meridianNet,
@@ -7194,6 +7640,11 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   giveHost,
   chatNet,
   voteNet,
+  closeFrameGhost,
+  voteFlood,
+  inputBurst,
+  perIpCap,
+  tickThrow,
   iceHoles,
   damageNet,
   latencyNet,

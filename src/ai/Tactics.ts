@@ -23,7 +23,8 @@ import { longitudinalModel } from "./SpeedProfile";
 import { HZ_BARRIER, HZ_HOLE, HZ_SKY, WORLD_HAZARDS } from "./Perception";
 import type { Traffic } from "./Perception";
 import { HazardAwareness, hash01 } from "./HazardAwareness";
-import { rampPlan } from "./Ramps";
+import { onOtherRoad } from "./forks";
+import { rampGone, rampPlan } from "./Ramps";
 import { Obstructions, carIsObstruction, hazardIsObstruction } from "./Obstructions";
 import { Corridor, CorridorInput, CorridorResult, MAX_STATIONS, VERDICT_SHUT, offsetAt } from "./Corridor";
 import type { BotSkill } from "./types";
@@ -231,6 +232,9 @@ export class Tactics {
     this.name = "line";
     this.mode = "line";
     this.tick = 0;
+    // the awareness stamps hazards with this clock: left alone, the old epoch's stamps stay in the future for as long as the
+    // race had run, and `tick - first >= delay` never held again (the bot drove into the oil it had seen)
+    this.awareness.reset();
     this.T = this.Tc = 0;
     this.itemOnly = false;
     this.fast = false;
@@ -280,6 +284,8 @@ export class Tactics {
   itemSpeedCap = Infinity;
   /** The route piece the bot drives (0 = the main road; BotDriver sets it each tick): hazards on another piece are not its business. */
   routePiece = 0;
+  /** Conditional jumps taken as FREE this tick (`ControlMemory.rampsOff`): a kicker that is gone while its jump is off is no band, no corridor wall. */
+  private rampsOff = 0;
   // the lateral band (m from the line) that keeps clear of the ramps ahead (ai/Ramps), refreshed by rampBand
   private bandLo = -Infinity;
   private bandHi = Infinity;
@@ -346,6 +352,7 @@ export class Tactics {
   step(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic | null, mods: DriveMods, dt: number): void {
     const C = TUNING.ai.tactics;
     this.tick++;
+    this.rampsOff = mem.rampsOff;
     const vMe = Math.max(car.forwardSpeed, 0);
     this.vNow = vMe;
     this.inLaunch = mods.launch && mods.goT <= TUNING.ai.launch.launchS;
@@ -507,6 +514,7 @@ export class Tactics {
     const smoke = traffic.world.smoke !== null && traffic.world.smoke.count > 0 ? traffic.world.smoke : null;
     const SM = TUNING.ai.smoke;
     const launchA = TUNING.ai.launch.accelMs2;
+    const branched = (track.branches?.length ?? 0) > 0;
     for (let j = 0; j < f.count; j++) {
       if (j === this.selfIndex) continue;
       // smoke on the line to the other car (any cloud, the bot's own included): a late, noisy view of it, or none at all
@@ -535,6 +543,7 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(fj.y[j]! - myY) > C.sameLevelM) continue;
+      if (branched && onOtherRoad(track, fj.s[j]!, fj.piece[j]!, this.routePiece)) continue; // on the other road of a fork: a wall between
       const vL = clamp(fj.vLat[j]!, -C.maxSideSpeed, C.maxSideSpeed);
       this.rId[m] = j;
       this.rs[m] = rel;
@@ -550,7 +559,7 @@ export class Tactics {
       m++;
     }
     this.hazBase = f.count;
-    m = this.addHazards(traffic, f.count, sMe, myY, m);
+    m = this.addHazards(track, traffic, f.count, sMe, myY, m);
     this.rm = m;
     if (m === 0) {
       this.idle(this.itemTarget(track, idx));
@@ -854,7 +863,7 @@ export class Tactics {
       inp.hw[k] = track.halfWidthAt(j);
       inp.wall[k] = wall[j]!;
       const o = hasRamps ? plan.owner[j]! : -1;
-      if (o >= 0 && o !== this.rampTake) {
+      if (o >= 0 && o !== this.rampTake && !rampGone(plan.ramps[o]!, this.rampsOff)) {
         inp.bandLo[k] = plan.lo[j]!;
         inp.bandHi[k] = plan.hi[j]!;
       } else {
@@ -1058,7 +1067,7 @@ export class Tactics {
     for (let k = -1; k <= steps; k++) {
       const j = (((idx + k) % n) + n) % n;
       const o = plan.owner[j]!;
-      if (o < 0 || o === this.rampTake) continue;
+      if (o < 0 || o === this.rampTake || rampGone(plan.ramps[o]!, this.rampsOff)) continue;
       const off = line.offset[j]!;
       if (plan.lo[j]! - off > this.bandLo) this.bandLo = plan.lo[j]! - off;
       if (plan.hi[j]! - off < this.bandHi) this.bandHi = plan.hi[j]! - off;
@@ -1092,7 +1101,7 @@ export class Tactics {
    * footprint from the world view. A barrier is a hard obstacle like a parked car; oil, spikes and mines are "soft" (steered
    * round, never braked for). Returns the new scratch length.
    */
-  private addHazards(traffic: Traffic, count: number, sMe: number, myY: number, m0: number): number {
+  private addHazards(track: TrackLayout, traffic: Traffic, count: number, sMe: number, myY: number, m0: number): number {
     const C = TUNING.ai.tactics;
     const w = traffic.world;
     const dt = TUNING.sim.fixedDt;
@@ -1109,7 +1118,7 @@ export class Tactics {
       rel -= L * Math.round(rel / L);
       if (rel < C.relRange[0]! || rel > C.relRange[1]! || Math.abs(rel) > half) continue;
       if (Math.abs(w.hy[k]! - myY) > C.sameLevelM) continue;
-      if (w.hPiece[k] !== this.routePiece && w.hKind[k] !== HZ_SKY) continue; // lies on the other route of a fork
+      if (w.hKind[k] !== HZ_SKY && onOtherRoad(track, w.hs[k]!, w.hPiece[k]!, this.routePiece)) continue; // lies on the other road of a fork
       if (w.hKind[k] === HZ_SKY) {
         // a Skyhammer's reticle: only expert bystanders steer round it, the car it falls on never (it would run from itself)
         if (this.skill.push < TUNING.ai.combat.skyBystanderMinPush || w.hOwner[k] === this.selfIndex) continue;

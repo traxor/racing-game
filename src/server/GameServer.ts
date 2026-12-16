@@ -30,6 +30,8 @@ import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pin
 import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
 import type { ServerRacePlayer } from "./ServerRace";
 import { ChatHistory, ChatRateLimiter, cleanChatText } from "./chat";
+import { isLoopback } from "./clientAddress";
+import { MessageBucket } from "./messageBucket";
 import { parseClientMessage } from "./validate";
 import type { WsConnection } from "./wsServer";
 
@@ -41,6 +43,13 @@ const MAX_BOT_CHANGES_PER_SECOND = 5;
 
 /** giveHost messages accepted per second and player (spam guard: two players could pass the role back and forth). */
 const MAX_HOST_GIVES_PER_SECOND = 2;
+
+/** Votes that change a player's vote accepted per second and player (spam guard: each one is broadcast to the whole room;
+ *  a person clicking through the track rail does about 2 a second). */
+const MAX_VOTES_PER_SECOND = 5;
+
+/** Host `lobby` messages (map, laps) accepted per second (spam guard: each one is broadcast to the whole room). */
+const MAX_LOBBY_CHANGES_PER_SECOND = 8;
 
 /** A lobby broadcast follows when a client's latency moved this much (ms) since the last one. */
 const LOBBY_PING_STEP_MS = 40;
@@ -87,6 +96,11 @@ interface Client {
   spectating: boolean;
   /** performance.now() of recent spectate messages (spam guard). */
   spectateTimes: number[];
+  /** performance.now() of recent votes / host `lobby` messages (spam guards). */
+  voteTimes: number[];
+  lobbyTimes: number[];
+  /** Overall message budget, checked before a message is parsed. */
+  bucket: MessageBucket;
   /** Chat token bucket (v30) and the map this player voted for (cleared when a race starts). */
   chatLimit: ChatRateLimiter;
   vote: string | null;
@@ -130,13 +144,7 @@ export interface GameServerOptions {
   idleRetire?: IdleRetireLimits | null;
 }
 
-/** True for 127.0.0.0/8, ::1 and IPv4-mapped loopback. (Behind a reverse proxy every peer looks like loopback: never
- *  run --debug behind one.) */
-export function isLoopback(addr: string | undefined): boolean {
-  if (!addr) return false;
-  const a = addr.startsWith("::ffff:") ? addr.slice(7) : addr;
-  return a === "::1" || a.startsWith("127.");
-}
+export { isLoopback };
 
 type DebugReply = { ok: boolean; error?: string; probe?: ScenarioProbe };
 const fail = (error: string): DebugReply => ({ ok: false, error });
@@ -183,7 +191,13 @@ export class GameServer {
     this.botSeed = opts.seed !== undefined ? opts.seed >>> 0 : Math.floor(Math.random() * 0x100000000);
     this.pingTimeoutMs = opts.pingTimeoutMs ?? PING_TIMEOUT_MS;
     this.idleRetire = opts.idleRetire;
-    this.pingTimer = setInterval(() => this.pingTick(), SPING_INTERVAL_MS);
+    this.pingTimer = setInterval(() => {
+      try {
+        this.pingTick();
+      } catch (e) {
+        this.log(`ping tick threw: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      }
+    }, SPING_INTERVAL_MS);
     this.pingTimer.unref();
   }
 
@@ -250,6 +264,9 @@ export class GameServer {
       inRace: false,
       spectating: false,
       spectateTimes: [],
+      voteTimes: [],
+      lobbyTimes: [],
+      bucket: new MessageBucket(),
       chatLimit: new ChatRateLimiter(),
       vote: null,
       closed: false,
@@ -262,9 +279,27 @@ export class GameServer {
       if (c.id === null) this.drop(c, 1008);
     }, HELLO_TIMEOUT_MS);
     c.helloTimer.unref();
-    conn.onMessage((text) => this.onMessage(c, text));
+    conn.onMessage((text) => this.guarded(c, "message", () => this.onMessage(c, text)));
     conn.onViolation((reason) => this.violation(c, reason));
-    conn.onClose(() => this.onClose(c));
+    conn.onClose(() => this.guarded(c, "close", () => this.onClose(c)));
+  }
+
+  /** Runs one client's handler: a throw is logged with its stack and drops only that client (the process keeps every
+   *  other session; a process-wide handler would keep running in an unknown state). */
+  private guarded(c: Client, what: string, fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      this.log(
+        `#${c.id ?? "?"} ${what} handler threw, client dropped: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+      );
+      try {
+        c.dropping = true;
+        this.drop(c, 1011);
+      } catch {
+        /* the connection is beyond saving; its socket error handler destroys it */
+      }
+    }
   }
 
   /** Disconnects everybody and stops the race. */
@@ -278,7 +313,8 @@ export class GameServer {
     this.race?.stop(true);
   }
 
-  private send(c: Client, msg: ServerMessage): void {
+  /** `text` = the message already encoded (a broadcast encodes once, not once per client). */
+  private send(c: Client, msg: ServerMessage, text?: string): void {
     if (c.closed || c.dropping) return;
     if (c.conn.bufferedBytes > MAX_BUFFERED_BYTES) {
       c.dropping = true;
@@ -287,9 +323,9 @@ export class GameServer {
       this.drop(c, 1013);
       return;
     }
-    const text = encode(msg);
-    if (msg.type === "snapshot") this.lastSnapshotBytes = text.length;
-    c.conn.send(text);
+    const out = text ?? encode(msg);
+    if (msg.type === "snapshot") this.lastSnapshotBytes = out.length;
+    c.conn.send(out);
   }
 
   private error(c: Client, code: ErrorCode, message: string): void {
@@ -343,6 +379,8 @@ export class GameServer {
   // ------------------------------------------------------------------ messages
 
   private onMessage(c: Client, text: string): void {
+    // the budget comes first: a flood costs a token compare per message, not a JSON.parse and a reply
+    if (!c.bucket.tryTake()) return this.violation(c, "message rate limit");
     const msg = parseClientMessage(text);
     if (!msg) return this.violation(c, "invalid message");
     if (c.id === null) {
@@ -392,6 +430,10 @@ export class GameServer {
         }
         if (this.phase === "race") return this.error(c, "raceRunning", "a race is running");
         if (msg.type === "lobby") {
+          const now = performance.now();
+          c.lobbyTimes = c.lobbyTimes.filter((t) => now - t < 1000);
+          if (c.lobbyTimes.length >= MAX_LOBBY_CHANGES_PER_SECOND) return this.violation(c, "lobby rate limit");
+          c.lobbyTimes.push(now);
           if (!lobbyMapAllowed(msg.mapId, this.opts.devMaps ?? this.opts.debug ?? false)) {
             const why = isDevMap(msg.mapId) ? "only available on a debug server" : "not available online";
             return this.error(c, "badMessage", `that map is ${why}`);
@@ -425,12 +467,19 @@ export class GameServer {
     if (!c.chatLimit.tryTake(performance.now())) return this.error(c, "chatRate", "you are chatting too fast");
     const line = this.chat.add(c.id!, c.name, text, Date.now());
     const msg: ServerMessage = { type: "chat", line };
-    for (const x of [...this.clients]) if (x.id !== null) this.send(x, msg);
+    const wire = encode(msg);
+    for (const x of [...this.clients]) if (x.id !== null) this.send(x, msg, wire);
   }
 
   /** v30 vote: a map the lobby accepts (as the host's `lobby` message), or null to clear. Never changes the map. */
   private onVote(c: Client, mapId: string | null): void {
     if (c.isBot) return;
+    // a vote crossing the race start is harmless (startRace clears every vote): nothing to answer, nothing to broadcast
+    if (this.phase === "race") return;
+    const now = performance.now();
+    c.voteTimes = c.voteTimes.filter((t) => now - t < 1000);
+    if (c.voteTimes.length >= MAX_VOTES_PER_SECOND) return this.violation(c, "vote rate limit");
+    c.voteTimes.push(now);
     if (mapId !== null && !lobbyMapAllowed(mapId, this.opts.devMaps ?? this.opts.debug ?? false))
       return this.error(c, "badVote", "that map cannot be voted for");
     if (c.vote === mapId) return;
@@ -813,7 +862,8 @@ export class GameServer {
   private broadcastLobby(): void {
     const info = this.lobbyInfo();
     const msg: ServerMessage = { type: "lobby", ...info };
-    for (const c of [...this.clients]) if (c.id !== null) this.send(c, msg);
+    const wire = encode(msg);
+    for (const c of [...this.clients]) if (c.id !== null) this.send(c, msg, wire);
   }
 
   private startRace(): void {
@@ -855,16 +905,14 @@ export class GameServer {
       onEnd: (r) => this.onRaceEnd(r),
     }).then(
       (race) => {
-        this.starting = false;
-        if (this.closedDown) return race.stop(true);
-        this.race = race;
-        for (const m of members) {
-          m.inRace = !m.closed;
-          if (m.closed && m.id !== null) race.removePlayer(m.id);
+        try {
+          this.raceReady(race, members);
+        } catch (e) {
+          // nothing above catches a throw in a promise handler: it would be an unhandled rejection and end the process
+          this.log(`race start threw: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+          this.starting = false;
+          race.stop(true);
         }
-        if (this.race !== race) return; // everybody left already (onRaceEnd ran)
-        race.start();
-        this.broadcastLobby();
       },
       (err: unknown) => {
         this.starting = false;
@@ -872,6 +920,19 @@ export class GameServer {
         this.broadcastLobby();
       },
     );
+    this.broadcastLobby();
+  }
+
+  private raceReady(race: ServerRace, members: Client[]): void {
+    this.starting = false;
+    if (this.closedDown) return race.stop(true);
+    this.race = race;
+    for (const m of members) {
+      m.inRace = !m.closed;
+      if (m.closed && m.id !== null) race.removePlayer(m.id);
+    }
+    if (this.race !== race) return; // everybody left already (onRaceEnd ran)
+    race.start();
     this.broadcastLobby();
   }
 

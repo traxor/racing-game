@@ -19,6 +19,8 @@ import { floodSpeedCap } from "./floodCap";
 import { racingLine } from "./RacingLine";
 import { rolloutLane, rolloutThreat, worldSpeedCap } from "./worldHazards";
 import { RouteChooser } from "./routes";
+import { rampPlan } from "./Ramps";
+import { rampsOffMask } from "./jumpState";
 import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
@@ -88,6 +90,11 @@ export class BotDriver {
     if (seed === this.raceSeed) return;
     this.raceSeed = seed;
     this.routes = new RouteChooser(this.routeSeed(), this.spec);
+  }
+
+  /** Load-time priming of the route choice's lap times (ai/prime.ts); nothing on a map without branches. */
+  primeRoutes(track: TrackLayout): Generator<undefined> {
+    return this.routes.prime(track, this.aLatBase);
   }
 
   /** The route piece this bot is driving (0 = the main road; debug / scenarios). */
@@ -190,7 +197,14 @@ export class BotDriver {
       this.rerouteCheck(track, n.progress * track.length, this.physPiece, car.speedKmh, race?.routeClosedAt);
       track = routeView(track, this.routes.piece, race?.closures, race?.closureKey);
     } else if (race?.closures && race.closures.length > 0) track = routeView(track, 0, race.closures, race.closureKey);
+    // a conditional mandatory jump (Tower Bridge): which of its two cached speed profiles this tick (ai/jumpState.ts)
+    const rp = rampPlan(track);
+    this.mem.rampsOff =
+      rp.condCount > 0 && race?.jumpOn
+        ? rampsOffMask(rp, race.jumpOn, track.nearest(car.position, this.mem.hint < 0 ? undefined : this.mem.hint).progress * track.length, car.forwardSpeed, track.length)
+        : 0;
     const rec = this.recovery;
+    rec.rampsOff = this.mem.rampsOff;
     if (rec.begin(car)) {
       resetControlMemory(this.mem);
       this.humanModel.forget();

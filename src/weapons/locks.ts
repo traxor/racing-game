@@ -9,6 +9,8 @@ export interface LockCar {
   readonly forward: { readonly x: number; readonly z: number };
   /** Spawn-protected (v28): a protected car is never picked as a new lock / aim target. */
   readonly isProtected?: boolean;
+  /** A wreck (the car is out until it respawns): never a lock target, like the harpoon and the gatling treat it. Parked dummies are not wrecks. */
+  readonly wrecked?: boolean;
 }
 
 /** Smoke (weapons/concealment.ts): is `car` hidden from `owner`, so it cannot be locked? The same query bots and missiles use. */
@@ -27,7 +29,7 @@ export function lockHidden<C extends LockCar>(veil: Veil | null | undefined, own
 }
 
 /**
- * The nearest car other than `owner` within `range` metres (planar) and `coneDeg` degrees (half-angle) of the owner's
+ * The nearest car other than `owner` (not a wreck, not spawn-protected) within `range` metres (planar) and `coneDeg` degrees (half-angle) of the owner's
  * nose (`cone` "front") or tail (`cone` "rear"), or null.
  */
 export function lockTarget<C extends LockCar>(
@@ -47,7 +49,7 @@ export function lockTarget<C extends LockCar>(
   let best: C | null = null;
   let bestD = Infinity;
   for (const car of cars) {
-    if (car === owner || car.isProtected) continue;
+    if (car === owner || car.isProtected || car.wrecked) continue;
     const dx = car.position.x - owner.position.x;
     const dz = car.position.z - owner.position.z;
     const d = Math.hypot(dx, dz);
@@ -63,20 +65,13 @@ export function lockTarget<C extends LockCar>(
   return best;
 }
 
-/** What the Grapple's harpoon refuses to lock: a wreck. */
-const harpoonSkip = (c: { readonly wrecked?: boolean }): boolean => c.wrecked === true;
-
 /**
  * The Grapple's harpoon lock (v23): the nearest car in the cone `TUNING.weapons.grapple.harpoon` (range, half angle) ahead of
  * the owner that is not a wreck and not hidden in smoke. Parked dummies ARE valid (the test targets). The item and the bots use it.
  */
-export function harpoonLockTarget<C extends LockCar & { readonly wrecked?: boolean }>(
-  owner: C,
-  cars: readonly C[],
-  veil?: Veil | null,
-): C | null {
+export function harpoonLockTarget<C extends LockCar>(owner: C, cars: readonly C[], veil?: Veil | null): C | null {
   const H = TUNING.weapons.grapple.harpoon;
-  return lockTarget(owner, cars, "front", H.rangeM, H.coneDeg, veil, harpoonSkip);
+  return lockTarget(owner, cars, "front", H.rangeM, H.coneDeg, veil);
 }
 
 /** The Seeker's forward lock: `TUNING.missile.lockRange` / `lockConeDeg` ahead of the owner. */
@@ -111,7 +106,7 @@ export function multiLock<C extends LockCar>(
   const fl = Math.hypot(fx, fz) || 1;
   const found: { car: C; d: number }[] = [];
   for (const car of cars) {
-    if (car === owner || car.isProtected) continue;
+    if (car === owner || car.isProtected || car.wrecked) continue;
     const dx = car.position.x - owner.position.x;
     const dz = car.position.z - owner.position.z;
     const d = Math.hypot(dx, dz);
@@ -180,7 +175,7 @@ export function gatlingTarget<C extends LockCar>(
     let bestI = -1;
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]!;
-      if (car === owner || car.isProtected || (skip && skip(car))) continue;
+      if (car === owner || car.isProtected || car.wrecked || (skip && skip(car))) continue;
       const dx = car.position.x - owner.position.x;
       const dz = car.position.z - owner.position.z;
       const d = Math.hypot(dx, dz);

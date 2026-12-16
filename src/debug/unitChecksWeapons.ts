@@ -84,7 +84,11 @@ import { NET_HAZARD_KINDS, isNetHazard } from "../net/protocol";
 import type { NetHazard, NetSnapshot } from "../net/protocol";
 import { FLOOR_LOOK_M, holdHeightY, launchPitchY, terrainFloorSlope } from "../weapons/dumbFire";
 import type { Weapon } from "../weapons/Weapon";
-import type { UnitSuite } from "./unitChecks";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
+import type { RaceManager } from "../race/RaceManager";
+import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function loadoutChecks(r: UnitRecorder): void {
@@ -502,6 +506,20 @@ function lockChecks(r: UnitRecorder): void {
     lockTarget(me, [me, at(40, 180)], "rear", 100, 10) !== null &&
       lockTarget(me, [me, at(40, 180)], "front", 100, 10) === null,
   );
+  // wrecks are never locked (as the harpoon and the gatling already skip them); a parked dummy is a valid target
+  const wreck = (x: number, z: number) => ({ ...car(x, z), wrecked: true });
+  const live = (x: number, z: number) => ({ ...car(x, z), wrecked: false });
+  const wAhead = wreck(0, 40);
+  const lAhead = live(0, 70);
+  r.ok("missile lock: a wreck ahead is skipped", missileLockTarget(me, [me, wAhead]) === null);
+  r.ok("missile lock: the live car behind the wreck is locked", missileLockTarget(me, [me, wAhead, lAhead]) === lAhead);
+  r.ok("missile lock: a live car (wrecked false) is locked", missileLockTarget(me, [me, live(0, 40)]) !== null);
+  const wBehind = wreck(0, -40);
+  r.ok("rear lock: a wreck behind is skipped", rearLockTarget(me, [me, wBehind]) === null);
+  r.ok("rear lock: the live car behind the wreck is locked", rearLockTarget(me, [me, wBehind, live(0, -90)]) !== null);
+  r.eq("hornet: a wreck is not one of the targets", hornetLockTargets(me, [me, wAhead, lAhead], "front").length, 1);
+  r.ok("hornet: and the target is the live car", hornetLockTargets(me, [me, wAhead, lAhead], "front")[0] === lAhead);
+  r.eq("multiLock: only wrecks give nothing", multiLock(me, [me, wAhead], "front", 100, 30, 3).length, 0);
 }
 
 /** A GameContext stand-in with just what the roll and the routing read. */
@@ -1874,8 +1892,61 @@ function awarenessChecks(r: UnitRecorder): void {
   r.ok("a hazard behind the bot is forgotten", !b.knows(missed, -1, -(H.passedM + 1), 20, skill(1), 10, dt));
 }
 
+/** Two racers that finish on the same tick (equal finishTime): the one further past the line (`finishPosition`) is ahead in
+ *  the standings and in the live positions, whatever their indices and whatever they have driven since. */
+async function sameTickFinish(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: [0, 1, 2].map((i) => ({ name: `r${i}`, control: "external" as const, carClass: "striker" as const })),
+  });
+  try {
+    session.debug.reset({ laps: 1 });
+    const rm = (session as unknown as { raceManager: RaceManager }).raceManager;
+    const [a, b, c] = session.racers as [Car, Car, Car];
+    const put = (car: Car, finishTime: number | null, finishPosition: number, p: number): void => {
+      rm.setCarState(car, { ...rm.getCarState(car), finishTime, finishPosition, p, lap: finishTime === null ? 0 : 1 });
+    };
+    // a (index 0) finished second on the tick, b (index 1) first: but a has driven on and is further round now
+    put(a, 12.5, 2, 1.08);
+    put(b, 12.5, 1, 1.02);
+    put(c, null, 0, 0.9);
+    r.eq("compareFinished: b before a on the same tick", Math.sign(rm.compareFinished(b, a)), -1);
+    r.eq("compareFinished: a after b", Math.sign(rm.compareFinished(a, b)), 1);
+    r.eq("compareFinished: an unfinished car has no finish order", Math.sign(rm.compareFinished(c, a)), 0);
+    r.eq("live positions: b 1, a 2, c 3", [rm.position(b), rm.position(a), rm.position(c)], [1, 2, 3]);
+    const { standings, order } = session.liveStandings();
+    r.eq("standings order: b, a, c (not by car index)", order, [1, 0, 2]);
+    r.eq(
+      "standings positions",
+      standings.map((s) => s.position),
+      [1, 2, 3],
+    );
+    r.ok(
+      "standings: b has no gap, a the same time",
+      standings[0]!.gap === "" && standings[1]!.gap === "+0.000",
+      standings[1]!.gap,
+    );
+    // no finishPosition known (0, a replica before its full state): the old rule, progress then index
+    put(a, 12.5, 0, 1.08);
+    put(b, 12.5, 0, 1.02);
+    r.eq("without finishPosition: by progress", [rm.position(a), rm.position(b)], [1, 2]);
+    // a later finisher is behind both, an earlier one ahead
+    put(a, 12.5, 1, 1.08);
+    put(b, 12.5, 2, 1.02);
+    put(c, 13, 3, 1.0);
+    r.eq("a later finish time is behind", [rm.position(a), rm.position(b), rm.position(c)], [1, 2, 3]);
+  } finally {
+    session.dispose();
+  }
+}
+
 export function weaponsSuites(): UnitSuite[] {
   return [
+    { name: "unit: same-tick finishers keep their finish order", run: sameTickFinish },
     { name: "unit: weapons loadout", run: loadoutChecks },
     { name: "unit: weapons shield sectors", run: shieldChecks },
     { name: "unit: weapons bumper shields", run: bumperShieldChecks },

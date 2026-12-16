@@ -11,7 +11,7 @@ import { RaceSession } from "../race/RaceSession";
 import type { ItemId, RacerSpec } from "../types";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import { itemMeta } from "../weapons/loadout";
-import { missileLockTarget } from "../weapons/locks";
+import { missileLockTarget, rearLockTarget, type LockCar } from "../weapons/locks";
 
 const DT = TUNING.sim.fixedDt;
 
@@ -29,9 +29,15 @@ export interface FireResult {
   /** The bot's resolved patience and reaction (s). */
   patienceS: number;
   reactionS: number;
-  /** Ticks (s) from the first lock to the first missile in flight; -1 = never fired. */
+  /** A missile of the bot flew (also without a lock before it). */
+  fired: boolean;
+  /** The last tick before the launch had a rear lock (a backward Seeker at a car behind is a lock too). */
+  rearLocked: boolean;
+  /** The target stood in the Seeker's range and cone, wrecked or not ("wrecked": proves the set-up, as a wreck is never locked). */
+  inCone: boolean;
+  /** Time (s) from the first lock to the first missile in flight; -1 = never fired, or no lock before it. */
   lockToFireS: number;
-  /** Whether a lock ever existed (the setup is valid only if so for "ahead"/"wrecked", never for "behind"/"beside"). */
+  /** Whether a lock ever existed (the setup is valid only if so for "ahead"/"dummy", never for "behind"/"beside"/"wrecked"). */
   locked: boolean;
   /** The missile that flew had a target. */
   missileTargeted: boolean;
@@ -74,6 +80,9 @@ export async function runFire(ctx: Ctx, difficulty: BotDifficulty, mode: FireMod
       difficulty,
       patienceS: bot.skill.itemPatienceS,
       reactionS: bot.skill.reactionMs / 1000,
+      fired: false,
+      rearLocked: false,
+      inCone: false,
       lockToFireS: -1,
       locked: false,
       missileTargeted: false,
@@ -84,6 +93,7 @@ export async function runFire(ctx: Ctx, difficulty: BotDifficulty, mode: FireMod
     let started = -1;
     let firstLock = -1;
     let fireTick = -1;
+    let rearNow = false;
     const limit = mode === "behind" || mode === "beside" ? 10 : mode === "wrecked" ? 2.3 : mode === "dummy" ? 8 : 12;
     for (let t = 0; t < 60 * 120; t++) {
       const s = d.advance(DT);
@@ -109,12 +119,18 @@ export async function runFire(ctx: Ctx, difficulty: BotDifficulty, mode: FireMod
       const lock = missileLockTarget(car, session.cars);
       if (lock && firstLock < 0) firstLock = t;
       if (lock) res.locked = true;
+      const target = session.cars[targetIdx]!;
+      if (target.wrecked && missileLockTarget<LockCar>(car, [{ position: target.position, forward: target.forward }]))
+        res.inCone = true;
       const missiles = session.liveMissiles();
       if (fireTick < 0 && missiles.length > 0) {
         fireTick = t;
+        res.fired = true;
+        res.rearLocked = rearNow;
         res.missileTargeted = missiles[0]!.targetCar !== null;
         res.firedAtWrecked = missiles[0]!.targetCar?.wrecked ?? false;
       }
+      rearNow = rearLockTarget(car, session.cars) !== null;
       if (mode === "wrecked" && t - started < 2.2 / DT) d.setCarHealth(targetIdx, 0);
       if (fireTick >= 0 && t - fireTick > 3 / DT) break;
       if (fireTick < 0 && t - started > limit / DT) break;

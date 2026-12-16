@@ -9,7 +9,7 @@ import type { TrackLayout } from "../track/TrackLayout";
 import { hasBranches, routeView } from "../track/routeViews";
 import type { CarSpec } from "../vehicle/CarClass";
 import { racingLine } from "./RacingLine";
-import { predictedLapTime, speedProfile } from "./SpeedProfile";
+import { predictedLapTime, primeProfileGrid, speedProfile } from "./SpeedProfile";
 
 export class RouteChooser {
   /** The route piece being driven (0 = main). */
@@ -43,6 +43,17 @@ export class RouteChooser {
     this.times = out;
     this.timesFor = track;
     return out;
+  }
+
+  /**
+   * Load-time priming (ai/prime.ts): the speed profiles `lapTimes` reads (every route view, this bot's class, the grid points round
+   * `aLat` at fear 0) and the lap times themselves, which the first fork window would otherwise compute in three race ticks. Cache
+   * filling only: the values are what that window computes, so a primed run is bit-identical to an unprimed one.
+   */
+  *prime(track: TrackLayout, aLat: number): Generator<undefined> {
+    if (!hasBranches(track)) return;
+    for (let p = 0; p <= track.branches!.length; p++) yield* primeProfileGrid(racingLine(routeView(track, p)), this.spec, aLat, aLat, 0);
+    this.lapTimes(track, aLat);
   }
 
   /**

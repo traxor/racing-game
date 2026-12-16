@@ -123,6 +123,8 @@ export interface ControlMemory {
   readonly profile: ProfileSlot;
   /** The same without the slide budget (used while a slide is blocked). */
   readonly profileGrip: ProfileSlot;
+  /** Conditional mandatory jumps taken as FREE this tick (bit set = off, ai/jumpState.ts); 0 = every jump pinned. Set by the BotDriver, read by Tactics too. */
+  rampsOff: number;
   /** The powerslide state (ai/DriftControl); `enabled` false = this bot never slides (every difficulty below hard). */
   readonly drift: DriftMemory;
   /** The drift plan the memory's budget was built for. */
@@ -160,6 +162,7 @@ export function newControlMemory(): ControlMemory {
     hasAir: false,
     profile: new ProfileSlot(),
     profileGrip: new ProfileSlot(),
+    rampsOff: 0,
     drift: newDriftMemory(),
     driftPlanFor: null,
   };
@@ -401,8 +404,8 @@ export function drive(
   // grip profile (its own slot), not the faster entry speed the slide was tuned for.
   const gripOnly = dm.enabled && dm.state === 0 && mods.driftBlock;
   const prof = gripOnly
-    ? speedProfile(line, spec, aLat, mods.fear, mem.profileGrip)
-    : speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.zones?.budget : undefined);
+    ? speedProfile(line, spec, aLat, mods.fear, mem.profileGrip, undefined, mem.rampsOff)
+    : speedProfile(line, spec, aLat, mods.fear, mem.profile, dm.enabled ? dm.zones?.budget : undefined, mem.rampsOff);
   const topCap = (spec.maxSpeedKmh / 3.6) * car.mods.topSpeed;
   const onIce = mods.onIce;
   const model = modelOf(spec, onIce, line.wet); // the brakes the car has now (ice: the class's traction factor; rain: the wet one)

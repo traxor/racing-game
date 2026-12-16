@@ -14,6 +14,7 @@ import type { WorldHazards } from "../race/WorldHazards";
 import { ROCK_BUCKETS, newRockState, rockAt } from "../race/Rockfall";
 import type { FallPlan, RockState } from "../race/Rockfall";
 import type { TrackLayout } from "../track/TrackLayout";
+import { primeNonUniformScale } from "./warmScale";
 import { WORLD_MATS, boulderMesh, reticleParts } from "./worldModels";
 
 const PARK_Y = -300;
@@ -82,6 +83,7 @@ export class RockfallFx {
       r.material = this.ring;
       r.isPickable = false;
       r.position.y = PARK_Y;
+      primeNonUniformScale(r); // drawn at (k, 1, k): the warm-up must compile the NONUNIFORMSCALING variant
       this.reticles.push(r);
     }
   }

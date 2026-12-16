@@ -43,6 +43,10 @@ const POSE_HISTORY_TICKS = 600;
 /** A tick that starts this much later than the previous one counts as a gap (ms): 4 ticks. */
 const TICK_GAP_MS = 4 * TICK_MS;
 
+function errorText(e: unknown): string {
+  return e instanceof Error ? (e.stack ?? e.message) : String(e);
+}
+
 /** The race build yields to the event loop about every this many ms (RaceSession `yieldMs`). */
 export const BUILD_YIELD_MS = 25;
 
@@ -309,21 +313,24 @@ export class ServerRace {
     if (!slot || slot.gone || slot.player.bot || this.stopped) return { rateLimited: false };
     const now = performance.now();
     while (slot.window.length > 0 && now - slot.window[0]![0] > 1000) slot.windowCount -= slot.window.shift()![1];
-    const room = Math.max(0, MAX_INPUTS_PER_SECOND - slot.windowCount);
-    const take = Math.min(room, inputs.length);
-    const rateLimited = take < inputs.length;
-    if (take > 0) {
-      slot.window.push([now, take]);
-      slot.windowCount += take;
-    }
-    if (rateLimited) slot.stats.rateLimited += inputs.length - take;
+    let room = Math.max(0, MAX_INPUTS_PER_SECOND - slot.windowCount);
+    let taken = 0;
+    let rateLimited = false;
     const cur = this.session.currentTick;
-    for (let k = 0; k < take; k++) {
-      const e = inputs[k]!;
+    for (const e of inputs) {
+      // an entry outside the window costs nothing (it is skipped below), so it takes no part in the budget: an honest
+      // client's backlog after a stall is a pile of stale ticks and must not read as a flood
       if (e.tick < cur - INPUT_PAST_WINDOW || e.tick > cur + INPUT_FUTURE_WINDOW) {
         slot.stats.outOfWindow++;
         continue;
       }
+      if (room <= 0) {
+        rateLimited = true;
+        slot.stats.rateLimited++;
+        continue;
+      }
+      room--;
+      taken++;
       const isNew = e.tick > slot.stats.lastInputTick;
       if (isNew) {
         // the queue drops ticks already taken; count only first sightings (redundant repeats are not "late")
@@ -332,6 +339,10 @@ export class ServerRace {
       }
       this.session.pushInput(slot.index, e.tick, fromNetInput(e));
       slot.stats.accepted++;
+    }
+    if (taken > 0) {
+      slot.window.push([now, taken]);
+      slot.windowCount += taken;
     }
     return { rateLimited };
   }
@@ -423,8 +434,17 @@ export class ServerRace {
     if (this.timer) clearTimeout(this.timer);
     if (this.lingerTimer) clearTimeout(this.lingerTimer);
     if (this.readyTimer) clearTimeout(this.readyTimer);
-    this.finalStates = this.session.racers.map((c) => c.getState());
-    this.session.dispose();
+    // the end must always reach onEnd (the lobby waits for it): a session in a bad state may throw here
+    try {
+      this.finalStates = this.session.racers.map((c) => c.getState());
+    } catch (e) {
+      this.opts.log?.(`race: final states unavailable: ${errorText(e)}`);
+    }
+    try {
+      this.session.dispose();
+    } catch (e) {
+      this.opts.log?.(`race: dispose threw: ${errorText(e)}`);
+    }
     this.opts.onEnd(this);
   }
 
@@ -442,18 +462,26 @@ export class ServerRace {
     const due = this.nextTickAt;
     const ran = now;
     let burst = 0;
-    while (this.nextTickAt <= now && !this.stopped) {
-      if (burst >= MAX_CATCHUP_TICKS) {
-        // too far behind: do not spiral, shift the schedule to "now"
-        this.nextTickAt = now;
-        this.scheduleShifts++;
-        this.tickGaps++;
-        break;
+    try {
+      while (this.nextTickAt <= now && !this.stopped) {
+        if (burst >= MAX_CATCHUP_TICKS) {
+          // too far behind: do not spiral, shift the schedule to "now"
+          this.nextTickAt = now;
+          this.scheduleShifts++;
+          this.tickGaps++;
+          break;
+        }
+        this.runTick();
+        burst++;
+        this.nextTickAt += TICK_MS;
+        now = performance.now();
       }
-      this.runTick();
-      burst++;
-      this.nextTickAt += TICK_MS;
-      now = performance.now();
+    } catch (e) {
+      // a throw in the sim must end this race, not the process (and so every other session): log it, stop the loop and
+      // finish through the normal end path (everybody back to the lobby, session disposed, timers cleared)
+      this.opts.log?.(`race: tick ${this.session.currentTick} threw, race aborted: ${errorText(e)}`);
+      this.stop(true);
+      return;
     }
     if (burst > this.maxBurst) this.maxBurst = burst;
     if (burst >= 3 && this.lateWakes.length < 100) this.lateWakes.push({ due, ran, burst });

@@ -10,6 +10,8 @@ import { startWsServer } from "./wsServer";
 export interface RunningServer {
   readonly port: number;
   readonly game: GameServer;
+  /** TCP connections the listener holds (tests: leaks). */
+  openConnections(): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -21,6 +23,10 @@ export async function startServer(opts: {
   allowedOrigins?: string[] | null;
   /** Open socket cap (default 32). */
   maxConnections?: number;
+  /** Open sockets per client address (default 0 = no cap). */
+  maxConnectionsPerIp?: number;
+  /** Behind Fly's proxy: the client address is the `fly-client-ip` header (default false). */
+  trustFlyClientIp?: boolean;
   log?: (msg: string) => void;
   recordInputs?: boolean;
   gridSeed?: number;
@@ -55,12 +61,15 @@ export async function startServer(opts: {
     host: opts.host,
     allowedOrigins: opts.allowedOrigins,
     maxConnections: opts.maxConnections,
+    maxConnectionsPerIp: opts.maxConnectionsPerIp,
+    trustFlyClientIp: opts.trustFlyClientIp,
     onConnection: (c) => game.accept(c),
   });
   boundPort = ws.port;
   return {
     port: ws.port,
     game,
+    openConnections: () => ws.openConnections(),
     close: async () => {
       game.close();
       await ws.close();

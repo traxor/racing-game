@@ -120,8 +120,8 @@ const FEAR_LEVELS = Math.round(1 / FEAR_BAND) + 2;
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 
 /** One number naming a profile request (aLat and fear rounded to 0.01): equal keys give the same profile. */
-export const profileKey = (aLat: number, fear: number, drift = 0): number =>
-  Math.round(aLat * 100) * 128 + Math.round(Math.min(1, Math.max(0, fear)) * 100) + drift * 1e9;
+export const profileKey = (aLat: number, fear: number, drift = 0, rampsOff = 0): number =>
+  Math.round(aLat * 100) * 128 + Math.round(Math.min(1, Math.max(0, fear)) * 100) + drift * 1e9 + rampsOff * 1e13;
 
 /**
  * A raised cornering budget inside the drift zones (ai/DriftPlan): `gain` x the budget at the waypoints where `mask` is 1.
@@ -168,11 +168,12 @@ function gridProfile(
   i: number,
   j: number,
   drift?: DriftBudget,
+  rampsOff = 0,
 ): Float64Array {
-  const key = i * FEAR_LEVELS + j + (drift ? drift.level * 1e6 : 0);
+  const key = i * FEAR_LEVELS + j + (drift ? drift.level * 1e6 : 0) + rampsOff * 1e10;
   let prof = cp.grid.get(key);
   if (!prof) {
-    prof = computeSpeedProfile(line, spec, i * GRIP_BAND, j * FEAR_BAND, drift);
+    prof = computeSpeedProfile(line, spec, i * GRIP_BAND, j * FEAR_BAND, drift, rampsOff);
     cp.grid.set(key, prof);
   }
   return prof;
@@ -189,6 +190,7 @@ export function* primeProfileGrid(
   aHi: number,
   fear: number,
   drift?: DriftBudget,
+  rampsOff = 0,
 ): Generator<undefined> {
   const cp = classProfiles(line, spec);
   const i0 = Math.floor(round2(aLo) / GRIP_BAND);
@@ -198,7 +200,7 @@ export function* primeProfileGrid(
   const j1 = Math.ceil(f);
   for (let i = i1; i >= i0; i--) {
     for (let j = j0; j <= j1; j++) {
-      gridProfile(line, spec, cp, i, j, drift);
+      gridProfile(line, spec, cp, i, j, drift, rampsOff);
       yield;
     }
   }
@@ -228,10 +230,11 @@ export function speedProfile(
   fear = 0,
   slot?: ProfileSlot,
   drift?: DriftBudget,
+  rampsOff = 0,
 ): Float64Array {
   const a = round2(aLat);
   const f = round2(Math.min(1, Math.max(0, fear)));
-  const key = profileKey(a, f, drift ? drift.level : 0);
+  const key = profileKey(a, f, drift ? drift.level : 0, rampsOff);
   if (slot && slot.data && slot.key === key && slot.line === line && slot.spec === spec) return slot.data;
   const cp = classProfiles(line, spec);
   const x = a / GRIP_BAND;
@@ -240,7 +243,7 @@ export function speedProfile(
   const j = Math.floor(y);
   const t = x - i;
   const u = y - j;
-  const p00 = gridProfile(line, spec, cp, i, j, drift);
+  const p00 = gridProfile(line, spec, cp, i, j, drift, rampsOff);
   let out: Float64Array;
   if (t === 0 && u === 0) {
     if (!slot) return p00;
@@ -249,9 +252,9 @@ export function speedProfile(
   } else {
     const n = p00.length;
     out = slot?.data && slot.data.length === n ? slot.data : new Float64Array(n);
-    const p10 = t > 0 ? gridProfile(line, spec, cp, i + 1, j, drift) : p00;
-    const p01 = u > 0 ? gridProfile(line, spec, cp, i, j + 1, drift) : p00;
-    const p11 = t > 0 && u > 0 ? gridProfile(line, spec, cp, i + 1, j + 1, drift) : p00;
+    const p10 = t > 0 ? gridProfile(line, spec, cp, i + 1, j, drift, rampsOff) : p00;
+    const p01 = u > 0 ? gridProfile(line, spec, cp, i, j + 1, drift, rampsOff) : p00;
+    const p11 = t > 0 && u > 0 ? gridProfile(line, spec, cp, i + 1, j + 1, drift, rampsOff) : p00;
     for (let k = 0; k < n; k++) {
       const lo = p00[k]! + t * (p10[k]! - p00[k]!);
       const hi = p01[k]! + t * (p11[k]! - p01[k]!);
@@ -272,9 +275,16 @@ export function speedProfile(
  * landing zone. Inside, the profile is one constant speed (no braking into the lip, none in the air) of at least
  * `lineMinSpeed` x the design speed, and the landing zone counts as straight. Empty on maps whose line passes every ramp.
  */
-export function rampZones(line: RacingLine): { from: number; to: number; floor: number }[] {
+export function rampZones(line: RacingLine, rampsOff = 0): { from: number; to: number; floor: number }[] {
   const out: { from: number; to: number; floor: number }[] = [];
-  for (const r of line.ramps ?? []) if (r.side === 0) out.push({ from: r.zoneFrom, to: r.zoneTo, floor: r.jumpFloor });
+  for (const r of line.ramps ?? []) {
+    if (r.side !== 0) continue;
+    // a conditional jump that is off (`rampsOff` bit set) has no floor (docs/AI.md, race/Jumps.ts): and when its kicker is gone with it
+    // (`whileJump`: the bridge is a flat deck) there is no zone at all, the road is plain road
+    const off = r.condBit >= 0 && ((rampsOff >> r.condBit) & 1) === 1;
+    if (off && r.absent) continue;
+    out.push({ from: r.zoneFrom, to: r.zoneTo, floor: off ? 0 : r.jumpFloor });
+  }
   return out;
 }
 
@@ -287,10 +297,11 @@ export function computeSpeedProfile(
   aLat: number,
   fear = 0,
   drift?: DriftBudget,
+  rampsOff = 0,
 ): Float64Array {
   const n = line.n;
   const model = longitudinalModel(spec, false, line.wet);
-  const zones = rampZones(line);
+  const zones = rampZones(line, rampsOff);
   const pinned = new Uint8Array(n);
   let kappa: Float64Array = line.kappa;
   if (zones.length > 0) {

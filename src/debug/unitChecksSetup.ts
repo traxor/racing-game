@@ -26,10 +26,23 @@ import {
 } from "../ui/menu/raceSetupModel";
 import type { SetupInput, SetupMap, SetupPlayer } from "../ui/menu/raceSetupModel";
 import { FIXTURE_NAMES, createFixture, isFixtureName } from "../ui/menu/uiFixtures";
-import { menuMaps } from "../maps";
+import { lapsForMap, selectionAfterStart } from "../app/mapSelection";
+import { DEV_MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { SetupViewState } from "../ui/menu/raceSetupView";
 import { layoutTier } from "../ui/menu/layoutTier";
-import type { UnitSuite } from "./unitChecks";
+import { Scene } from "@babylonjs/core/scene";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { hasOtherPass, passesAfter, setSlot, veilPassAction } from "../effects/passOrder";
+import type { TailPass } from "../effects/passOrder";
+import { primeNonUniformScale } from "../effects/warmScale";
+import { NetClient, isConnectCancelled } from "../net/NetClient";
+import type { Transport } from "../net/Transport";
+import { Input } from "../input/Input";
+import { PadGate, sharedPadGate } from "../input/padGate";
+import type { PadView } from "../input/padGate";
+import { NEUTRAL_INPUT } from "../types";
+import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 const map = (id: string, extra: Partial<SetupMap> = {}): SetupMap => ({
@@ -730,8 +743,274 @@ function fixtures(r: UnitRecorder): void {
   r.eq("chat-busy has 60 lines", busy.chat?.source.lines().length, 60);
 }
 
+function selection(r: UnitRecorder): void {
+  const listed = menuMaps(false).map((m) => m.id);
+  const pick = listed[1]!;
+  r.eq("a listed map becomes the selection", selectionAfterStart(listed, listed[0]!, pick), pick);
+  r.eq("the tutorial map never becomes the selection", selectionAfterStart(listed, pick, TUTORIAL_MAP_ID), pick);
+  r.eq("a dev map stays out of the player's list", selectionAfterStart(listed, pick, DEV_MAPS[0]!.id), pick);
+  r.eq("the tutorial map is hidden from the menu", listed.includes(TUTORIAL_MAP_ID), false);
+  const m = getMap(pick)!;
+  r.eq("laps: the last race's map keeps its laps", lapsForMap(m, pick, 5), 5);
+  r.eq("laps: another map shows its default", lapsForMap(m, listed[0], 5), m.defaultLaps);
+  r.eq("laps: no map shows 3", lapsForMap(undefined, pick, 5), 3);
+}
+
+class IdleTransport implements Transport {
+  closed = 0;
+  sent: string[] = [];
+  send(text: string): void {
+    this.sent.push(text);
+  }
+  close(): void {
+    this.closed++;
+  }
+  onMessage(): void {}
+  onOpen(): void {}
+  onClose(): void {}
+}
+
+async function connectCancel(r: UnitRecorder): Promise<void> {
+  const pending = Symbol("pending");
+  const settle = async (p: Promise<void>): Promise<string> =>
+    Promise.race([
+      p.then(
+        () => "resolved",
+        (e: unknown) => (isConnectCancelled(e) ? "cancelled" : `rejected: ${String(e)}`),
+      ),
+      new Promise<symbol>((res) => setTimeout(() => res(pending), 20)),
+    ]).then((v) => (v === pending ? "never settles" : String(v)));
+  const make = (t: IdleTransport): NetClient =>
+    new NetClient({ createTransport: () => t, inputSource: () => ({ ...NEUTRAL_INPUT }) });
+  const t1 = new IdleTransport();
+  const a = make(t1);
+  const first = a.connect("ws://x", "A");
+  a.leave();
+  r.eq("leave() during connect settles the promise as cancelled", await settle(first), "cancelled");
+  r.eq("leave() during connect closes the transport", t1.closed, 1);
+  let closeEvents = 0;
+  a.on("close", () => closeEvents++);
+  a.leave();
+  r.eq("a second leave() is harmless and emits nothing", closeEvents, 0);
+  // Back, then Connect at once: the new client is independent of the cancelled one
+  const t2 = new IdleTransport();
+  const b = make(t2);
+  const second = b.connect("ws://x", "A");
+  const outcome = settle(second);
+  r.eq("the new attempt stays pending while the old one was cancelled", await outcome, "never settles");
+  b.leave();
+  r.eq("and is cancelled by its own leave()", await settle(second), "cancelled");
+}
+
+/** A ground ring a race draws at (r, 1, r) must be warmed with the NONUNIFORMSCALING variant: the flag the warm-up's
+ *  `isReady(true)` and `warmVariantKey` read is non-uniform from the build on. */
+function warmScale(r: UnitRecorder, ctx: UnitContext): void {
+  const scene = new Scene(ctx.engine);
+  try {
+    const mat = new StandardMaterial("m", scene);
+    const plain = MeshBuilder.CreateGround("plain", { width: 2, height: 2 }, scene);
+    const primed = MeshBuilder.CreateGround("primed", { width: 2, height: 2 }, scene);
+    plain.material = primed.material = mat;
+    primeNonUniformScale(primed);
+    plain.computeWorldMatrix(); // what Mesh.isReady(true) does first (a cached matrix until the scene renders)
+    primed.computeWorldMatrix();
+    r.eq(
+      "an unscaled ring is warmed uniform (the old build: a variant compiled in the race)",
+      plain.nonUniformScaling,
+      false,
+    );
+    r.eq("a primed ring is warmed non-uniform", primed.nonUniformScaling, true);
+    primed.scaling.set(7.5, 1, 7.5); // what the race draws
+    primed.computeWorldMatrix(true);
+    r.eq("and stays non-uniform when the race scales it", primed.nonUniformScaling, true);
+  } finally {
+    scene.dispose();
+  }
+}
+
+/** The camera chain as a list of names: a created pass is appended, a disposed one leaves a hole (a null slot), as in Babylon. */
+class FakeChain {
+  readonly list: (string | null)[] = [];
+  create(name: string): void {
+    this.list.push(name);
+  }
+  dispose(name: string): void {
+    const at = this.list.indexOf(name);
+    if (at !== -1) this.list[at] = null;
+  }
+  get order(): string[] {
+    return this.list.filter((p): p is string => p !== null);
+  }
+  /** What RaceSession.reattachPasses does: every pass after `from` is re-created behind it (the ones that exist). */
+  reattach(from: TailPass | "post", exists: ReadonlySet<string>): void {
+    for (const p of passesAfter(from)) {
+      if (!exists.has(p)) continue;
+      this.dispose(p);
+      this.create(p);
+    }
+  }
+}
+
+function passOrder(r: UnitRecorder): void {
+  const all = new Set<string>(["snow", "rain", "veil"]);
+  const fresh = ["post", "snow", "rain", "veil"];
+  r.eq("a fresh load's order", [...passesAfter("post")], ["snow", "rain", "veil"]);
+  // live rebuild of the post chain: it is created after the old one is gone, then the tail follows in order
+  const live = new FakeChain();
+  for (const p of fresh) live.create(p);
+  live.dispose("post");
+  live.create("post");
+  r.eq("the new post chain lands last until the tail is re-created", live.order, ["snow", "rain", "veil", "post"]);
+  live.reattach("post", all);
+  r.eq("after the live rebuild the order is the fresh load's", live.order, fresh);
+  // the old live path: the rain pass re-created BEFORE the post chain was rebuilt
+  const old = new FakeChain();
+  for (const p of fresh) old.create(p);
+  old.dispose("rain");
+  old.create("rain");
+  old.dispose("post");
+  old.create("post");
+  old.dispose("veil");
+  old.create("veil");
+  r.eq("(the old order: rain ended up before the post chain)", old.order, ["snow", "rain", "post", "veil"]);
+  // only one tail pass changes
+  for (const from of ["snow", "rain"] as const) {
+    const c = new FakeChain();
+    for (const p of fresh) c.create(p);
+    c.dispose(from);
+    c.create(from); // setQuality / setLens / setGraphics rebuild the pass: it lands last
+    c.reattach(from, all);
+    r.eq(`${from} rebuilt alone: the order is the fresh load's`, c.order, fresh);
+  }
+  // a pass created late (an async import that resolved after the veil was built)
+  const late = new FakeChain();
+  for (const p of ["post", "rain", "veil"]) late.create(p);
+  late.create("snow");
+  late.reattach("snow", all);
+  r.eq("snow created last is moved before rain and the veil", late.order, fresh);
+  r.eq("nothing follows the veil", [...passesAfter("veil")], []);
+  // a map without rain or snow
+  const dry = new FakeChain();
+  for (const p of ["post", "veil"]) dry.create(p);
+  dry.dispose("post");
+  dry.create("post");
+  dry.reattach("post", new Set(["veil"]));
+  r.eq("only the passes that exist are re-created", dry.order, ["post", "veil"]);
+}
+
+function veilPass(r: UnitRecorder): void {
+  r.eq("no smoke, no veil, others in the chain: out", veilPassAction(0, 0, true, true), "detach");
+  r.eq("no smoke, no veil, the only pass: stays", veilPassAction(0, 0, true, false), "keep");
+  r.eq("a smoke volume appears: back before the veil shows", veilPassAction(0, 1, false, true), "attach");
+  r.eq("the veil is still showing with no volume left: stays", veilPassAction(0.3, 0, true, true), "keep");
+  r.eq("the veil fading out is not cut", veilPassAction(0.01, 0, true, true), "keep");
+  r.eq("detached and nothing to show: stays out", veilPassAction(0, 0, false, true), "keep");
+  r.eq("smoke and in the chain: stays", veilPassAction(0, 2, true, true), "keep");
+  // the slot swap keeps every other pass in its place and the veil last
+  const veil = { n: "veil" };
+  const a = { n: "post" };
+  const b = { n: "rain" };
+  const list: ({ n: string } | null)[] = [a, b, veil];
+  r.eq("a pass is another pass", hasOtherPass(list, veil), true);
+  r.eq("alone it is not", hasOtherPass([null, veil, null], veil), false);
+  r.eq("detach changes the list", setSlot(list, veil, 2, false), true);
+  r.eq("the others keep their slots", list, [a, b, null]);
+  r.eq("detach twice does nothing", setSlot(list, veil, 2, false), false);
+  r.eq("attach puts it back in its slot, last", setSlot(list, veil, 2, true), true);
+  r.eq("the order is the same", list, [a, b, veil]);
+  setSlot(list, veil, 2, false);
+  list.push({ n: "snow" }); // a pass created later: the veil's slot is no longer the last
+  r.eq("attach refuses when it would not be last (the caller rebuilds the pass)", setSlot(list, veil, 2, true), false);
+  r.eq("attach into a taken slot refuses", setSlot([a, b], veil, 1, true), false);
+  r.eq("attach out of range refuses", setSlot([a], veil, 3, true), false);
+}
+
+const fakePad = (o: Partial<Omit<PadView, "buttons">> & { pressed?: number[] }): PadView => ({
+  id: o.id ?? "Pad",
+  index: o.index ?? 0,
+  connected: o.connected ?? true,
+  mapping: o.mapping ?? "standard",
+  axes: o.axes ?? [0, 0, 0, 0],
+  buttons: Array.from({ length: 17 }, (_, i) => ({
+    pressed: o.pressed?.includes(i) ?? false,
+    value: o.pressed?.includes(i) ? 1 : 0,
+  })),
+});
+
+function padGate(r: UnitRecorder): void {
+  const g = new PadGate();
+  const std = fakePad({ axes: [0.9, 0] });
+  r.eq("a standard pad is usable at once", g.usable(std), true);
+  r.eq("and its axis is read as it is", g.axis(std, 0), 0.9);
+  const wheel = fakePad({ id: "Racing Wheel", index: 1, mapping: "", axes: [-1, 0.9, 0, 0] });
+  r.eq("a pad that is not standard is ignored", g.usable(wheel), false);
+  r.eq(
+    "still ignored while its axes move (no deliberate press)",
+    g.usable(fakePad({ ...wheel, axes: [-1, 0.9] })),
+    false,
+  );
+  const pressed = fakePad({ id: "Racing Wheel", index: 1, mapping: "", axes: [-1, 0.9, 0, 0], pressed: [0] });
+  r.eq("a button press accepts it", g.usable(pressed), true);
+  r.eq("the axis resting at -1 is still unusable", g.axis(pressed, 0), 0);
+  r.eq("an axis that rests off-centre stays 0 after the press", g.axis(fakePad({ ...wheel, axes: [-1, 0.9] }), 0), 0);
+  const centred = fakePad({ id: "Racing Wheel", index: 1, mapping: "", axes: [0.05, 0.9, 0, 0] });
+  g.usable(centred);
+  r.eq("once seen near 0 the axis is read", g.axis(fakePad({ ...centred, axes: [0.6, 0] }), 0), 0.6);
+  r.eq("an axis not yet seen near 0 stays ignored", g.axis(fakePad({ ...centred, axes: [0.6, 0.8] }), 1), 0);
+  r.eq("the pad stays accepted", g.usable(wheel), true);
+  r.eq("unplugged: not usable", g.usable(fakePad({ ...wheel, connected: false })), false);
+  r.eq("plugged in again: ignored until the next press", g.usable(wheel), false);
+  r.eq("a different pad in the slot starts over", g.usable(fakePad({ id: "Other", index: 1, mapping: "" })), false);
+  r.eq("null is not a pad", g.usable(null), false);
+  const list = [null, wheel, std];
+  r.eq("first(): the first usable pad, skipping an ignored one", g.first(list), std);
+  r.eq("first(): none", new PadGate().first([null, wheel]), null);
+}
+
+/** Input.poll with a pad that is not standard must not steer, brake or press anything until a button is pressed on it. */
+function padInput(r: UnitRecorder): void {
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  let pads: (PadView | null)[] = [];
+  Object.defineProperty(globalThis, "navigator", { value: { getGamepads: () => pads }, configurable: true });
+  sharedPadGate().reset();
+  const input = new Input();
+  try {
+    pads = [fakePad({ id: "Wheel 046d", mapping: "", axes: [-1, 0, 0, 0] })];
+    let s = input.poll();
+    r.eq("a resting wheel axis does not steer (old code: steer -1)", s.steer, 0);
+    pads = [fakePad({ id: "Wheel 046d", mapping: "", axes: [0.8, 0, 0, 0] })];
+    s = input.poll();
+    r.eq("a moving axis on an unaccepted non-standard pad does not steer", s.steer, 0);
+    pads = [fakePad({ id: "Wheel 046d", mapping: "", axes: [0.8, 0, 0, 0], pressed: [7] })];
+    s = input.poll();
+    r.eq("a press accepts the pad, and then the throttle trigger reads", s.throttle, 1);
+    r.eq("but its axis that was never near 0 still does not steer", s.steer, 0);
+    pads = [fakePad({ id: "Wheel 046d", mapping: "", axes: [0, 0, 0, 0] })];
+    input.poll();
+    pads = [fakePad({ id: "Wheel 046d", mapping: "", axes: [0.8, 0, 0, 0] })];
+    s = input.poll();
+    r.ok("seen near 0, the axis steers", s.steer > 0.5, String(s.steer));
+    pads = [fakePad({ axes: [0.8, 0, 0, 0] })];
+    sharedPadGate().reset();
+    s = input.poll();
+    r.ok("a standard pad steers at once", s.steer > 0.5, String(s.steer));
+  } finally {
+    input.dispose();
+    sharedPadGate().reset();
+    if (nav) Object.defineProperty(globalThis, "navigator", nav);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+}
+
 export function setupSuites(): UnitSuite[] {
   return [
+    { name: "unit: gamepad gate (standard mapping, button press, resting axes)", run: padGate },
+    { name: "unit: Input.poll ignores a non-standard pad", run: padInput },
+    { name: "unit: post-process tail order (snow, rain, smoke veil)", run: passOrder },
+    { name: "unit: smoke veil leaves the chain without smoke", run: veilPass },
+    { name: "unit: warm-up scale of ground rings", run: warmScale },
+    { name: "unit: connect cancelled by leave", run: connectCancel },
+    { name: "unit: map selection survives the tutorial", run: selection },
     { name: "unit: race setup model (offline field, slots, Add bot)", run: offline },
     { name: "unit: race setup model (remove bot)", run: removable },
     { name: "unit: race setup model (rail rows)", run: rail },
