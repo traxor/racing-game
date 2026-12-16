@@ -1,5 +1,7 @@
 // Software renderer for the procedural car (no GPU): writes PNG views of the model, for judging shapes headless.
-//   node scripts/run-ts.mjs scripts/probes/car-render.ts <outDir> [views: front34,rear34,side,front,rear,top,under,wheel] [class id | all]
+//   node scripts/run-ts.mjs scripts/probes/car-render.ts <outDir> [views: front34,rear34,side,front,rear,top,under,wheel] [class id | all] [damage: off|base|dense] [hide: part ids | all]
+// With a damage mode the body is built with its damage geometry; `hide` collapses the named parts (comma separated, or
+// `all` = every part that can come off) and unfolds the inner structure they uncover. Files are named <class>_<mode>[_hide]_<view>.png.
 import "../../src/babylonSideEffects";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
@@ -13,6 +15,9 @@ import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { buildCarModel } from "../../src/vehicle/CarModel";
 import { CAR_CLASSES, resolveCarSpec } from "../../src/vehicle/CarClass";
+import { PARTS, isInner } from "../../src/vehicle/carBody/damageParts";
+import type { PartId } from "../../src/vehicle/carBody/damageParts";
+import type { DamageGeometry } from "../../src/vehicle/carBody/damageBuild";
 import type { CarClassId } from "../../src/vehicle/CarClass";
 
 function crc32(buf: Buffer): number {
@@ -41,15 +46,37 @@ interface Tri { a: Vector3; b: Vector3; c: Vector3; na: Vector3; nb: Vector3; nc
 
 export default async function ({ args }: { wasmBinary: ArrayBuffer; args: string[] }) {
   const which = args[2] ?? "striker";
-  for (const cls of which === "all" ? CAR_CLASSES : [which as CarClassId]) await renderClass(cls, args[0]!, args[1]);
+  const mode = (args[3] ?? "off") as "off" | "base" | "dense";
+  const hide = args[4] ?? "";
+  for (const cls of which === "all" ? CAR_CLASSES : [which as CarClassId]) await renderClass(cls, args[0]!, args[1], mode, hide);
 }
 
-async function renderClass(cls: CarClassId, out: string, only: string | undefined) {
+/** Collapses the hidden parts and unfolds the inner structure they uncover (positions only; normals stay). */
+function hideParts(g: DamageGeometry, hide: string): void {
+  const gone = new Set<string>(hide === "all" ? PARTS.filter((p) => p.gone !== null).map((p) => p.id) : hide.split(","));
+  const open = new Set<string>();
+  for (const p of PARTS) if (gone.has(p.id)) for (const i of p.uncovers) open.add(i);
+  for (const d of g.meshes) {
+    const pos = d.rest.slice();
+    for (const r of d.ranges) {
+      const hidden = gone.has(r.id as PartId);
+      const folded = isInner(r.id) && !open.has(r.id);
+      if (!hidden && !folded) continue;
+      const b = d.bounds[r.id]!;
+      for (let v = r.start; v < r.start + r.count; v++)
+        for (let k = 0; k < 3; k++) pos[v * 3 + k] = (b.min[k]! + b.max[k]!) / 2;
+    }
+    d.mesh.updateVerticesData(VertexBuffer.PositionKind, pos);
+  }
+}
+
+async function renderClass(cls: CarClassId, out: string, only: string | undefined, mode: "off" | "base" | "dense", hide: string) {
   const scene = new Scene(new NullEngine());
   const spec = resolveCarSpec(cls);
   const parent = new TransformNode("p", scene);
   const anchors = [0, 1, 2, 3].map((i) => new Vector3(i % 2 === 0 ? -spec.trackHalf : spec.trackHalf, 0, i < 2 ? spec.wheelBaseHalf : -spec.wheelBaseHalf));
-  const model = buildCarModel(scene, parent, "car", spec, new Color3(0.75, 0.08, 0.06), 0, anchors);
+  const model = buildCarModel(scene, parent, "car", spec, new Color3(0.75, 0.08, 0.06), 0, anchors, { damage: mode });
+  if (model.damageGeometry && hide) hideParts(model.damageGeometry, hide);
   model.wheels.forEach((w, i) => { w.pivot.position.set(anchors[i]!.x, spec.wheelRadius, anchors[i]!.z); w.pivot.rotation.y = i < 2 ? 0.25 : 0; });
   model.setBraking(true);
   scene.meshes.forEach((m) => m.computeWorldMatrix(true));
@@ -58,16 +85,23 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
     const mat = m.material as PBRMaterial;
     const alb = mat.albedoColor; const em = mat.emissiveColor;
     let col = [alb.r, alb.g, alb.b];
-    let spec_ = mat.name.endsWith("paint") ? 0.35 : mat.name.endsWith("glass") ? 0.8 : mat.name.endsWith("rim") ? 0.7 : mat.name.endsWith("dark") ? 0.4 : 0.06;
+    let spec_ = mat.name.endsWith("paint") ? 0.35 : mat.name.endsWith("glass") ? 0.8 : mat.name.endsWith("_rim") ? 0.7 : mat.name.endsWith("dark") ? 0.4 : 0.06;
     const emissive = (em.r + em.g + em.b) > 0.01 ? [Math.min(1, em.r / 4), Math.min(1, em.g / 4), Math.min(1, em.b / 4)] : null;
-    if (mat.name.endsWith("rim")) col = [0.6, 0.6, 0.63];
+    if (mat.name.endsWith("_rim")) col = [0.6, 0.6, 0.63];
     const wm = m.getWorldMatrix();
     const pos = m.getVerticesData(VertexBuffer.PositionKind)!; const nor = m.getVerticesData(VertexBuffer.NormalKind)!; const idx = m.getIndices()!;
     const P = (i: number) => Vector3.TransformCoordinates(new Vector3(pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!), wm);
     const N = (i: number) => Vector3.TransformNormal(new Vector3(nor[i * 3]!, nor[i * 3 + 1]!, nor[i * 3 + 2]!), wm).normalize();
+    const ranges = process.env.PART_COLORS ? model.damageGeometry?.meshes.find((d) => d.mesh === m)?.ranges : undefined;
+    const partCol = (v: number): number[] | null => {
+      const r = ranges?.find((q) => v >= q.start && v < q.start + q.count);
+      if (!r) return null;
+      let h = 0; for (const ch of r.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      return [0.25 + ((h >> 3) & 7) / 10, 0.25 + ((h >> 6) & 7) / 10, 0.25 + ((h >> 9) & 7) / 10];
+    };
     for (let t = 0; t < idx.length; t += 3) {
       const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
-      tris.push({ a: P(i0), b: P(i1), c: P(i2), na: N(i0), nb: N(i1), nc: N(i2), col: emissive ?? col, spec: emissive ? -1 : spec_ });
+      tris.push({ a: P(i0), b: P(i1), c: P(i2), na: N(i0), nb: N(i1), nc: N(i2), col: partCol(i0) ?? emissive ?? col, spec: emissive ? -1 : spec_ });
     }
   }
   // ground
@@ -142,7 +176,8 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
       for (let c = 0; c < 3; c++) { let s = 0; for (let dy = 0; dy < SS; dy++) for (let dx = 0; dx < SS; dx++) s += fb[((y * SS + dy) * w + x * SS + dx) * 3 + c]!; img[(y * W + x) * 4 + c] = Math.round(255 * Math.pow(Math.min(1, s / (SS * SS)), 1 / 2.2)); }
       img[(y * W + x) * 4 + 3] = 255;
     }
-    writeFileSync(`${out}/${cls}_${v.name}.png`, png(W, H, img));
+    const label = mode === "off" ? "" : `${mode}_${hide ? (hide === "all" ? "all" : "hide") + "_" : ""}`;
+    writeFileSync(`${out}/${cls}_${label}${v.name}.png`, png(W, H, img));
     console.log("wrote", cls, v.name);
   }
 }

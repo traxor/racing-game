@@ -357,6 +357,32 @@ function glassAndFrames(scene: Scene, n: string, c: BodyCtx): { glass: Mesh[]; f
   return { glass, frames };
 }
 
+/**
+ * One thin sheet per window opening (same order as the glass meshes), a few mm above the paint and below the glass: what
+ * a broken window shows (the cabin shell behind the glass is painted). Coarse on purpose: the paint is smooth between
+ * the table rows, so the sheet only needs its kinks.
+ */
+export function windowSheets(scene: Scene, n: string, c: BodyCtx): Mesh[] {
+  const off = 0.004;
+  return openings(c).map((o, k) => {
+    const pt = (s: number, t: number): Vector3 => {
+      const [z, f] = o.at(s, t);
+      return cabinP(c, z, f).add(cabinNormal(c, z, f).scale(off));
+    };
+    const z0 = o.at(0, 0.5)[0];
+    const z1 = o.at(1, 0.5)[0];
+    const rows = c.p.cabin.map((r) => (r[0]! - z0) / (z1 - z0)).filter((s) => s > 0.02 && s < 0.98);
+    const sS = [0, 1, ...rows].sort((a, b) => a - b).filter((v, i, a) => i === 0 || v - a[i - 1]! > 0.04);
+    return ribbon(
+      `${n}_sheet${k}`,
+      sS.map((s) => o.tSamples.map((t) => pt(s, t))),
+      false,
+      scene,
+      cabinOutward,
+    );
+  });
+}
+
 export function buildBody(scene: Scene, n: string, c: BodyCtx): BodyParts {
   const { shell, liner } = lowerBody(scene, n, c);
   const cabin = cabinShell(scene, n, c);
