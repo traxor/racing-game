@@ -1,8 +1,8 @@
 // When and how the race cars redraw their body damage (v35 WP3 stage B, docs/PLAN-v35-car-damage.md "Rendering"). Pure (no
 // Babylon, no DOM): the choice is a function of the numbers it is given, so the unit suite can play it through.
 //
-// A damage update rewrites two vertex buffers per mesh of one car (about 0.4 ms on a desktop), so it never happens for more
-// than ONE car per frame: the viewed car first, then the nearest one that shows something else than it should. A car beyond
+// A damage update rewrites two vertex buffers per mesh of one car (about 0.4 ms on a desktop), so it is sliced
+// (DAMAGE_STEP_MS) and never happens for more than ONE car at a time: the viewed car first, then the nearest one that shows something else than it should. A car beyond
 // NEAR_M waits until it is nearer (a distant car is a few pixels), unless it was repaired. Repair, respawn and the off switch all go through the same
 // rule: they only change what a car is supposed to show.
 import type { CarDamageQuality } from "../app/GraphicsConfig";
@@ -11,6 +11,12 @@ import type { DamageMode } from "./carBody/damageBuild";
 
 /** Cars farther than this (m) from the viewed car are not redrawn until they come nearer. */
 export const DAMAGE_NEAR_M = 60;
+
+/**
+ * ms of redraw work per frame (Car.stepBody), by geometry: a redraw is spread over 1 to about 6 frames. The plain geometry runs on slow
+ * devices (phones), where a bigger slice keeps the body from lagging far behind the hit.
+ */
+export const DAMAGE_STEP_MS = { dense: 0.6, base: 1.5 } as const;
 
 /** The geometry a race car is built with: the setting, and always the plain mesh on a touch device (WP0: the added vertices miss the budget on a slowed CPU). */
 export function damageModeOf(setting: CarDamageQuality, touch: boolean): "off" | DamageMode {

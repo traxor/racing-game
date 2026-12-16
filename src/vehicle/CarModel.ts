@@ -61,6 +61,9 @@ export interface WheelParts {
 export interface BodyShape {
   /** Draws the body with these 10 levels (0..7): rewrites the vertex buffers in place (never updateVerticesData: it re-prepares every material) and moves the mounts. */
   apply(levels: ArrayLike<number>): void;
+  /** `apply` spread over frames: `begin`, then `step(budgetMs)` per frame until it returns true. The body changes only in that last step. */
+  begin(levels: ArrayLike<number>): void;
+  step(budgetMs: number): boolean;
   /** The undamaged body (the buffers it was built with). */
   restore(): void;
   /** What the buffers hold now (the rest buffers when the body was last drawn undamaged); read-only, valid until the next apply. */
@@ -578,12 +581,23 @@ function makeBodyShape(
       b.node.position.set(r.x + o[0]![0]!, r.y + o[0]![1]!, r.z + o[0]![2]!);
     });
   };
+  const stepLevels: number[] = [...ZERO_LEVELS];
   return {
     exhaustOffset,
     apply: (levels) => {
       deformer.apply(levels);
       upload(deformer.out);
       follow(levels, deformer.out);
+    },
+    begin: (levels) => {
+      for (let i = 0; i < stepLevels.length; i++) stepLevels[i] = levels[i]!;
+      deformer.begin(levels);
+    },
+    step: (budgetMs) => {
+      if (!deformer.step(budgetMs)) return false;
+      upload(deformer.out);
+      follow(stepLevels, deformer.out);
+      return true;
     },
     restore: () => {
       upload(deformer.initial);

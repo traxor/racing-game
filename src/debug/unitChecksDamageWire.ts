@@ -288,6 +288,24 @@ function shape(r: UnitRecorder, ctx: Parameters<UnitSuite["run"]>[1]): void {
     "the same levels give the same vertices, whatever came before",
     a.every((v, i) => v === c[i]),
   );
+  // sliced over frames: nothing shows before the last step, then exactly what apply draws; a dropped run leaves no trace
+  shapeOf.restore();
+  const now = (): Float32Array => Float32Array.from(paint.getVerticesData(VertexBuffer.PositionKind)!);
+  shapeOf.begin(all(7));
+  shapeOf.step(0);
+  shapeOf.restore();
+  shapeOf.begin(all(6));
+  let early = 0;
+  let steps = 1;
+  while (!shapeOf.step(0) && steps < 10000) {
+    steps++;
+    if (steps < 6 && now().some((v, i) => v !== at0[i])) early++;
+  }
+  const sliced = now();
+  let off = 0;
+  for (let i = 0; i < a.length; i++) off = Math.max(off, Math.abs(a[i]! - sliced[i]!));
+  r.ok(`a sliced redraw takes several steps (${steps}) and shows nothing before the last`, steps > 1 && early === 0);
+  r.ok(`a sliced redraw ends where apply does (off by ${off} m)`, off < 1e-5);
 }
 
 export function damageWireSuites(): UnitSuite[] {

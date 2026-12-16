@@ -141,6 +141,25 @@ One whole-car update (dents + normals + upload), direct buffer writes, mean / p9
 - No console errors or WebGPU warnings.
 - **Look:** smooth dents alone do read as melted plastic, and paint can push through the windscreen's lower edge.
 
+## Results (WP1 to WP6, M4 Pro, headless Chrome, Pinewood, 8 cars)
+
+- **All packages are built.** Not done: sandbox sliders for the body zones (use `__game.setBodyDamage` / `damageDemo`), a test on a real phone,
+  the paint wear on flying parts.
+- **Redraw:** incremental (only vertices whose zones changed) and sliced over 1 to about 6 frames (`DAMAGE_STEP_MS`): 0.5 ms mean, 1.0 ms p95
+  per frame on WebGPU and WebGL, also at level 7 everywhere (whole redraws were 1.3 / 3.6 ms, 4.5 ms at level 7).
+- **Frame time**, 1920x1080, GPU synced: 8 cars at level 6 against undamaged +0.2 ms (WebGPU 16.8 / 16.6, WebGL 40.0 / 39.7); the
+  runs spread by 2 ms or more, so this is an estimate. Paint wear alone: +0.2 ms on WebGL, not measurable on WebGPU.
+- **After `raceReady`:** no compile, material or mesh from damage. New textures belong to the existing explosion particle pools, which also
+  grow in an undamaged race.
+- **Damage in races** (headless, 8 bots, 3 maps x 2 seeds): the worst zone is at 0 for 63% of car time, 1 to 3 for 18%, 4 to 6 for 19%; a car is
+  at 3 to 7 just before it wrecks; about one level change every 4 s over the field. Roof and underbody take the same share of a
+  hit as the struck sector of a side hit (0.6): with the whole hit one Skyhammer went straight to level 7.
+- **A wreck** shows at least level 6 at the nose, 5 at the tail and corners, 4 on the sides, so a car wrecked from few hits looks it.
+- **A repaired car** is redrawn at any distance (found online: a respawned car stayed a wreck on a screen more than 60 m away).
+- **Known flaws:** Bulwark at level 7 all round: a thin strip under the tail and a tail light that sticks out; a light's top corner covered
+  by metal (Wasp, Bulwark, level 7); the Lance's stepped grille when its rear bumper hangs; scrapes are subtle on blue, red and black paint; a race
+  started with the setting off shows damage only from the next race.
+
 ## Accepted when
 
 - Same number of draws per car, damaged or not; at most 12 more for flying parts.

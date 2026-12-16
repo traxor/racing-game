@@ -103,7 +103,7 @@ import { TouchSlotFeeder } from "../ui/hud/touchSlots";
 import type { HudOptions, SpectateBanner } from "../ui/hud/Hud";
 import { Car } from "../vehicle/Car";
 import { packLevels } from "../vehicle/bodyDamage";
-import { DAMAGE_NEAR_M, damageModeOf, newCandidate, pickDamageUpdate } from "../vehicle/damageSchedule";
+import { DAMAGE_NEAR_M, DAMAGE_STEP_MS, damageModeOf, newCandidate, pickDamageUpdate } from "../vehicle/damageSchedule";
 import type { DamageCandidate } from "../vehicle/damageSchedule";
 import type { ShieldEvent } from "../vehicle/Car";
 import { CarCamera } from "../vehicle/CarCamera";
@@ -1432,9 +1432,11 @@ export class RaceSession implements GameContext {
   private partTick(): number {
     return Math.floor(this.replica ? this.iceDisplayTick : this.tickCount);
   }
-  /** Damage updates done so far: how long each took (ms), most recent 600. Debug (`bodyDamageStats`). */
+  /** Body redraw work: ms per frame that did any (a redraw takes 1 to about 6 frames), most recent 600. Debug (`bodyDamageStats`). */
   private readonly damageMs: number[] = [];
   private damageUpdates = 0;
+  /** The car whose body redraw is under way (Car.beginBody / stepBody), null = none. */
+  private damageCar: Car | null = null;
 
   /**
    * One car redraws its body damage per frame at most: the viewed car first, then the nearest within DAMAGE_NEAR_M. The setting off
@@ -1443,7 +1445,8 @@ export class RaceSession implements GameContext {
   private updateCarDamage(): void {
     const cars = this.cars;
     const on = this.graphics.carDamage !== "off";
-    const wear = this.graphics.carDamage === "high" && this.carDamageMode() === "dense"; // paint wear: high on a desktop only (v35 WP4)
+    const mode = this.carDamageMode();
+    const wear = this.graphics.carDamage === "high" && mode === "dense"; // paint wear: high on a desktop only (v35 WP4)
     const cands = this.damageCands;
     const view = this.viewCar;
     const vp = view ? view.renderPosition : (this.chase?.camera.position ?? null);
@@ -1470,20 +1473,24 @@ export class RaceSession implements GameContext {
       c.distSq = vp ? (p.x - vp.x) ** 2 + (p.y - vp.y) ** 2 + (p.z - vp.z) ** 2 : 0;
     }
     if (!any) return;
-    const k = pickDamageUpdate(cands, cars.length, DAMAGE_NEAR_M);
-    if (k < 0) return;
     const t0 = performance.now();
-    const car = cars[k]!;
-    const pd = this.partDebris;
-    if (pd) {
-      this.pdCar = car;
-      this.pdIndex = k;
-      this.pdPrev = car.bodyDrawnBits;
-      this.pdNext = cands[k]!.wanted;
-      this.pdDist = Math.sqrt(cands[k]!.distSq);
-      this.pdTick = this.partTick();
-      car.drawBody(cands[k]!.wanted, this.pdHook);
-    } else car.drawBody(cands[k]!.wanted);
+    // one redraw at a time, in slices: the next car is picked when the last one is done
+    if (!this.damageCar) {
+      const k = pickDamageUpdate(cands, cars.length, DAMAGE_NEAR_M);
+      if (k < 0) return;
+      const car = (this.damageCar = cars[k]!);
+      const pd = this.partDebris;
+      if (pd) {
+        this.pdCar = car;
+        this.pdIndex = k;
+        this.pdPrev = car.bodyDrawnBits;
+        this.pdNext = cands[k]!.wanted;
+        this.pdDist = Math.sqrt(cands[k]!.distSq);
+        this.pdTick = this.partTick();
+        car.beginBody(cands[k]!.wanted, this.pdHook);
+      } else car.beginBody(cands[k]!.wanted);
+    }
+    if (this.damageCar.stepBody(DAMAGE_STEP_MS[mode === "base" ? "base" : "dense"])) this.damageCar = null;
     const ms = performance.now() - t0;
     this.damageUpdates++;
     if (this.damageMs.length >= 600) this.damageMs.shift();

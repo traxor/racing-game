@@ -637,8 +637,30 @@ export class Car {
     if (!shape || bits === this.drawnBits) return;
     if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
     shape.apply(unpackLevels(bits, this.drawLevels));
-    this.model.surface?.set(this.drawLevels, this.hp.wrecked);
+    this.bodyDrawn(bits);
+  }
+  /**
+   * `drawBody` spread over frames (the race): begins here, `stepBody` does the work. `before` runs now: the loose parts fly at the
+   * moment of the hit, the body follows a few frames later. The mesh and `bodyDrawnBits` change only when the work is done.
+   */
+  beginBody(bits: number, before?: (shown: readonly BodyBuffers[], geo: DamageGeometry) => void): void {
+    const shape = this.model.bodyShape;
+    if (!shape || bits === this.drawnBits) return;
+    if (before && this.model.damageGeometry) before(shape.shown(this.drawnBits === 0), this.model.damageGeometry);
+    shape.begin(unpackLevels(bits, this.drawLevels));
+    this.pendingBits = bits;
+  }
+  /** Works about `budgetMs` on a begun redraw; true when nothing is left to do. */
+  stepBody(budgetMs: number): boolean {
+    if (this.pendingBits < 0) return true;
+    if (!this.model.bodyShape!.step(budgetMs)) return false;
+    this.bodyDrawn(this.pendingBits);
+    return true;
+  }
+  private bodyDrawn(bits: number): void {
+    this.model.surface?.set(unpackLevels(bits, this.drawLevels), this.hp.wrecked);
     this.drawnBits = bits;
+    this.pendingBits = -1;
   }
   /** The damage geometry of the deformable body (null without one): part ranges for the flying parts. */
   get bodyGeometry(): DamageGeometry | null {
@@ -696,6 +718,7 @@ export class Car {
   /** Draws the undamaged body (the damage setting went off). */
   restoreBody(): void {
     const shape = this.model.bodyShape;
+    this.pendingBits = -1; // a begun redraw is dropped (the deformer finishes it before its next run)
     if (!shape || this.drawnBits === 0) return;
     shape.restore();
     this.model.surface?.set(null, false);
@@ -714,6 +737,7 @@ export class Car {
     return this.model.surface?.lamps ?? null;
   }
   private drawnBits = 0;
+  private pendingBits = -1; // the levels a begun redraw is working towards, -1 = none
   private readonly drawLevels: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
 
   /** Debug: sets one body zone to `level` 0..7 (a replica changes what it shows; the server's next snapshot replaces it). */
