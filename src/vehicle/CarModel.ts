@@ -15,6 +15,8 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 import { CarPaintPlugin } from "./CarPaintPlugin";
 import { buildBody, makeCtx } from "./carBody/body";
+import { buildDamageMeshes } from "./carBody/damageBuild";
+import type { DamageGeometry, DamageMode } from "./carBody/damageBuild";
 import { buildDetails } from "./carBody/details";
 import { merge } from "./carBody/geom";
 import { NO_BUMPERS, buildBumperMounts } from "./carBody/bumpers";
@@ -40,6 +42,8 @@ export interface WheelParts {
 
 export interface CarModel {
   meshes: Mesh[];
+  /** The body's damage geometry (part ranges, rest buffers, inner structure); null unless built with `damage`. */
+  damageGeometry: DamageGeometry | null;
   nodes: TransformNode[];
   wheels: WheelParts[];
   materials: PBRMaterial[];
@@ -99,6 +103,12 @@ export interface CarModelOptions {
   weapons?: boolean;
   /** Start with the far (reduced) weapon models. */
   weaponsFar?: boolean;
+  /**
+   * Damage geometry of the static body (carBody/damageBuild.ts): "off" (default; the sim, the server and the garage) builds
+   * exactly the meshes of an undamaged car; "base" adds panels, part ranges and collapsed inner structure; "dense" also
+   * splits the paint triangles.
+   */
+  damage?: "off" | DamageMode;
 }
 
 export function buildCarModel(
@@ -212,10 +222,11 @@ export function buildCarModel(
   const meshes: Mesh[] = [];
   const sx = c.width / profile.nomWidth;
   const sz = c.length / profile.nomLength;
-  const finishStatic = (m: Mesh | null, mat: PBRMaterial, small = false): void => {
+  const finishStatic = (m: Mesh | null, mat: PBRMaterial, small = false, baked = false): void => {
     if (!m) return;
     // the shell is built for the profile's nominal size; arches and wheels already follow the spec
-    if (Math.abs(sx - 1) > 1e-3 || Math.abs(sz - 1) > 1e-3) m.bakeTransformIntoVertices(Matrix.Scaling(sx, 1, sz));
+    if (!baked && (Math.abs(sx - 1) > 1e-3 || Math.abs(sz - 1) > 1e-3))
+      m.bakeTransformIntoVertices(Matrix.Scaling(sx, 1, sz));
     m.material = mat;
     m.parent = root;
     m.isPickable = false;
@@ -227,13 +238,23 @@ export function buildCarModel(
   const ctx = makeCtx(c, profile);
   const body = buildBody(scene, n, ctx);
   const det = buildDetails(scene, n, ctx);
-  finishStatic(merge(`${n}_paintMesh`, [...body.paint, ...det.paint]), paint);
-  finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass, true);
-  finishStatic(merge(`${n}_trimMesh`, [...body.trim, ...det.trim]), trim);
-  finishStatic(merge(`${n}_metalMesh`, det.metal), metal, true);
-  finishStatic(merge(`${n}_lensMesh`, det.lens), tailLens, true);
-  finishStatic(merge(`${n}_headMesh`, det.head), head, true);
-  finishStatic(merge(`${n}_tailMesh`, det.tail), tail, true);
+  let damageGeometry: DamageGeometry | null = null;
+  const damageMode = options.damage ?? "off";
+  if (damageMode === "off") {
+    finishStatic(merge(`${n}_paintMesh`, [...body.paint, ...det.paint]), paint);
+    finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass, true);
+    finishStatic(merge(`${n}_trimMesh`, [...body.trim, ...det.trim]), trim);
+    finishStatic(merge(`${n}_metalMesh`, det.metal), metal, true);
+    finishStatic(merge(`${n}_lensMesh`, det.lens), tailLens, true);
+    finishStatic(merge(`${n}_headMesh`, det.head), head, true);
+    finishStatic(merge(`${n}_tailMesh`, det.tail), tail, true);
+  } else {
+    const built = buildDamageMeshes(scene, n, ctx, body, det, damageMode, sx, sz);
+    damageGeometry = built.data;
+    const mats = { paint, glass, trim, metal, lens: tailLens, head, tail };
+    const small = { paint: false, glass: true, trim: false, metal: true, lens: true, head: true, tail: true };
+    for (const d of built.data.meshes) finishStatic(d.mesh, mats[d.key], small[d.key], true);
+  }
 
   // ---------------------------------------------------------------- wheels
   // tyre + rim spin; the brake disc and caliper hang on the steer pivot (they steer but do not spin)
@@ -378,6 +399,7 @@ export function buildCarModel(
   };
   return {
     meshes,
+    damageGeometry,
     nodes,
     wheels,
     materials,
