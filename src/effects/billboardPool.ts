@@ -11,6 +11,7 @@ export const SHAPE_GLOW = 1;
 export const SHAPE_PUFF = 2;
 export const SHAPE_CHIP = 3;
 export const SHAPE_FLAME = 4;
+export const SHAPE_HALO = 5;
 
 export class BillboardPool {
   readonly mesh: Mesh;

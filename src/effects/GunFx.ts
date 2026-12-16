@@ -11,7 +11,15 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
 import { TUNING } from "../config/tuning";
 import type { Car } from "../vehicle/Car";
-import { BillboardPool, SHAPE_CHIP, SHAPE_FLAME, SHAPE_GLOW, SHAPE_PUFF, SHAPE_STREAK } from "./billboardPool";
+import {
+  BillboardPool,
+  SHAPE_CHIP,
+  SHAPE_FLAME,
+  SHAPE_HALO,
+  SHAPE_GLOW,
+  SHAPE_PUFF,
+  SHAPE_STREAK,
+} from "./billboardPool";
 import { createBillboardMaterial } from "./billboardShader";
 import {
   CAR_SPREAD,
@@ -548,17 +556,30 @@ export class GunFx {
         M.x + D.x * 0.1,
         M.y + D.y * 0.1,
         M.z + D.z * 0.1,
-        sh.haloSize * (1 - 0.25 * k),
+        sh.haloSize * 1.9 * (1 - 0.25 * k),
         0,
         0,
         0,
-        SHAPE_GLOW,
+        SHAPE_HALO,
         col[0] * 0.45,
         col[1] * 0.45,
         col[2] * 0.45,
         a * 0.6,
       );
-      ap.push(M.x + D.x * 0.05, M.y + D.y * 0.05, M.z + D.z * 0.05, sh.coreSize, 0, 0, 0, SHAPE_GLOW, 4.4, 4.0, 3.0, a);
+      ap.push(
+        M.x + D.x * 0.05,
+        M.y + D.y * 0.05,
+        M.z + D.z * 0.05,
+        sh.coreSize * 1.7,
+        0,
+        0,
+        0,
+        SHAPE_HALO,
+        5.5,
+        4.9,
+        3.6,
+        a * a,
+      );
       let L = sh.tongueLen * (1 - 0.3 * k);
       let w = sh.tongueW;
       let c = (L + w) * 0.5;
@@ -575,6 +596,7 @@ export class GunFx {
         col[1],
         col[2],
         a,
+        sh.roll[0]!,
       );
       for (let i = 0; i < sh.petals; i++) {
         const t = sh.tilt[i]!;
@@ -600,7 +622,8 @@ export class GunFx {
           col[0] * 0.85,
           col[1] * 0.8,
           col[2] * 0.8,
-          a * 0.9,
+          a * 0.7,
+          sh.roll[i]!,
         );
       }
       p.age += dt;

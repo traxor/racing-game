@@ -4,7 +4,8 @@
 //   world1 = (ax, ay, az, shape)         streak axis * length (zero = camera-facing round sprite); shape below
 //   world2 = (r, g, b, alpha)            colour (HDR: not clamped) and opacity
 //   world3 = (seed, 0, 0, 0)
-// shape: 0 soft capsule streak with a hot core, 1 soft round glow, 2 noisy dust puff, 3 crisper dark chip, 4 muzzle flame
+// shape: 5 = wide halo that falls to nothing with no visible rim (muzzle flash); 4 = ragged tapered flame;
+//        0 soft capsule streak with a hot core, 1 soft round glow, 2 noisy dust puff, 3 crisper dark chip, 4 muzzle flame
 // (a tongue that starts blunt at the tail end of the axis, narrows to a point and fades; hot white at its root).
 // The vertex shader expands the quad (a streak: long axis along the axis, width facing the camera; else the camera's
 // right / up) from the view matrix alone, so the CPU needs no camera. Depth test on, depth write off, no fog or light.
@@ -97,12 +98,16 @@ void main(void) {
     col *= 0.8 + 0.4 * n;
   } else if (shape < 3.5) {
     a = 1.0 - smoothstep(0.5, 0.85, d);
-  } else {
+  } else if (shape < 4.5) {
     float s = clamp(vUV.x * 0.5 + 0.5, 0.0, 1.0);
     float tp = 1.0 - s;
-    float dd = abs(vUV.y) / (0.12 + 0.88 * pow(tp, 0.75));
-    a = exp(-dd * dd * 3.2) * (1.0 - smoothstep(0.8, 1.0, dd)) * smoothstep(0.0, 0.18, s) * pow(tp, 0.6);
+    float n = vnoise(vec2(s * 5.0 + vP.w * 13.0, vUV.y * 2.2 + vP.w * 7.0));
+    float dd = abs(vUV.y) / (0.3 + 0.7 * sqrt(tp)) * (1.0 + (n - 0.5) * 0.9 * s);
+    a = exp(-dd * dd * 4.0) * (1.0 - smoothstep(0.55, 1.0, dd)) * smoothstep(0.0, 0.18, s) * pow(tp, 1.3) * (1.0 - 0.6 * n * s);
     col = col * (0.55 + 0.9 * tp) + vec3(1.1, 0.95, 0.7) * exp(-s * 6.0) * 0.6;
+  } else {
+    float h = max(1.0 - d, 0.0);
+    a = h * h * h;
   }
   a *= vColor.a;
   if (a < 0.004) discard;
@@ -189,12 +194,16 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
     col = col * (0.8 + 0.4 * n);
   } else if (shape < 3.5) {
     a = 1.0 - smoothstep(0.5, 0.85, d);
-  } else {
+  } else if (shape < 4.5) {
     let s = clamp(input.vUV.x * 0.5 + 0.5, 0.0, 1.0);
     let tp = 1.0 - s;
-    let dd = abs(input.vUV.y) / (0.12 + 0.88 * pow(tp, 0.75));
-    a = exp(-dd * dd * 3.2) * (1.0 - smoothstep(0.8, 1.0, dd)) * smoothstep(0.0, 0.18, s) * pow(tp, 0.6);
+    let n = vnoise(vec2f(s * 5.0 + input.vP.w * 13.0, input.vUV.y * 2.2 + input.vP.w * 7.0));
+    let dd = abs(input.vUV.y) / (0.3 + 0.7 * sqrt(tp)) * (1.0 + (n - 0.5) * 0.9 * s);
+    a = exp(-dd * dd * 4.0) * (1.0 - smoothstep(0.55, 1.0, dd)) * smoothstep(0.0, 0.18, s) * pow(tp, 1.3) * (1.0 - 0.6 * n * s);
     col = col * (0.55 + 0.9 * tp) + vec3f(1.1, 0.95, 0.7) * exp(-s * 6.0) * 0.6;
+  } else {
+    let h = max(1.0 - d, 0.0);
+    a = h * h * h;
   }
   a = a * input.vColor.a;
   if (a < 0.004) { discard; }

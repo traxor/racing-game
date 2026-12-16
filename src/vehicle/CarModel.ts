@@ -91,6 +91,9 @@ function put<T extends object, K extends keyof T>(o: T, k: K, val: T[K]): void {
 /** Mesh.metadata flag: the mesh is too small to be worth a shadow-map draw (Environment.addShadowCasters skips it). */
 export const NO_SHADOW_CASTER = { noShadowCaster: true } as const;
 
+/** Ambient / reflection gain of the mounted weapons at night (they would be nearly black; their colours stay true). */
+const WEAPON_NIGHT_ENV = 5;
+
 export interface CarModelOptions {
   /** Build the weapon mounts (default true: the garage showroom never shows any). */
   weapons?: boolean;
@@ -187,6 +190,7 @@ export function buildCarModel(
   if (weaponMat) materials.push(weaponMat);
   let tailGlow = v.tailIdle;
   let night = false;
+  let weaponEnv = 1;
   const setBraking = (on: boolean, dt = 1): void => {
     const target = night ? (on ? v.tailBrake * 1.3 : v.tailIdle * 1.7) : on ? v.tailBrake : v.tailIdle;
     tailGlow += (target - tailGlow) * Math.min(1, dt * v.tailFade);
@@ -198,8 +202,10 @@ export function buildCarModel(
     head.emissiveColor.set(1, 0.95, 0.8).scaleInPlace(v.headEmissive * (on ? 5 : 1));
     // night: the mounted weapons are lifted out of the dark (a faint cool self-light plus more ambient / reflection)
     if (weaponMat) {
-      weaponMat.emissiveColor.set(on ? 0.05 : 0, on ? 0.055 : 0, on ? 0.065 : 0);
-      weaponMat.environmentIntensity = on ? 2.2 : 1;
+      // (the self-light is not tinted by the vertex colours: more of it turns the black parts milky)
+      weaponMat.emissiveColor.set(on ? 0.006 : 0, on ? 0.007 : 0, on ? 0.009 : 0);
+      weaponEnv = on ? WEAPON_NIGHT_ENV : 1;
+      put(weaponMat, "environmentIntensity", weaponEnv * (1 - TUNNEL_CAR.env * dark));
     }
   };
 
@@ -311,7 +317,8 @@ export function buildCarModel(
     applyEnv();
     for (const m of materials) {
       put(m, "directIntensity", 1 - TUNNEL_CAR.direct * dark);
-      if (m !== paint && m !== glass) put(m, "environmentIntensity", 1 - TUNNEL_CAR.env * dark);
+      if (m !== paint && m !== glass)
+        put(m, "environmentIntensity", (m === weaponMat ? weaponEnv : 1) * (1 - TUNNEL_CAR.env * dark));
     }
     syncAlts();
   };

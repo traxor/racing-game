@@ -166,7 +166,7 @@ export function rollPulse(rnd: () => number, out: PulseShape): PulseShape {
   out.coreSize = 0.2 + rnd() * 0.14;
   out.haloSize = 0.5 + rnd() * 0.3;
   out.tongueLen = 0.55 + rnd() * 0.5;
-  out.tongueW = 0.12 + rnd() * 0.08;
+  out.tongueW = 0.18 + rnd() * 0.1;
   out.bright = 0.75 + rnd() * 0.5;
   out.petals = 2 + Math.floor(rnd() * 3);
   const base = rnd() * Math.PI * 2;
@@ -174,7 +174,7 @@ export function rollPulse(rnd: () => number, out: PulseShape): PulseShape {
     out.roll[i] = base + (i / out.petals) * Math.PI * 2 + (rnd() - 0.5) * 0.9;
     out.tilt[i] = 0.5 + rnd() * 0.55;
     out.len[i] = 0.22 + rnd() * 0.3;
-    out.wid[i] = 0.07 + rnd() * 0.05;
+    out.wid[i] = 0.12 + rnd() * 0.08;
   }
   return out;
 }
