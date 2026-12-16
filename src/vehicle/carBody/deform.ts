@@ -21,7 +21,7 @@
 //    front wheels included), and folds fade out near glass so that paint never rises into a pane.
 import { TUNING } from "../../config/tuning";
 import { mulberry32 } from "../../core/rng";
-import { buildFoldModel } from "./foldModel";
+import { buildFoldModel, recallFoldModel } from "./foldModel";
 import { BODY_LEVEL_MAX, BODY_ZONE_COUNT } from "../bodyDamage";
 import type { CarSpec } from "../CarClass";
 import type { DamageGeometry, DamageMeshData } from "./damageBuild";
@@ -100,7 +100,7 @@ function hashString(s: string): number {
 }
 
 interface MeshStatic {
-  data: DamageMeshData;
+  data: Omit<DamageMeshData, "mesh">;
   sec: Uint8Array;
   secF: Float32Array;
   roofW: Float32Array;
@@ -117,8 +117,6 @@ interface MeshStatic {
   probe: Float32Array;
   part: Int16Array;
   groups: number;
-  memoStamp: Int32Array;
-  memo: Float32Array;
   base: Float32Array;
   centre: Float32Array;
 }
@@ -128,10 +126,12 @@ const GLASS_IDS: readonly RangeId[] = ["glassL", "glassR", "windscreen", "rearSc
 
 // ------------------------------------------------------------------------------------------------------ prepare
 
-export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: DeformOut[]): Deformer {
+/** Everything about a car of one class and mode that no single car changes (built once, never written to by `apply`). */
+function buildPrep(geo: DamageGeometry, dims: DeformDims) {
   const T = TUNING.damage.body.deform;
   const meshes = geo.meshes;
-  const model = buildFoldModel(meshes, dims.classId, geo.mode);
+  const paintRest = meshes.find((m) => m.key === "paint")!.rest;
+  const model = recallFoldModel(paintRest) ?? buildFoldModel(meshes, dims.classId, geo.mode);
   const zones = model.zones;
   const boundsOf = (id: RangeId): Bounds | null => {
     let out: Bounds | null = null;
@@ -225,7 +225,16 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
         sec[v] = stt.sec;
         secF[v] = stt.f;
         roofW[v] = stt.roofW;
-        zmask[v] = (1 << stt.sec) | (stt.f > 0 ? 1 << ((stt.sec + 1) % 8) : 0) | (stt.roofW > 0 ? 256 : 0);
+        // the zones that can move the vertex: its sectors, and only where the zone's crush length reaches
+        let zm = stt.roofW > 0 ? 256 : 0;
+        for (let j = 0; j < 2; j++) {
+          const k = j === 0 ? stt.sec : (stt.sec + 1) % 8;
+          if (j === 1 && !(stt.f > 0)) break;
+          const Zk = zones[k]!;
+          const dd = Zk.extent - (x * Zk.ux + z * Zk.uz);
+          if (dd < Zk.Lc + 0.03 && (!Zk.side || (z > Zk.zA - 0.02 && z < Zk.zB + 0.02))) zm |= 1 << k;
+        }
+        zmask[v] = zm;
         const g = data.weld[v]!;
         if (guardOf[g]! < 0) guardOf[g] = isGlass ? 0 : model.guardAt(x, y, z);
         guard[v] = guardOf[g]!;
@@ -278,7 +287,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       }
     }
     return {
-      data,
+      data: { ...data, mesh: undefined as never },
       sec,
       secF,
       roofW,
@@ -290,8 +299,6 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       probe,
       part,
       groups,
-      memoStamp: new Int32Array(groups),
-      memo: new Float32Array(groups * 3),
       base,
       centre,
     };
@@ -357,12 +364,275 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
     lightIdx[RANGE_INDEX.get(id)!] = i;
     for (let k = 0; k < 3; k++) lightC[i * 3 + k] = (b.min[k]! + b.max[k]!) / 2;
   });
-  const lightF = new Float64Array(LIGHTS.length * 3);
-  const lightR = new Float64Array(LIGHTS.length * 9);
   const SHEETS: RangeId[] = ["sheetSideL", "sheetSideR", "sheetWindscreen", "sheetRear"];
   const sheetOff = new Uint8Array(RANGE_IDS.length);
   for (const id of SHEETS) sheetOff[RANGE_INDEX.get(id)!] = 1;
 
+  // ---- window sheets: paint must never lie in front of an uncovered sheet's interior
+  const paintIdx = meshes.indexOf(meshes.find((m) => m.key === "paint")!);
+  interface SheetInfo {
+    ri: number;
+    mesh: number;
+    /** vertex triples of the sheet's triangles, and +1 / -1: which side of each faces out */
+    tris: Int32Array;
+    sg: Float32Array;
+    cand: Int32Array;
+    /** paint triangles (vertex triples) whose box overlaps the sheet's */
+    ptris: Int32Array;
+  }
+  const sheets: SheetInfo[] = [];
+  const pw = st[paintIdx]!.data.weld;
+  const pgroups = (pw.reduce((a, b) => (b > a ? b : a), -1) as number) + 1;
+  const gStart = new Int32Array(pgroups + 1);
+  for (let v = 0; v < pw.length; v++) gStart[pw[v]! + 1]!++;
+  for (let g = 0; g < pgroups; g++) gStart[g + 1] = gStart[g + 1]! + gStart[g]!;
+  const gList = new Int32Array(pw.length);
+  {
+    const fill = gStart.slice(0, pgroups);
+    for (let v = 0; v < pw.length; v++) gList[fill[pw[v]!]!++] = v;
+  }
+  for (const id of SHEETS) {
+    const ri = RANGE_INDEX.get(id)!;
+    let mi = -1;
+    let rg: { start: number; count: number } | null = null;
+    st.forEach((q, m) => {
+      const r = q.data.ranges.find((e) => e.id === id);
+      if (r) {
+        mi = m;
+        rg = r;
+      }
+    });
+    if (mi < 0 || !rg) continue;
+    const r0 = rg as { start: number; count: number };
+    const d = st[mi]!.data;
+    const tl: number[] = [];
+    const sgl: number[] = [];
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (let v = r0.start; v < r0.start + r0.count; v++)
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k]!, d.rest[v * 3 + k]!);
+        hi[k] = Math.max(hi[k]!, d.rest[v * 3 + k]!);
+      }
+    for (let t = 0; t < d.indices.length; t += 3) {
+      const a = d.indices[t]!;
+      if (a < r0.start || a >= r0.start + r0.count) continue;
+      const b = d.indices[t + 1]!;
+      const c = d.indices[t + 2]!;
+      const ux = d.rest[b * 3]! - d.rest[a * 3]!;
+      const uy = d.rest[b * 3 + 1]! - d.rest[a * 3 + 1]!;
+      const uz = d.rest[b * 3 + 2]! - d.rest[a * 3 + 2]!;
+      const wx = d.rest[c * 3]! - d.rest[a * 3]!;
+      const wy = d.rest[c * 3 + 1]! - d.rest[a * 3 + 1]!;
+      const wz = d.rest[c * 3 + 2]! - d.rest[a * 3 + 2]!;
+      const nx = uy * wz - uz * wy;
+      const ny = uz * wx - ux * wz;
+      const nz = ux * wy - uy * wx;
+      const cx = (d.rest[a * 3]! + d.rest[b * 3]! + d.rest[c * 3]!) / 3;
+      const cy = (d.rest[a * 3 + 1]! + d.rest[b * 3 + 1]! + d.rest[c * 3 + 1]!) / 3 - 0.5;
+      const cz = (d.rest[a * 3 + 2]! + d.rest[b * 3 + 2]! + d.rest[c * 3 + 2]!) / 3;
+      tl.push(a, b, c);
+      sgl.push(nx * cx + ny * cy + nz * cz >= 0 ? 1 : -1);
+    }
+    const pd = st[paintIdx]!.data;
+    const cand: number[] = [];
+    for (let v = 0; v < pd.rest.length / 3; v++) {
+      let inside = true;
+      for (let k = 0; k < 3; k++)
+        if (pd.rest[v * 3 + k]! < lo[k]! - 0.35 || pd.rest[v * 3 + k]! > hi[k]! + 0.35) inside = false;
+      if (inside) cand.push(v);
+    }
+    const ptl: number[] = [];
+    for (let t = 0; t < pd.indices.length; t += 3) {
+      let over = true;
+      for (let k = 0; k < 3; k++) {
+        let mn = Infinity;
+        let mx = -Infinity;
+        for (let j = 0; j < 3; j++) {
+          const q = pd.rest[pd.indices[t + j]! * 3 + k]!;
+          if (q < mn) mn = q;
+          if (q > mx) mx = q;
+        }
+        if (mx < lo[k]! - 0.05 || mn > hi[k]! + 0.05) over = false;
+      }
+      if (!over) continue;
+      let longest = 0;
+      for (let j = 0; j < 3; j++) {
+        const a = pd.indices[t + j]! * 3;
+        const b = pd.indices[t + ((j + 1) % 3)]! * 3;
+        longest = Math.max(
+          longest,
+          Math.hypot(pd.rest[a]! - pd.rest[b]!, pd.rest[a + 1]! - pd.rest[b + 1]!, pd.rest[a + 2]! - pd.rest[b + 2]!),
+        );
+      }
+      if (longest > 0.18) ptl.push(pd.indices[t]!, pd.indices[t + 1]!, pd.indices[t + 2]!);
+    }
+    sheets.push({
+      ri,
+      mesh: mi,
+      tris: Int32Array.from(tl),
+      sg: Float32Array.from(sgl),
+      cand: Int32Array.from(cand),
+      ptris: Int32Array.from(ptl),
+    });
+  }
+
+  // ---- lights: samples on the front face and the paint triangles round them (to clear the metal after the field)
+  interface LightInfo {
+    li: number;
+    /** ranges of the light in every mesh: [mesh, start, count] */
+    ranges: [number, number, number][];
+    samples: [number, number][];
+    nx: number;
+    ny: number;
+    nz: number;
+    tris: Int32Array;
+    zbits: number;
+  }
+  const lightInfos: LightInfo[] = [];
+  LIGHTS.forEach((id, li) => {
+    const ranges: [number, number, number][] = [];
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    st.forEach((q, m) => {
+      const r = q.data.ranges.find((e) => e.id === id);
+      if (!r) return;
+      ranges.push([m, r.start, r.count]);
+      for (let v = r.start; v < r.start + r.count; v++) {
+        nx += q.data.restNormals[v * 3]!;
+        ny += q.data.restNormals[v * 3 + 1]!;
+        nz += q.data.restNormals[v * 3 + 2]!;
+      }
+    });
+    if (ranges.length === 0) return;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    nx /= nl;
+    ny /= nl;
+    nz /= nl;
+    const samples: [number, number][] = [];
+    for (const [m, start, count] of ranges) {
+      const q = st[m]!.data;
+      const step = Math.max(1, Math.floor(count / 12));
+      for (let v = start; v < start + count; v += step) {
+        const dot = q.restNormals[v * 3]! * nx + q.restNormals[v * 3 + 1]! * ny + q.restNormals[v * 3 + 2]! * nz;
+        if (dot > 0.6) samples.push([m, v]);
+      }
+    }
+    const pd = st[paintIdx]!.data;
+    const tl: number[] = [];
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (const [m, start, count] of ranges) {
+      const q = st[m]!.data;
+      for (let v = start; v < start + count; v++)
+        for (let k = 0; k < 3; k++) {
+          lo[k] = Math.min(lo[k]!, q.rest[v * 3 + k]!);
+          hi[k] = Math.max(hi[k]!, q.rest[v * 3 + k]!);
+        }
+    }
+    for (let t = 0; t < pd.indices.length; t += 3) {
+      for (let k = 0; k < 3; k++) {
+        const v = pd.indices[t + k]!;
+        let inside = true;
+        for (let e = 0; e < 3; e++)
+          if (pd.rest[v * 3 + e]! < lo[e]! - 0.15 || pd.rest[v * 3 + e]! > hi[e]! + 0.15) inside = false;
+        if (inside) {
+          tl.push(pd.indices[t]!, pd.indices[t + 1]!, pd.indices[t + 2]!);
+          break;
+        }
+      }
+    }
+    const sv = { sec: 0, f: 0, roofW: 0 };
+    model.statics(lightC[li * 3]!, lightC[li * 3 + 1]!, lightC[li * 3 + 2]!, sv);
+    lightInfos.push({
+      li,
+      ranges,
+      samples,
+      nx,
+      ny,
+      nz,
+      tris: Int32Array.from(tl),
+      zbits: (1 << sv.sec) | (1 << ((sv.sec + 1) % 8)),
+    });
+  });
+
+  return {
+    T,
+    model,
+    zones,
+    st,
+    poses,
+    hangAngle,
+    insideTyres,
+    LIGHTS,
+    lightIdx,
+    lightC,
+    sheets,
+    lightInfos,
+    paintIdx,
+    sheetOff,
+    pw,
+    gStart,
+    gList,
+  };
+}
+
+type Prep = ReturnType<typeof buildPrep>;
+const PREPS = new Map<Float32Array, { key: string; prep: Prep }>();
+
+/** Drops the shared per-class data (tests, tools). */
+export function clearDeformCache(): void {
+  PREPS.clear();
+}
+
+export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: DeformOut[]): Deformer {
+  const rest = geo.meshes.find((m) => m.key === "paint")!.rest;
+  const key = JSON.stringify(dims);
+  let hit = PREPS.get(rest);
+  if (!hit || hit.key !== key) {
+    hit = { key, prep: buildPrep(geo, dims) };
+    PREPS.set(rest, hit);
+  }
+  const {
+    T,
+    model,
+    zones,
+    st,
+    poses,
+    hangAngle,
+    insideTyres,
+    LIGHTS,
+    lightIdx,
+    lightC,
+    sheets,
+    lightInfos,
+    paintIdx,
+    sheetOff,
+    pw,
+    gStart,
+    gList,
+  } = hit.prep;
+  void T;
+  // per-car scratch (apply writes it)
+  const prest = st[paintIdx]!.data.rest;
+  /** moves a paint vertex k behind a sheet, never past the body's push cap from its rest place */
+  const sink = (pos: Float32Array, v: number, k: number, nx: number, ny: number, nz: number): void => {
+    const x = pos[v]! - k * nx;
+    const y = pos[v + 1]! - k * ny;
+    const z = pos[v + 2]! - k * nz;
+    const dx = x - prest[v]!;
+    const dy = y - prest[v + 1]!;
+    const dz = z - prest[v + 2]!;
+    if (dx * dx + dy * dy + dz * dz > 0.2575 * 0.2575) return;
+    pos[v] = x;
+    pos[v + 1] = y;
+    pos[v + 2] = z;
+  };
+  const lightF = new Float64Array(LIGHTS.length * 3);
+  const lightR = new Float64Array(LIGHTS.length * 9);
+  const memoStamp = st.map((q) => new Int32Array(q.groups));
+  const memo = st.map((q) => new Float32Array(q.groups * 3));
   // ---- outputs
   const out: DeformOut[] =
     outputs ??
@@ -527,8 +797,8 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
           let nz = d.restNormals[v * 3 + 2]!;
           if (live) {
             const g = d.weld[v]!;
-            if (s.memoStamp[g] !== stamp) {
-              s.memoStamp[g] = stamp;
+            if (memoStamp[m][g] !== stamp) {
+              memoStamp[m][g] = stamp;
               model.field(levelsL, x, y, z, s.sec[v]!, s.secF[v]!, s.roofW[v]!, s.guard[v]!, s.lguard[v]!, F, null);
               const fade = s.tyreFade[v]!;
               if (fade < 1) {
@@ -552,14 +822,14 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
                   F[2] = F[2]! * lo;
                 }
               }
-              s.memo[g * 3] = F[0]!;
-              s.memo[g * 3 + 1] = F[1]!;
-              s.memo[g * 3 + 2] = F[2]!;
+              memo[m][g * 3] = F[0]!;
+              memo[m][g * 3 + 1] = F[1]!;
+              memo[m][g * 3 + 2] = F[2]!;
             }
             const g3 = d.weld[v]! * 3;
-            x += s.memo[g3]!;
-            y += s.memo[g3 + 1]!;
-            z += s.memo[g3 + 2]!;
+            x += memo[m][g3]!;
+            y += memo[m][g3 + 1]!;
+            z += memo[m][g3 + 2]!;
             // the shading normal: n' ~ cof(I + G) n at the probe point, G = dF / dx
             const px = s.probe[v * 3]!;
             const py = s.probe[v * 3 + 1]!;
@@ -624,6 +894,116 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
         }
       }
     }
+
+    // ---- paint never lies in front of an uncovered window sheet: such vertices go just behind it
+    const ppos = out[paintIdx]!.positions;
+    for (const sh of sheets) {
+      if (state[sh.ri] === 0) continue;
+      const spos = out[sh.mesh]!.positions;
+      const nt = sh.tris.length / 3;
+      for (let t = 0; t < nt; t++) {
+        const a = sh.tris[t * 3]! * 3;
+        const b = sh.tris[t * 3 + 1]! * 3;
+        const c = sh.tris[t * 3 + 2]! * 3;
+        const ux = spos[b]! - spos[a]!;
+        const uy = spos[b + 1]! - spos[a + 1]!;
+        const uz = spos[b + 2]! - spos[a + 2]!;
+        const wx = spos[c]! - spos[a]!;
+        const wy = spos[c + 1]! - spos[a + 1]!;
+        const wz = spos[c + 2]! - spos[a + 2]!;
+        let nx = uy * wz - uz * wy;
+        let ny = uz * wx - ux * wz;
+        let nz = ux * wy - uy * wx;
+        const nl = Math.hypot(nx, ny, nz);
+        if (nl < 1e-9) continue;
+        const sg = sh.sg[t]! / nl;
+        nx *= sg;
+        ny *= sg;
+        nz *= sg;
+        const uu = ux * ux + uy * uy + uz * uz;
+        const uw = ux * wx + uy * wy + uz * wz;
+        const ww = wx * wx + wy * wy + wz * wz;
+        const den = uu * ww - uw * uw;
+        if (Math.abs(den) < 1e-12) continue;
+        for (let k = 0; k < sh.cand.length; k++) {
+          const v = sh.cand[k]! * 3;
+          const px = ppos[v]! - spos[a]!;
+          const py = ppos[v + 1]! - spos[a + 1]!;
+          const pz = ppos[v + 2]! - spos[a + 2]!;
+          const dd = px * nx + py * ny + pz * nz;
+          if (dd < -0.012 || dd > 0.12) continue;
+          const qx = px - dd * nx;
+          const qy = py - dd * ny;
+          const qz = pz - dd * nz;
+          const qu = qx * ux + qy * uy + qz * uz;
+          const qw = qx * wx + qy * wy + qz * wz;
+          const bu = (ww * qu - uw * qw) / den;
+          const bw = (uu * qw - uw * qu) / den;
+          const MG = -0.15;
+          if (bu < MG || bw < MG || bu + bw > 1 - MG) continue;
+          sink(ppos, v, dd + 0.012, nx, ny, nz);
+        }
+        // a long paint triangle can span the sheet with all three corners outside it: sink it too
+        for (let q = 0; q < 4; q++) {
+          const b0 = q === 0 ? 1 / 3 : q === 1 ? 0.7 : q === 2 ? 0.15 : 0.15;
+          const b1 = q === 0 ? 1 / 3 : q === 1 ? 0.15 : q === 2 ? 0.7 : 0.15;
+          const sx = spos[a]! + b0 * ux + b1 * wx;
+          const sy = spos[a + 1]! + b0 * uy + b1 * wy;
+          const sz = spos[a + 2]! + b0 * uz + b1 * wz;
+          for (let ti = 0; ti < sh.ptris.length; ti += 3) {
+            if (
+              rayHit(ppos, sh.ptris[ti]! * 3, sh.ptris[ti + 1]! * 3, sh.ptris[ti + 2]! * 3, sx, sy, sz, nx, ny, nz) <=
+              0.001
+            )
+              continue;
+            for (let j = 0; j < 3; j++) {
+              const v0 = sh.ptris[ti + j]!;
+              const v = v0 * 3;
+              const px = ppos[v]! - sx;
+              const py = ppos[v + 1]! - sy;
+              const pz = ppos[v + 2]! - sz;
+              const dd = px * nx + py * ny + pz * nz;
+              if (dd > -0.012) {
+                const g = pw[v0]!;
+                const k = dd + 0.012;
+                for (let e = gStart[g]!; e < gStart[g + 1]!; e++) {
+                  sink(ppos, gList[e]! * 3, k, nx, ny, nz);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // ---- a light is raised along its outward normal until it clears the paint under it by 4 mm (at most 3 cm)
+    for (const lt of lightInfos) {
+      if ((lt.zbits & active) === 0) continue;
+      const o9 = lt.li * 9;
+      const ox = lightR[o9]! * lt.nx + lightR[o9 + 1]! * lt.ny + lightR[o9 + 2]! * lt.nz;
+      const oy = lightR[o9 + 3]! * lt.nx + lightR[o9 + 4]! * lt.ny + lightR[o9 + 5]! * lt.nz;
+      const oz = lightR[o9 + 6]! * lt.nx + lightR[o9 + 7]! * lt.ny + lightR[o9 + 8]! * lt.nz;
+      let need = 0;
+      for (const [m, v] of lt.samples) {
+        const lp = out[m]!.positions;
+        const ln = out[m]!.normals;
+        const dx = ln[v * 3]!;
+        const dy = ln[v * 3 + 1]!;
+        const dz = ln[v * 3 + 2]!;
+        const t = rayDepth(ppos, lt.tris, lp[v * 3]!, lp[v * 3 + 1]!, lp[v * 3 + 2]!, dx, dy, dz);
+        if (t > need) need = t;
+      }
+      if (need <= 0) continue;
+      const k = Math.min(0.03, need + 0.004);
+      for (const [m, start, count] of lt.ranges) {
+        const lp = out[m]!.positions;
+        for (let v = start; v < start + count; v++) {
+          lp[v * 3] = lp[v * 3]! + ox * k;
+          lp[v * 3 + 1] = lp[v * 3 + 1]! + oy * k;
+          lp[v * 3 + 2] = lp[v * 3 + 2]! + oz * k;
+        }
+      }
+    }
   };
 
   return {
@@ -684,4 +1064,65 @@ function buildRot(
   for (let i = 0; i < 3; i++)
     for (let j = 0; j < 3; j++)
       m[o + i * 3 + j] = b[i * 3]! * a[j]! + b[i * 3 + 1]! * a[3 + j]! + b[i * 3 + 2]! * a[6 + j]!;
+}
+
+/** Distance along (dx, dy, dz) from the point to the triangle at pos[a], pos[b], pos[c] (offsets) within 8 cm, else 0. */
+function rayHit(
+  pos: Float32Array,
+  a: number,
+  b: number,
+  c: number,
+  px: number,
+  py: number,
+  pz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+): number {
+  const e1x = pos[b]! - pos[a]!;
+  const e1y = pos[b + 1]! - pos[a + 1]!;
+  const e1z = pos[b + 2]! - pos[a + 2]!;
+  const e2x = pos[c]! - pos[a]!;
+  const e2y = pos[c + 1]! - pos[a + 1]!;
+  const e2z = pos[c + 2]! - pos[a + 2]!;
+  const hx = dy * e2z - dz * e2y;
+  const hy = dz * e2x - dx * e2z;
+  const hz = dx * e2y - dy * e2x;
+  const det = e1x * hx + e1y * hy + e1z * hz;
+  if (Math.abs(det) < 1e-10) return 0;
+  const inv = 1 / det;
+  const sx = px - pos[a]!;
+  const sy = py - pos[a + 1]!;
+  const sz = pz - pos[a + 2]!;
+  const u = (sx * hx + sy * hy + sz * hz) * inv;
+  if (u < 0 || u > 1) return 0;
+  const qx = sy * e1z - sz * e1y;
+  const qy = sz * e1x - sx * e1z;
+  const qz = sx * e1y - sy * e1x;
+  const v = (dx * qx + dy * qy + dz * qz) * inv;
+  if (v < 0 || u + v > 1) return 0;
+  const tt = (e2x * qx + e2y * qy + e2z * qz) * inv;
+  return tt > 1e-4 && tt < 0.08 ? tt : 0;
+}
+
+/**
+ * How far in front of (px, py, pz) along (dx, dy, dz) the nearest of the triangles `tris` (vertex triples into
+ * `pos`) lies, within 8 cm; 0 when none does. A light vertex with a positive depth is behind that metal.
+ */
+export function rayDepth(
+  pos: Float32Array,
+  tris: ArrayLike<number>,
+  px: number,
+  py: number,
+  pz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+): number {
+  let best = 0;
+  for (let t = 0; t < tris.length; t += 3) {
+    const tt = rayHit(pos, tris[t]! * 3, tris[t + 1]! * 3, tris[t + 2]! * 3, px, py, pz, dx, dy, dz);
+    if (tt > best) best = tt;
+  }
+  return best;
 }

@@ -351,23 +351,46 @@ export function buildFoldModel(
       }
     }
   }
-  const nearest = (pts: Float32Array, x: number, y: number, z: number): number => {
-    let best = Infinity;
-    for (let k = 0; k < pts.length; k += 3) {
-      const dx = pts[k]! - x;
-      const dy = pts[k + 1]! - y;
-      const dz = pts[k + 2]! - z;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      if (d2 < best) best = d2;
+  /** Distance to the nearest of `pts` when it is under `reach`, else Infinity (a grid of reach-sized cells). */
+  const nearestGrid = (pts: number[], reach: number): ((x: number, y: number, z: number) => number) => {
+    const cells = new Map<number, number[]>();
+    const key = (i: number, j: number, k: number): number => (i + 512) * 1048576 + (j + 512) * 1024 + (k + 512);
+    for (let q = 0; q < pts.length; q += 3) {
+      const kk = key(Math.floor(pts[q]! / reach), Math.floor(pts[q + 1]! / reach), Math.floor(pts[q + 2]! / reach));
+      let list = cells.get(kk);
+      if (!list) {
+        list = [];
+        cells.set(kk, list);
+      }
+      list.push(pts[q]!, pts[q + 1]!, pts[q + 2]!);
     }
-    return Math.sqrt(best);
+    return (x, y, z) => {
+      const ci = Math.floor(x / reach);
+      const cj = Math.floor(y / reach);
+      const ck = Math.floor(z / reach);
+      let best = reach * reach;
+      for (let i = ci - 1; i <= ci + 1; i++)
+        for (let j = cj - 1; j <= cj + 1; j++)
+          for (let k = ck - 1; k <= ck + 1; k++) {
+            const list = cells.get(key(i, j, k));
+            if (!list) continue;
+            for (let q = 0; q < list.length; q += 3) {
+              const dx = list[q]! - x;
+              const dy = list[q + 1]! - y;
+              const dz = list[q + 2]! - z;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 < best) best = d2;
+            }
+          }
+      return best >= reach * reach ? Infinity : Math.sqrt(best);
+    };
   };
-  const glassArr = Float32Array.from(glassPts);
-  const lightArr = Float32Array.from(lightPts);
+  const glassNear = nearestGrid(glassPts, T.glassGuardM[1]!);
+  const lightNear = nearestGrid(lightPts, T.lightGuardM[1]!);
   const guardAt = (x: number, y: number, z: number): number =>
-    smooth(T.glassGuardM[0]!, T.glassGuardM[1]!, nearest(glassArr, x, y, z));
+    smooth(T.glassGuardM[0]!, T.glassGuardM[1]!, glassNear(x, y, z));
   const lightGuardAt = (x: number, y: number, z: number): number =>
-    smooth(T.lightGuardM[0]!, T.lightGuardM[1]!, nearest(lightArr, x, y, z));
+    smooth(T.lightGuardM[0]!, T.lightGuardM[1]!, lightNear(x, y, z));
 
   const roofB = boundsOf("roof")!;
   const yRoof0 = (glassSide ? glassSide.min[1]! : roofB.min[1]!) + 0.06;
@@ -660,7 +683,16 @@ export function buildFoldModel(
             dH = -1 / cr.gentle;
           }
           if (H <= 0) continue;
-          const amp = T.sideDepthM[L]! * gz * w * win;
+          // the crease fades out before the door's edges (so it never ends abruptly on the fender)
+          const z0 = Z.zA + 0.3;
+          const z1 = Z.zB - 0.3;
+          const e0 = smooth(z0, z0 + 0.3, z);
+          const e1 = 1 - smooth(z1 - 0.3, z1, z);
+          const cw = e0 * e1;
+          if (cw <= 0) continue;
+          const de0 = z > z0 && z < z0 + 0.3 ? (6 * ((z - z0) / 0.3) * (1 - (z - z0) / 0.3)) / 0.3 : 0;
+          const de1 = z > z1 - 0.3 && z < z1 ? (-6 * ((z - z1 + 0.3) / 0.3) * (1 - (z - z1 + 0.3) / 0.3)) / 0.3 : 0;
+          const amp = T.sideDepthM[L]! * gz * w * win * cw;
           add(
             F,
             G,
@@ -670,7 +702,8 @@ export function buildFoldModel(
             amp * H,
             0,
             amp * dH * cr.sigma,
-            amp * dH * cr.sigma * (-cr.m - cr.q * Math.sign(dz)),
+            amp * dH * cr.sigma * (-cr.m - cr.q * Math.sign(dz)) +
+              T.sideDepthM[L]! * gz * w * win * H * (de0 * e1 + e0 * de1),
           );
         }
         continue;
@@ -800,7 +833,7 @@ export function buildFoldModel(
             out.push({
               ...p,
               region: (x, _y, z) =>
-                x * sgn > 0.2 && z > Z.zA + 0.3 && z < Z.zB - 0.3 && Z.extent - x * Z.ux < Z.Lc * 1.2,
+                x * sgn > 0.2 && z > Z.zA + 0.45 && z < Z.zB - 0.45 && Z.extent - x * Z.ux < Z.Lc * 1.2,
             });
           }
         });
@@ -852,3 +885,10 @@ export function buildFoldModel(
     edgeOfRoof: edgeRoof,
   };
 }
+
+/** The final fold model of a geometry, by its paint's rest array (shared by every car of a class and mode). */
+const MODELS = new WeakMap<object, FoldModel>();
+export const rememberFoldModel = (key: object, model: FoldModel): void => {
+  MODELS.set(key, model);
+};
+export const recallFoldModel = (key: object): FoldModel | undefined => MODELS.get(key);
