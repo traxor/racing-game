@@ -305,7 +305,6 @@ export class MenuUi {
     const showroom = this.lobbyShowroom as MenuUi["lobbyShowroom"]; // set by the setup screens above
     if (!this.fixture && state.kind === "menu" && state.screen === "garage") {
       const g = this.garageDraft ?? { classId: this.app.settings.carClass, color: this.app.settings.carColor };
-      bd?.frameCar?.(null);
       bd?.showCar?.(g.classId, g.color);
       this.app.audio?.garage(g.classId);
     } else if (showroom) {
@@ -325,6 +324,7 @@ export class MenuUi {
     this.updateTier();
     (this.setup as SetupHandle | null)?.mounted();
     if (showroom) this.frameShowroom();
+    else this.frameGarage();
     if (!this.visible) {
       this.padNav.reset();
       return;
@@ -342,6 +342,14 @@ export class MenuUi {
     if (chatCaret && target?.classList.contains("rs-chat-input"))
       (this.setup as SetupHandle | null)?.restoreChatCaret();
     if (scrolls && key === prevKey) this.writeScrolls(scrolls);
+  }
+
+  /** The garage screen: the car fits between the two panels. */
+  private frameGarage(): void {
+    const r = this.root.querySelector<HTMLElement>(".garage-stage")?.getBoundingClientRect();
+    const w = window.innerWidth;
+    if (r && r.width > 0 && w > 0)
+      this.app.menuBackdrop?.frameCar?.({ centerX: (r.left + r.width / 2) / w, width: r.width / w });
   }
 
   /** The setup screens: tells the backdrop where the centre column is, so the turntable car sits in it. */
@@ -378,6 +386,7 @@ export class MenuUi {
   private readonly onResize = (): void => {
     this.updateTier();
     if (this.lobbyShowroom && this.setup) this.frameShowroom();
+    else this.frameGarage();
   };
 
   private static readonly SCROLL_SELECTORS = [".panel--scroll", ".garage-side", ".results-tables"];

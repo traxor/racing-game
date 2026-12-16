@@ -37,7 +37,11 @@ export interface Environment {
   addShadowCasters(meshes: AbstractMesh[]): void;
   /** Moves the sun light (direction it travels, colour, intensity): the time-of-day sweep (effects/timeOfDay.ts). No material or
    *  post-process changes, so nothing recompiles; the sky image and the sun sprite stay. Not used on night maps. */
-  setSun(direction: readonly [number, number, number], color: readonly [number, number, number], intensity: number): void;
+  setSun(
+    direction: readonly [number, number, number],
+    color: readonly [number, number, number],
+    intensity: number,
+  ): void;
   /** Rebuilds the shadow generator at another quality (live settings change): the old one is disposed, every
    *  caster added so far is re-added, `shadows` / `shadowCasterRange` are updated. Callers holding the old
    *  generator (scenery) must release it first and re-bind the new one. */
@@ -68,11 +72,11 @@ export interface Environment {
 
 /**
  * A second texture object over another cube's GPU texture (no copy, no reload) with its own coordinates mode; its
- * rotation follows the source's (HDRCubeTexture.rotationY). It is shared by every car, and a car disposes its
+ * rotation follows the source's (HDRCubeTexture.rotationY). Used for every sky, the procedural probe's cube too. It is shared by every car, and a car disposes its
  * materials with their textures (`root.dispose(false, true)`), so dispose() only acts for the owner (`destroy()`) or
  * when the whole scene is torn down; otherwise one disposed car would blank the reflections of every other car.
  */
-class CubeView extends BaseTexture {
+export class CubeView extends BaseTexture {
   private owned = false;
   constructor(
     private readonly source: BaseTexture,
@@ -455,7 +459,7 @@ export function createEnvironment(
   let hdr: (BaseTexture & { rotationY: number }) | null = null;
   let skybox: Mesh | null = null;
   let skyboxMat: PBRMaterial | null = null;
-  let hdrView: CubeView | null = null;
+  let envView: CubeView | null = null;
 
   const useEnv = (tex: BaseTexture, src: "file" | "procedural"): void => {
     envTexture = tex;
@@ -590,9 +594,10 @@ export function createEnvironment(
     envSource: () => source,
     reflectionEnv(): BaseTexture | null {
       if (disposed || !envTexture) return null;
-      if (envTexture !== hdr) return envTexture; // .env file / procedural probe: already a cube lookup
-      hdrView ??= new CubeView(hdr, scene, Texture.CUBIC_MODE);
-      return hdrView;
+      // Never the environment itself: a disposed car takes its textures along, and a scene whose environment is gone
+      // throws in every frame (black screen). Only the HDR is in skybox mode; the others are already a cube lookup.
+      envView ??= new CubeView(envTexture, scene, envTexture === hdr ? Texture.CUBIC_MODE : envTexture.coordinatesMode);
+      return envView;
     },
     async bakeEnvironment(): Promise<ArrayBuffer | null> {
       if (source !== "procedural" || !envTexture) return null;
@@ -633,8 +638,8 @@ export function createEnvironment(
       if (envTexture && scene.environmentTexture === envTexture) scene.environmentTexture = null;
       skybox?.dispose();
       skyboxMat?.dispose(false, false);
-      hdrView?.destroy();
-      hdrView = null;
+      envView?.destroy();
+      envView = null;
       if (hdr) {
         if (scene.environmentTexture === hdr) scene.environmentTexture = null;
         hdr.dispose();

@@ -36,10 +36,9 @@ export function runSync<T>(gen: Sliced<T>): T {
 
 let channel: { port: MessagePort; waiting: (() => void)[] } | null = null;
 
-/** Yields the main thread: `scheduler.yield()`, else a MessageChannel message (no 4 ms timer clamp), else setTimeout(0). */
-export function yieldToMain(): Promise<void> {
-  const g = globalThis as { scheduler?: { yield?: () => Promise<void> }; document?: unknown };
-  if (g.scheduler && typeof g.scheduler.yield === "function") return g.scheduler.yield();
+/** A MessageChannel message (no 4 ms timer clamp), else setTimeout(0) outside a page. */
+function yieldViaChannel(): Promise<void> {
+  const g = globalThis as { document?: unknown };
   // a MessageChannel keeps a Node process alive: only use it in a page
   if (typeof MessageChannel !== "undefined" && typeof g.document !== "undefined") {
     if (!channel) {
@@ -57,6 +56,23 @@ export function yieldToMain(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+/** Yields the main thread: `scheduler.yield()`, else a MessageChannel message, else setTimeout(0). */
+export function yieldToMain(): Promise<void> {
+  const g = globalThis as { scheduler?: { yield?: () => Promise<void> } };
+  if (g.scheduler && typeof g.scheduler.yield === "function") return g.scheduler.yield();
+  return yieldViaChannel();
+}
+
+/**
+ * Like `yieldToMain` but never `scheduler.yield()`. Measured in Chrome: its continuations run before the next
+ * rendering opportunity, so a menu animating behind a sliced build painted only every ~100 ms (18 fps); a
+ * MessageChannel yield let it paint at 46 fps with about the same build throughput. Use it where a visible
+ * animation must keep running during a build (the menu backdrop).
+ */
+export function yieldToPaint(): Promise<void> {
+  return yieldViaChannel();
+}
+
 /** A per-slice time budget: `runSliced` calls `due()` after every generator step and `yield()` when it is true. */
 export class Slicer {
   private sliceStart = now();
@@ -64,7 +80,10 @@ export class Slicer {
   yields = 0;
   maxSliceMs = 0;
 
-  constructor(public budgetMs: number) {}
+  constructor(
+    public budgetMs: number,
+    private readonly yieldFn: () => Promise<void> = yieldToMain,
+  ) {}
 
   /** True once the current slice has used its budget. */
   due(): boolean {
@@ -75,7 +94,7 @@ export class Slicer {
   async yield(): Promise<void> {
     this.maxSliceMs = Math.max(this.maxSliceMs, now() - this.sliceStart);
     this.yields++;
-    await yieldToMain();
+    await this.yieldFn();
     this.sliceStart = now();
   }
 

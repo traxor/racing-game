@@ -9,12 +9,12 @@ import { decode } from "../net/protocol";
 import { CHAT_RAW_MAX } from "./chat";
 import { ITEM_IDS } from "../types";
 import type { ItemId } from "../types";
+import { MAX_LAPS } from "../net/protocol";
 import type { ClientMessage, NetInput } from "../net/protocol";
 import type { DebugCommand, LinkSpec } from "../sandbox/scenario";
 
 const MAX_NAME = 16;
 const MAX_INPUT_ENTRIES = 8;
-const MAX_LAPS = 5;
 
 function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
