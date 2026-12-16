@@ -47,6 +47,14 @@ import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
 import type { DamageEvent, HitKind, HitResult, HitSpec } from "./Damage";
 import {
+  BODY_BITS_PER_ZONE,
+  BODY_LEVEL_MAX,
+  BODY_LEVEL_STEP,
+  BODY_ZONE_COUNT,
+  unpackLevels,
+  validBodyBits,
+} from "./bodyDamage";
+import {
   CarHealth,
   PART_COUNT,
   PART_MAX,
@@ -567,6 +575,44 @@ export class Car {
     return this.hp.parts;
   }
 
+  /**
+   * v35 body damage as a packed integer of 10 levels (bodyDamage.ts packLevels), right in every mode: a replica (online client,
+   * spectator, own predicted car) shows what the SERVER said (`netBody`, never its own prediction); an offline car and the server
+   * read their own zones. No allocation: read it every frame.
+   */
+  get bodyDamageBits(): number {
+    return this.netBody >= 0 ? this.netBody : this.hp.bodyBits();
+  }
+
+  /** The 10 body levels (0..7, BODY_ZONES order) of `bodyDamageBits`. The array is reused: read it, do not keep it. */
+  get bodyLevels(): readonly number[] {
+    const bits = this.bodyDamageBits;
+    if (bits !== this.bodyLevelsOf) {
+      unpackLevels(bits, this.bodyLevelsArr);
+      this.bodyLevelsOf = bits;
+    }
+    return this.bodyLevelsArr;
+  }
+  /** The server's packed body levels (NetCar.bd), or -1 = this car is not a replica: its own zones count. */
+  private netBody = -1;
+  private bodyLevelsOf = 0;
+  private readonly bodyLevelsArr: number[] = new Array<number>(BODY_ZONE_COUNT).fill(0);
+
+  /** Replica: the server's body levels (a missing or bad value = none). Every path that shows a snapshot goes through here. */
+  setNetBodyBits(bits: number | undefined): void {
+    this.netBody = bits !== undefined && validBodyBits(bits) ? bits : 0;
+  }
+
+  /** Debug: sets one body zone to `level` 0..7 (a replica changes what it shows; the server's next snapshot replaces it). */
+  setBodyLevel(zone: number, level: number): void {
+    if (zone < 0 || zone >= BODY_ZONE_COUNT) return;
+    const l = level > 0 ? Math.min(BODY_LEVEL_MAX, Math.floor(level)) : 0;
+    if (this.netBody >= 0) {
+      const sh = 2 ** (BODY_BITS_PER_ZONE * zone);
+      this.netBody += (l - (Math.floor(this.netBody / sh) & 7)) * sh;
+    } else this.hp.setBody(zone, l * BODY_LEVEL_STEP);
+  }
+
   /** Current top speed without boost after engine damage, km/h. */
   get topSpeedKmh(): number {
     return this.spec.maxSpeedKmh * this.mods.topSpeed;
@@ -935,6 +981,7 @@ export class Car {
 
   /** Replica: make the body a kinematic proxy (no simulation reacts to it; the static world stays raycastable). */
   makeReplicaProxy(): void {
+    this.netBody = 0; // a replica shows the server's body damage from now on (setNetBodyBits)
     this.body.setMotionType(PhysicsMotionType.ANIMATED);
     this.body.disablePreStep = false;
   }
@@ -975,9 +1022,10 @@ export class Car {
    * wheel visuals, skid marks and dust follow the ground. `dt` = seconds since the previous call (wreck countdown).
    */
   applyNetState(
-    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr">,
+    s: Pick<NetCar, "p" | "q" | "v" | "st" | "f" | "hp" | "dm" | "ld" | "gt" | "gh" | "sl" | "wr" | "bd">,
     dt: number,
   ): void {
+    this.setNetBodyBits(s.bd);
     const q = this.root.rotationQuaternion as Quaternion;
     this.root.position.set(s.p[0], s.p[1], s.p[2]);
     q.set(s.q[0], s.q[1], s.q[2], s.q[3]);
@@ -1042,9 +1090,10 @@ export class Car {
    * and the flags of the car are the simulation's own.
    */
   applyNetPresentation(
-    s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr">>,
+    s: Pick<NetCar, "f" | "ld" | "gt" | "gh" | "sl"> & Partial<Pick<NetCar, "wr" | "bd">>,
     dt: number,
   ): void {
+    this.setNetBodyBits(s.bd);
     this.applyNetItems(s, dt);
     this.applyNetProtect(s.f, dt);
     // a Chain shot wrap (v23) starts here when the snapshot says so; the simulation then counts it down itself and the snapshot
@@ -1423,6 +1472,7 @@ export class Car {
       fromAngleDeg: hitAngle(fromRight, fromFwd),
       kind: "bullet", // no knock, no slide of its own (a "rocket" / "missile" hit would start one)
       partGain: 0, // the wheels are damaged below, not the part the angle points at
+      noDent: true, // v35: the wrap shows on the wheels and the chain, not as a body dent
       below, // a chain lying on the road comes from under the wheels: no shield sector
       source,
       item,
@@ -1519,7 +1569,7 @@ export class Car {
   nudgePoseVel(
     pv: { [i: number]: number },
     off: number,
-    net?: { st: number; hp: number; dm?: readonly number[] },
+    net?: { st: number; hp: number; dm?: readonly number[]; bd?: number },
   ): void {
     this.restorePhysicsPose();
     const q = this.root.rotationQuaternion as Quaternion;
@@ -1567,6 +1617,7 @@ export class Car {
       hp.wreckLeft = 0;
       for (let i = 0; i < hp.parts.length; i++) hp.parts[i] = net.dm?.[i] ?? 0;
       handlingMods(hp.parts, this.mods);
+      this.setNetBodyBits(net.bd);
     }
     this.vehicle.probeAndSettle(); // the damper memory at the new pose: a nudge of a few cm must not read as a compression speed
     this.rCurrPos.copyFrom(this.root.position);

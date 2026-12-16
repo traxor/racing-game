@@ -96,6 +96,7 @@ export function stateMismatch(a: CarState, b: CarState, c: PredictionConfig = de
     const smoke = path === "loadout.rear" && ox.id === "smoke" && oy.id === "smoke";
     for (const k of Object.keys(ox)) {
       if (path === "" && k === "gearbox") continue; // cosmetic: never feeds the forces, restarted per replica
+      if (path === "hp" && k === "body") continue; // v35 body damage zones: presentation only, shown from the server's `bd`, never predicted
       if (gatling && (k === "charges" || k === "heat")) continue;
       if (smoke && (k === "hp" || k === "heat")) continue;
       const sub = path === "" ? k : `${path}.${k}`;
@@ -103,7 +104,7 @@ export function stateMismatch(a: CarState, b: CarState, c: PredictionConfig = de
       if (d) return d;
     }
     for (const k of Object.keys(oy)) {
-      if (k in ox || (path === "" && k === "gearbox") || (gatling && (k === "charges" || k === "heat")) || (smoke && (k === "hp" || k === "heat"))) continue;
+      if (k in ox || (path === "" && k === "gearbox") || (path === "hp" && k === "body") || (gatling && (k === "charges" || k === "heat")) || (smoke && (k === "hp" || k === "heat"))) continue;
       const sub = path === "" ? k : `${path}.${k}`;
       const d = walk(undefined, oy[k], sub, path === "" ? eps(k) : tol);
       if (d) return d;

@@ -2198,6 +2198,13 @@ export const TUNING = {
       wheelCamber: 0.14, // rad of wheel tilt at full wheel damage
       wheelWobble: 0.06, // rad of spin-axis wobble at full wheel damage
     },
+    // Body damage zones (src/vehicle/bodyDamage.ts, v35): what the car looks like. Presentation only: never read by handling.
+    // A hit adds to a zone: lost / maxHealth * 100 * weight * gain (lost = the health the car really lost, after shields and armour).
+    body: {
+      gain: 2.2, // one Seeker (45 HP) in the nose of a 100 HP car = front level 4
+      centreWeight: 0.6, // share of the struck 45 degree sector at its centre
+      neighbourWeight: 0.2, // share of each of its two neighbours (the three sum to 1)
+    },
     // Water (maps with terrain.waterLevel; no wall at the shore any more)
     water: {
       dragStart: 0.25, // m of water under the car before the drag starts (shallows are just splashy)

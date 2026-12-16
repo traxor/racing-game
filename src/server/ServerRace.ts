@@ -627,7 +627,9 @@ export class ServerRace {
     const rm = world.raceStates[index];
     if (!st || !raw || !live || !rm || world.tick <= 0) return null;
     if (live.retired || live.finishTime !== null) return null;
-    const me: NetMe = { s: roundDeep(st, ME_DIGITS), in: toNetInput(world.tick - 1, raw), rm };
+    const s = roundDeep(st, ME_DIGITS);
+    delete s.hp.body; // v35: body damage travels as NetCar.bd only (the client never predicts it)
+    const me: NetMe = { s, in: toNetInput(world.tick - 1, raw), rm };
     this.meSent++;
     return me;
   }

@@ -197,6 +197,12 @@ export interface NetCar {
   /** v23 Chain shot: the car is wrapped, `[seconds left, steering clamp, lateral grip multiplier]` (hundredths; absent = not wrapped).
    *  Replicas draw the chain round the wheels from it and near cars (the prediction's) steer and grip by it. */
   wr?: [number, number, number];
+  /**
+   * v35 body damage (docs/PLAN-v35-car-damage.md): the 10 zone levels 0..7 (src/vehicle/bodyDamage.ts BODY_ZONES order) packed into
+   * one non-negative 30 bit integer, zone i at bits 3 * i. Absent = no damage (additive: no protocol bump, an older client ignores it).
+   * Presentation only: a client shows the server's value and never predicts it (the prediction check skips it).
+   */
+  bd?: number;
   /** The input the server applied to this car on the tick the state belongs to (protocol v9), compact: see NetApplied. */
   in?: NetApplied;
 }

@@ -116,6 +116,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
   out.f = a.f;
   out.hp = a.hp;
   out.dm = a.dm;
+  out.bd = a.bd;
   out.ld = a.ld;
   out.gt = a.gt;
   out.gh = a.gh;
@@ -134,6 +135,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
       out.f = src.f;
       out.hp = src.hp;
       out.dm = src.dm;
+      out.bd = src.bd;
       out.ld = src.ld;
       out.gt = src.gt;
       out.gh = src.gh;
