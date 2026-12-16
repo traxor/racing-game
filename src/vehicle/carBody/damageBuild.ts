@@ -56,6 +56,7 @@ export interface DamageGeometry {
 // ---------------------------------------------------------------------------------------------------- tagging
 
 const SHELL = RANGE_IDS.length; // temporary tag of the painted shell: its triangles get a part after the cuts
+const LINER = SHELL + 1; // temporary tag of the dark lining under the shell: its ends belong to the bumpers
 const tagOf = (id: RangeId): number => RANGE_IDS.indexOf(id);
 
 const sideOf = (sign: string): "L" | "R" => (sign === "-1" ? "L" : "R");
@@ -218,7 +219,7 @@ export function buildDamageMeshes(
       const short = m.name.startsWith(prefix) ? m.name.slice(prefix.length) : m.name;
       const part = partOfMesh(short, c);
       if (part === null) throw new Error(`damage geometry: no part for mesh "${m.name}"`);
-      sources.push({ m, key, tag: part === "shell" ? SHELL : tagOf(part) });
+      sources.push({ m, key, tag: part === "shell" ? SHELL : short === "liner" ? LINER : tagOf(part) });
     }
   };
   claim([...body.paint, ...det.paint], "paint");
@@ -251,6 +252,19 @@ export function buildDamageMeshes(
       z += paint.pos[v * 3 + 2]!;
     }
     paint.tag[t] = tagOf(shellPart(c, pl, x / 3, y / 3, z / 3) as RangeId);
+  }
+
+  // the lining under the shell reaches to the nose and the tail: those ends go with the bumpers, or they would float
+  // below the car once a bumper is gone
+  const trim = soups.get("trim")!;
+  for (const z of [pl.bumperF.z, pl.bumperR.z])
+    cutByPlane(trim, LINER, 2, z, { min: [-BIG, -BIG, -BIG], max: [BIG, BIG, BIG] });
+  for (let t = 0; t < trim.tag.length; t++) {
+    if (trim.tag[t] !== LINER) continue;
+    let z = 0;
+    for (let k = 0; k < 3; k++) z += trim.pos[trim.idx[t * 3 + k]! * 3 + 2]!;
+    z /= 3;
+    trim.tag[t] = tagOf(z >= pl.bumperF.z ? "bumperF" : z <= pl.bumperR.z ? "bumperR" : "floor");
   }
 
   // the spec scaling the plain path bakes into the meshes

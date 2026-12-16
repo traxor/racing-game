@@ -122,6 +122,11 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
     { name: "under", eye: new Vector3(-3.5, 0.12, 4), target: new Vector3(0, 0.3, 0), fov: 0.5 },
     { name: "wheel", eye: new Vector3(2.6, 0.5, 2.4), target: new Vector3(0.9, 0.38, 1.35), fov: 0.4 },
   ];
+  // CAM=ex,ey,ez,tx,ty,tz,fov (car frame, nominal length) adds a view "cam" for close-ups; CAMNAME=<name> renames it
+  if (process.env.CAM) {
+    const [ex, ey, ez, tx, ty, tz, fov] = process.env.CAM.split(",").map(Number) as [number, number, number, number, number, number, number];
+    views.push({ name: process.env.CAMNAME ?? "cam", eye: new Vector3(ex, ey, ez), target: new Vector3(tx, ty, tz), fov });
+  }
   const sc = spec.length / 4.4;
   for (const v of views) {
     if (only && !only.split(",").includes(v.name)) continue;

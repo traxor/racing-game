@@ -49,132 +49,132 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
   };
 
   // ------------------------------------------------------------------ a bay under a hood-like outline (engine bay, boot floor)
-  const bay = (id: InnerId, o: Outline, lids: "hood" | "boot"): void => {
+  // The bay ends in a wall just inside the crash beam (the beam stands in front of it, unbroken) and its side walls stand
+  // a little outside the hole's edge, under the shell, so no view past the edge finds a gap.
+  const BAY_SLACK = 0.012;
+  const COWL_LIP = 0.03; // the cowl wall reaches up under the windscreen's base, with no gap between
+  const bay = (id: InnerId, o: Outline, lids: "hood" | "boot", beamZ: number): void => {
     const dirOut = Math.sign(o.zNarrowEnd - o.zWideEnd);
-    const wideZ = o.zWideEnd - dirOut * 0.004;
-    const endZ = o.zNarrowEnd - dirOut * 0.03;
+    const wideZ = o.zWideEnd + dirOut * 0.006; // just in front of the cabin's lip
+    const endZ = beamZ - dirOut * 0.045; // just inside the beam
+    const beyond = (z: number): boolean => (z - endZ) * dirOut > 0;
     const trayY = floorY(Math.min(wideZ, endZ), Math.max(wideZ, endZ)) + 0.06;
     const top = (x: number, z: number): number => surfaceY(c, z, Math.abs(x)) - 0.004;
-    const path = outlinePath(c, o);
-    // the tray reaches a little under the shell on both sides (hidden by it), so the walls always stand on it
-    let halfWide = 0;
-    let halfNarrow = 0;
-    for (const [x, z] of path) {
-      const wide = o.zWideEnd < o.zNarrowEnd ? z <= o.zNotch : z >= o.zNotch;
-      if (wide) halfWide = Math.max(halfWide, x);
-      else halfNarrow = Math.max(halfNarrow, x);
-    }
-    halfWide += 0.02;
-    halfNarrow += 0.02;
-    const up = V(0, 1, 0);
-    const notchIn = o.zNotch;
-    add(
-      id,
-      "trim",
-      quad(
-        V(-halfWide, trayY, wideZ),
-        V(halfWide, trayY, wideZ),
-        V(halfWide, trayY, notchIn),
-        V(-halfWide, trayY, notchIn),
-        up,
-      ),
-    );
-    add(
-      id,
-      "trim",
-      quad(
-        V(-halfNarrow, trayY, notchIn),
-        V(halfNarrow, trayY, notchIn),
-        V(halfNarrow, trayY, endZ),
-        V(-halfNarrow, trayY, endZ),
-        up,
-      ),
-    );
-    // walls along the outline, facing into the opening
-    for (const s of [-1, 1]) {
-      const pts = path.map(([x, z]) => [s * x, z] as [number, number]);
-      pts[0] = [pts[0]![0], wideZ];
-      pts[pts.length - 1] = [pts[pts.length - 1]![0], endZ];
-      for (let i = 0; i + 1 < pts.length; i++) {
-        const [x0, z0] = pts[i]!;
-        const [x1, z1] = pts[i + 1]!;
-        const len = Math.hypot(x1 - x0, z1 - z0);
-        if (len < 1e-4) continue;
-        const px = -(z1 - z0) / len;
-        const pz = (x1 - x0) / len;
-        const mx = (x0 + x1) / 2;
-        const mz = (z0 + z1) / 2;
-        const inside = Math.abs(mx + px * 0.04) <= outlineHalfWidth(c, o, mz + pz * 0.04);
-        const facing = inside ? V(px, 0, pz) : V(-px, 0, -pz);
-        add(
-          id,
-          "trim",
-          ribbon(
-            name("Wall"),
-            [
-              [V(x0, top(x0, z0), z0), V(x1, top(x1, z1), z1)],
-              [V(x0, trayY, z0), V(x1, trayY, z1)],
-            ],
-            false,
-            scene,
-            () => facing,
-          ),
-        );
+    // the hole's right edge (x, z) from the wide end to the wall, cut off at the wall
+    const path: [number, number][] = [];
+    for (const [x, z] of outlinePath(c, o)) {
+      if (beyond(z)) {
+        const prev = path[path.length - 1];
+        if (prev) {
+          const f = (endZ - prev[1]) / (z - prev[1]);
+          path.push([prev[0] + (x - prev[0]) * f, endZ]);
+        }
+        break;
       }
+      path.push([x, z]);
     }
-    // wall at the wide end (the cowl / the cabin) and at the narrow end, facing into the bay
-    const wWide = 0.6 * bodySection(c, wideZ).w;
-    const wEnd = 0.3 * bodySection(c, endZ).w;
+    path[0] = [path[0]![0], wideZ];
+    const last = path[path.length - 1]!;
+    if (last[1] !== endZ) path.push([last[0], endZ]);
+    const up = V(0, 1, 0);
+    // tray: along the path, a little wider than the hole on both sides
     add(
       id,
       "trim",
-      quad(
-        V(-wWide, trayY, wideZ),
-        V(wWide, trayY, wideZ),
-        V(wWide, top(0, wideZ), wideZ),
-        V(-wWide, top(0, wideZ), wideZ),
-        V(0, 0, dirOut),
+      ribbon(
+        name("Tray"),
+        [path.map(([x, z]) => V(-x - BAY_SLACK, trayY, z)), path.map(([x, z]) => V(x + BAY_SLACK, trayY, z))],
+        false,
+        scene,
+        () => up,
       ),
     );
+    // walls along the hole's edge, facing into the bay
+    for (const s of [-1, 1]) {
+      const outer = path.map(([x, z]) => V(s * (x + BAY_SLACK), top(x + BAY_SLACK, z), z));
+      const low = path.map(([x, z]) => V(s * (x + BAY_SLACK), trayY, z));
+      add(
+        id,
+        "trim",
+        ribbon(name("Wall"), [outer, low], false, scene, () => V(-s, 0, 0)),
+      );
+    }
+    // the cowl wall at the wide end, as high as the shell is across its width, facing out of the car
+    const wWide = path[0]![0] + BAY_SLACK;
+    const xs = [-1, -0.5, 0, 0.5, 1].map((f) => f * wWide);
+    add(
+      id,
+      "trim",
+      ribbon(
+        name("Cowl"),
+        [xs.map((x) => V(x, top(x, wideZ) + COWL_LIP, wideZ)), xs.map((x) => V(x, trayY, wideZ))],
+        false,
+        scene,
+        () => V(0, 0, dirOut),
+      ),
+    );
+    // the end wall inside the beam, facing out so that it shows behind the beam
+    const wEnd = last[0] + BAY_SLACK;
     add(
       id,
       "trim",
       quad(
         V(-wEnd, trayY, endZ),
         V(wEnd, trayY, endZ),
-        V(wEnd, top(0, endZ), endZ),
-        V(-wEnd, top(0, endZ), endZ),
-        V(0, 0, -dirOut),
+        V(wEnd, top(wEnd, endZ), endZ),
+        V(-wEnd, top(wEnd, endZ), endZ),
+        V(0, 0, dirOut),
       ),
     );
-    // something solid in the middle
-    const midZ = wideZ + (endZ - wideZ) * 0.5;
+    // something solid in the middle, between the cowl and the end wall
+    const space = Math.abs(endZ - wideZ);
+    const midZ = (wideZ + endZ) / 2;
+    const depth = Math.min(0.5, space * 0.6);
     const room = Math.max(0.08, top(0, midZ) - trayY - 0.05);
+    const halfNarrow = Math.min(...path.map((q) => q[0]));
     if (lids === "hood") {
       const h = Math.min(0.26, room);
-      add(id, "metal", box(name("Block"), scene, Math.min(0.5, halfNarrow * 1.5), h, 0.5, 0, trayY + h / 2, midZ));
+      add(id, "metal", box(name("Block"), scene, Math.min(0.5, halfNarrow * 1.5), h, depth, 0, trayY + h / 2, midZ));
       const h2 = Math.min(0.07, Math.max(0.02, room - h));
-      add(id, "trim", box(name("Cover"), scene, Math.min(0.4, halfNarrow * 1.2), h2, 0.4, 0, trayY + h + h2 / 2, midZ));
+      add(
+        id,
+        "trim",
+        box(name("Cover"), scene, Math.min(0.4, halfNarrow * 1.2), h2, depth * 0.8, 0, trayY + h + h2 / 2, midZ),
+      );
     } else {
       const h = Math.min(0.18, room);
-      add(id, "trim", box(name("Tank"), scene, Math.min(0.8, halfNarrow * 2.2), h, 0.4, 0, trayY + h / 2, midZ));
+      add(id, "trim", box(name("Tank"), scene, Math.min(0.8, halfNarrow * 2.2), h, depth, 0, trayY + h / 2, midZ));
     }
   };
-  bay("engineBay", pl.hood, "hood");
-  if (pl.bootLid) bay("bootBay", pl.bootLid, "boot");
+  const BEAM_IN = 0.12; // how far the crash beams stand inside the nose and the tail
+  bay("engineBay", pl.hood, "hood", pl.noseZ - BEAM_IN);
+  if (pl.bootLid) bay("bootBay", pl.bootLid, "boot", pl.tailZ + BEAM_IN);
 
   // ------------------------------------------------------------------ behind the nose and tail bumpers
   const behind = (id: InnerId, z: number, y: number, dir: 1 | -1, beamZ: number): void => {
-    const w = bodySection(c, z).w - 0.02;
-    const yb = bodySection(c, z).yb;
-    // a panel closing the opening where the bumper's shell stops, then what stands in front of it
-    const pz = z + dir * 0.004;
-    add(id, "trim", quad(V(-w, yb + 0.005, pz), V(w, yb + 0.005, pz), V(w, y, pz), V(-w, y, pz), V(0, 0, dir)));
+    // a panel closing the opening where the bumper's shell stops, as wide as the shell is at each height (a hair more,
+    // and a hair outside the cut, so it meets the shell's edge)
+    const sec = bodySection(c, z);
+    const s0y = sec.shell[0]![1];
+    const levels = [0, 1, 2, 3].map((i) => sec.yb + ((y - sec.yb) * i) / 3);
+    const pz = z + dir * 0.002;
+    const half = (yy: number): number => sideX(c, z, Math.max(yy, s0y)) + 0.003;
+    add(
+      id,
+      "trim",
+      ribbon(
+        name("Panel"),
+        [levels.map((yy) => V(-half(yy), yy, pz)), levels.map((yy) => V(half(yy), yy, pz))],
+        false,
+        scene,
+        () => V(0, 0, dir),
+      ),
+    );
     const wb = bodySection(c, beamZ).w;
     add(id, "metal", box(name("Beam"), scene, 2 * (wb - 0.14), 0.07, 0.07, 0, y - 0.1, beamZ));
   };
   const f = pl.bumperF;
-  behind("radiator", f.z, f.y, 1, pl.noseZ - 0.12);
+  behind("radiator", f.z, f.y, 1, pl.noseZ - BEAM_IN);
   const fw = bodySection(c, f.z + 0.06);
   add(
     "radiator",
@@ -182,36 +182,75 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx): InnerPiece[] {
     box(name("Rad"), scene, 0.64, Math.max(0.06, f.y - fw.yb - 0.1), 0.05, 0, (f.y + fw.yb) / 2, f.z + 0.06),
   );
   const r = pl.bumperR;
-  behind("crashBeamR", r.z, r.y, -1, pl.tailZ + 0.1);
+  behind("crashBeamR", r.z, r.y, -1, pl.tailZ + BEAM_IN);
 
-  // ------------------------------------------------------------------ door frames
-  const d = { z0: pl.door.z0, z1: pl.door.z1, y0: 0, y1: 0 };
-  // the door spans the flank between the shell's columns S1 and S3 (the higher of the lower, the lower of the upper)
-  d.y0 = Math.max(...[0, 4, 8].map((i) => bodySection(c, d.z0 + ((d.z1 - d.z0) * i) / 8).shell[1]![1]));
-  d.y1 = Math.min(...[0, 4, 8].map((i) => bodySection(c, d.z0 + ((d.z1 - d.z0) * i) / 8).shell[3]![1]));
-  const zm = (d.z0 + d.z1) / 2;
-  const ym = (d.y0 + d.y1) / 2;
+  // ------------------------------------------------------------------ door wells
+  // Each door leaves a well: four walls from the shell's edge (a little under it) to a back plate, so there is no
+  // gap to see through at any angle.
+  const DOOR_SLACK = 0.012;
+  const z0 = pl.door.z0 - DOOR_SLACK;
+  const z1 = pl.door.z1 + DOOR_SLACK;
+  const colY = (z: number, col: number): number => bodySection(c, z).shell[col]![1];
+  const nz = 6;
+  const zAt = (i: number): number => z0 + ((z1 - z0) * i) / nz;
+  const ySpan = (z: number): [number, number] => [colY(z, 1) - DOOR_SLACK, colY(z, 3) + DOOR_SLACK];
+  let minSkin = Infinity;
+  for (let i = 0; i <= nz; i++) {
+    const [lo, hi] = ySpan(zAt(i));
+    minSkin = Math.min(minSkin, sideX(c, zAt(i), lo), sideX(c, zAt(i), hi));
+  }
+  const wellX = minSkin - 0.062;
+  const ylo = Math.min(...Array.from({ length: nz + 1 }, (_, i) => ySpan(zAt(i))[0]));
+  const yhi = Math.max(...Array.from({ length: nz + 1 }, (_, i) => ySpan(zAt(i))[1]));
   for (const s of [-1, 1]) {
     const id: InnerId = s < 0 ? "doorFrameL" : "doorFrameR";
-    const skin = (z: number, y: number): number => sideX(c, z, y);
-    const ringBox = (z: number, y: number, lz: number, ly: number): Mesh =>
-      box(name("Ring"), scene, 0.05, ly, lz, s * (skin(z, y) - 0.04), y, z);
-    const t = 0.035;
-    add(id, "trim", ringBox((d.z0 + d.z1) / 2, d.y1 - t / 2, d.z1 - d.z0, t));
-    add(id, "trim", ringBox((d.z0 + d.z1) / 2, d.y0 + t / 2, d.z1 - d.z0, t));
-    add(id, "trim", ringBox(d.z1 - t / 2, ym, t, d.y1 - d.y0 - 2 * t));
-    add(id, "trim", ringBox(d.z0 + t / 2, ym, t, d.y1 - d.y0 - 2 * t));
-    const xi = s * (skin(zm, ym) - 0.062);
+    const skin = (z: number, y: number): number => s * (sideX(c, z, y) - 0.003);
+    const zs = Array.from({ length: nz + 1 }, (_, i) => zAt(i));
+    const inner = (z: number, y: number): Vector3 => V(s * wellX, y, z);
+    const outerP = (z: number, y: number): Vector3 => V(skin(z, y), y, z);
+    // bottom and top: along z, at the height of the shell's columns S1 and S3
     add(
       id,
       "trim",
-      quad(
-        V(xi, d.y0 + t, d.z0 + t),
-        V(xi, d.y0 + t, d.z1 - t),
-        V(xi, d.y1 - t, d.z1 - t),
-        V(xi, d.y1 - t, d.z0 + t),
-        V(s, 0, 0),
+      ribbon(
+        name("Sill"),
+        [zs.map((z) => outerP(z, ySpan(z)[0])), zs.map((z) => inner(z, ySpan(z)[0]))],
+        false,
+        scene,
+        () => V(0, 1, 0),
       ),
+    );
+    add(
+      id,
+      "trim",
+      ribbon(
+        name("Head"),
+        [zs.map((z) => outerP(z, ySpan(z)[1])), zs.map((z) => inner(z, ySpan(z)[1]))],
+        false,
+        scene,
+        () => V(0, -1, 0),
+      ),
+    );
+    // rear and front: up the edge, at three heights
+    for (const [z, dz] of [
+      [z0, 1],
+      [z1, -1],
+    ] as const) {
+      const [lo, hi] = ySpan(z);
+      const ys = [0, 0.5, 1].map((f) => lo + (hi - lo) * f);
+      add(
+        id,
+        "trim",
+        ribbon(name("Jamb"), [ys.map((y) => outerP(z, y)), ys.map((y) => inner(z, y))], false, scene, () =>
+          V(0, 0, dz),
+        ),
+      );
+    }
+    // the back plate over the whole span
+    add(
+      id,
+      "trim",
+      quad(V(s * wellX, ylo, z0), V(s * wellX, ylo, z1), V(s * wellX, yhi, z1), V(s * wellX, yhi, z0), V(s, 0, 0)),
     );
   }
 

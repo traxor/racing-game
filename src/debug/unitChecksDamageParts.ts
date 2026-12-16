@@ -25,7 +25,7 @@ export const DENSE_BUILD_MS = 150;
 
 const EPS = 1e-4;
 
-interface Built {
+export interface Built {
   model: CarModel;
   scene: Scene;
   /** the plain triangle count of the static meshes */
@@ -33,7 +33,7 @@ interface Built {
   ms: number;
 }
 
-function build(ctx: UnitContext, cls: CarClassId, damage: "off" | DamageMode | undefined): Built {
+export function build(ctx: UnitContext, cls: CarClassId, damage: "off" | DamageMode | undefined): Built {
   const scene = new Scene(ctx.engine);
   const spec = resolveCarSpec(cls);
   const anchors = [0, 1, 2, 3].map(
