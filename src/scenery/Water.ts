@@ -421,7 +421,7 @@ const REFLECT_FAR_RANGE = 200;
 const REFLECT_NEAR_TREE_RANGE = 60;
 const REFLECT_NEAR_SMALL_RANGE = 40;
 /** Mirror terrain proxy: triangles farther than this from any wet cell are dropped. */
-const REFLECT_TERRAIN_RANGE = 600;
+export const REFLECT_TERRAIN_RANGE = 600;
 /** Scenery kinds that are too small / too many to be worth reflecting. */
 const SKIP_REFLECT = /^(grass|tuft|flower|fern|scrub|pebble)/i;
 const TREE_KIND = /^(conifer|broadleaf|birch|deadTree|cactus)/;
@@ -448,6 +448,8 @@ interface WetBox {
 export class WetMap {
   /** Wet cells merged into x runs (one rectangle per run), for the frustum test. */
   readonly boxes: WetBox[] = [];
+  /** The same runs as integer cell indices (row iz, columns ix0..ix1), for the near-cell mask. */
+  private readonly runs: { iz: number; ix0: number; ix1: number }[] = [];
   private readonly keys = new Set<number>();
   private static key(ix: number, iz: number): number {
     return (ix + 4096) * 8192 + (iz + 4096);
@@ -476,12 +478,14 @@ export class WetMap {
       if (run && iz === runZ && ix === runEnd + 1) {
         run.maxX = (ix + 1) * cell;
         runEnd = ix;
+        this.runs[this.runs.length - 1]!.ix1 = ix;
         continue;
       }
       run = { minX: ix * cell, maxX: (ix + 1) * cell, minZ: iz * cell, maxZ: (iz + 1) * cell };
       runEnd = ix;
       runZ = iz;
       this.boxes.push(run);
+      this.runs.push({ iz, ix0: ix, ix1: ix });
     }
   }
 
@@ -508,6 +512,56 @@ export class WetMap {
     return false;
   }
 
+  /**
+   * `nearMask(r)`: the cells whose centre has a wet cell within `r` (the answer of `within(centre, r)`, computed once for
+   * all cells by dilating every wet run row by row, instead of scanning ~(2r/cell)^2 cells per query). Exact for a
+   * power-of-two cell size (the distances are then exact in floats), which WET_CELL is.
+   */
+  nearMask(r: number): NearMask {
+    const c = this.cell;
+    const r2 = r * r;
+    const R = Math.ceil(r / c) + 1;
+    // reach[k + R]: how many cells either side a wet cell k rows away still has a centre within r (-1: none), by the
+    // same dx / dz expressions as `within`, for a centre cell at (0, 0)
+    const reach: number[] = [];
+    for (let k = -R; k <= R; k++) {
+      const dz = Math.max(k * c - 0.5 * c, 0, 0.5 * c - (k + 1) * c);
+      let m = -1;
+      for (let d = 0; d <= R; d++) {
+        const dx = Math.max(d * c - 0.5 * c, 0, 0.5 * c - (d + 1) * c);
+        if (dx * dx + dz * dz <= r2) m = d;
+        else break;
+      }
+      reach.push(m);
+    }
+    if (this.runs.length === 0) return new NearMask(0, 0, 0, 0, new Uint8Array(0));
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const u of this.runs) {
+      minX = Math.min(minX, u.ix0);
+      maxX = Math.max(maxX, u.ix1);
+      minZ = Math.min(minZ, u.iz);
+      maxZ = Math.max(maxZ, u.iz);
+    }
+    const x0 = minX - R;
+    const z0 = minZ - R;
+    const w = maxX - minX + 1 + 2 * R;
+    const h = maxZ - minZ + 1 + 2 * R;
+    const bits = new Uint8Array(w * h);
+    for (const u of this.runs) {
+      for (let k = -R; k <= R; k++) {
+        const m = reach[k + R]!;
+        if (m < 0) continue;
+        // the centre cell row is the wet row minus k (the wet cell is k rows from the centre: jz - iz = k)
+        const row = u.iz - k - z0;
+        bits.fill(1, row * w + (u.ix0 - m - x0), row * w + (u.ix1 + m - x0) + 1);
+      }
+    }
+    return new NearMask(x0, z0, w, h, bits);
+  }
+
   /** Whether any wet cell is inside the frustum planes and within `maxDist` (xz) of (cx, cz). */
   inView(planes: readonly Plane[], cx: number, cz: number, maxDist: number, level: number): boolean {
     const m2 = maxDist * maxDist;
@@ -530,6 +584,33 @@ export class WetMap {
       }
       if (inside) return true;
     }
+    return false;
+  }
+}
+
+/** Which grid cells have a wet cell within a range (`WetMap.nearMask`); cell indices, false outside the grid. */
+export class NearMask {
+  constructor(
+    private readonly x0: number,
+    private readonly z0: number,
+    private readonly w: number,
+    private readonly h: number,
+    private readonly bits: Uint8Array,
+  ) {}
+
+  cell(ix: number, iz: number): boolean {
+    const u = ix - this.x0;
+    const v = iz - this.z0;
+    return u >= 0 && v >= 0 && u < this.w && v < this.h && this.bits[v * this.w + u] === 1;
+  }
+
+  /** Whether any cell in the index rectangle (inclusive) is near: a tile clear of the water is skipped at once. */
+  anyIn(ix0: number, iz0: number, ix1: number, iz1: number): boolean {
+    const u0 = Math.max(ix0 - this.x0, 0);
+    const u1 = Math.min(ix1 - this.x0, this.w - 1);
+    const v0 = Math.max(iz0 - this.z0, 0);
+    const v1 = Math.min(iz1 - this.z0, this.h - 1);
+    for (let v = v0; v <= v1; v++) for (let u = u0; u <= u1; u++) if (this.bits[v * this.w + u] === 1) return true;
     return false;
   }
 }
@@ -758,8 +839,10 @@ function setupMirrorList(
   // visible during the mirror pass, and replaces the real terrain in the mirror list.
   const proxySource = new Map<AbstractMesh, AbstractMesh>();
   const proxies: Mesh[] = [];
+  // one mask for every terrain mesh (a tiled map has tiles x LOD levels of them over the same wet cells)
+  const nearMask = wet.nearMask(REFLECT_TERRAIN_RANGE);
   for (const t of terrainMeshes) {
-    const p = buildMirrorTerrain(scene, t, waterLevel, wet);
+    const p = buildMirrorTerrain(scene, t, waterLevel, wet, nearMask);
     if (!p) continue;
     proxies.push(p);
     proxySource.set(p, t);
@@ -992,8 +1075,56 @@ function setupMirrorList(
   };
 }
 
+/**
+ * The mirror proxy's triangles: those not fully below `level` whose centroid cell has a wet cell within
+ * REFLECT_TERRAIN_RANGE (`near` = WetMap.nearMask(REFLECT_TERRAIN_RANGE), cells of `cell` m).
+ */
+export function mirrorKeepIndices(
+  pos: ArrayLike<number>,
+  idx: ArrayLike<number>,
+  level: number,
+  near: NearMask,
+  cell: number,
+): number[] {
+  const keep: number[] = [];
+  if (idx.length > 0) {
+    // a mesh whose cells are all out of range (most tiles of a long map) is dropped without a triangle walk
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!;
+      const z = pos[i + 2]!;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (z < z0) z0 = z;
+      if (z > z1) z1 = z;
+    }
+    if (!near.anyIn(Math.floor(x0 / cell), Math.floor(z0 / cell), Math.floor(x1 / cell), Math.floor(z1 / cell)))
+      return keep;
+  }
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i]!;
+    const b = idx[i + 1]!;
+    const c = idx[i + 2]!;
+    if (pos[a * 3 + 1]! < level && pos[b * 3 + 1]! < level && pos[c * 3 + 1]! < level) continue;
+    const cx = (pos[a * 3]! + pos[b * 3]! + pos[c * 3]!) / 3;
+    const cz = (pos[a * 3 + 2]! + pos[b * 3 + 2]! + pos[c * 3 + 2]!) / 3;
+    if (!near.cell(Math.floor(cx / cell), Math.floor(cz / cell))) continue;
+    keep.push(a, b, c);
+  }
+  return keep;
+}
+
 /** Copy of the terrain mesh for the mirror pass: triangles fully below `level` dropped, the others clamped up to it. */
-function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number, wet: WetMap): Mesh | null {
+function buildMirrorTerrain(
+  scene: Scene,
+  terrain: AbstractMesh,
+  level: number,
+  wet: WetMap,
+  near: NearMask,
+): Mesh | null {
   const src = terrain as Mesh;
   const pos = src.getVerticesData(VertexBuffer.PositionKind);
   const nor = src.getVerticesData(VertexBuffer.NormalKind);
@@ -1002,29 +1133,8 @@ function buildMirrorTerrain(scene: Scene, terrain: AbstractMesh, level: number, 
   if (!pos || !nor || !idx || typeof src.getVerticesData !== "function") return null;
   const mat = src.getWorldMatrix();
   if (!mat.isIdentity()) return null; // the terrain mesh is built in world space
-  const keep: number[] = [];
-  // drop triangles far from any water (memoised per wet-grid cell)
-  const nearMemo = new Map<number, boolean>();
-  const near = (x: number, z: number): boolean => {
-    const ix = Math.floor(x / wet.cell);
-    const iz = Math.floor(z / wet.cell);
-    const k = ix * 100003 + iz;
-    let v = nearMemo.get(k);
-    if (v === undefined) {
-      v = wet.within((ix + 0.5) * wet.cell, (iz + 0.5) * wet.cell, REFLECT_TERRAIN_RANGE);
-      nearMemo.set(k, v);
-    }
-    return v;
-  };
-  for (let i = 0; i < idx.length; i += 3) {
-    const a = idx[i]!;
-    const b = idx[i + 1]!;
-    const c = idx[i + 2]!;
-    if (pos[a * 3 + 1]! < level && pos[b * 3 + 1]! < level && pos[c * 3 + 1]! < level) continue;
-    if (!near((pos[a * 3]! + pos[b * 3]! + pos[c * 3]!) / 3, (pos[a * 3 + 2]! + pos[b * 3 + 2]! + pos[c * 3 + 2]!) / 3))
-      continue;
-    keep.push(a, b, c);
-  }
+  // drop triangles far from any water
+  const keep = mirrorKeepIndices(pos, idx, level, near, wet.cell);
   if (keep.length === 0) return null;
   const positions = Float32Array.from(pos);
   for (let i = 1; i < positions.length; i += 3) if (positions[i]! < level) positions[i] = level;

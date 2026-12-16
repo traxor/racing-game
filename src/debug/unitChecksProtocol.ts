@@ -1,7 +1,7 @@
 // Unit suites (part of `npm run sim`, see unitChecks.ts): server-side message validation, the scenario file format
 // and snapshot interpolation. Pure logic: no Babylon scene, no sockets, no DOM.
 import { MAX_EXTRAPOLATE_TICKS } from "../net/replica";
-import { TICK_RATE } from "../net/protocol";
+import { MAX_LAPS, TICK_RATE } from "../net/protocol";
 import type { NetCar, NetSnapshot } from "../net/protocol";
 import {
   TELEPORT_DISTANCE,
@@ -158,13 +158,18 @@ function clientMessageSuite(r: UnitRecorder): void {
     [null, null],
   );
   r.eq(
-    "lobby: laps bounds 1..5",
-    [1, 5].map((laps) => (pm({ type: "lobby", mapId: "test-oval", laps }) as { laps: number }).laps),
-    [1, 5],
+    "lobby: laps bounds 1..MAX_LAPS",
+    [1, MAX_LAPS].map((laps) => (pm({ type: "lobby", mapId: "test-oval", laps }) as { laps: number }).laps),
+    [1, MAX_LAPS],
   );
   r.eq(
-    "lobby: laps 0, 6, -1, 2.5, string, null, missing",
-    [0, 6, -1, 2.5, "3", null, undefined].map((laps) => pm({ type: "lobby", mapId: "test-oval", laps })),
+    "lobby: picking any map with its default laps is accepted",
+    [...MAPS, ...DEV_MAPS].filter((m) => !pm({ type: "lobby", mapId: m.id, laps: m.defaultLaps })).map((m) => m.id),
+    [],
+  );
+  r.eq(
+    "lobby: laps 0, above the limit, -1, 2.5, string, null, missing",
+    [0, MAX_LAPS + 1, -1, 2.5, "3", null, undefined].map((laps) => pm({ type: "lobby", mapId: "test-oval", laps })),
     Array(7).fill(null),
   );
   // setBots
@@ -269,14 +274,38 @@ function clientMessageSuite(r: UnitRecorder): void {
   r.eq("input: one entry, flags default to 0", pm({ type: "input", inputs: [entry] }), {
     type: "input",
     inputs: [
-      { tick: 10, steer: 0.5, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, useFront: 0, lookBack: 0, reset: 0 },
+      {
+        tick: 10,
+        steer: 0.5,
+        throttle: 1,
+        brake: 0,
+        drift: 0,
+        useItem: 0,
+        useSecondary: 0,
+        useFront: 0,
+        lookBack: 0,
+        reset: 0,
+      },
     ],
   });
   r.eq("input: empty list is valid", pm({ type: "input", inputs: [] }), { type: "input", inputs: [] });
   r.eq(
     "input: values are clamped (steer -1..1, throttle/brake 0..1)",
     (pm({ type: "input", inputs: [{ tick: 1, steer: -9, throttle: 5, brake: -2 }] }) as { inputs: unknown[] }).inputs,
-    [{ tick: 1, steer: -1, throttle: 1, brake: 0, drift: 0, useItem: 0, useSecondary: 0, useFront: 0, lookBack: 0, reset: 0 }],
+    [
+      {
+        tick: 1,
+        steer: -1,
+        throttle: 1,
+        brake: 0,
+        drift: 0,
+        useItem: 0,
+        useSecondary: 0,
+        useFront: 0,
+        lookBack: 0,
+        reset: 0,
+      },
+    ],
   );
   r.eq(
     "input: flags accept booleans and numbers",

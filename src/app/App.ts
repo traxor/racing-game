@@ -136,6 +136,7 @@ const NEUTRAL: InputState = {
  * (race load, quit...). While a backdrop is set the menu UI leaves its CSS background transparent.
  */
 export interface MenuBackdrop {
+  /** Entering the menu: shows this map until hide(). */
   show(mapId: string): void;
   /** Must free everything synchronously (the race scene is created right after). */
   hide(): void;
@@ -155,13 +156,8 @@ export interface MenuBackdrop {
   /** Debug (loadProbe): map of the scene being shown, and whether another one is being built behind it. */
   readonly readyMapId?: string | null;
   readonly busy?: boolean;
-  /** Debug (loadProbe): ids of the built (cached) scenes, how many scenes exist, whether prebuilds are still due. */
-  readonly cachedMaps?: readonly string[];
-  readonly sceneCount?: number;
-  readonly backgroundPending?: boolean;
-  /** Debug: estimated memory per built scene; drop every cached scene but the shown one. */
+  /** Debug: estimated memory of the shown scene. */
   memoryReport?(): readonly unknown[];
-  purgeCache?(): void;
 }
 
 /** Gamepad "Start" in the standard mapping. */
@@ -462,10 +458,9 @@ export class App {
     if (!listed || id === this._selectedMapId) return;
     this._selectedMapId = id;
     for (const cb of [...this.mapListeners]) cb(id);
-    if (this._state.kind === "menu") this.backdrop?.show(id);
   }
 
-  /** Map the menu backdrop shows: the lobby's map in an online lobby, else the selected one. */
+  /** The lobby's map in an online lobby, else the selected one: prefetched, and the backdrop's map for a menu visit. */
   private backdropMapId(state: AppState = this._state): string {
     if (state.kind === "lobby" && getMap(state.lobby.mapId)) return state.lobby.mapId;
     return this._selectedMapId;
@@ -724,9 +719,7 @@ export class App {
     this._state = next;
     if (isMenu && !wasMenu) this.backdrop?.show(this.backdropMapId(next));
     else if (!isMenu && wasMenu) this.backdrop?.hide();
-    // menu <-> lobby and the host's map pick: the backdrop follows the map (the lobby's, else the selected one)
-    else if (isMenu && this.backdropMapId(next) !== this.backdropMapId(prev))
-      this.backdrop?.show(this.backdropMapId(next));
+    // picking another map or moving between menu and lobby keeps the backdrop: one scene per menu visit
     // prefetch: the menu (and the lobby's map) fetch ahead; a load or race owns the network (see startRace)
     if (isMenu) {
       if (!wasMenu) this.prefetcher.resume();

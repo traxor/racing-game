@@ -5,7 +5,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { GRAPHICS_PRESETS } from "../app/GraphicsConfig";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { initPhysics } from "../core/Physics";
-import { runSliced, runSync, scaled, SliceCancelled, Slicer, ticker } from "../core/slicing";
+import { runSliced, runSync, scaled, SliceCancelled, Slicer, ticker, yieldToPaint } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
 import { getMap } from "../maps";
 import { cameraJumped, sliceRange } from "../scenery/roundRobin";
@@ -69,6 +69,21 @@ async function coreChecks(r: UnitRecorder): Promise<void> {
     "progress is forwarded and never goes down",
     seen.length > 0 && seen.every((v, i) => i === 0 || v >= seen[i - 1]!),
   );
+  // the yield function is injectable (the menu backdrop yields to paint); the default is unchanged
+  let custom = 0;
+  const own = new Slicer(0, () => {
+    custom++;
+    return Promise.resolve();
+  });
+  const ownRes = await runSliced(counting(10), own);
+  r.eq("a Slicer with its own yield function uses it", custom, own.yields);
+  r.ok("a custom yield function is called", custom >= 9, String(custom), ">= 9");
+  r.eq("the result with a custom yield function is identical", ownRes, runSync(counting(10)));
+  const dflt = everyStep();
+  await runSliced(counting(10), dflt);
+  r.ok("the default yield still works", dflt.yields >= 9, String(dflt.yields), ">= 9");
+  await yieldToPaint();
+  r.ok("yieldToPaint resolves headless", true);
   const big = new Slicer(1e9);
   await runSliced(counting(1000), big);
   r.eq("a huge budget never yields", big.yields, 0);
