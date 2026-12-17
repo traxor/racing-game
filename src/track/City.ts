@@ -174,6 +174,9 @@ export interface CityQueries {
   /** Where no street furniture or side-street asphalt may stand: the tunnel corridors (Track.noScenery's tunnel part),
    *  else the street above the tunnel (trees, lamps, benches, stubs) showed inside the tube. */
   noProps?: (x: number, z: number) => boolean;
+  /** Is this point on the surface of any road at its own level (a deck above does not count)? Furniture is placed beside
+   *  one road; at a fork or a street crossing that spot can be the middle of another. */
+  onRoad?: (x: number, y: number, z: number) => boolean;
 }
 
 // ------------------------------------------------------------------ box geometry (shared with the AI hazards)
@@ -1436,6 +1439,8 @@ export function* buildCityLayoutGen(map: MapDefinition, q: CityQueries): Sliced<
     layout.props = layout.props.filter((p) =>
       layout.fountains.every((f) => Math.hypot(p.x - f.x, p.z - f.z) > f.radius + 1),
     );
+  const onRoad = q.onRoad;
+  if (onRoad) layout.props = layout.props.filter((p) => !onRoad(p.x, p.y, p.z));
   const noProps = q.noProps;
   if (noProps) {
     layout.props = layout.props.filter((p) => !noProps(p.x, p.z));

@@ -2,7 +2,7 @@
 // so a failure only degrades the look (console.warn).
 //
 // Chain order (the scene renders into the first element):
-//   [FSR1 upscale when renderScale < 1] -> Atmosphere (HDR) -> light shafts (HDR) -> TAA (HDR) -> SSR (HDR)
+//   [FSR1 upscale when renderScale < 1] -> Atmosphere + light shafts (HDR) -> TAA (HDR) -> SSR (HDR)
 //   -> sun glare (HDR, effects/SunGlare.ts; detached from the chain while the sun is far off screen)
 //   -> DefaultRenderingPipeline (bloom, FXAA, tonemapper with the theme grade, vignette, sharpen, DoF)
 //   -> SSAO2 -> motion blur (those two run on the tone-mapped image, as before; the blur keeps the cars sharp,
@@ -24,10 +24,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { SSAO2RenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline";
 import { SSRRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssrRenderingPipeline";
 import { TAARenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaRenderingPipeline";
-import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { VolumetricLightScatteringPostProcess } from "@babylonjs/core/PostProcesses/volumetricLightScatteringPostProcess";
-import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture";
 import type { GraphicsConfig } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
@@ -39,7 +36,11 @@ import { DEFAULT_THEME } from "./Environment";
 import { eyeExposureScale, eyeGlare } from "./eyeAdaptation";
 import type { EyeState } from "./eyeAdaptation";
 import { applyRenderScale } from "./RenderScale";
+import { LightShafts, SHAFT_SCENE_GAIN } from "./LightShafts";
+import { chainSlot, setPassInChain } from "./postChain";
+import type { ChainSlot } from "./postChain";
 import { SunGlare } from "./SunGlare";
+import { prepassDepthSupported, sceneDepthTexture } from "./sceneDepth";
 import { debugFault } from "../app/gpuHealth";
 import { RCAS_PATCH_COUNT, patchRcasSource } from "./rcasPatch";
 import { fsr1SharpenPixelShader } from "@babylonjs/core/Shaders/fsr1Sharpen.fragment";
@@ -99,11 +100,12 @@ export class PostProcessing {
   private motionBlur: MotionBlurPostProcess | null = null;
   private carMask: CarMotionMask | null = null;
   private atmosphere: Atmosphere | null = null;
-  private shafts: VolumetricLightScatteringPostProcess | null = null;
+  private shafts: LightShafts | null = null;
   private sun: SunGlare | null = null;
   private taa: TAARenderingPipeline | null = null;
   private ssr: SSRRenderingPipeline | null = null;
   private fsr: FSR1RenderingPipeline | null = null;
+  private chromatic: ChainSlot | null = null;
   private boost = -1;
   private baseBloomWeight = 0;
   private baseExposure = 1;
@@ -173,61 +175,50 @@ export class PostProcessing {
       }
     }
 
-    // ---- 2. atmosphere (HDR) ----
-    if (graphics.atmosphere) {
-      try {
-        this.atmosphere = new Atmosphere(scene, camera, theme);
-        scene.fogDensity = theme.fogDensity * g.atmosphere.residualFog;
-        giveMsaa(() => (this.atmosphere!.postProcess.samples = MSAA_SAMPLES), "atmosphere");
-      } catch (e) {
-        console.warn("[PostProcessing] atmosphere disabled", e);
-        this.atmosphere?.dispose();
-        this.atmosphere = null;
-        scene.fogDensity = theme.fogDensity;
-      }
-    }
-
-    // ---- 3. the sun sprite (every preset, day maps) and the light shafts it feeds (HDR) ----
+    // ---- 2. the sun sprite (every preset, day maps) and the light shafts around it ----
     if (!theme.night) {
       try {
-        this.sun = new SunGlare(scene, camera, theme, () => this.applyExposure());
+        this.sun = new SunGlare(scene, camera, theme, () => {
+          this.applyExposure();
+          if (this.sun) this.shafts?.update(this.sun.screenState);
+        });
       } catch (e) {
         console.warn("[PostProcessing] sun disabled", e);
         this.sun?.dispose();
         this.sun = null;
       }
     }
-    if (graphics.lightShafts && !backdrop && this.sun) {
+    const shaftsOn = graphics.lightShafts && !backdrop && this.sun !== null;
+    if (shaftsOn && g.lightShafts.strength > 0 && prepassDepthSupported(scene)) {
       try {
-        const t = g.lightShafts;
-        const samples = graphics.preset === "ultra" ? 70 : 40;
-        const vls = new VolumetricLightScatteringPostProcess(
-          "lightShafts",
-          { postProcessRatio: 1, passRatio: 0.5 },
-          camera,
-          this.sun.sprite,
-          samples,
-          Texture.BILINEAR_SAMPLINGMODE,
-          engine,
-          false,
-          scene,
-          HDR,
-        );
-        vls.exposure = t.exposure;
-        vls.decay = t.decay;
-        vls.weight = t.weight;
-        vls.density = t.density;
-        // the pass draws every mesh as a black occluder with its own effect: effect meshes that read custom per-instance
-        // data (billboard pools) opt out with metadata.noLightShaftOccluder
-        const vlsInternals = vls as unknown as { _meshExcluded: (m: AbstractMesh) => boolean };
-        const baseExcluded = vlsInternals._meshExcluded.bind(vls);
-        vlsInternals._meshExcluded = (m) =>
-          (m.metadata as { noLightShaftOccluder?: boolean } | null)?.noLightShaftOccluder === true || baseExcluded(m);
-        this.shafts = vls;
-        giveMsaa(() => (vls.samples = MSAA_SAMPLES), "light shafts");
+        this.shafts = new LightShafts(scene, camera, theme, {
+          samples: graphics.preset === "ultra" ? 70 : 40,
+          textureType: HDR,
+        });
+        this.shafts.bindToChain(() => sceneDepthTexture(scene, camera));
       } catch (e) {
         console.warn("[PostProcessing] light shafts disabled", e);
         this.disposeShafts();
+      }
+    }
+
+    // ---- 3. atmosphere (HDR); the light shafts are added in the same pass ----
+    if (graphics.atmosphere || shaftsOn) {
+      try {
+        this.atmosphere = new Atmosphere(scene, camera, theme, {
+          separateDepth: backdrop,
+          shafts: this.shafts,
+          haze: graphics.atmosphere,
+          sceneGain: shaftsOn ? SHAFT_SCENE_GAIN : 1,
+        });
+        if (graphics.atmosphere) scene.fogDensity = theme.fogDensity * g.atmosphere.residualFog;
+        giveMsaa(() => (this.atmosphere!.postProcess.samples = MSAA_SAMPLES), "atmosphere");
+      } catch (e) {
+        console.warn("[PostProcessing] atmosphere disabled", e);
+        this.atmosphere?.dispose();
+        this.atmosphere = null;
+        this.disposeShafts();
+        scene.fogDensity = theme.fogDensity;
       }
     }
 
@@ -293,7 +284,7 @@ export class PostProcessing {
     // ---- 5b. the sun glare pass (HDR): after SSR, before the pipeline, so bloom and the tonemapper apply to it ----
     if (this.sun && this.atmosphere) {
       try {
-        this.sun.attachPass(this.atmosphere.depthMap, HDR);
+        this.sun.attachPass(HDR);
       } catch (e) {
         console.warn("[PostProcessing] sun glare pass disabled", e);
       }
@@ -361,7 +352,7 @@ export class PostProcessing {
     // ---- optional effects after the pipeline (they run on the tone-mapped image) ----
     if (graphics.ssao && !backdrop) {
       try {
-        const ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera]);
+        const ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 0.5 }, [camera]);
         ssao.radius = g.ssaoRadius;
         ssao.totalStrength = g.ssaoStrength;
         ssao.samples = graphics.preset === "ultra" ? g.ssaoSamples.ultra : g.ssaoSamples.high;
@@ -394,11 +385,15 @@ export class PostProcessing {
       }
     }
     this.setBoost(0);
+    // in the chain until the race's first setBoost, so the warm-up draws it once
+    this.chromatic = chainSlot(camera, p.chromaticAberration);
+    if (backdrop && this.chromatic) setPassInChain(camera, this.chromatic, false);
   }
 
   /** 0..1: stronger motion feel while boosting (chromatic aberration, bloom kick, motion blur). */
   setBoost(amount: number): void {
     const a = Math.min(Math.max(amount, 0), 1);
+    if (this.chromatic) setPassInChain(this.camera, this.chromatic, a >= 0.005); // a full-screen copy while not boosting
     if (Math.abs(a - this.boost) < 0.005) return;
     this.boost = a;
     const g = TUNING.graphics;
@@ -429,7 +424,7 @@ export class PostProcessing {
    */
   setEye(eye: EyeState, depth: number): void {
     this.atmosphere?.setIndoor(depth);
-    if (!this.atmosphere)
+    if (!this.atmosphere || !this.graphics.atmosphere)
       this.scene.fogDensity =
         this.theme.fogDensity * (1 - TUNING.graphics.atmosphere.indoorClear * Math.max(0, Math.min(1, depth)));
     const scale = eyeExposureScale(eye);
@@ -465,8 +460,13 @@ export class PostProcessing {
   }
 
   private disposeShafts(): void {
-    this.shafts?.dispose(this.camera);
+    this.shafts?.dispose();
     this.shafts = null;
+  }
+
+  /** Warm-up: draws the sun glare pass although the sun may be out of view at the grid. */
+  setGlareWarm(on: boolean): void {
+    if (this.sun) this.sun.warming = on;
   }
 
   /** Far and off-screen cars are left out of the motion mask render (off while the scene warms up: every variant must compile). */

@@ -15,7 +15,7 @@
 //  - streaks: each flake is a capsule from where it was one shutter ago to where it is, the shutter growing with the
 //    camera speed. The flake's screen motion is d(q/z)/dt = qdot/z + q*approach/z^2 (snowMath.streakVector); the
 //    fragment shader samples 3 cells along the streak and takes the best capsule.
-//  - occlusion: the scene's view-space depth (Atmosphere's DepthRenderer, or Water's own; found in scene._depthRenderer)
+//  - occlusion: the scene's view-space depth (effects/sceneDepth.ts)
 //    hides every flake behind geometry (a wall, the car). Without any depth map the flakes are drawn unoccluded.
 //  - tinted by the fog colour, far layers fade into the fog; the whole effect fades by the camera's tunnel depth
 //    (Track.inTunnel), so there is no snow under a roof; it comes back over the portal ramp when driving out.
@@ -28,7 +28,6 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
-import type { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
 import type { Scene } from "@babylonjs/core/scene";
 import type { SnowfallQuality } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
@@ -46,6 +45,7 @@ import {
   tunnelFade,
   wrapPeriod,
 } from "./snowMath";
+import { sceneDepthTexture } from "./sceneDepth";
 
 const NAME = "racingSnow";
 
@@ -222,12 +222,6 @@ function shaderName(n: number): string {
 
 type Snow = NonNullable<WeatherSpec["snow"]>;
 
-/** The scene's view-space depth renderer: Atmosphere's, else Water's own (null on the low preset: no occlusion). */
-function findDepth(scene: Scene, camera: Camera): DepthRenderer | null {
-  const reg = (scene as unknown as { _depthRenderer?: Record<string, DepthRenderer> })._depthRenderer;
-  return reg?.[`atmosphere_${camera.uniqueId}`] ?? reg?.[String(camera.uniqueId)] ?? null;
-}
-
 export class Snowfall {
   private pp: PostProcess | null = null;
   private quality: SnowfallQuality;
@@ -352,7 +346,7 @@ export class Snowfall {
       effect.setFloat4("uP5", this.approach, this.fade, this.presenceNow, S.maxStreakCells * S.cell * 0.98);
       for (let i = 0; i < this.n; i++)
         effect.setFloat4(`uL${i}`, this.z[i]!, this.offX[i]!, this.offY[i]!, this.wrap[i]! + i * SNOW_SEEDS);
-      const depth = findDepth(this.scene, cam)?.getDepthMap();
+      const depth = sceneDepthTexture(this.scene, cam);
       effect.setTexture("depthSampler", depth ?? this.dummyDepth);
     });
     this.pp = pp;
@@ -396,7 +390,7 @@ export class Snowfall {
     let depth = 0;
     const near = this.track.nearest(pos, this.nearHint);
     this.nearHint = near.index;
-    if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length);
+    if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length, near.piece);
     this.fade += (tunnelFade(depth) - this.fade) * (1 - Math.exp(-dt * 6));
 
     // the flakes' velocity relative to the camera, in view axes (x right, y up, z forward)

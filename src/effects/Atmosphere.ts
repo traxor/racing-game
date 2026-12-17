@@ -3,8 +3,7 @@
 //  - exponential height fog (valleys hazier than ridges), analytic integral along the view ray
 //  - warm sun in-scattering toward the sun
 //  - the sky (no depth) only gets a light horizon haze
-// It reads the view-space depth of a DepthRenderer (storeCameraSpaceZ, sky meshes excluded: cleared
-// to 0 = sky) and rebuilds the world position from the camera basis, so no matrices are needed in the
+// It reads the view-space depth of the main pass (effects/sceneDepth.ts; 0 = sky) and rebuilds the world position from the camera basis, so no matrices are needed in the
 // shader. It sits at the start of the camera's post-process chain, before the tonemapper (HDR).
 // GLSL + WGSL; the depth is fetched with texelFetch/textureLoad, so no sampler is needed.
 // Explosion clouds (v27): particles write no depth, so a black cloud over the sky would get the sky's haze and read pale.
@@ -24,6 +23,8 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { EnvironmentTheme } from "../maps/types";
+import type { LightShafts } from "./LightShafts";
+import { requestPrepassDepth, sceneDepthTexture, separateDepthKey } from "./sceneDepth";
 
 const NAME = "racingAtmosphere";
 /** Explosion clouds the haze knows about at once (the oldest beyond are left out: they are fading). Multiple of 4. */
@@ -48,6 +49,10 @@ uniform vec4 clouds[${MAX_CLOUDS}]; // xyz centre, w half width (m)
 uniform vec4 cloudA[${MAX_CLOUDS / 4}]; // opacity per cloud
 uniform float cloudCount;
 uniform vec2 skyKeep; // luminance range over which a bright sky pixel (the sun) stops being hazed
+uniform vec2 shafts; // scene gain, shaft strength (0 = none, or the sun is off screen)
+#ifdef SHAFTS
+uniform sampler2D shaftSampler;
+#endif
 
 float fogAt(vec3 off) {
   float d = length(off);
@@ -90,7 +95,11 @@ void main(void) {
     float cover = cloudA[i / 4][i - (i / 4) * 4] * (1.0 - smoothstep(0.45, 1.0, r));
     f = mix(f, fogAt(v), cover);
   }
-  gl_FragColor = vec4(mix(base.rgb, haze, f), base.a);
+  vec3 col = mix(base.rgb, haze, f) * shafts.x;
+#ifdef SHAFTS
+  col += texture2D(shaftSampler, vUV).rgb * shafts.y;
+#endif
+  gl_FragColor = vec4(col, base.a);
 }
 `;
 
@@ -113,6 +122,11 @@ uniform clouds: array<vec4f, ${MAX_CLOUDS}>;
 uniform cloudA: array<vec4f, ${MAX_CLOUDS / 4}>;
 uniform cloudCount: f32;
 uniform skyKeep: vec2f;
+uniform shafts: vec2f;
+#ifdef SHAFTS
+var shaftSamplerSampler: sampler;
+var shaftSampler: texture_2d<f32>;
+#endif
 
 fn fogAt(off: vec3f) -> f32 {
   let d = length(off);
@@ -157,7 +171,11 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
     let cover = uniforms.cloudA[i / 4][i % 4] * (1.0 - smoothstep(0.45, 1.0, r));
     f = mix(f, fogAt(v), cover);
   }
-  fragmentOutputs.color = vec4f(mix(base.rgb, haze, f), base.a);
+  var col = mix(base.rgb, haze, f) * uniforms.shafts.x;
+#ifdef SHAFTS
+  col += textureSampleLevel(shaftSampler, shaftSamplerSampler, input.vUV, 0.0).rgb * uniforms.shafts.y;
+#endif
+  fragmentOutputs.color = vec4f(col, base.a);
 }
 `;
 
@@ -213,10 +231,21 @@ export function setAtmosphereClouds(scene: Scene, fn: AtmosphereCloudFeed | null
   else cloudFeeds.delete(scene);
 }
 
+export interface AtmosphereOptions {
+  /** Menu backdrop: a depth pass of its own, its scene has no prepass. */
+  separateDepth?: boolean;
+  /** Light shafts to add in this pass (saves a full-screen pass of their own). */
+  shafts?: LightShafts | null;
+  /** False: no haze at all, the pass only applies sceneGain and the shafts (graphics.atmosphere off, light shafts on). */
+  haze?: boolean;
+  /** Brightness of the scene behind the shafts (default 1). */
+  sceneGain?: number;
+}
+
 export class Atmosphere {
   readonly postProcess: PostProcess;
-  private readonly depth: DepthRenderer;
-  private readonly depthKey: string;
+  /** A separate depth pass, only when the main pass cannot deliver its depth (see the constructor). */
+  private readonly depth: DepthRenderer | null = null;
   private readonly fwd = new Vector3();
   private readonly right = new Vector3();
   private readonly up = new Vector3();
@@ -224,11 +253,6 @@ export class Atmosphere {
   private readonly cloudAlpha = new Array<number>(MAX_CLOUDS).fill(0);
   /** 0..1: the camera is under a roof (tunnel): the haze thins out, there is no air to scatter the sky's light. */
   private indoor = 0;
-
-  /** The camera-space depth map (view z of the opaque scene, 0 = sky): the sun glare reads it for its visibility. */
-  get depthMap(): RenderTargetTexture {
-    return this.depth.getDepthMap();
-  }
 
   /** Tunnels: thins the distance and height fog and the in-scattering by the camera's tunnel depth. */
   setIndoor(k: number): void {
@@ -239,43 +263,29 @@ export class Atmosphere {
     scene: Scene,
     private readonly camera: Camera,
     theme: EnvironmentTheme,
+    options: AtmosphereOptions = {},
   ) {
     const engine = scene.getEngine();
     const t = TUNING.graphics.atmosphere;
     const fogColor = atmosphereFogColor(theme);
     const sunColor = new Color3(toLinear(theme.sunColor[0]), toLinear(theme.sunColor[1]), toLinear(theme.sunColor[2]));
     const sunToward = new Vector3(...theme.sunDirection).normalize().scaleInPlace(-1);
+    const haze = options.haze === false ? 0 : 1;
+    const shafts = options.shafts ?? null;
+    const sceneGain = options.sceneGain ?? 1;
     const p0 = [
       theme.fogStart ?? t.fogStart,
-      theme.atmoDensity ?? theme.fogDensity * (t.density / 0.0013),
-      theme.heightFogDensity ?? t.heightFogDensity,
+      haze * (theme.atmoDensity ?? theme.fogDensity * (t.density / 0.0013)),
+      haze * (theme.heightFogDensity ?? t.heightFogDensity),
       theme.heightFogFalloff ?? t.heightFogFalloff,
     ] as const;
     const p1 = [
       theme.heightFogBase ?? t.heightFogBase,
       theme.night ? 0 : (theme.inscatter ?? t.inscatter),
-      t.skyHaze,
+      haze * t.skyHaze,
       t.maxFog,
     ] as const;
 
-    // View-space z of the opaque scene; the renderer skips infinite-distance meshes (sky) and meshes
-    // without depth write, which read as 0. It is registered under its own key, not through
-    // enableDepthRenderer: the pipeline's depth of field (backdrop) calls that for the same camera and
-    // expects a normalised depth.
-    this.depth = new DepthRenderer(
-      scene,
-      Constants.TEXTURETYPE_HALF_FLOAT,
-      camera,
-      false,
-      Texture.NEAREST_SAMPLINGMODE,
-      true,
-      "atmosphereDepth",
-    );
-    skipLowPlantsInDepth(this.depth.getDepthMap());
-    this.depth.useOnlyInActiveCamera = false; // rendered every frame, from the camera set on the depth map
-    this.depthKey = `atmosphere_${camera.uniqueId}`;
-    (scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer ??= {};
-    (scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer[this.depthKey] = this.depth;
     // vUV, the depth texel rows and so the view ray have the same convention on WebGL and WebGPU.
 
     const isWgsl = engine.isWebGPU;
@@ -295,14 +305,36 @@ export class Atmosphere {
         "cloudA",
         "cloudCount",
         "skyKeep",
+        "shafts",
       ],
-      samplers: ["depthSampler"],
+      samplers: shafts ? ["depthSampler", "shaftSampler"] : ["depthSampler"],
+      defines: shafts ? "#define SHAFTS" : null,
       size: 1,
       camera,
       engine,
       textureType: Constants.TEXTURETYPE_HALF_FLOAT,
       shaderLanguage: isWgsl ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
     });
+    if (options.separateDepth || !requestPrepassDepth(scene, this.postProcess)) {
+      // View-space z of the opaque scene; the renderer skips infinite-distance meshes (sky) and meshes
+      // without depth write, which read as 0. It is registered under its own key, not through
+      // enableDepthRenderer: the pipeline's depth of field (backdrop) calls that for the same camera and
+      // expects a normalised depth.
+      const depth = new DepthRenderer(
+        scene,
+        Constants.TEXTURETYPE_HALF_FLOAT,
+        camera,
+        false,
+        Texture.NEAREST_SAMPLINGMODE,
+        true,
+        "atmosphereDepth",
+      );
+      skipLowPlantsInDepth(depth.getDepthMap());
+      depth.useOnlyInActiveCamera = false; // rendered every frame, from the camera set on the depth map
+      const reg = ((scene as unknown as { _depthRenderer: Record<string, DepthRenderer> })._depthRenderer ??= {});
+      reg[separateDepthKey(camera)] = depth;
+      this.depth = depth;
+    }
     this.postProcess.onApplyObservable.add((effect) => {
       const cam = this.camera;
       const w = cam.getWorldMatrix().m;
@@ -321,18 +353,20 @@ export class Atmosphere {
       const clear = 1 - TUNING.graphics.atmosphere.indoorClear * this.indoor;
       effect.setFloat4("p0", p0[0], p0[1] * clear, p0[2] * clear, p0[3]);
       effect.setFloat4("p1", p1[0], p1[1] * clear, p1[2] * clear, p1[3]);
-      effect.setTexture("depthSampler", this.depth.getDepthMap());
+      effect.setTexture("depthSampler", sceneDepthTexture(scene, cam));
       const feed = cloudFeeds.get(scene);
       const n = feed ? feed(this.cloudPos, this.cloudAlpha) : 0;
       effect.setArray4("clouds", this.cloudPos);
       effect.setArray4("cloudA", this.cloudAlpha);
       effect.setFloat("cloudCount", n);
+      if (shafts) effect.setTexture("shaftSampler", shafts.texture);
+      effect.setFloat2("shafts", sceneGain, shafts?.active ? TUNING.graphics.lightShafts.strength : 0);
       effect.setFloat2("skyKeep", TUNING.graphics.sun.skyKeep.lo, TUNING.graphics.sun.skyKeep.hi);
     });
   }
 
   dispose(): void {
     this.postProcess.dispose(this.camera);
-    this.depth.dispose(); // also removes it from scene._depthRenderer and disposes the map
+    this.depth?.dispose(); // also removes it from scene._depthRenderer and disposes the map
   }
 }

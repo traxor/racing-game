@@ -48,6 +48,8 @@ import { nextFallback } from "./gpuFallback";
 import { showGpuNotice } from "./gpuNotice";
 import { FrameClock } from "./FrameClock";
 import { FrameLimiter } from "./mobilePerf";
+import { FramePacer } from "./framePacer";
+import { FrameStamp } from "./frameStamp";
 import { DynamicResolution } from "./dynamicResolution";
 import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
@@ -174,6 +176,15 @@ export interface DynResInfo {
   lastChange: number | null;
 }
 
+/** Frame pacer state (app/framePacer.ts): `divisor` 1 = every refresh, 2 = every second one, ... */
+export interface PacerInfo {
+  enabled: boolean;
+  divisor: number;
+  refreshHz: number;
+  missShare: number;
+  probeWaitS: number;
+}
+
 export type GameWindowApi = Partial<DebugApi> & {
   app: App;
   scene?: RaceSession["scene"];
@@ -186,6 +197,8 @@ export type GameWindowApi = Partial<DebugApi> & {
   passTimes?: (seconds?: number) => Promise<PassTiming[]>;
   /** Dynamic resolution governor state (app/dynamicResolution.ts). `lastChange`: governor seconds, null = never. */
   dynRes?: () => DynResInfo;
+  /** Frame pacer state (app/framePacer.ts). */
+  pacer?: () => PacerInfo;
   /** The online client while connected. */
   net?: NetClient;
   /** The last race load: phases, long tasks, the first frames (src/app/LoadProfiler.ts). */
@@ -230,6 +243,11 @@ export class App {
   readonly audio: AppAudio | null;
   private readonly frameClock = new FrameClock();
   private readonly frameLimiter = new FrameLimiter();
+  private readonly pacer = new FramePacer();
+  private readonly frameStamp = new FrameStamp();
+  private pacerSession: object | null = null;
+  /** CPU work time (s) of the last drawn frame, for the pacer and the dynamic resolution governor. */
+  private lastWorkS = 0;
   /** Visual-only resolution governor (app/dynamicResolution.ts); fed in frameBody, applied through the session. */
   private readonly dynRes = new DynamicResolution({ upRatio: 1.05 });
   private dynResSession: object | null = null;
@@ -562,8 +580,33 @@ export class App {
     if (net && !netOnFrame) net.update();
     // Frame cap (render only): a skipped frame renders nothing; the next one gets the real time since the last render,
     // so the fixed-tick sim still advances by real time. Reads the setting each frame, so changes apply live.
-    if (!this.frameLimiter.shouldRender(this.engine.getDeltaTime() / 1000, this._settings.frameCap)) return;
-    const dt = Math.min(this.frameClock.next(this.frameLimiter.elapsed), 0.1);
+    // With the cap off the frame pacer (Steady frame rate) may skip frames the same way: it locks to an even fraction
+    // of the refresh rate when the full rate cannot be held.
+    const stamp = typeof document !== "undefined" ? document.timeline?.currentTime : null;
+    const rawS =
+      typeof performance !== "undefined"
+        ? this.frameStamp.next(typeof stamp === "number" ? stamp : null, performance.now())
+        : this.engine.getDeltaTime() / 1000;
+    const session = this._session;
+    const pacing = !!session && this._settings.steadyFrames && this._settings.frameCap === 0;
+    let elapsed: number;
+    if (pacing) {
+      if (this.pacerSession !== session) {
+        this.pacerSession = session;
+        this.pacer.reset();
+      }
+      const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+      this.pacer.holdUp = session.dynamicResolutionEnabled && this.dynRes.adjusting;
+      if (!this.pacer.shouldDraw(rawS, active)) return;
+      elapsed = this.pacer.elapsed;
+    } else {
+      const carry = this.pacer.suspend();
+      this.pacer.observe(rawS); // the light frames of the menu and the loading screen show the refresh rate best
+      if (!this.frameLimiter.shouldRender(rawS + carry, this._settings.frameCap)) return;
+      elapsed = this.frameLimiter.elapsed;
+    }
+    const workStart = typeof performance !== "undefined" ? performance.now() : 0;
+    const dt = Math.min(this.frameClock.next(elapsed), 0.1);
     let drew = false;
     if (netOnFrame) net.update(dt);
     if (this._session) {
@@ -579,6 +622,10 @@ export class App {
     // Nothing rendered (menu without a ready backdrop, loading): hide the canvas so it can never
     // show the last frame of a previous scene.
     this.setCanvasShown(drew);
+    if (workStart > 0) {
+      this.lastWorkS = (performance.now() - workStart) / 1000;
+      if (pacing) this.pacer.frameDone(this.lastWorkS);
+    }
   }
 
   /** Feed the governor one frame and apply its factor (browser only; a no-op for headless sessions). */
@@ -593,7 +640,11 @@ export class App {
       return;
     }
     const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
-    this.dynRes.update(dt, this.frameClock.refreshPeriod, active);
+    // Budget: the pacer's n refresh periods while it paces (the frame clock would estimate them too, but only
+    // after a while), else the refresh period.
+    const pacing = this._settings.steadyFrames && this._settings.frameCap === 0;
+    const budgetS = pacing ? this.pacer.budgetS(this.frameClock.refreshPeriod) : this.frameClock.refreshPeriod;
+    this.dynRes.update(dt, budgetS, active, this.lastWorkS);
     session.setDynamicScale(this.dynRes.scale);
   }
 
@@ -1668,6 +1719,13 @@ export class App {
             budgetMs: this.frameClock.refreshPeriod * 1000,
             medianMs: this.dynRes.medianS * 1000,
             lastChange: this.dynRes.lastChangeT < 0 ? null : this.dynRes.lastChangeT,
+          }),
+          pacer: (): PacerInfo => ({
+            enabled: this._settings.steadyFrames && this._settings.frameCap === 0,
+            divisor: this.pacer.divisor,
+            refreshHz: this.pacer.refreshPeriod > 0 ? 1 / this.pacer.refreshPeriod : 0,
+            missShare: this.pacer.missShare,
+            probeWaitS: this.pacer.probeWaitS,
           }),
           formatResults: mods!.scenarios.formatResults,
           scene: session.scene,

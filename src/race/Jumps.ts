@@ -111,6 +111,15 @@ export class Jumps {
     return { dist: p.runUpFrom + TUNING.respawn.backM, lateral: 0, y: p.frame.y };
   }
 
+  /** The enabled jump whose run-up holds lap distance `dist` of the main road, or -1: a car put down there is too close to
+   *  the gap to reach the speed it needs. */
+  runUpAt(dist: number, length: number): number {
+    return this.plans.findIndex((p, i) => {
+      const o = (((dist - p.runUpFrom) % length) + length) % length;
+      return this.on[i] === true && o <= p.lip - p.runUpFrom;
+    });
+  }
+
   /** Forgets the per-race counters (a session restart). */
   reset(): void {
     this.falls.fill(0);

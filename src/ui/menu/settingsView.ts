@@ -253,6 +253,13 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       "Limits frames per second. 30 or 60 saves battery and heat on phones",
     ),
     row(
+      "Steady frame rate",
+      toggle("steadyFrames", "Steady frame rate", s.steadyFrames, (v) => {
+        app.updateSettings({ steadyFrames: v });
+      }),
+      "When the screen's full rate can't be held, locks to an even fraction of it (120 to 60) instead of stuttering between the two. Used when the frame cap is off",
+    ),
+    row(
       "Minimap",
       segmented<MinimapSetting>({
         fid: "minimap",

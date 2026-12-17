@@ -20,6 +20,10 @@ export interface DynResOptions {
   upAfterS: number;
   blockUpAfterDownS: number;
   warmupS: number;
+  /** Median CPU work over this share of the budget = CPU-bound: fewer pixels cannot help, so no step down. */
+  cpuBoundRatio: number;
+  /** A step this recent (s) still counts as the governor working on a miss (`adjusting`). */
+  adjustingS: number;
 }
 
 export const DYN_RES_DEFAULTS: DynResOptions = {
@@ -32,6 +36,8 @@ export const DYN_RES_DEFAULTS: DynResOptions = {
   upAfterS: 3,
   blockUpAfterDownS: 3,
   warmupS: 2,
+  cpuBoundRatio: 0.85,
+  adjustingS: 4,
 };
 
 const MAX_UP_WAIT_S = 24;
@@ -44,8 +50,13 @@ export class DynamicResolution {
   medianS = 0;
   /** Seconds (governor time) of the last step, or -1. */
   lastChangeT = -1;
+  /** The window's median CPU work was over `cpuBoundRatio` x budget at the last evaluation (needs `cpuS` fed). */
+  cpuBound = false;
   private readonly ring: Float64Array;
   private readonly scratch: Float64Array;
+  private readonly cpuRing: Float64Array;
+  private cpuN = 0;
+  private lastBudgetS = 0;
   private n = 0;
   private head = 0;
   private t = 0;
@@ -58,6 +69,7 @@ export class DynamicResolution {
     this.opts = { ...DYN_RES_DEFAULTS, ...opts };
     this.ring = new Float64Array(this.opts.window);
     this.scratch = new Float64Array(this.opts.window);
+    this.cpuRing = new Float64Array(this.opts.window);
     this.upWaitS = this.opts.upAfterS;
   }
 
@@ -66,6 +78,8 @@ export class DynamicResolution {
     this.scale = 1;
     this.medianS = 0;
     this.lastChangeT = -1;
+    this.cpuBound = false;
+    this.cpuN = 0;
     this.n = 0;
     this.head = 0;
     this.t = 0;
@@ -81,23 +95,42 @@ export class DynamicResolution {
   }
 
   /**
-   * One displayed frame: `frameS` its duration, `budgetS` the vsync interval. Frames while paused or hidden are
-   * ignored entirely (`active` false). Returns the (possibly new) scale.
+   * True while the governor is working on a miss: above its floor, not CPU-bound, and the window is over budget or a
+   * step was taken within `adjustingS`. The frame pacer waits for it before it locks to a lower rate.
    */
-  update(frameS: number, budgetS: number, active = true): number {
+  get adjusting(): boolean {
+    const o = this.opts;
+    if (this.cpuBound || this.scale <= o.minScale + 1e-9) return false;
+    return (
+      (this.medianS > 0 && this.medianS >= o.downRatio * this.lastBudgetS) ||
+      (this.lastChangeT >= 0 && this.t - this.lastChangeT < o.adjustingS)
+    );
+  }
+
+  /**
+   * One displayed frame: `frameS` its duration, `budgetS` the vsync interval (the frame pacer: divisor x refresh).
+   * Frames while paused or hidden are ignored entirely (`active` false). `cpuS` (optional) is the frame's CPU work
+   * time: while its window median is over `cpuBoundRatio` x budget the frame is CPU-bound and the governor does not
+   * step down. Returns the (possibly new) scale.
+   */
+  update(frameS: number, budgetS: number, active = true, cpuS = 0): number {
     if (!active || !(budgetS > 0) || !(frameS > 0)) return this.scale;
     const o = this.opts;
     this.t += frameS;
     if (this.t < o.warmupS) return this.scale;
+    this.lastBudgetS = budgetS;
     this.ring[this.head] = frameS;
+    this.cpuRing[this.head] = cpuS > 0 ? cpuS : 0;
+    if (cpuS > 0 && this.cpuN < o.window) this.cpuN++;
     this.head = (this.head + 1) % o.window;
     if (this.n < o.window) this.n++;
     if (this.n < o.window) return this.scale;
 
     this.medianS = this.median();
+    this.cpuBound = this.cpuN >= o.window && this.cpuMedian() > o.cpuBoundRatio * budgetS;
     if (this.medianS >= o.downRatio * budgetS) {
       this.headroomS = 0;
-      if (this.scale > o.minScale + 1e-9 && this.t - this.lastDownT >= o.downIntervalS) {
+      if (!this.cpuBound && this.scale > o.minScale + 1e-9 && this.t - this.lastDownT >= o.downIntervalS) {
         if (this.t - this.lastUpT < 2 * this.upWaitS) this.upWaitS = Math.min(this.upWaitS * 2, MAX_UP_WAIT_S);
         this.setScale(this.scale - o.step);
         this.lastDownT = this.t;
@@ -125,14 +158,23 @@ export class DynamicResolution {
   /** After a step the old samples describe the old resolution: measure afresh. */
   private restartWindow(): void {
     this.n = 0;
+    this.cpuN = 0;
     this.head = 0;
   }
 
   private median(): number {
+    return this.sortedMiddle(this.ring);
+  }
+
+  private cpuMedian(): number {
+    return this.sortedMiddle(this.cpuRing);
+  }
+
+  private sortedMiddle(ring: Float64Array): number {
     const s = this.scratch;
     const w = this.opts.window;
     for (let i = 0; i < w; i++) {
-      const v = this.ring[i]!;
+      const v = ring[i]!;
       let j = i;
       while (j > 0 && s[j - 1]! > v) {
         s[j] = s[j - 1]!;

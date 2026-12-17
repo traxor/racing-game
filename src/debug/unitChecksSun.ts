@@ -8,6 +8,7 @@ import {
   veilAmount,
 } from "../effects/sunGlareMath";
 import type { SunScreenState } from "../effects/sunGlareMath";
+import { shaftSuites } from "./unitChecksShafts";
 import type { UnitRecorder } from "./unitRecorder";
 import type { UnitSuite } from "./unitChecks";
 
@@ -108,5 +109,6 @@ export function sunSuites(): UnitSuite[] {
     { name: "unit: sun glare projection", run: projectionChecks },
     { name: "unit: sun glare ghosts", run: ghostChecks },
     { name: "unit: sun glare degenerate input", run: degenerateChecks },
+    ...shaftSuites(),
   ];
 }

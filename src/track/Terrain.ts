@@ -19,6 +19,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
 import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
+import { arrayGrid, clearRoadGen } from "./clearRoad";
 import { markPavedAreas } from "./RoadSurface";
 import { TUNING } from "../config/tuning";
 import type { TerrainCut, TerrainMound, TerrainSpec, TunnelSpec } from "../maps/types";
@@ -27,7 +28,7 @@ import { roadSurfaceHeight } from "./TrackSpline";
 import type { RoadHit, TrackSpline } from "./TrackSpline";
 import type { RoadNet } from "./RoadNet";
 import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
-import { skirtDepthFor, tileMeshData, tiledHeightsGen } from "./TerrainTiles";
+import { lodRoadHeights, skirtDepthFor, tileMeshData, tiledHeightsGen } from "./TerrainTiles";
 import type { Tile, TiledHeights } from "./TerrainTiles";
 
 export interface BridgeRange {
@@ -51,6 +52,8 @@ export interface TerrainOptions {
   tiled?: TiledHeights;
   /** Tiled terrain: the finest render LOD built (a phone's reduced profile skips LOD 0). Default 0. */
   minLod?: number;
+  /** Every road (the main spline first, then the route branches): the coarse render LODs stay under them. Default: `spline`. */
+  roads?: readonly TrackSpline[];
 }
 
 /** Terrain height at (x, z) from a heights grid (resolution N, side `size`, `half` = size / 2, `cell` = size / (N - 1)):
@@ -92,6 +95,8 @@ const WATER_STEP = 2.5;
 
 /** Terrain sits this far below the road surface so the two never z-fight. */
 export const TERRAIN_BELOW_ROAD = 0.06;
+/** ... and between its grid points never closer than this (`clearRoadGen`). */
+export const ROAD_CLEARANCE = 0.03;
 
 const smoothstep = (t: number): number => {
   t = t < 0 ? 0 : t > 1 ? 1 : t;
@@ -587,6 +592,7 @@ export function* terrainHeightsGen(
       if (Number.isFinite(d)) heights[i]! += wallRise * smoothstep((d - wallStart) / wallRamp);
     }
   }
+  yield* clearRoadGen(arrayGrid(heights, N, -half, -half, cell), roadSplines, ROAD_CLEARANCE);
   return heights;
 }
 
@@ -645,7 +651,8 @@ export class Terrain {
       this.heights = new Float32Array(0);
       if (opts.colliders !== false) this.buildTileColliders(tiled);
       if (!opts.lite) {
-        this.buildTileMeshes(tiled, Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0)));
+        const minLod = Math.max(0, Math.min(spec.tiles.lods.length - 1, opts.minLod ?? 0));
+        this.buildTileMeshes(tiled, minLod, opts.roads ?? [spline]);
         this.buildTileWater(tiled);
       }
       return;
@@ -941,7 +948,7 @@ export class Terrain {
 
   /** The render meshes: per tile one mesh per LOD from `minLod` up (a far tile only has its coarsest), linked with
    *  addLODLevel (Babylon picks by the camera's distance to the tile, no per-frame code); all built here, none later. */
-  private buildTileMeshes(tiled: TiledHeights, minLod: number): void {
+  private buildTileMeshes(tiled: TiledHeights, minLod: number, roads: readonly TrackSpline[]): void {
     const L = tiled.layout;
     const dists = this.spec.tiles!.lodDistances ?? TUNING.longMap.terrain.lodDistances;
     const cull = this.spec.tiles!.cullDistance ?? TUNING.longMap.terrain.cullDistance;
@@ -956,9 +963,13 @@ export class Terrain {
     mat.diffuseColor = palette[this.spec.surface];
     mat.specularColor = new Color3(0.03, 0.03, 0.03);
     this.materials.push(mat);
+    // LOD 0 is the data itself, already clear of the road
+    const lowered = L.lods.map((c, lod) =>
+      lod === 0 || lod < minLod ? undefined : lodRoadHeights(tiled, roads, Math.round(c / tiled.nearCell)),
+    );
     const build = (t: Tile, lod: number): Mesh => {
       const stride = Math.max(1, Math.round(L.lods[lod]! / t.cell));
-      const data = tileMeshData(tiled, t, stride, skirtDepthFor(t.cell * stride));
+      const data = tileMeshData(tiled, t, stride, skirtDepthFor(t.cell * stride), t.near ? lowered[lod] : undefined);
       const mesh = new Mesh(`terrain${t.tx}_${t.tz}_${lod}`, this.scene);
       const vd = new VertexData();
       vd.positions = data.positions;

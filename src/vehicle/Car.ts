@@ -347,6 +347,18 @@ export class Car {
   private braking = false;
   private shown = true;
   private contactShadow: ContactShadow | null = null;
+  /** The meshes that define the outline (body, glass, trim, tyres), for the motion blur mask's merged proxy. */
+  get maskOutlineMeshes(): readonly Mesh[] {
+    return this.model.maskOutline;
+  }
+  /** Weapon mount and shield meshes (they come and go), drawn one by one by the motion blur mask. */
+  get maskDynamicMeshes(): readonly Mesh[] {
+    return this.model.maskDynamic;
+  }
+  /** Class id (the mask's proxy geometry is shared per class). */
+  get maskClassId(): string {
+    return this.spec.classId;
+  }
   /** The contact-shadow blob (browser only), for the motion blur mask. */
   get contactShadowMesh(): Mesh | null {
     return this.contactShadow?.maskMesh ?? null;
@@ -1946,6 +1958,11 @@ export class Car {
   /** Far (reduced) weapon models: a distant car or the low preset (CarModel.setWeaponsFar). */
   setWeaponsFar(far: boolean): void {
     this.model.setWeaponsFar(far);
+  }
+
+  /** Leaves out the brake discs and calipers of a distant car (CarModel.setWheelsFar). */
+  setWheelsFar(far: boolean): void {
+    this.model.setWheelsFar(far);
   }
 
   /** Per-map paint look: scales the HDR reflection on the body paint. */

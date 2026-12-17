@@ -118,6 +118,8 @@ The bot reads the same probe as the item and the HUD (`weapons/grappleMath.ts`),
 - **Harpoon.** A racer (never a dummy or a wreck) 20-55 m ahead while the racing line over the next 70 m is straight-ish
   (`grappleStraightKappa`): the condition must hold for the bot's reaction delay, then it presses Front and holds it while the line reels.
   It lets go when the cable is shorter than `grappleReleaseM`, or a corner (`grappleCornerKappa`) is within `grappleReleaseLookM`.
+  Never from `grappleJumpPadM` before a mandatory jump's run-up to the end of its landing zone, and a harpoon still on at the run-up is let go:
+  reeled onto a slower car, both reach the kicker too slow to clear the gap.
 - **Anchor.** `grappleCorners(track)` is a per-track list of corners with a turn of at least `grappleAnchorMinTurnDeg` and a solid post
   near the inside of the apex (computed once, `ai/prime.ts` primes it). At a listed corner's entry (`grappleAnchorLeadM` ahead, above
   `grappleAnchorMinSpeedMs`, and only when the probe says "anchor") a seeded draw per corner and lap decides: the use chance is

@@ -2,6 +2,9 @@
 // the GROUND group), edge lines, start line, kerbs, barriers (visual strips + one compound of box
 // colliders in the WALL group) and bridge decks (slab, pillars, parapets). Materials are placeholders:
 // the visual meshes are exposed so another module can swap the materials.
+import { setViewCull } from "../effects/viewCulling";
+import { edgeDepth, outsideRuns, runFrames } from "./roadOutline";
+import type { OutlineRoad } from "./roadOutline";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -108,6 +111,9 @@ export interface BuilderOptions {
   chunkM?: number;
   /** Visual road looks (MapDefinition.roadLooks): cobbles and an embedded freight rail, one extra merged mesh. */
   roadLooks?: readonly RoadLookRange[];
+  /** The roads this one forks from or merges with: edge lines, kerbs and curbs stop where they lie on the other road
+   *  (src/track/roadOutline.ts). */
+  joins?: readonly OutlineRoad[];
 }
 
 /** Drawbridge divider wall along a gap's inner edge: height above the road (a jumping car clears it, a car on the
@@ -294,6 +300,7 @@ export class TrackBuilder {
     if (!opts.deferWalls) runSync(this.completeWalls(false));
     if (!opts.lite) {
       this.buildLines();
+      this.visuals.tapers = this.visuals.tapers.filter((t) => !this.onJoin(t));
       if (opts.roadLooks?.length) this.buildRoadLooks(opts.roadLooks);
       if (opts.kerbStyle === "curb") this.buildCurbs();
       else this.buildKerbs();
@@ -348,6 +355,34 @@ export class TrackBuilder {
       sp.py[k]! + sp.ry[k]! * lat + sp.uy[k]! * lift,
       sp.pz[k]! + sp.rz[k]! * lat + sp.uz[k]! * lift,
     ];
+  }
+
+  /** `pt` at a fractional frame: on the flat ribbon between the two frames. */
+  private ptAt(f: number, lat: (k: number) => number, lift: number): V3 {
+    const i = Math.floor(f);
+    const a = this.pt(i, lat(this.sp.wrap(i)), lift);
+    const t = f - i;
+    if (t === 0) return a;
+    const b = this.pt(i + 1, lat(this.sp.wrap(i + 1)), lift);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+
+  /** How deep the paint at `offset` outside the road edge lies on a joining road, per frame (null: nowhere). */
+  private joinDepth(side: number, offset: number): Float32Array | null {
+    const joins = this.opts.joins;
+    return joins?.length ? edgeDepth(this.sp, joins, side, offset, this.opts.branch === true) : null;
+  }
+
+  /** A width taper whose edge lies on a joining road: its chevrons would cross that road's mouth. */
+  private onJoin(t: TaperMark): boolean {
+    const depths = [this.joinDepth(-1, -0.725), this.joinDepth(1, -0.725)];
+    if (!depths[0] && !depths[1]) return false;
+    const hit = [newHit()];
+    for (let d = 0; d <= t.length; d += 2) {
+      if (this.sp.roadHits(t.x + t.tx * d, t.z + t.tz * d, t.hwWide, hit) === 0) continue;
+      if (depths.some((e) => e !== null && e[hit[0]!.i]! > 0)) return true;
+    }
+    return false;
   }
 
   private row(i0: number, i1: number, lat: (k: number) => number, lift: number): V3[] {
@@ -485,8 +520,7 @@ export class TrackBuilder {
     let n = 0;
     // chunks of `per` frames inside each road run (a mandatory jump's chasm splits the road into runs)
     const pieces: [number, number][] = [];
-    for (const [ra, rb] of this.roadRuns())
-      for (let a = ra; a < rb; a += per) pieces.push([a, Math.min(rb, a + per)]);
+    for (const [ra, rb] of this.roadRuns()) for (let a = ra; a < rb; a += per) pieces.push([a, Math.min(rb, a + per)]);
     for (const [a, b] of pieces) {
       const md = new MeshData();
       md.strip(left.slice(a, b + 1), right.slice(a, b + 1), this.upOf(a), (k, side) => [
@@ -573,12 +607,13 @@ export class TrackBuilder {
         this.visuals.lines.push(line);
         md = new MeshData();
       };
-      for (const [r0, r1] of this.withoutIce(this.uncutRuns(side))) {
+      for (const [r0, r1] of outsideRuns(this.withoutIce(this.uncutRuns(side)), this.joinDepth(side, -0.725))) {
         for (let i0 = r0; i0 < r1 || i0 === r0; i0 += per) {
           const i1 = Math.min(r1, i0 + per);
-          const a = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.9), 0.025);
-          const b = this.row(i0, i1, (k) => side * (sp.hw[k]! - 0.55), 0.025);
-          md.strip(a, b, this.upOf(i0), (k, s) => [s, ((i0 + k) * sp.ds) / ASPHALT_V_METRES]);
+          const at = runFrames(i0, i1);
+          const a = at.map((f) => this.ptAt(f, (k) => side * (sp.hw[k]! - 0.9), 0.025));
+          const b = at.map((f) => this.ptAt(f, (k) => side * (sp.hw[k]! - 0.55), 0.025));
+          md.strip(a, b, this.upOf(Math.floor(i0)), (k, s) => [s, (at[k]! * sp.ds) / ASPHALT_V_METRES]);
           if (per !== Infinity) flush();
           if (i1 >= r1) break;
         }
@@ -695,6 +730,7 @@ export class TrackBuilder {
       i = last + 1;
     }
     const mat = this.mat("kerb", new Color3(1, 1, 1));
+    const depths = [this.joinDepth(-1, -0.725), this.joinDepth(1, -0.725)];
     let n = 0;
     for (const run of runs) {
       if (run.b - run.a < 20) continue;
@@ -706,9 +742,11 @@ export class TrackBuilder {
       const md = new MeshData();
       const piece = 1.6;
       const per = Math.max(1, Math.round(piece / sp.ds));
+      const depth = depths[side < 0 ? 0 : 1]!;
       let q = 0;
       for (let k = a; k < b; k += per) {
         const k2 = Math.min(b, k + per);
+        if (depth && (depth[k]! > 0 || depth[k2]! > 0)) continue; // on the joining road
         const hw0 = sp.hw[k]!;
         const hw1 = sp.hw[sp.wrap(k2)]!;
         const p00 = this.pt(k, side * (hw0 - 1.4), 0.035);
@@ -718,6 +756,7 @@ export class TrackBuilder {
         const color: [number, number, number] = q++ % 2 === 0 ? [0.78, 0.07, 0.05] : [0.92, 0.92, 0.9];
         md.quad(p00, p10, p01, p11, this.upOf(k), color);
       }
+      if (md.idx.length === 0) continue;
       const kerb = this.track(md.build(`kerb${n++}`, this.scene));
       kerb.material = mat;
       this.visuals.kerbs.push(kerb);
@@ -740,6 +779,7 @@ export class TrackBuilder {
     const maxPoints = Math.max(8, Math.round(100 / sp.ds)); // one mesh per ~100 m so frustum culling works
     let n = 0;
     let a = 0;
+    const depths = [this.joinDepth(-1, 0.15), this.joinDepth(1, 0.15)]; // none standing on a joining road either
     // no curbs on bridges nor beside a drawbridge gap
     const skip = (i: number): boolean => this.isBridge[i] === 1 || this.isCut(i, -1) || this.isCut(i, 1);
     while (a <= K) {
@@ -750,14 +790,19 @@ export class TrackBuilder {
       let b = a;
       while (b < K && !skip(b + 1) && b - a < maxPoints) b++;
       if (b > a) {
-        for (const side of [-1, 1]) {
+        const parts = [-1, 1].flatMap((side) =>
+          outsideRuns([[a, b]], depths[side < 0 ? 0 : 1]!).map(([r0, r1]) => ({ side, r0, r1 })),
+        );
+        for (const { side, r0, r1 } of parts) {
           const md = new MeshData();
-          const row = (lat: number, lift: number): V3[] => this.row(a, b, (k) => side * (sp.hw[k]! + lat), lift);
-          const up = this.upOf(a);
-          const out = this.rightOf(a);
+          const at = runFrames(r0, r1);
+          const row = (lat: number, lift: number): V3[] =>
+            at.map((f) => this.ptAt(f, (k) => side * (sp.hw[k]! + lat), lift));
+          const up = this.upOf(Math.floor(r0));
+          const out = this.rightOf(Math.floor(r0));
           const outward: V3 = [out[0] * side, out[1] * side, out[2] * side];
           const inward: V3 = [-outward[0], -outward[1], -outward[2]];
-          const uv = (k: number, s: 0 | 1): [number, number] => [s, ((a + k) * sp.ds) / ASPHALT_V_METRES];
+          const uv = (k: number, s: 0 | 1): [number, number] => [s, (at[k]! * sp.ds) / ASPHALT_V_METRES];
           const col = (): [number, number, number] => grey;
           md.strip(row(0, 0), row(0, H - CHAMFER), inward, uv, col); // face toward the road
           md.strip(
@@ -771,6 +816,7 @@ export class TrackBuilder {
           md.strip(row(WIDTH, H), row(WIDTH, -0.03), outward, uv, col); // face away from the road
           const curb = this.track(md.build(`curb${n++}`, this.scene));
           curb.material = mat;
+          setViewCull(curb, { viewRange: 320 }); // 12 cm high: under a pixel beyond that
           this.visuals.kerbs.push(curb);
         }
       }
@@ -827,7 +873,8 @@ export class TrackBuilder {
     // visual strips, one per run
     if (!this.opts.lite) {
       for (const side of [-1, 1]) {
-        const piece = this.opts.chunkM && this.opts.chunkM > 0 ? Math.max(4, Math.round(this.opts.chunkM / sp.ds)) : Infinity;
+        const piece =
+          this.opts.chunkM && this.opts.chunkM > 0 ? Math.max(4, Math.round(this.opts.chunkM / sp.ds)) : Infinity;
         const pieces: { a: number; b: number; kind: BarrierRun["kind"] }[] = [];
         for (const run of runsOf[side]!) {
           for (let a = run.a; a < run.b || a === run.a; a += piece) {

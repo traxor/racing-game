@@ -24,7 +24,7 @@ export function coveredAt(ctx: GameContext, x: number, y: number, z: number): bo
 export function carInTunnel(ctx: GameContext, car: Car): boolean {
   const near = ctx.track.nearest(car.position);
   if (near.distance >= 25) return false;
-  return ctx.track.inTunnel(near.progress * ctx.track.length) > 0.5;
+  return ctx.track.inTunnel(near.progress * ctx.track.length, near.piece) > 0.5;
 }
 
 /** A car is safe from the Skyhammer: under a roof (coveredAt) or in a tunnel (the guarantee). */

@@ -488,6 +488,9 @@ export interface WeatherSpec {
     puddles: boolean;
     puddleDensity?: number;
     intensityAt?: [number, number][];
+    /** 0..1: a rainbow opposite the sun, this strong (default none). It needs a sun lower than 42 degrees
+     *  (`theme.sunDirection`) and shows only while it rains, looking away from the sun (effects/Rainfall.ts). */
+    rainbow?: number;
   };
 }
 

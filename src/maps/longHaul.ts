@@ -130,13 +130,14 @@ const BRANCH_FROM = lapAfter("bay", 250);
 const BRANCH_TO = lapAfter("cliffs", 120);
 /** [lap offset into the branch's range, metres left of the main road, road height] of the branch's interior points. */
 const BRANCH_PLAN: [number, number, number][] = [
-  [260, 70, 14],
+  [105, 17, 8.12], // level with the main road until the two surfaces are apart
+  [260, 70, 13.5],
   [520, 150, 24],
   [820, 215, 36],
   [1150, 235, 44],
   [1480, 190, 38],
   [1760, 110, 24],
-  [1980, 52, 16],
+  [1980, 52, 17.1],
 ];
 const cliffTop: RouteBranchSpec = {
   id: "A",

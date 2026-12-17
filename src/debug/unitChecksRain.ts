@@ -4,6 +4,7 @@
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, applyOffFlags } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import {
+  RAINBOW_COS,
   lensDropAlpha,
   lensWetnessStep,
   mistAlpha,
@@ -12,6 +13,7 @@ import {
   puddleShift,
   rainIntensity,
   rainLayerCount,
+  rainbowStrength,
   roadWetness,
   skidFadeSeconds,
   sprayRate,
@@ -20,7 +22,7 @@ import {
 } from "../effects/rainMath";
 import { rainBedLevel, rainRoofLevel, wetHissLevel } from "../audio/mixLogic";
 import { raceCueList, raceCueMapOf } from "../audio/sfx/raceCues";
-import { getMap, isDevMap } from "../maps";
+import { MAPS, getMap, isDevMap } from "../maps";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import { aquaplaneAmount, wetBlend, wetWheelGrip, wetWheelTraction, wheelWetness } from "../vehicle/wetGrip";
 import type { UnitSuite } from "./unitChecks";
@@ -150,8 +152,48 @@ function rainAudio(r: UnitRecorder): void {
   r.eq("wet hiss: none off the road", wetHissLevel(1, 40, 1, 1), 0);
 }
 
+function rainbowChecks(r: UnitRecorder): void {
+  const y = (deg: number): number => -Math.sin((deg * Math.PI) / 180); // light direction y for a sun `deg` up
+  const full = rainbowStrength(1, y(25), 1, 1);
+  r.near("a low sun in full rain: the map's strength", full, 1, 1e-6);
+  r.eq("no rainbow on a map without one", rainbowStrength(0, y(25), 1, 1), 0);
+  r.eq("none with the sun above 42 degrees (the bow is under the horizon)", rainbowStrength(1, y(48), 1, 1), 0);
+  r.eq("none with the sun down", rainbowStrength(1, 0.2, 1, 1), 0);
+  r.eq("none when it is dry", rainbowStrength(1, y(25), 0, 1), 0);
+  r.eq("none inside a tunnel", rainbowStrength(1, y(25), 1, 0), 0);
+  r.ok(
+    "it fades in as the sun sinks under 40 degrees",
+    rainbowStrength(1, y(36), 1, 1) > 0 && rainbowStrength(1, y(36), 1, 1) < full,
+  );
+  r.ok(
+    "a drizzle gives a faint bow",
+    rainbowStrength(1, y(25), 0.1, 1) > 0 && rainbowStrength(1, y(25), 0.1, 1) < full,
+  );
+  const C = RAINBOW_COS;
+  r.ok(
+    "the rings: primary round 42 degrees, the secondary outside it with a dark band between",
+    C.primaryIn > Math.cos((42 * Math.PI) / 180) &&
+      Math.cos((42 * Math.PI) / 180) > C.primaryOut &&
+      C.primaryOut > C.secondaryIn &&
+      C.secondaryIn > C.secondaryOut,
+  );
+  const thames = getMap("thames-reach")!.theme!;
+  const sd = thames.sunDirection!;
+  const sy = sd[1] / Math.hypot(sd[0], sd[1], sd[2]);
+  r.ok(
+    "thames-reach: its sun is low enough for its rainbow",
+    (thames.weather!.rain!.rainbow ?? 0) > 0 && rainbowStrength(1, sy, thames.weather!.rain!.intensity, 1) > 0.9,
+  );
+  r.ok(
+    "only maps that ask for one have a rainbow",
+    MAPS.filter((m) => m.theme?.weather?.rain?.rainbow).every((m) => m.id === "thames-reach"),
+  );
+}
+
 export function rainSuites(): UnitSuite[] {
   return [
+    { name: "unit: rainbow strength and rings", run: rainbowChecks },
+
     { name: "unit: rain audio logic", run: rainAudio },
     { name: "unit: rain intensity curve and road wetness", run: intensityCurve },
     { name: "unit: rain effects maths (lens, spray, mist, skid fade, puddles)", run: effectMaths },

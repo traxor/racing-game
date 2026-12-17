@@ -23,6 +23,8 @@ const cityJumpName = (c: CarClassId): string =>
 export const JUMP_SCENARIO_NAMES: string[] = [
   ...CAR_CLASSES.flatMap((c) => CONDITIONS.map((k) => `jump: ${c} ${k} clears the chasm from a standing start`)),
   "jump: a fall wrecks the car and it respawns before the run-up with protection",
+  "jump: a car wrecked on the run-up gets a full run-up back",
+  "jump: a bot throws no harpoon on the way to the kicker",
   "jump: no item box and no dropped hazard on the run-up",
   "jump: a disabled conditional jump has no assist and no fall zone",
   "jump: 8 bots, 3 laps, fewer than 2% failed jumps",
@@ -200,6 +202,35 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
         results.push({ name: fallName, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
       }
 
+      // ---- wrecked on the run-up (a missile just before the ramp) --------------------------------------------
+      const runUpName = "jump: a car wrecked on the run-up gets a full run-up back";
+      if (want(runUpName)) {
+        const r = new Rec();
+        let error: string | undefined;
+        try {
+          start(session);
+          park(session, 0);
+          const sp = session.track.spotAt(plan.lip - 40, 0);
+          d.teleportCar(0, sp.position.x, sp.position.z, sp.heading, 0);
+          d.advance(0.5); // stands on the road: this is its anchor
+          d.setCarHealth(0, 0);
+          for (let i = 0; i < 5 / DT; i++) {
+            d.advance(DT);
+            if (i > 5 && !d.snapshot().racers[0]!.wrecked) break;
+          }
+          r.ok("respawned", !d.snapshot().racers[0]!.wrecked);
+          const dist = distOf(session, 0);
+          r.ok(
+            "back at the run-up start, not 40 m from the gap",
+            dist <= plan.runUpFrom + TUNING.respawn.backM + 3 && dist > plan.runUpFrom - 150,
+            `${(dist - plan.lip).toFixed(1)} m from the lip`,
+          );
+        } catch (e) {
+          error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+        }
+        results.push({ name: runUpName, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
+      }
+
       // ---- pickups and hazards ------------------------------------------------------------------------------
       const padName = "jump: no item box and no dropped hazard on the run-up";
       if (want(padName)) {
@@ -274,6 +305,42 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
     } finally {
       session.dispose();
     }
+  }
+
+  // ---- a bot with a Grapple behind a slow car before the run-up: reeled onto it, both would reach the lip too slow ------
+  const harpoonName = "jump: a bot throws no harpoon on the way to the kicker";
+  if (want(harpoonName)) {
+    const session = await create([{ cls: "striker", control: "ai" }, { cls: "striker" }]);
+    const r = new Rec();
+    let error: string | undefined;
+    try {
+      const d = session.debug;
+      const plan = session.track.jumps[0]!;
+      start(session);
+      const from = plan.zone[0] - TUNING.ai.combat.grappleJumpPadM + 15;
+      const a = session.track.spotAt(from, 0);
+      const b = session.track.spotAt(from + 42, 0);
+      d.teleportCar(0, a.position.x, a.position.z, a.heading, 22);
+      d.teleportCar(1, b.position.x, b.position.z, b.heading, 18);
+      d.giveItemTo(0, "grapple");
+      let cables = 0;
+      for (let i = 0; i < 5 / DT; i++) {
+        d.setRacerInput(1, { throttle: 0.3 });
+        d.advance(DT);
+        cables = Math.max(cables, d.tethers().length);
+      }
+      const thrown = session.botOf(0)!.combat.counts.grapple;
+      log(
+        `  harpoons thrown ${thrown}, cables ${cables}, bot ${(distOf(session, 0) - plan.lip).toFixed(0)} m from the lip`,
+      );
+      r.ok("the bot kept its harpoon", thrown === 0 && cables === 0, `${thrown} thrown`, "0");
+      r.ok("and still holds the item", session.cars[0]!.loadout.front?.id === "grapple");
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({ name: harpoonName, ok: !error && r.checks.every((c) => c.ok), checks: r.checks, error });
   }
 
   // ---- a disabled conditional jump: nothing happens -------------------------------------------------------

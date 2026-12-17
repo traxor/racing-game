@@ -1,12 +1,12 @@
 // SunGlare: a real, bright sun for the day maps (graphics.sun, all presets; no night maps).
 //  1. The sun SPRITE: a camera-facing billboard at the sun's direction with a procedural radial profile (analytic in the shader:
-//     no texture, because the VolumetricLightScattering pass draws it with another effect and WebGPU then misses the sampler): a hot core with a
+//     no texture, the light shafts' mask evaluates the same profile, effects/LightShafts.ts): a hot core with a
 //     soft limb and a corona that falls to exactly 0 at the quad's border (no outline is possible). An HDR ShaderMaterial
 //     (GLSL + WGSL; StandardMaterial clamps to 1, so it never bloomed): core ~ 45x the linear sun colour, so the pipeline's
 //     bloom (threshold 1.2) blows it up. Additive, depth tested (hills, trees and cars hide it per pixel), no depth write
 //     (so the atmosphere's depth map reads it as sky). It is also the light-shaft source (PostProcessing).
 //  2. The glare PASS (a PostProcess in the HDR part of the chain, after SSR and before the DefaultRenderingPipeline, so the
-//     bloom and the tonemapper see it): reads the atmosphere's camera-space depth map (sky = 0). Sun visibility = the share
+//     bloom and the tonemapper see it): reads the scene's view-space depth (effects/sceneDepth.ts, sky = 0). Sun visibility = the share
 //     of ~16 depth taps around the sun's uv that are sky and inside the screen, so scenery dims everything smoothly. Adds a
 //     halo, a 6 ray starburst, an anamorphic streak, lens ghosts along the sun -> centre line, a faint lens-dirt pattern near
 //     the sun and a uniform veiling glare (lifted blacks) that grows with facing^k. GLSL + WGSL.
@@ -23,10 +23,10 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Observer } from "@babylonjs/core/Misc/observable";
-import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { EnvironmentTheme } from "../maps/types";
+import { sceneDepthTexture } from "./sceneDepth";
 import {
   GHOST_COUNT,
   exposureDipAmount,
@@ -35,6 +35,9 @@ import {
   projectSun,
   veilAmount,
 } from "./sunGlareMath";
+import { chainSlot, setPassInChain } from "./postChain";
+import type { ChainSlot } from "./postChain";
+import type { SunScreenState } from "./sunGlareMath";
 
 const SPRITE = "racingSunSprite";
 const PASS = "racingSunGlare";
@@ -281,15 +284,20 @@ function registerShaders(): void {
 const toLinear = (c: number): number => Math.pow(Math.max(c, 0), 2.2);
 
 export class SunGlare {
-  /** The sun billboard (the light-shaft source). */
+  /** The sun billboard. */
   readonly sprite: Mesh;
+  /** Where the sun is on the screen this frame (the light shafts use it too). */
+  get screenState(): Readonly<SunScreenState> {
+    return this.state;
+  }
   /** Multiplier for the tonemapper exposure while looking into the sun (1 = none). */
   exposureScale = 1;
 
   private readonly material: ShaderMaterial;
   private pass: PostProcess | null = null;
-  private passIndex = -1;
-  private attached = false;
+  private slot: ChainSlot | null = null;
+  /** Warm-up: keeps the pass in the chain with the sun out of view, so its GPU pipeline is built before the race. */
+  warming = false;
   private observer: Observer<Camera> | null = null;
   private readonly toward: Vector3;
   private readonly state = newSunScreenState();
@@ -366,10 +374,10 @@ export class SunGlare {
   }
 
   /**
-   * The glare pass; needs the atmosphere's camera-space depth map (sky = 0). Call after SSR / TAA are in the camera's chain
+   * The glare pass; needs the scene depth (effects/sceneDepth.ts, sky = 0). Call after SSR / TAA are in the camera's chain
    * and before the DefaultRenderingPipeline is built, so bloom and the tonemapper see it.
    */
-  attachPass(depthMap: RenderTargetTexture, hdrTextureType: number): void {
+  attachPass(hdrTextureType: number): void {
     const engine = this.scene.getEngine();
     const pp = new PostProcess(PASS, PASS, {
       uniforms: ["uSun", "uA", "uB", "sunCol", "uGhost"],
@@ -390,12 +398,11 @@ export class SunGlare {
       effect.setFloat4("uA", S.halo * core, S.haloSize, S.star * core, S.streak * core);
       effect.setFloat4("uB", S.dirt * core, veilAmount(st, S.veil * k, S.veilPower), S.starLength, 0);
       effect.setColor3("sunCol", col);
-      effect.setTexture("depthSampler", depthMap);
+      effect.setTexture("depthSampler", sceneDepthTexture(this.scene, this.camera));
       effect.setArray4("uGhost", this.ghosts);
     });
     this.pass = pp;
-    this.passIndex = (this.camera as unknown as { _postProcesses: (PostProcess | null)[] })._postProcesses.indexOf(pp);
-    this.attached = true;
+    this.slot = chainSlot(this.camera, pp);
     this.update(); // sets the bypass right away
   }
 
@@ -438,28 +445,8 @@ export class SunGlare {
     );
     const S = TUNING.graphics.sun;
     layoutGhosts(this.ghosts, this.state, S.glare.ghost * this.glareScale);
-    const want = this.state.fade > 0.002 && this.glareScale > 0.001;
-    if (this.pass && want !== this.attached) {
-      // Not camera.attachPostProcess / detachPostProcess: both mark the pre-pass renderer dirty, and its rebuild
-      // flips imageProcessingConfiguration.applyByPostProcess off and on and marks every material dirty (~140 ms
-      // on Thames Reach, each time the sun came into or left the view). The glare pass uses no pre-pass texture
-      // and no image processing, so its own slot in the chain is swapped and the framebuffers invalidated.
-      const cam = this.camera as unknown as {
-        _postProcesses: (PostProcess | null)[];
-        _cascadePostProcessesToRigCams(): void;
-      };
-      const list = cam._postProcesses;
-      if (want && this.passIndex >= 0 && this.passIndex < list.length && list[this.passIndex] === null)
-        list[this.passIndex] = this.pass;
-      else if (want)
-        this.camera.attachPostProcess(this.pass, this.passIndex); // slot taken: the safe (slow) path
-      else {
-        const at = list.indexOf(this.pass);
-        if (at !== -1) list[at] = null;
-      }
-      cam._cascadePostProcessesToRigCams();
-      this.attached = want;
-    }
+    const want = this.warming || (this.state.fade > 0.002 && this.glareScale > 0.001);
+    if (this.slot) setPassInChain(this.camera, this.slot, want);
     // exposure dip: the eye adapts to a bright sun in view (CPU: facing and the on-screen fade, not the GPU visibility)
     const target = exposureDipAmount(this.state, S.dipPower) * this.glareScale;
     const dt = Math.min(0.1, Math.max(0.001, this.scene.getEngine().getDeltaTime() / 1000));

@@ -267,7 +267,13 @@ type Style = CityBuilding["style"];
 const STYLE_INDEX: Record<Style, number> = { towers: 0, midrise: 1, warehouse: 2, oldtown: 3 };
 
 /** Brick facade (old town, warehouses) or plaster / concrete facade (towers, mid-rise). */
-export function facadeOf(style: Style, stockholm = false, seed = 0, newyork = false, london = false): "brick" | "plaster" {
+export function facadeOf(
+  style: Style,
+  stockholm = false,
+  seed = 0,
+  newyork = false,
+  london = false,
+): "brick" | "plaster" {
   if (london) {
     // London palette: red / yellow stock brick for the old streets and warehouses, Portland stone (plaster) for mid-rises and towers
     if (style === "oldtown" || style === "warehouse") return "brick";
@@ -761,6 +767,119 @@ export function benchTemplate(): Soup {
   return s;
 }
 
+// ------------------------------------------------------------------------------------------------ parked vehicles
+// Low-polygon cars and a bus (no real make): a side silhouette swept across the body, a narrower glasshouse, window / lamp
+// panels a few centimetres proud of the skin (never coplanar with it: coplanar faces flicker) and round wheels.
+// Local frame: +z is the nose, +x the right side, the wheels stand on y = 0.
+
+type ZY = readonly [number, number];
+/** m a panel stands off the face it lies on. */
+const PROUD = 0.03;
+const TYRE: V3 = [0.035, 0.035, 0.04];
+const HUB: V3 = [0.42, 0.43, 0.45];
+const TRIM: V3 = [0.07, 0.07, 0.08];
+const HEADLAMP: V3 = [0.93, 0.92, 0.82];
+const TAILLAMP: V3 = [0.62, 0.04, 0.03];
+
+/** A convex silhouette in the (z, y) plane swept across the car from x = -hw to +hw, flat shaded. `color`: one colour, or one
+ *  per edge (edge i runs from point i to point i + 1; the sides take edge `sideOf`'s). */
+function sweepX(s: Soup, profile: readonly ZY[], hw: number, color: V3 | ((edge: number) => V3), sideOf = 2): void {
+  const n = profile.length;
+  const col = (i: number): V3 => (typeof color === "function" ? color(i) : color);
+  let cz = 0;
+  let cy = 0;
+  for (const [z, y] of profile) {
+    cz += z / n;
+    cy += y / n;
+  }
+  for (let i = 0; i < n; i++) {
+    const [za, ya] = profile[i]!;
+    const [zb, yb] = profile[(i + 1) % n]!;
+    let nz = yb - ya;
+    let ny = za - zb;
+    if (((za + zb) / 2 - cz) * nz + ((ya + yb) / 2 - cy) * ny < 0) {
+      nz = -nz;
+      ny = -ny;
+    }
+    const l = Math.hypot(nz, ny) || 1;
+    s.quad([-hw, ya, za], [hw, ya, za], [hw, yb, zb], [-hw, yb, zb], [0, ny / l, nz / l], col(i));
+  }
+  for (const x of [-hw, hw])
+    s.poly(
+      profile.map(([z, y]): V3 => [x, y, z]),
+      [Math.sign(x), 0, 0],
+      col(sideOf),
+    );
+}
+
+/** The same flat panel on both sides of the body (`side` 1 / -1: only the right / left one), `PROUD` outside x = +-hw. */
+function sidePanels(s: Soup, pts: readonly ZY[], hw: number, color: V3, side = 0): void {
+  for (const sx of [-1, 1])
+    if (side === 0 || side === sx)
+      s.poly(
+        pts.map(([z, y]): V3 => [sx * (hw + PROUD), y, z]),
+        [sx, 0, 0],
+        color,
+      );
+}
+
+/** A panel on the silhouette face through `a` and `b`, between the fractions t0..t1 of that edge and x0..x1 across (a
+ *  windscreen, a lamp, a grille). The face must look up or straight out of an end. */
+function facePanel(s: Soup, a: ZY, b: ZY, t0: number, t1: number, x0: number, x1: number, color: V3): void {
+  let nz = b[1] - a[1];
+  let ny = a[0] - b[0];
+  const l = Math.hypot(nz, ny) || 1;
+  nz /= l;
+  ny /= l;
+  if (Math.abs(ny) > 0.05 ? ny < 0 : nz * (a[0] + b[0]) < 0) {
+    nz = -nz;
+    ny = -ny;
+  }
+  const at = (t: number, x: number): V3 => [
+    x,
+    a[1] + (b[1] - a[1]) * t + ny * PROUD,
+    a[0] + (b[0] - a[0]) * t + nz * PROUD,
+  ];
+  s.quad(at(t0, x0), at(t0, x1), at(t1, x1), at(t1, x0), [0, ny, nz], color);
+}
+
+/** The same face panel mirrored to both sides of the car's centre line. */
+function facePair(s: Soup, a: ZY, b: ZY, t0: number, t1: number, x0: number, x1: number, color: V3): void {
+  facePanel(s, a, b, t0, t1, x0, x1, color);
+  facePanel(s, a, b, t0, t1, -x1, -x0, color);
+}
+
+/** Round wheels (tyre and hub cap) on both sides at each z of `zs`: outer face at x = +-x, radius r, width w. */
+function wheels(s: Soup, x: number, zs: readonly number[], r: number, w: number): void {
+  for (const sx of [-1, 1])
+    for (const z of zs) {
+      s.tube([sx * (x - w), r, z], [sx * x, r, z], r, r, 12, TYRE, false, true);
+      s.tube([sx * x, r, z], [sx * (x + 0.025), r, z], r * 0.58, r * 0.5, 8, HUB, false, true);
+    }
+}
+
+/** A saloon or a cab from its two silhouettes: the body (edge 2 = the nose face, the second to last = the tail face) and the
+ *  glasshouse (edge 0 = its base, front to back; then the rear screen, the roof and the windscreen). */
+function carShell(
+  s: Soup,
+  body: readonly ZY[],
+  cabin: readonly ZY[],
+  hw: number,
+  cabinHw: number,
+  paint: V3,
+  glass: V3,
+  windows: readonly (readonly ZY[])[],
+): void {
+  const n = body.length;
+  sweepX(s, body, hw, (i) => (i <= 1 || i === n - 1 ? TRIM : paint));
+  sweepX(s, cabin, cabinHw, paint);
+  facePanel(s, cabin[3]!, cabin[0]!, 0.1, 0.9, -cabinHw + 0.1, cabinHw - 0.1, glass); // windscreen
+  facePanel(s, cabin[1]!, cabin[2]!, 0.14, 0.88, -cabinHw + 0.14, cabinHw - 0.14, glass); // rear screen
+  for (const w of windows) sidePanels(s, w, cabinHw, glass);
+  facePair(s, body[2]!, body[3]!, 0.3, 0.92, hw * 0.52, hw * 0.92, HEADLAMP);
+  facePair(s, body[n - 1]!, body[n - 2]!, 0.4, 0.92, hw * 0.5, hw * 0.92, TAILLAMP);
+}
+
 // ------------------------------------------------------------------------------------------------ New York street props
 // Local frame: +z is the direction the prop faces (toward the road for sidewalk furniture), the base sits at y = 0.
 
@@ -768,13 +887,42 @@ export function benchTemplate(): Soup {
 export function taxiTemplate(): Soup {
   const s = new Soup();
   const yellow: V3 = [0.95, 0.72, 0.04];
-  const glass: V3 = [0.08, 0.1, 0.12];
-  const dark: V3 = [0.06, 0.06, 0.07];
-  s.box(0, 0, 0.3, 0.95, 0.9, 2.3, 0, yellow);
-  s.box(0, -0.2, 0.95, 1.4, 0.78, 1.1, 0, glass);
-  s.box(0, -0.2, 1.38, 1.44, 0.8, 1.05, 0, yellow);
-  s.box(0, -0.2, 1.44, 1.56, 0.22, 0.1, 0, [0.95, 0.95, 0.9]);
-  for (const x of [-0.82, 0.82]) for (const z of [-1.45, 1.45]) s.box(x, z, 0, 0.6, 0.12, 0.32, 0, dark);
+  const glass: V3 = [0.07, 0.09, 0.11];
+  const body: ZY[] = [
+    [-2.24, 0.3],
+    [2.18, 0.3],
+    [2.3, 0.44],
+    [2.3, 0.68],
+    [2.12, 0.84],
+    [0.82, 0.97],
+    [-1.5, 0.97],
+    [-2.2, 0.9],
+    [-2.3, 0.72],
+    [-2.3, 0.44],
+  ];
+  const cabin: ZY[] = [
+    [0.82, 0.95],
+    [-1.5, 0.95],
+    [-1.12, 1.42],
+    [0.12, 1.42],
+  ];
+  carShell(s, body, cabin, 0.9, 0.8, yellow, glass, [
+    [
+      [0.66, 1.01],
+      [0.13, 1.37],
+      [-0.28, 1.37],
+      [-0.28, 1.01],
+    ],
+    [
+      [-0.38, 1.01],
+      [-0.38, 1.37],
+      [-1.07, 1.37],
+      [-1.35, 1.01],
+    ],
+  ]);
+  facePanel(s, body[2]!, body[3]!, 0.25, 0.85, -0.4, 0.4, TRIM); // grille
+  s.box(0, -0.45, 1.42, 1.55, 0.27, 0.09, 0, [0.96, 0.95, 0.88]); // the roof light
+  wheels(s, 0.94, [-1.42, 1.42], 0.33, 0.24);
   return s;
 }
 
@@ -850,38 +998,120 @@ export function carriageTemplate(): Soup {
 
 const LONDON_RED: V3 = [0.72, 0.06, 0.05];
 
-/** Double-decker bus (Routemaster-like), 9.5 m along local z, 4.4 m tall: red body, cream band between the decks, black window
- *  strips on both decks (each side), a stepped rounded roof, a dark front screen and four wheels. */
+/** Double-decker bus (Routemaster-like), 9.5 m along local z, 4.4 m tall: a red body with a rounded roof, a cream band
+ *  between the decks, a row of windows per deck, the open rear platform on the kerb (left) side and four wheels. */
 export function busTemplate(): Soup {
   const s = new Soup();
-  const glass: V3 = [0.03, 0.04, 0.05];
-  const dark: V3 = [0.05, 0.05, 0.06];
+  const glass: V3 = [0.05, 0.065, 0.08];
   const cream: V3 = [0.86, 0.82, 0.7];
-  s.box(0, 0, 0.45, 3.05, 1.25, 4.7, 0, LONDON_RED); // the red body (the ends stay red)
-  s.box(0, 0, 1.55, 0.75, 1.3, 4.45, 0, glass); // lower window strips (the sides)
-  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 1.55, 0.75, 1.34, 0.12, 0, LONDON_RED); // window pillars
-  s.box(0, 0, 2.3, 0.35, 1.3, 4.5, 0, cream); // the band between the decks
-  s.box(0, 0, 2.65, 0.8, 1.28, 4.45, 0, glass); // upper window strips
-  for (const z of [-3.4, -1.1, 1.2, 3.5]) s.box(0, z, 2.65, 0.8, 1.32, 0.12, 0, LONDON_RED);
-  s.box(0, 0, 3.95, 0.3, 1.05, 4.5, 0, LONDON_RED); // the rounded roof, stepped in
-  s.box(0, 0, 4.2, 0.12, 0.7, 4.2, 0, [0.5, 0.12, 0.1]);
-  s.box(0, 4.7, 1.0, 1.4, 0.9, 0.06, 0, glass); // the front screen
-  for (const x of [-1.15, 1.15]) for (const z of [-3.1, 3.2]) s.box(x, z, 0, 0.95, 0.14, 0.55, 0, dark); // wheels
+  const roof: V3 = [0.56, 0.06, 0.05];
+  const HW = 1.25;
+  const HL = 4.72;
+  // the cross-section (x, y), counter-clockwise: the roof rounds off over the upper deck
+  const section: [number, number][] = [
+    [HW, 0.38],
+    [HW, 3.85],
+    [1.08, 4.2],
+    [0.68, 4.38],
+    [-0.68, 4.38],
+    [-1.08, 4.2],
+    [-HW, 3.85],
+    [-HW, 0.38],
+  ];
+  // (edge 0, a side, also colours the two ends; edge 3 is the roof's top, the last one the floor)
+  s.prism(section, -HL, HL, (i) => (i === 7 ? TRIM : i === 3 ? roof : LONDON_RED));
+  const pane = (z0: number, z1: number, y0: number, y1: number, color: V3, side = 0): void =>
+    sidePanels(
+      s,
+      [
+        [z0, y0],
+        [z0, y1],
+        [z1, y1],
+        [z1, y0],
+      ],
+      HW,
+      color,
+      side,
+    );
+  const row = (from: number, to: number, count: number, y0: number, y1: number): void => {
+    const w = (to - from) / count;
+    for (let k = 0; k < count; k++) pane(from + k * w + 0.07, from + (k + 1) * w - 0.07, y0, y1, glass);
+  };
+  row(-3.5, 4.3, 5, 1.45, 2.2); // lower deck
+  row(-4.4, 4.4, 6, 2.72, 3.5); // upper deck
+  pane(-HL + 0.05, HL - 0.05, 2.3, 2.5, cream);
+  pane(-4.6, -3.65, 0.5, 2.2, [0.03, 0.03, 0.035], -1); // the open platform
+  pane(-4.6, -3.65, 1.45, 2.2, glass, 1);
+  // the ends: a quad `PROUD` off the flat end face
+  const end = (front: boolean, x0: number, x1: number, y0: number, y1: number, color: V3): void => {
+    const z = (front ? 1 : -1) * (HL + PROUD);
+    s.quad([x0, y0, z], [x0, y1, z], [x1, y1, z], [x1, y0, z], [0, 0, front ? 1 : -1], color);
+  };
+  for (const sx of [-1, 1]) {
+    end(true, sx * 0.06, sx * 1.08, 1.4, 2.2, glass); // the split windscreen
+    end(true, sx * 0.06, sx * 1.08, 2.72, 3.5, glass);
+    end(true, sx * 0.72, sx * 1.02, 0.85, 1.1, HEADLAMP);
+    end(false, sx * 0.78, sx * 1.06, 0.9, 1.12, TAILLAMP);
+  }
+  end(true, -0.62, 0.62, 2.27, 2.6, [0.02, 0.02, 0.025]); // the destination blind
+  end(true, -0.36, 0.36, 0.7, 1.28, [0.2, 0.2, 0.22]); // the radiator grille
+  end(false, -0.95, 0.95, 2.72, 3.5, glass);
+  end(false, -0.1, 1.05, 1.45, 2.2, glass);
+  end(false, -HW + 0.05, HW - 0.05, 2.3, 2.5, cream);
+  wheels(s, HW + 0.04, [-2.9, 3.0], 0.5, 0.34);
   return s;
 }
 
-/** London black cab, 4.6 m along local z: a tall rounded body, the high roof, the TAXI sign and a dark cabin. */
+/** London black cab, 4.6 m along local z: a short bonnet with a chrome grille, a tall upright cabin with three windows a
+ *  side under a crowned roof, and the amber roof sign. */
 export function blackCabTemplate(): Soup {
   const s = new Soup();
-  const black: V3 = [0.03, 0.03, 0.04];
-  const glass: V3 = [0.09, 0.11, 0.13];
-  s.box(0, 0, 0.3, 0.8, 0.9, 2.3, 0, black); // the lower body
-  s.box(0, -0.35, 1.1, 0.75, 0.82, 1.45, 0, glass); // the tall cabin glass
-  s.box(0, -0.35, 1.8, 0.1, 0.85, 1.5, 0, black); // the roof
-  s.box(0, 1.55, 1.1, 0.4, 0.8, 0.8, 0, black); // the bonnet block (the cab nose)
-  s.box(0, -0.35, 1.9, 0.14, 0.32, 0.12, 0, [0.95, 0.95, 0.85]); // the roof sign
-  s.box(0, 2.3, 0.5, 0.2, 0.7, 0.06, 0, [0.95, 0.95, 0.85]); // the grille
-  for (const x of [-0.82, 0.82]) for (const z of [-1.5, 1.5]) s.box(x, z, 0, 0.62, 0.13, 0.34, 0, [0.05, 0.05, 0.06]);
+  const black: V3 = [0.035, 0.035, 0.045];
+  const glass: V3 = [0.15, 0.18, 0.21];
+  const body: ZY[] = [
+    [-2.24, 0.3],
+    [2.2, 0.3],
+    [2.3, 0.44],
+    [2.3, 0.74],
+    [2.16, 0.94],
+    [1.0, 1.08],
+    [-1.7, 1.08],
+    [-2.22, 1.0],
+    [-2.3, 0.8],
+    [-2.3, 0.44],
+  ];
+  const cabin: ZY[] = [
+    [1.0, 1.06],
+    [-1.7, 1.06],
+    [-1.52, 1.8],
+    [0.5, 1.8],
+  ];
+  const quad = (z0: number, z1: number, zTop0 = z0, zTop1 = z1): ZY[] => [
+    [z0, 1.14],
+    [zTop0, 1.72],
+    [zTop1, 1.72],
+    [z1, 1.14],
+  ];
+  carShell(s, body, cabin, 0.9, 0.82, black, glass, [
+    quad(0.85, -0.05, 0.48),
+    quad(-0.15, -0.85),
+    quad(-0.95, -1.6, -0.95, -1.47),
+  ]);
+  // the roof's crown
+  sweepX(
+    s,
+    [
+      [0.42, 1.79],
+      [-1.44, 1.79],
+      [-1.2, 1.87],
+      [0.18, 1.87],
+    ],
+    0.68,
+    black,
+  );
+  facePanel(s, body[2]!, body[3]!, 0.12, 0.96, -0.33, 0.33, [0.55, 0.56, 0.58]); // the chrome grille
+  s.box(0, 0.22, 1.8, 1.94, 0.2, 0.07, 0, [0.96, 0.68, 0.12]); // the roof sign
+  wheels(s, 0.94, [-1.45, 1.45], 0.34, 0.24);
   return s;
 }
 
@@ -917,7 +1147,16 @@ export function dolphinLampTemplate(): Soup {
 export function belishaTemplate(): Soup {
   const s = new Soup();
   for (let i = 0; i < 6; i++)
-    s.tube([0, i * 0.4, 0], [0, (i + 1) * 0.4, 0], 0.07, 0.07, 8, i % 2 ? [0.05, 0.05, 0.05] : [0.93, 0.93, 0.9], false, i === 5);
+    s.tube(
+      [0, i * 0.4, 0],
+      [0, (i + 1) * 0.4, 0],
+      0.07,
+      0.07,
+      8,
+      i % 2 ? [0.05, 0.05, 0.05] : [0.93, 0.93, 0.9],
+      false,
+      i === 5,
+    );
   s.tube([0, 2.4, 0], [0, 3.0, 0], 0.2, 0.2, 10, [0.98, 0.7, 0.1], false, true);
   return s;
 }

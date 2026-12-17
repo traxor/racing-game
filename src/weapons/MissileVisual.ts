@@ -202,10 +202,12 @@ export function acquireMissileMeshes(scene: Scene, kind: string = "missile", qua
   return m;
 }
 
-/** The nozzle glow of a lit booster (longer and wider) or of the plain motor. Scaling only: nothing is built. */
+/** The nozzle glow of a lit booster (longer and wider) or of the plain motor. Scaling only: nothing is built. Both scales
+ *  are non-uniform (1 % longer for the plain motor), so the warm-up's shader variant (NONUNIFORMSCALING) serves both: with
+ *  (1, 1, 1) the first lit booster of a race compiled its own, a frame of up to 120 ms. */
 export function setBooster(m: MissileMeshes, on: boolean): void {
   if (on) m.exhaust.scaling.set(1.4, 2.4, 1.4);
-  else m.exhaust.scaling.set(1, 1, 1);
+  else m.exhaust.scaling.set(1, 1.01, 1);
 }
 
 /** Parks a visual in its scene's pool (disabled). */

@@ -1064,6 +1064,10 @@ export class Combat {
     }
     const C = TUNING.ai.combat;
     const me = this.selfIndex;
+    // never on the way to a mandatory jump: a harpoon reels the bot onto a slower car, and both reach the lip too slow to clear the gap
+    const sMe = traffic.frameAt(0)?.s[me];
+    const jumpAhead = (padM: number): boolean =>
+      track.jumps.length > 0 && sMe !== undefined && inJumpZone(track.jumps, sMe, track.length, padM);
     if (this.grappleKind !== 0) {
       // a throw is on: hold while it should reel / swing, let go when it is over
       this.grappleSince++;
@@ -1081,7 +1085,7 @@ export class Combat {
       if (this.grappleKind === 1) {
         const near = mine.length <= C.grappleReleaseM;
         const corner = Combat.lineKappaAhead(track, mem.lineIndex, C.grappleReleaseLookM) > C.grappleCornerKappa;
-        if (near || corner) this.grappleHold = false;
+        if (near || corner || jumpAhead(0)) this.grappleHold = false;
       } else {
         const cn = this.grappleCorner;
         const nw = racingLine(track).n;
@@ -1090,7 +1094,12 @@ export class Combat {
       }
       return;
     }
-    if (front.charges <= 0 || this.grappleCool > 0 || car.forwardSpeed < C.grappleMinSpeedMs) {
+    if (
+      front.charges <= 0 ||
+      this.grappleCool > 0 ||
+      car.forwardSpeed < C.grappleMinSpeedMs ||
+      jumpAhead(C.grappleJumpPadM)
+    ) {
       this.grappleSeen = 0;
       return;
     }

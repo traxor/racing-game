@@ -620,7 +620,8 @@ export const THAMES_REACH: MapDefinition = {
     exposure: 0.88,
     envIntensityScale: 1.0,
     sun: { disc: 0.3, glare: 0.3 },
-    weather: { rain: { intensity: 0.7, wind: [2, -1], puddles: true, puddleDensity: 0.35 } },
+    // the low sun is a pale patch behind the cloud: a rainbow stands opposite it wherever the road runs away from the sun
+    weather: { rain: { intensity: 0.7, wind: [2, -1], puddles: true, puddleDensity: 0.35, rainbow: 0.25 } },
   },
   terrain: {
     size: THAMES_HALF * 2,

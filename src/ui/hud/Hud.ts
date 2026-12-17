@@ -1245,7 +1245,7 @@ export class Hud {
     specBox.top = `${SPEC_TOP}px`;
     specBox.isVisible = false;
     adt.addControl(specBox);
-    const specTitle = text("", 40, { h: C, top: 6, weight: "800", width: `${SPEC_W}px`, height: "52px" });
+    const specTitle = text("", 40, { h: C, top: 6, weight: "800", width: `${SPEC_W}px`, height: "58px" });
     specBox.addControl(specTitle);
     const specSub = text("", 26, { h: C, top: 62, color: DIM, weight: "700", width: "360px", height: "34px" });
     specBox.addControl(specSub);
@@ -1326,10 +1326,10 @@ export class Hud {
       }),
     );
 
-    // wrecked banner (centre)
-    this.wreckBox = box(1000, 260);
+    // wrecked banner (centre). Lowercase text needs a box of ~1.35x its size (Saira Condensed), or "p" and "g" are cut off.
+    this.wreckBox = box(1000, 290);
     this.wreckBox.verticalAlignment = MID;
-    this.wreckBox.top = "-60px";
+    this.wreckBox.top = "-45px";
     this.wreckBox.isVisible = false;
     adt.addControl(this.wreckBox);
     this.wreckBox.addControl(
@@ -1342,7 +1342,7 @@ export class Hud {
         height: "200px",
       }),
     );
-    this.wreckSub = text("", 64, { h: C, top: 190, color: WHITE, width: "1000px", height: "76px" });
+    this.wreckSub = text("", 64, { h: C, top: 190, color: WHITE, width: "1000px", height: "96px" });
     this.wreckBox.addControl(this.wreckSub);
 
     // ---------------- fps (top-left, under the slot) ----------------

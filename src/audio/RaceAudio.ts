@@ -739,7 +739,7 @@ export class RaceAudio {
     const lp = this.listenerPos;
     const near = track.nearest(this.scratchV.set(lp.x, lp.y, lp.z), this.listenerHint);
     this.listenerHint = near.index;
-    const depth = listenerTunnelDepth(track.inTunnel(near.progress * track.length), near.distance);
+    const depth = listenerTunnelDepth(track.inTunnel(near.progress * track.length, near.piece), near.distance);
     this.tunnelDepth += (depth - this.tunnelDepth) * (1 - Math.exp(-6 * dt));
     const m = tunnelMix(this.tunnelDepth < 0.005 ? 0 : this.tunnelDepth);
     this.tunnelWind = m.wind;

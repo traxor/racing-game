@@ -59,6 +59,9 @@ import { citySuites } from "./unitChecksCity";
 import { buildingSnapSuites } from "./unitChecksBuildingSnap";
 import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
+import { framePacerSuites } from "./unitChecksFramePacer";
+import { shadowCullingSuites } from "./unitChecksShadowCulling";
+import { viewCullingSuites } from "./unitChecksViewCulling";
 import { gpuSuites } from "./unitChecksGpu";
 import { iceSuites } from "./unitChecksIce";
 import { iceHoleSuites } from "./unitChecksIceHoles";
@@ -110,6 +113,7 @@ import { damageSuites } from "./unitChecksDamage";
 import { tutorialSuites } from "./unitChecksTutorial";
 import { landSuites } from "./unitChecksLand";
 import { longMapSuites } from "./unitChecksLongMap";
+import { roadOutlineSuites } from "./unitChecksRoadOutline";
 import { longHudSuites } from "./unitChecksLongHud";
 import { barrierRunSuites } from "./unitChecksBarrierRuns";
 import { landmarkSuites } from "./unitChecksLandmarks";
@@ -141,6 +145,7 @@ import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
 import { sunSuites } from "./unitChecksSun";
 import { gunFxSuites } from "./unitChecksGunFx";
+import { probeSliceSuites } from "./unitChecksProbeSlices";
 import { splitTimeCells } from "../ui/hud/timeFormat";
 import { UnitRecorder } from "./unitRecorder";
 
@@ -815,7 +820,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
   {
     "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "jump-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
-    "pinewood-ridge": { n: 562, obstacles: "f38e88c9", instances: "a1e34a61", trackObstacles: "b862aab0" },
+    "pinewood-ridge": { n: 562, obstacles: "8fd265b4", instances: "16e429a0", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
     "events-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" }, // v31: the test oval with world hazards
     "city-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" },
@@ -824,17 +829,17 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
     "branch-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "rain-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8f680fb" }, // the city-test layout (v31 WP5)
     "skyline-loop": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "38a2e51f" },
-    "frostline-pass": { n: 515, obstacles: "a9e84d5e", instances: "bc3188cf", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
+    "frostline-pass": { n: 515, obstacles: "51b6b635", instances: "bda00574", trackObstacles: "d844429a" }, // changes with the terrain work of docs/PLAN-v8-snow.md (WP3: tunnel trench and exclusion, lake exclusion)
     "training-grounds": { n: 174, obstacles: "ed1743d6", instances: "341beacb", trackObstacles: "8c10e59e" }, // v31 WP14: the world-hazards chapter (rails, bluff, crossing, a 170 m longer closing straight; a 10.87 km lap); v23: the front chapter, chain zones and the anchor post (a longer, 10.5 km lap); the playground: no scenery within 20 m of its paved area, two more posts
     "nyc-landmarks": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "78ca36ea" }, // v31: the New York landmark showcase (landmark boxes + city buildings)
-    "iron-gorge": { n: 736, obstacles: "d1d58bf1", instances: "6b1d3451", trackObstacles: "998af972" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
-    "long-test": { n: 3031, obstacles: "79a91a51", instances: "d31a338", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
-    "long-haul": { n: 964, obstacles: "24327fac", instances: "af41f723", trackObstacles: "6e12e486" }, // v31 WP13: The Long Haul
+    "iron-gorge": { n: 736, obstacles: "466768bf", instances: "cd1a7837", trackObstacles: "998af972" }, // v31: Iron Gorge (set pieces, rail corridors, gorge biome)
+    "long-test": { n: 3031, obstacles: "9a58c90a", instances: "92f6dd59", trackObstacles: "5daf58fa" }, // v31 WP7: the procedural 15 km dev map
+    "long-haul": { n: 985, obstacles: "dcc64b63", instances: "4e3322d0", trackObstacles: "b47fe19d" }, // v31 WP13: The Long Haul
     stockholm: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a8595a59" }, // footprints + landmark boxes (generated from OSM); touching boxes with a stepped road face snapped flush (buildingSnap)
     "container-port": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "74f37b85" }, // v31: the container yard (bays as building obstacles)
     "thames-reach": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "63dfbcf5" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs london build)
     "meridian-international": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "2419b6ef" }, // airport solids (buildings, aircraft, containers)
-    "five-boroughs": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "a774ba84" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs newyork build)
+    "five-boroughs": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "2ae626d3" }, // footprints + landmark boxes (generated from OSM, scripts/city-osm.mjs newyork build)
   };
 
 function fnv(s: string): string {
@@ -1093,6 +1098,7 @@ export function unitSuites(): UnitSuite[] {
     ...damageSuites(),
     ...sunSuites(),
     ...gunFxSuites(),
+    ...probeSliceSuites(),
     { name: "unit: graphics presets and off flags", run: graphicsPresets },
     { name: "unit: settings parsing", run: settingsSuite },
     { name: "unit: menu logic", run: menuLogic },
@@ -1129,6 +1135,7 @@ export function unitSuites(): UnitSuite[] {
     ...boundaryWallSuites(),
     ...landSuites(),
     ...longMapSuites(),
+    ...roadOutlineSuites,
     ...longHudSuites(),
     ...landmarkSuites(),
     ...newYorkSuites(),
@@ -1139,6 +1146,9 @@ export function unitSuites(): UnitSuite[] {
     ...barrierRunSuites(),
     ...snowSuites(),
     ...dynResSuites(),
+    ...framePacerSuites(),
+    ...shadowCullingSuites(),
+    ...viewCullingSuites(),
     ...gpuSuites(),
     ...iceSuites(),
     ...iceHoleSuites(),

@@ -140,7 +140,7 @@ function clampChecks(r: UnitRecorder): void {
   let n = 0;
   for (const s of [t.from + 30, t.from + 100, t.from + 190, t.to - 100, t.to - 30]) {
     const f = sp.frame(s);
-    for (const lat of [-30, -12, -8.5, -3, 0, 4, 9, 25]) {
+    for (const lat of [-17, -12, -8.5, -3, 0, 4, 9, 17]) {
       for (const lift of [-2, 0.1, 1, 3, 5, 9, 30]) {
         const p = { x: f.x + f.rx * lat, y: f.y + lift, z: f.z + f.rz * lat };
         const before = { ...p };
@@ -165,6 +165,13 @@ function clampChecks(r: UnitRecorder): void {
   r.ok(`clamp leaves points well inside the tube alone (moved at most ${moved.toFixed(4)} m)`, moved < 0.02);
   const out = { x: f0(sp, t.from - 60).x, y: f0(sp, t.from - 60).y + 30, z: f0(sp, t.from - 60).z };
   r.eq("clamp: outside the tunnel nothing moves", shape.clampInside(out), 0);
+  // far beside the tube is another road (a branch along the tunnel), not a camera that swung out: it stays where it is
+  const fm = sp.frame(t.from + 100);
+  const beside = { x: fm.x + fm.rx * 30, y: fm.y + 3, z: fm.z + fm.rz * 30 };
+  r.ok(
+    "clamp: a point 30 m beside the tube is not in the tunnel",
+    shape.clampInside(beside) === 0 && shape.locate(beside.x, beside.y, beside.z, loc) === null,
+  );
   // smooth: a point sliding sideways across the limit moves continuously (no step bigger than the slide)
   const f = sp.frame(t.from + 150);
   let prev: { x: number; y: number; z: number } | null = null;

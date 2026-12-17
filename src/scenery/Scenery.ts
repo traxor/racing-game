@@ -158,7 +158,7 @@ export interface SceneryStats {
 }
 
 export interface Scenery {
-  /** All near-LOD meshes (shadow casters). setShadowGenerator manages them dynamically instead. */
+  /** Every mesh that may cast a shadow when near: for the warm-up. setShadowGenerator registers the near ones as the camera moves. */
   readonly casters: readonly AbstractMesh[];
   /** Registers/unregisters nearby chunks as casters on this generator as the camera moves. */
   setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void;
@@ -295,7 +295,7 @@ async function buildSceneryBase(
   const airport = buildAirport(scene, track, map, graphics, terrainHeight);
   const airStats = airport.stats();
   return {
-    casters: base.casters,
+    casters: [...base.casters, ...airport.casters],
     reflectChunks: [...base.reflectChunks, ...airport.reflectChunks],
     chunkRadius: base.chunkRadius,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
@@ -367,7 +367,7 @@ async function buildCityAndVegetation(
   }
   const cityStats = city.stats();
   return {
-    casters: veg.casters,
+    casters: [...veg.casters, ...city.casters],
     reflectChunks: [...veg.reflectChunks, ...city.reflectChunks],
     chunkRadius: veg.chunkRadius,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {

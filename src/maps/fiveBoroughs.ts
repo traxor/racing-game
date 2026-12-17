@@ -135,12 +135,16 @@ function mergeShortLegs(
   named: Map<number, string>,
 ): { pts: [number, number][]; named: Map<number, string> } {
   const items = pts.map((p, i) => ({ p, name: named.get(i) ?? "" }));
-  for (let again = true; again; ) {
+  for (let again = true; again;) {
     again = false;
     for (let i = 0; i < items.length && items.length > 8; i++) {
       const a = items[i]!;
       const b = items[(i + 1) % items.length]!;
-      if (Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) >= (a.p[1] < DUMBO_Z && b.p[1] < DUMBO_Z ? MIN_LEG_DUMBO_M : MIN_LEG_M)) continue;
+      if (
+        Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]) >=
+        (a.p[1] < DUMBO_Z && b.p[1] < DUMBO_Z ? MIN_LEG_DUMBO_M : MIN_LEG_M)
+      )
+        continue;
       // drop an unnamed end; of two named ends the later duplicate of the same name; two different names stay
       let drop = -1;
       if (!b.name && i + 1 < items.length) drop = i + 1;
@@ -172,7 +176,7 @@ function easeJogs(
   const n = out.length;
   const turn = (a: [number, number], b: [number, number], c: [number, number]): number => {
     const t = Math.atan2(c[0] - b[0], c[1] - b[1]) - Math.atan2(b[0] - a[0], b[1] - a[1]);
-    return ((((t * 180) / Math.PI + 540) % 360) + 360) % 360 - 180;
+    return (((((t * 180) / Math.PI + 540) % 360) + 360) % 360) - 180;
   };
   for (let i = 1; i + 2 < n; i++) {
     if (named.has(i) || named.has(i + 1)) continue;
@@ -183,7 +187,8 @@ function easeJogs(
     const t1 = turn(a, b, c);
     const t2 = turn(b, c, d);
     const mid = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    if (Math.abs(t1) < JOG_MIN_TURN_DEG || Math.abs(t2) < JOG_MIN_TURN_DEG || t1 * t2 > 0 || mid > JOG_MAX_LEG_M) continue;
+    if (Math.abs(t1) < JOG_MIN_TURN_DEG || Math.abs(t2) < JOG_MIN_TURN_DEG || t1 * t2 > 0 || mid > JOG_MAX_LEG_M)
+      continue;
     const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const l2 = Math.hypot(d[0] - c[0], d[1] - c[1]);
     const e = Math.min(JOG_EASE_M, 0.5 * l1, 0.5 * l2);
@@ -410,9 +415,15 @@ function smoothBranch(pts: [number, number][], rounds: number, step: number): [n
   return out;
 }
 
-const BRANCH_STYLE: Record<string, { halfWidth: number; junction: number }> = {
-  broadway: { halfWidth: 5.5, junction: 24 },
-  timesSq: { halfWidth: 8, junction: 24 },
+/** `fork` / `merge`: the branch leaves and joins this far (m along the main road) before the waypoint, and its street
+ *  points within `trim` metres of the [fork, merge] are left out (the junction curve takes their place). */
+const BRANCH_STYLE: Record<
+  string,
+  { halfWidth: number; junction: number; fork?: number; merge?: number; trim?: [number, number] }
+> = {
+  // Broadway runs straight on past the east side of the Flatiron, where the lap bends west round it
+  broadway: { halfWidth: 5.5, junction: 12, fork: 68, merge: 28, trim: [62, 52] },
+  timesSq: { halfWidth: 8, junction: 12, trim: [12, 12] },
 };
 /** Branches whose real street line leaves and rejoins the main road at a steep angle: their lateral offset from the main road is
  *  eased in and out over EASE_FORK_M, so a car sees a gentle fork (the speed profile cannot brake for a branch it has not chosen). */
@@ -474,13 +485,19 @@ const BRANCHES: RouteBranchSpec[] = NYC_BRANCHES.map((b) => {
     const a1 = arcAt(NYC_ROUTE[wp(b.to)]![0], NYC_ROUTE[wp(b.to)]![1], wpArc(b.to));
     pts = easeBranch(pts, a0, a1);
   }
-  const interior: ControlPoint[] = pts.slice(1, -1).map(([x, z]) => ({ x, y: 0, z }));
   const fromWp = NYC_ROUTE[wp(b.from, b.from === "f42" ? 1 : 0)]!;
   const toWp = NYC_ROUTE[wp(b.to)]!;
+  const fromArc = arcAt(fromWp[0], fromWp[1], wpArc(b.from)) - (style.fork ?? 0);
+  const toArc = arcAt(toWp[0], toWp[1], wpArc(b.to)) - (style.merge ?? 0);
+  const ends = [roadPoseAt(BASE, fromArc + style.junction), roadPoseAt(BASE, toArc - style.junction)];
+  const interior: ControlPoint[] = pts
+    .slice(1, -1)
+    .filter(([x, z]) => ends.every((e, i) => Math.hypot(x - e.x, z - e.z) >= (style.trim?.[i] ?? 0)))
+    .map(([x, z]) => ({ x, y: 0, z }));
   return {
     id: b.id,
-    from: lap(arcAt(fromWp[0], fromWp[1], wpArc(b.from))),
-    to: lap(arcAt(toWp[0], toWp[1], wpArc(b.to))),
+    from: lap(fromArc),
+    to: lap(toArc),
     points: interior,
     halfWidth: style.halfWidth,
     junction: style.junction,
