@@ -20,8 +20,14 @@ export function launchPitchY(forwardY: number, sign: 1 | -1): number {
   return y < -m ? -m : y > m ? m : y;
 }
 
-/** Look-ahead distances (m, along the horizontal heading) of the terrain floor: ~0.04 / 0.08 / 0.16 s at the Seeker's speed. */
+/** Look-ahead distances (m, along the horizontal heading) of the terrain floor: ~0.04 / 0.08 / 0.16 s at the Seeker's launch speed. */
 export const FLOOR_LOOK_M: readonly number[] = [3, 7, 14];
+
+/** The look-ahead distances at `speed` m/s: the same times as at the Seeker's launch speed, never shorter than FLOOR_LOOK_M. */
+export function floorLookAt(speed: number, out: number[]): void {
+  const k = Math.max(1, speed / TUNING.missile.speed);
+  for (let i = 0; i < FLOOR_LOOK_M.length; i++) out[i] = FLOOR_LOOK_M[i]! * k;
+}
 
 /**
  * The least vertical slope (dir.y per unit of horizontal heading) that keeps a missile at `y` at least `clearance` above the

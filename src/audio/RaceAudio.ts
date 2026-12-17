@@ -38,6 +38,7 @@ import { yieldToMain } from "../core/slicing";
 import { engineProfileFor } from "./engine/profiles";
 import { AmbiencePlayer } from "./ambience/AmbiencePlayer";
 import { ambienceThemeForMap } from "./ambience/themes";
+import { boosterFlightOf } from "../weapons/boosterFlight";
 import { dopplerRatio, updateListener } from "./Listener";
 import type { Vec3Like } from "./Listener";
 import { DEFENSIVE_ITEMS } from "../weapons/rollWeights";
@@ -57,8 +58,9 @@ import {
   listenerTunnelDepth,
   tunnelMix,
   tyreLoopLevels,
-  explosionCue,
+  explosionLayers,
   explosionSize,
+  soundArrived,
   impactCue,
   impactGain,
   landingCue,
@@ -313,6 +315,8 @@ export class RaceAudio {
   private readonly warningLoop: LoopSlot;
   /** The taut-cable whine of the view car's tethers (v23): gain and pitch by tension. */
   private readonly tetherLoop: LoopSlot;
+  /** Blasts on their way to the listener (`t`: `time` at the flash). */
+  private readonly blasts: { x: number; y: number; z: number; scale: number; t: number }[] = [];
   private readonly flareLoops: { h: LoopHandle; until: number }[] = [];
 
   // race flow
@@ -625,6 +629,7 @@ export class RaceAudio {
     if (this.disposed || !this.system.running) {
       // keep the clock and the diffs coherent; sounds start once the context runs
       if (!this.disposed) this.time += dt;
+      this.blasts.length = 0; // no burst of old blasts when it starts
       return;
     }
     this.time += dt;
@@ -653,6 +658,7 @@ export class RaceAudio {
       }
     }
     for (let i = 0; i < this.racers.length; i++) this.updateCar(i, dt);
+    this.updateBlasts();
     this.updateProjectiles(dt, flow);
     this.updateFlow(flow);
     this.intensityT += dt;
@@ -1071,7 +1077,15 @@ export class RaceAudio {
         vel.y = (p.y - m.y) / dt;
         vel.z = (p.z - m.z) / dt;
         m.loop.setPosition(p);
-        m.loop.setRate(dopplerRatio(lp, this.listenerVel, p, vel), 0.06);
+        // the booster winds the motor up with the speed
+        const flight = boosterFlightOf(p.kind);
+        const wind = flight
+          ? Math.min(
+              1,
+              Math.max(0, (Math.hypot(vel.x, vel.y, vel.z) - flight.speed) / (flight.boost.maxSpeed - flight.speed)),
+            )
+          : 0;
+        m.loop.setRate(dopplerRatio(lp, this.listenerVel, p, vel) * (1 + 0.35 * wind), 0.06);
       }
       m.x = p.x;
       m.y = p.y;
@@ -1154,11 +1168,30 @@ export class RaceAudio {
 
   explosion(at: Vec3Like, scale: number): void {
     if (this.disposed) return;
-    const d = Math.hypot(at.x - this.listenerPos.x, at.y - this.listenerPos.y, at.z - this.listenerPos.z);
-    this.sfx.play(explosionCue(scale, d), { position: { x: at.x, y: at.y, z: at.z } });
+    // the flash is seen at once, the sound travels: updateBlasts plays it when it reaches the listener
+    if (!this.system.running) return;
+    const b = { x: at.x, y: at.y, z: at.z, scale, t: this.time };
+    if (!this.playBlast(b)) this.blasts.push(b);
+  }
+
+  /** The blasts whose sound is still on its way. */
+  private updateBlasts(): void {
+    let n = 0;
+    for (const b of this.blasts) if (!this.playBlast(b)) this.blasts[n++] = b;
+    this.blasts.length = n;
+  }
+
+  /** Plays the blast if its sound has reached the listener (who may have moved meanwhile); false while it has not. */
+  private playBlast(b: { x: number; y: number; z: number; scale: number; t: number }): boolean {
+    const { scale } = b;
+    const d = Math.hypot(b.x - this.listenerPos.x, b.y - this.listenerPos.y, b.z - this.listenerPos.z);
+    if (!soundArrived(this.time - b.t, d)) return false;
+    for (const l of explosionLayers(scale, d))
+      this.sfx.play(l.cue, { position: b, gain: l.gain, cutoff: l.cutoff, pitch: l.pitch });
     const size = explosionSize(scale);
     if (size === "big" && d < 120) this.system.duckMusic(-6, 1.6);
     else if (size === "medium" && d < 80) this.system.duckMusic(-4, 1.2); // missile hits nearby punch through the music
+    return true;
   }
 
   bulletImpact(at: Vec3Like, onCar: boolean): void {
@@ -1440,6 +1473,7 @@ export class RaceAudio {
     this.tetherLoop.stop(0.05);
     for (const m of this.motors.values()) m.loop.stop(0.05);
     this.motors.clear();
+    this.blasts.length = 0;
     for (const f of this.flareLoops) f.h.stop(0.05);
     this.flareLoops.length = 0;
     this.ambience?.dispose();

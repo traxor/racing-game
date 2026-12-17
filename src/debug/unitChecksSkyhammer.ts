@@ -165,10 +165,10 @@ function roll(r: UnitRecorder): void {
 
 function spec(r: UnitRecorder): void {
   const B = skyBlastSpec();
-  r.eq("blast: the Seeker's impulse size", B.impulse, TUNING.missile.explosionImpulse);
-  r.eq("blast: the Seeker's radius", B.radius, TUNING.missile.explosionRadius);
-  r.eq("blast: the Seeker's splash factor", B.splashFactor, TUNING.missile.splashFactor);
-  r.eq("blast: the Seeker's splash HP", B.splashHp, TUNING.missile.splashHp);
+  const M = TUNING.missile;
+  r.ok("blast: harder than the Seeker's", B.impulse > 1.2 * M.explosionImpulse);
+  r.ok("blast: wider than the Seeker's", B.radius > 1.5 * M.explosionRadius);
+  r.ok("blast: throws and hurts the neighbours more", B.splashFactor > M.splashFactor && B.splashHp! > M.splashHp);
   r.eq("blast: damage is the Seeker's default (no own hit spec)", B.hit, undefined);
   r.ok("blast: pushes up more than the Seeker", B.upFraction > TUNING.missile.upFraction);
   r.ok("blast: line of sight and from above", B.los === true && B.fromAbove === true);
@@ -180,7 +180,7 @@ function presentation(r: UnitRecorder): void {
   r.eq("reticle: hidden far from the aim point (the cruise)", reticleShape(60, T.reticleHorizM + 5), null);
   const a = reticleShape(T.reticleAboveM, 10)!;
   const b = reticleShape(0, 0)!;
-  r.near("reticle: shrinks to the blast radius at the impact", b.radius, TUNING.missile.explosionRadius);
+  r.near("reticle: shrinks to the blast radius at the impact", b.radius, T.blastRadius);
   r.ok("reticle: bigger and fainter at the start", a.radius > b.radius && a.alpha < b.alpha);
   r.ok(
     "look: a heavy smoke column (trail scale >= 2) and a big body",

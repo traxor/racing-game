@@ -17,6 +17,7 @@ import {
   ring,
   seconds,
   sum,
+  wander,
   whiteNoise,
 } from "./kit";
 import { metalModes } from "./car";
@@ -71,13 +72,18 @@ const SPEC: ExplosionSpec[] = [
 function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
   const s = SPEC[size]!;
   const r = rng(seed);
-  const n = seconds(s.dur);
-  const sub = env(osc(n, expSweep(s.sub[0], s.sub[1], s.sub[2])), attDecay(0.004, s.sub[3]));
-  const crack = env(filt(whiteNoise(n, seed), "highpass", 1200, 0.7), attDecay(0.0003, s.crackTau));
-  const crack2 = env(filt(whiteNoise(n, seed + 9), "bandpass", 700, 0.7), attDecay(0.0006, s.crackTau * 2.5));
+  const n = seconds(s.dur + (far ? 1.2 : 0));
+  // A layer is rendered only until its envelope has died away (-120 dB): the crack lasts a fraction of the blast.
+  const until = (att: number, tau: number): number => Math.min(n, seconds(att + 13.8 * tau));
+  const sub = env(osc(until(0.004, s.sub[3]), expSweep(s.sub[0], s.sub[1], s.sub[2])), attDecay(0.004, s.sub[3]));
+  const crack = env(filt(whiteNoise(until(0, s.crackTau), seed), "highpass", 1200, 0.7), attDecay(0.0003, s.crackTau));
+  const crack2 = env(
+    filt(whiteNoise(until(0, s.crackTau * 2.5), seed + 9), "bandpass", 700, 0.7),
+    attDecay(0.0006, s.crackTau * 2.5),
+  );
   const body = env(
     filt(
-      whiteNoise(n, seed + 1),
+      whiteNoise(until(0.003, s.bodyTau), seed + 1),
       "lowpass",
       (t) => s.bodyLp[1] + (s.bodyLp[0] - s.bodyLp[1]) * Math.exp(-t / (s.bodyTau * 0.7)),
       0.8,
@@ -88,9 +94,16 @@ function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
   );
   const rumble = env(filt(brownNoise(n, seed + 2), "lowpass", 220), attDecay(0.012, s.rumbleTau));
   // the chest hit: a second, higher boom dropping fast, and the fireball "whoomph" (dark noise, slow swell and decay)
-  const boom = env(osc(n, expSweep(240, 65, 0.1)), attDecay(0.001, s.sub[3] * 0.5));
+  const boom = env(osc(until(0.001, s.sub[3] * 0.5), expSweep(240, 65, 0.1)), attDecay(0.001, s.sub[3] * 0.5));
   const fireball = env(
-    filt(pinkNoise(n, seed + 5), "lowpass", (t) => 900 + 3000 * Math.exp(-t / (s.bodyTau * 1.5)), 0.8, 0, 24),
+    filt(
+      pinkNoise(until(0.04, s.bodyTau * 1.8), seed + 5),
+      "lowpass",
+      (t) => 900 + 3000 * Math.exp(-t / (s.bodyTau * 1.5)),
+      0.8,
+      0,
+      24,
+    ),
     (t) => Math.min(1, t / 0.04) * Math.exp(-Math.max(0, t - 0.04) / (s.bodyTau * 1.8)),
   );
   const debris = env(
@@ -106,7 +119,7 @@ function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
   // most headphones barely play below ~150 Hz, so this (not the sub) is what makes a blast loud on them
   const roarMid = env(
     filt(
-      filt(whiteNoise(n, seed + 6), "highpass", 250, 0.7),
+      filt(whiteNoise(until(0, s.bodyTau * 1.3), seed + 6), "highpass", 250, 0.7),
       "lowpass",
       (t) => 1200 + 2500 * Math.exp(-t / s.bodyTau),
       0.7,
@@ -126,6 +139,15 @@ function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
     [rumble, far ? 1.1 : 0.75],
     [pk(debris, 1), far ? 0.1 : 0.35, 0.02],
   ];
+  if (far) {
+    // the rolling rumble: a low band whose level surges and sinks as the echoes arrive one after the other. It sits at
+    // 60-260 Hz because a far blast is played slower (mixLogic.explosionLayers), which moves it down by up to an octave
+    const surge = wander(n, seed + 7, 5);
+    const band = filt(filt(whiteNoise(n, seed + 8), "highpass", 60, 0.7), "lowpass", 260, 0.7);
+    const roll = env(band, (t) => Math.min(1, t / 0.09) * Math.exp(-t / (s.rumbleTau * 1.5)));
+    for (let i = 0; i < n; i++) roll[i]! *= 0.15 + 1.5 * surge[i]! ** 2;
+    layers.push([pk(roll, 1), 1.1]);
+  }
   if (s.clang > 0) {
     const exc = env(whiteNoise(n, seed + 4), attDecay(0.0003, 0.008));
     layers.push([

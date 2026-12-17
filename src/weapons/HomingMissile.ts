@@ -5,17 +5,19 @@ import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { GameContext, ItemId } from "../types";
 import type { Car } from "../vehicle/Car";
 import type { HitKind } from "../vehicle/Damage";
+import { boosterDistance, boosterSpeed, boosterTimeFor } from "./boosterFlight";
+import type { BoosterFlight } from "./boosterFlight";
 import { carOnSegment, detonate, segmentHitsWorld } from "./blast";
-import { FLOOR_LOOK_M, holdHeightY, launchPitchY, terrainFloorSlope } from "./dumbFire";
+import { floorLookAt, holdHeightY, launchPitchY, terrainFloorSlope } from "./dumbFire";
 import { missileLockTarget, rearLockTarget } from "./locks";
 import { acquireMissileMeshes, projectileLook } from "./MissileVisual";
 import type { ProjectileKind } from "./MissileVisual";
 import { Projectile } from "./Projectile";
 
 /** What distinguishes the homing projectiles (Seeker, Tail-gunner missile, Hornet micro-missile): flight and blast numbers. */
-export interface HomingVariant {
+export interface HomingVariant extends BoosterFlight {
   kind: ProjectileKind;
-  speed: number;
+  /** rad/s at the launch speed; scaled with the speed as the booster burns (the turning circle stays the same). */
   turnRate: number;
   lifetime: number;
   armTime: number;
@@ -49,6 +51,8 @@ export function seekerVariant(): HomingVariant {
   return {
     kind: "missile",
     speed: T.speed,
+    boost: T.boost,
+    rangeM: T.rangeM,
     turnRate: T.turnRate,
     lifetime: T.lifetime,
     armTime: T.armTime,
@@ -78,6 +82,8 @@ export function tailgunnerVariant(): HomingVariant {
     ...seekerVariant(),
     kind: "tailgunner",
     speed: T.speed,
+    boost: T.boost,
+    rangeM: T.rangeM,
     turnRate: T.turnRate,
     lifetime: T.lifetime,
     armTime: T.armTime,
@@ -101,6 +107,8 @@ export function hornetVariant(yawOffset: number): HomingVariant {
     ...seekerVariant(),
     kind: "hornet",
     speed: H.speed,
+    boost: H.boost,
+    rangeM: H.rangeM,
     turnRate: H.turnRate,
     lifetime: H.lifetime,
     armTime: H.armTime,
@@ -122,6 +130,7 @@ export function hornetVariant(yawOffset: number): HomingVariant {
 
 // scratch vectors of update() (it never re-enters)
 const GROUND_AHEAD: number[] = [0, 0, 0];
+const LOOK: number[] = [0, 0, 0];
 const DESIRED = new Vector3();
 const TO = new Vector3();
 const SCALED = new Vector3();
@@ -129,7 +138,8 @@ const FROM = new Vector3();
 
 export class HomingMissile extends Projectile {
   readonly kind: string;
-  private trail: { stop(): void } | null = null;
+  private trail: { stop(): void; boost(): void } | null = null;
+  private boosting = false;
   private readonly V: HomingVariant;
   private target: Car | null;
   /** True when the missile left the launcher with a lock (flares may clear the lock later). */
@@ -217,10 +227,21 @@ export class HomingMissile extends Projectile {
     return this.owner;
   }
 
+  protected override get speedNow(): number {
+    return boosterSpeed(this.V, this.age);
+  }
+
   update(dt: number): void {
     if (this.done) return;
     const T = this.V;
+    const flown = boosterDistance(T, this.age);
     this.beginStep(dt);
+    const step = boosterDistance(T, this.age) - flown;
+    if (!this.boosting && this.age >= T.boost.delayS) {
+      this.boosting = true;
+      this.showBooster();
+      this.trail?.boost();
+    }
     // Unlocked (dumb fire, v27) every variant holds its height over the terrain; locked, the Seeker keeps its absolute cruise.
     const ground = T.followGround || !this.target ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0;
 
@@ -237,7 +258,7 @@ export class HomingMissile extends Projectile {
     const desired = DESIRED.set(0, 0, 0);
     if (this.target) {
       const to = TO.copyFrom(this.target.position).subtractInPlace(this.pos);
-      const tImpact = to.length() / T.speed;
+      const tImpact = boosterTimeFor(T, this.age, to.length());
       to.addInPlace(SCALED.copyFrom(this.target.velocity).scaleInPlace(tImpact * T.leadFactor));
       to.y = this.target.position.y - this.pos.y; // aim at the car body, not above it
       desired.copyFrom(to);
@@ -253,7 +274,7 @@ export class HomingMissile extends Projectile {
     desired.normalize();
     const dot = Math.max(-1, Math.min(1, Vector3.Dot(this.dir, desired)));
     const angle = Math.acos(dot);
-    const maxTurn = T.turnRate * dt;
+    const maxTurn = T.turnRate * (this.speedNow / T.speed) * dt;
     if (angle <= maxTurn || angle < 1e-6) {
       this.dir.copyFrom(desired);
     } else {
@@ -273,7 +294,7 @@ export class HomingMissile extends Projectile {
     this.keepOffTerrain();
 
     const from = FROM.copyFrom(this.pos);
-    this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(T.speed * dt));
+    this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(step));
     this.syncNode();
 
     // --- collisions (armed after armTime)
@@ -292,7 +313,7 @@ export class HomingMissile extends Projectile {
         return;
       }
     }
-    if (this.age >= T.lifetime) {
+    if (flown + step >= T.rangeM || this.age >= T.lifetime) {
       this.explode(null, true);
     }
   }
@@ -317,15 +338,16 @@ export class HomingMissile extends Projectile {
       clearance = Math.max(0.25, Math.min(clearance, agl - 0.1));
       reach = (tp.x - this.pos.x) * hx + (tp.z - this.pos.z) * hz;
     }
+    floorLookAt(this.speedNow, LOOK);
     let n = 0;
-    for (const look of FLOOR_LOOK_M) {
+    for (const look of LOOK) {
       if (look > reach) break;
       const x = this.pos.x + hx * look;
       const z = this.pos.z + hz * look;
       GROUND_AHEAD[n++] = track.heightAt(x, z, this.pos.y + this.dir.y * (look / h));
     }
     if (n === 0) return;
-    const need = terrainFloorSlope(this.pos.y, GROUND_AHEAD, FLOOR_LOOK_M, n, clearance);
+    const need = terrainFloorSlope(this.pos.y, GROUND_AHEAD, LOOK, n, clearance);
     if (this.dir.y / h >= need) return;
     this.dir.set(hx, Math.min(need, 1.5), hz); // a steep pull-up at most (~56 degrees)
     this.dir.normalize();

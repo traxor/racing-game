@@ -35,6 +35,8 @@ import type { Car } from "../vehicle/Car";
 import { headlightBeam } from "../vehicle/surfaceWear";
 import { projectileLook } from "../weapons/MissileVisual";
 import type { Particles } from "./Particles";
+import { blastLight, blastLightLife, blastLightScale } from "./blastFlash";
+import type { BlastLight } from "./blastFlash";
 import { gunFlashActive } from "./gunFxMath";
 
 /** Tuning of the night lights (render only, so it lives here, not in config/tuning.ts). */
@@ -66,6 +68,8 @@ const NL = {
   poolFadeStart: 50,
   poolFadeEnd: 120,
   effectAttack: 0.03,
+  /** Peak intensity of an explosion's flash at the Seeker's scale. */
+  blastPeak: 11,
   /** Projectile glow: at most this many nearest projectiles get one, within this camera distance. */
   exhaustMax: 2,
   exhaustDist: 120,
@@ -89,6 +93,8 @@ interface EffectSlot {
   life: number;
   peak: number;
   prio: number;
+  /** An explosion: the flash curve of blastFlash.ts (white pop, orange glow) instead of the plain fade. */
+  blast: boolean;
   /** Non-negative: a held light (exhaust) of this owner, refreshed every frame. */
   owner: number;
 }
@@ -136,6 +142,7 @@ export class NightLights {
   private readonly projPos = new Float32Array(MAX_PROJ * 3);
   private readonly projKind: string[] = new Array<string>(MAX_PROJ).fill("");
   private projCount = 0;
+  private readonly blastOut: BlastLight = { k: 0, r: 1, g: 1, b: 1 };
   private readonly projSeen = new WeakSet<object>();
   private readonly projPicked = new Uint8Array(MAX_PROJ);
   private readonly projD2 = new Float64Array(MAX_PROJ);
@@ -175,7 +182,7 @@ export class NightLights {
       light.falloffType = Light.FALLOFF_STANDARD;
       light.shadowEnabled = false;
       light.intensity = 0;
-      this.effects.push({ light, age: 99, life: 1, peak: 0, prio: 0, owner: -1 });
+      this.effects.push({ light, age: 99, life: 1, peak: 0, prio: 0, blast: false, owner: -1 });
     }
     // headlights
     for (let i = 0; i < carSpots; i++) {
@@ -325,13 +332,15 @@ export class NightLights {
     s.life = life;
     s.age = 0;
     s.prio = prio;
+    s.blast = prio === PRIO_BOOM;
     s.owner = -1;
   }
 
   /** An explosion (called by Particles.explosion at night): the street and the walls around it light up. */
   private explosion(p: Vector3, scale: number): void {
-    const k = Math.min(1, Math.max(0.15, scale));
-    this.flash(p.x, p.y + 1.5, p.z, 1, 0.6, 0.25, 16 * k, 28 + 34 * k, 0.55 + 0.35 * k, PRIO_BOOM);
+    const k = blastLightScale(scale);
+    // well above the ground, so the light also reaches the road and the walls further out, not only the spot under it
+    this.flash(p.x, p.y + 2 + 2 * k, p.z, 1, 0.92, 0.75, NL.blastPeak * k, 45 + 50 * k, blastLightLife(scale), PRIO_BOOM);
   }
 
   private acquire(prio: number, owner: number): EffectSlot | null {
@@ -369,6 +378,7 @@ export class NightLights {
     s.light.specular.set(r, g, b);
     s.light.range = range;
     s.peak = intensity;
+    s.blast = false;
     s.life = 0.12;
     s.age = NL.effectAttack;
   }
@@ -384,6 +394,13 @@ export class NightLights {
       if (s.age >= s.life) {
         s.light.intensity = 0;
         s.owner = -1;
+        continue;
+      }
+      if (s.blast) {
+        const b = blastLight(s.age - dt, s.life, this.blastOut); // (the first frame shows the full pop)
+        s.light.diffuse.set(b.r, b.g, b.b);
+        s.light.specular.set(b.r, b.g, b.b);
+        s.light.intensity = s.peak * b.k;
         continue;
       }
       const a =

@@ -138,7 +138,22 @@ export class Biquad {
   }
   /** Filters `buf` in place. */
   run(buf: Float32Array): Float32Array {
-    for (let i = 0; i < buf.length; i++) buf[i] = this.process(buf[i]!);
+    // the state in locals: the same arithmetic as process(), cheaper over a block
+    const { b0, b1, b2, a1, a2 } = this;
+    let { x1, x2, y1, y2 } = this;
+    for (let i = 0; i < buf.length; i++) {
+      const x = buf[i]!;
+      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = x;
+      y2 = y1;
+      y1 = y;
+      buf[i] = y;
+    }
+    this.x1 = x1;
+    this.x2 = x2;
+    this.y1 = y1;
+    this.y2 = y2;
     return buf;
   }
   reset(): void {

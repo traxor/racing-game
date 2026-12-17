@@ -2225,7 +2225,8 @@ export class RaceSession implements GameContext {
     this.netEvents.push(e);
     this.shakeFor(at, scale, struck !== null && struck === this.viewCar);
     this.audio?.explosion(at, scale);
-    if (scale >= SKY_DUST_FX_MIN) this.particles?.dustRing(at); // the Skyhammer's blast (v26): a ring of dust over the ground
+    this.gunFx?.blast(at, scale);
+    if (scale >= SKY_DUST_FX_MIN) this.particles?.dustRing(at, 1.7, 70); // the Skyhammer's blast (v26): a ring of dust over the ground
   }
   gunRound(owner: Car, from: Vector3, to: Vector3, hit: "none" | "ground" | "car", tracer: boolean): void {
     owner.gun.flash = TUNING.weapons.gatling.muzzleLifeS;
@@ -2897,8 +2898,8 @@ export class RaceSession implements GameContext {
       this.chase.shake(1); // a direct hit on the view car, or its own wreck (the blast sits on it): full shake
       return;
     }
-    // v27 WP5: a steeper falloff to nothing at 60 m, and the big blasts (Skyhammer 1.6) shake harder than the Seeker (1.2)
-    const k = Math.max(0, 1 - dp / EXPLOSION_SHAKE_RANGE_M);
+    // v27 WP5: a steeper falloff to nothing at 60 m (the Skyhammer: ~100 m), and the big blasts shake harder than the Seeker (1.2)
+    const k = Math.max(0, 1 - dp / (EXPLOSION_SHAKE_RANGE_M * Math.max(1, scale / 1.5)));
     this.chase.shake(Math.min(1, Math.pow(k, 1.4) * 1.1 * Math.min(1.5, Math.max(0.25, scale))));
   }
   /**
@@ -6588,7 +6589,8 @@ export class RaceSession implements GameContext {
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1, e.car !== null ? (this.cars[e.car]?.velocity ?? null) : null);
       this.audio?.explosion(at, e.s ?? 1);
-      if ((e.s ?? 1) >= SKY_DUST_FX_MIN) this.particles?.dustRing(at);
+      this.gunFx?.blast(at, e.s ?? 1);
+      if ((e.s ?? 1) >= SKY_DUST_FX_MIN) this.particles?.dustRing(at, 1.7, 70);
       this.shakeFor(at, e.s ?? 1, e.car !== null && this.viewCar !== null && this.cars.indexOf(this.viewCar) === e.car);
     }
   }

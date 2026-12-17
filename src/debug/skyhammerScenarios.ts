@@ -832,7 +832,7 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
   await run(SKYHAMMER_SCENARIO_NAMES[18]!, async (r) => {
     // Real behaviour (weapons/blast.ts): the DIRECT hit is `fromAbove` (no sector shield intercepts it) but the SPLASH on a
     // neighbour is an ordinary rocket hit through Car.applyHit: a Rear guard takes it when the blast comes from its sector.
-    const M = TUNING.missile;
+    const M = TUNING.weapons.skyhammer;
     const once = (guard: boolean, back: boolean) =>
       withRig(ctx, "test-oval", [racer("shooter"), racer("leader"), racer("neighbour")], (rg) => {
         const { d, ev, session } = rg;
@@ -863,8 +863,8 @@ export async function runSkyhammerScenarios(ctx: Ctx, filter?: string): Promise<
     const open = await once(false, true);
     const behind = await once(true, true);
     const side = await once(true, false);
-    const expect = splashHpAt(TUNING.damage.missileDamage, M.splashHp, open.dist, M.explosionRadius) * open.armor;
-    r.range("the neighbour is inside the blast radius (m)", open.dist, 0.5, M.explosionRadius - 1);
+    const expect = splashHpAt(TUNING.damage.missileDamage, M.splashHp, open.dist, M.blastRadius) * open.armor;
+    r.range("the neighbour is inside the blast radius (m)", open.dist, 0.5, M.blastRadius - 1);
     r.range(
       "no guard: splash = missileDamage x splashHp x (1 - d / radius) x armor (HP)",
       open.lost,

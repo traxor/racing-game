@@ -275,10 +275,16 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     };
     // crash damage the player takes (any cause that is a crash event), by tick
     const crashTicks: number[] = [];
+    /** Those of them with a parked car in reach: the student drove into it. */
+    const bumpTicks = new Set<number>();
     session.onDamageEvent = (target, e) => {
       if (target >= 2 && e.source === 0 && e.lost > 0 && view.playground) log.pg.hits++;
       if (target === 0 && e.kind === "crash" && e.lost > 0) {
         crashTicks.push(session.currentTick);
+        if (
+          track.dummySpots.some((sp) => Math.hypot(sp.position.x - car.position.x, sp.position.z - car.position.z) < 6)
+        )
+          bumpTicks.add(session.currentTick);
         log.events.push(
           `crash:${view.step?.id ?? "-"}/${view.phase}@${session.currentTick}:${e.lost.toFixed(1)}hp src${e.source} v${car.speedKmh.toFixed(0)} s${lapDistance(track.nearest(car.position).progress, track.length).toFixed(0)} near${track.dummySpots
             .map(
@@ -951,7 +957,9 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
     }
     for (const c of crashTicks)
       for (const w of windows)
-        if (c >= w.from && c <= w.to) log.crashes.push(`crash@${c} ${c - w.from} ticks after ${w.what}@${w.from}`);
+        // (a refill moves nothing: a bump into a parked car just after one is the student's driving; a card or a retry stays to blame)
+        if (c >= w.from && c <= w.to && !(w.what.startsWith("refill") && bumpTicks.has(c)))
+          log.crashes.push(`crash@${c} ${c - w.from} ticks after ${w.what}@${w.from}`);
     log.finished = view.finished;
     log.ticks = session.currentTick;
     const p = car.position;

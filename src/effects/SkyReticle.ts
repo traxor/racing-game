@@ -37,7 +37,7 @@ export function reticleShape(above: number, horiz: number, pulse = 1): ReticleSh
   const T = TUNING.weapons.skyhammer;
   if (above > T.reticleAboveM || horiz > T.reticleHorizM || above < -2) return null;
   const k = Math.min(1, Math.max(0, above / T.reticleAboveM)); // 1 at the start of the reticle, 0 at the impact
-  const radius = TUNING.missile.explosionRadius * (1 + 1.2 * k);
+  const radius = T.blastRadius * (1 + 1.2 * k);
   const alpha = (0.5 + 0.4 * (1 - k)) * (0.8 + 0.2 * pulse);
   return { radius, alpha };
 }

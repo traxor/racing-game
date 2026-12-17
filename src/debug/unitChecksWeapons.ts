@@ -82,6 +82,7 @@ import { HazardAwareness, hash01 } from "../ai/HazardAwareness";
 import type { BotSkill } from "../ai/types";
 import { NET_HAZARD_KINDS, isNetHazard } from "../net/protocol";
 import type { NetHazard, NetSnapshot } from "../net/protocol";
+import { boosterDistance, boosterFlightOf, boosterSpeed, boosterTimeFor } from "../weapons/boosterFlight";
 import { FLOOR_LOOK_M, holdHeightY, launchPitchY, terrainFloorSlope } from "../weapons/dumbFire";
 import type { Weapon } from "../weapons/Weapon";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
@@ -420,6 +421,65 @@ function bumperShieldChecks(r: UnitRecorder): void {
     "roll: the last car favours the ram plate",
     rollWeight("ramplate", 8, 8) > rollWeight("ramplate", 1, 8) &&
       rollWeight("ramplate", 8, 8) > rollWeight("rearguard", 8, 8),
+  );
+}
+
+function boosterFlightChecks(r: UnitRecorder): void {
+  for (const kind of ["missile", "tailgunner", "hornet"]) {
+    const f = boosterFlightOf(kind)!;
+    const full = f.boost.delayS + (f.boost.maxSpeed - f.speed) / f.boost.accel;
+    r.eq(`${kind}: launch speed until the booster lights`, boosterSpeed(f, f.boost.delayS), f.speed);
+    r.near(`${kind}: the booster ends at its top speed`, boosterSpeed(f, full), f.boost.maxSpeed, 1e-9);
+    r.near(`${kind}: ... and never passes it`, boosterSpeed(f, full + 5), f.boost.maxSpeed, 1e-9);
+    // the closed form is the integral of the speed
+    let sum = 0;
+    const h = 1 / 2000;
+    for (let t = 0; t < 3; t += h) sum += boosterSpeed(f, t + h / 2) * h;
+    r.near(`${kind}: distance = the speed summed up (3 s)`, boosterDistance(f, 3), sum, 0.05);
+    for (const [age, dist] of [
+      [0, 10],
+      [0, 120],
+      [0.5, 60],
+      [1, 250],
+      [3, 40],
+    ] as const) {
+      const t = boosterTimeFor(f, age, dist);
+      r.near(
+        `${kind}: time for ${dist} m at age ${age} s`,
+        boosterDistance(f, age + t) - boosterDistance(f, age),
+        dist,
+        1e-6,
+      );
+    }
+    r.ok(
+      `${kind}: the range ends the flight before the lifetime`,
+      boosterDistance(f, (kind === "hornet" ? TUNING.weapons.hornet : TUNING.missile).lifetime) > f.rangeM,
+    );
+  }
+  // the point of the booster: metres flown when it reaches a car that drives away at `v` from `gap` metres
+  const reach = (kind: string, gap: number, v: number): number => {
+    const f = boosterFlightOf(kind)!;
+    let t = 0;
+    while (boosterDistance(f, t) < gap + v * t && t < 20) t += 1 / 60;
+    return boosterDistance(f, t);
+  };
+  const top = TUNING.car.maxSpeedKmh / 3.6;
+  r.ok(
+    "a Seeker reaches a car at top speed from its full lock range",
+    reach("missile", TUNING.missile.lockRange, top) < TUNING.missile.rangeM,
+  );
+  r.ok(
+    "a Hornet reaches a car at top speed from its full lock range",
+    reach("hornet", TUNING.weapons.hornet.lockRange, top) < TUNING.weapons.hornet.rangeM,
+  );
+  r.ok(
+    "a Boost still outruns a Seeker locked at the edge of its range",
+    reach("missile", TUNING.missile.lockRange, TUNING.car.boostMaxSpeedKmh / 3.6) > TUNING.missile.rangeM,
+  );
+  r.eq(
+    "darts, chain, bolt and Skyhammer have no booster",
+    ["dart", "chainshot", "grapple", "skyhammer"].map(boosterFlightOf),
+    [null, null, null, null],
   );
 }
 
@@ -1952,6 +2012,7 @@ export function weaponsSuites(): UnitSuite[] {
     { name: "unit: weapons bumper shields", run: bumperShieldChecks },
     { name: "unit: weapons rear lock", run: lockChecks },
     { name: "unit: weapons item roll", run: rollChecks },
+    { name: "unit: weapons booster flight", run: boosterFlightChecks },
     { name: "unit: weapons dumb fire height hold", run: dumbFireChecks },
     { name: "unit: weapons replace and repeats", run: replaceChecks },
     { name: "unit: weapons button routing", run: routingChecks },

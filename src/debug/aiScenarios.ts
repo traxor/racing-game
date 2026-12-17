@@ -19,6 +19,7 @@ import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import type { DamagePart } from "../vehicle/Damage";
+import { jamLines, RaceTrace } from "./raceTrace";
 import {
   runBarrierLap,
   runFire,
@@ -34,7 +35,7 @@ import { IDLE_START_MIN_KMH, IDLE_START_SECONDS, runIdleStart } from "./aiIdleSt
 import { BLOCKED_SETS, runBlockedSet } from "./aiBlockedScenarios";
 import { runSlow, SLOW_DIFFICULTIES, SLOW_SPOTS, slowSession } from "./aiSlowScenarios";
 import { FLOOD_MAPS, runFlood } from "./aiFloodScenarios";
-import { CRANE_CASES, ESCAPE_LIMIT_S, ESCAPE_SPOTS, runCraneClosure, runEscape } from "./aiEscapeScenarios";
+import { CRANE_CASES, ESCAPE_LIMIT_S, ESCAPE_SPOTS, JAM_HEAD_LIMIT_S, JAM_HEAD_MEAN_S, JAM_HEAD_SPOTS, runCraneClosure, runEscape, runJamHead } from "./aiEscapeScenarios";
 import { runBridge, runForkBox, runForkOil, runOtherRoad, runRespawnHazard } from "./aiForkScenarios";
 import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiLaunchScenarios";
 import { JamTracker } from "./jamTracker";
@@ -517,8 +518,8 @@ interface PackStats {
   meanSlow: number;
   jamLongestS: number;
   jams: number;
-  /** The longest jam stretch as it went (JAM_TRACE_FROM_S or longer): race time, the slow cars (racer: km/h @ x,z, bot state) and
-   *  the barriers / dummies near them, every JAM_TRACE_EVERY_S; printed under the pack line, so a CI failure says where. */
+  /** The longest jam stretch as it went (JAM_TRACE_FROM_S or longer), from the race trace: what held the slow cars, and once a
+   *  second where they and the barriers / dummies near them were; printed under the pack line, so a CI failure says where and why. */
   jamTrace: string[];
   wrecks: number;
   /** Wrecks with a car within WRECK_CONTACT_M that no missile hit caused. */
@@ -549,12 +550,8 @@ const WRECK_HIT_WINDOW_S = 5;
 const WRECK_LOW_HP = 10;
 const WRECK_LOW_WINDOW_S = 15;
 const SAMPLE_TICKS = 6;
-/** A jam stretch this long (s) is traced (PackStats.jamTrace), one line every JAM_TRACE_EVERY_S, at most JAM_TRACE_LINES. */
+/** A jam stretch this long (s) is traced (PackStats.jamTrace, debug/raceTrace.ts). */
 const JAM_TRACE_FROM_S = 4;
-const JAM_TRACE_EVERY_S = 1;
-const JAM_TRACE_LINES = 12;
-/** m: barriers and dummies this close to a slow car are named in the trace. */
-const JAM_TRACE_NEAR_M = 30;
 /** A pair's order must differ this long (s) to count as a position change. */
 const OVERTAKE_CONFIRM_S = 1;
 /** Neither car wrecked or off the road within this long (s) for an overtake to be "clean". */
@@ -628,25 +625,6 @@ const WALL_ARC_M = 90;
 const WALL_TTL_S = 40;
 
 /** One jam trace line: race time, every slow car (racer: km/h @ x,z state) and the barriers / dummies near them. */
-function jamLine(s: ReturnType<RaceSession["debug"]["snapshot"]>, session: RaceSession): string {
-  const slow = s.racers
-    .map((r, i) => ({ r, i }))
-    .filter(({ r }) => !r.wrecked && !r.finished && r.speedKmh < PILE_SPEED_KMH);
-  const near = (x: number, z: number): boolean =>
-    slow.some(({ r }) => Math.hypot(r.pos[0] - x, r.pos[2] - z) < JAM_TRACE_NEAR_M);
-  const xz = (x: number, z: number): string => `${Math.round(x)},${Math.round(z)}`;
-  const cars = slow.map(({ r, i }) => `${i}: ${Math.round(r.speedKmh)} @ ${xz(r.pos[0], r.pos[2])} ${r.ai?.state ?? ""}`);
-  const barriers = session.barrierList.filter((b) => near(b.position.x, b.position.z)).map((b) => xz(b.position.x, b.position.z));
-  const dummies = s.dummies
-    .filter((d) => near(d.pos[0], d.pos[2]))
-    .map((d) => `${xz(d.pos[0], d.pos[2])} h${Math.round((d.heading * 180) / Math.PI)}`);
-  return (
-    `t ${s.raceTime.toFixed(1)}  ${cars.join(" | ")}` +
-    (barriers.length ? `  barriers ${barriers.join(" ")}` : "") +
-    (dummies.length ? `  dummies ${dummies.join(" ")}` : "")
-  );
-}
-
 export async function runPack(
   ctx: Ctx,
   map: MapId,
@@ -655,9 +633,11 @@ export async function runPack(
   items = true,
   wall = false,
   difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES,
+  trace = new RaceTrace(),
 ): Promise<PackStats> {
   const session = await packSession(ctx, map, undefined, gridSeed, difficulties);
   try {
+    trace.attach(session);
     if (!items) for (let i = 0; i < session.racers.length; i++) session.botOf(i)!.combatOff = true;
     const d = session.debug;
     d.reset({ laps });
@@ -707,9 +687,6 @@ export async function runPack(
     let slowSum = 0;
     let slowSamples = 0;
     const jam = new JamTracker(JAM_CONFIG);
-    let jamCur: string[] = [];
-    let jamTrace: string[] = [];
-    const traceEvery = Math.round(JAM_TRACE_EVERY_S / (SAMPLE_TICKS * DT));
     const hitGraceSamples = Math.round(JAM_CONFIG.hitGraceS / (SAMPLE_TICKS * DT));
     let sample = 0;
     let lastAnyHit = -1e9;
@@ -821,11 +798,7 @@ export async function runPack(
       }
       // a jam stretch: JAM_CONFIG.minCars slow cars (none of them just hit) continuously, restarted by any weapon hit
       jam.step(slowJam, (sample - lastAnyHit) * SAMPLE_TICKS * DT, SAMPLE_TICKS * DT);
-      if (jam.runS > 0) {
-        const k = Math.round(jam.runS / (SAMPLE_TICKS * DT)) - 1;
-        if (k % traceEvery === 0 && jamCur.length < JAM_TRACE_LINES) jamCur.push(jamLine(s, session));
-        if (jam.runS >= JAM_TRACE_FROM_S && jam.runS >= jam.longestS) jamTrace = jamCur;
-      } else jamCur = [];
+      trace.sample(s, jam.runS);
       if (sample - lastAnyHit <= Math.round(PILE_HIT_GRACE_S / (SAMPLE_TICKS * DT))) slow = 0;
       pileUpMax = Math.max(pileUpMax, slow);
       // position changes: pairs by race position, with hysteresis
@@ -843,6 +816,8 @@ export async function runPack(
           }
         }
     }
+    trace.finish();
+    const longestJam = trace.longest;
     const fin = s.racers.filter((r) => r.finished).length;
     let hits = 0;
     for (const r of s.racers) hits += r.hitCount;
@@ -880,7 +855,7 @@ export async function runPack(
       meanSlow: slowSamples > 0 ? slowSum / slowSamples : 0,
       jamLongestS: jam.longestS,
       jams: jam.jams,
-      jamTrace,
+      jamTrace: longestJam !== null && longestJam.lengthS >= JAM_TRACE_FROM_S ? jamLines(longestJam) : [],
       wrecks,
       carWrecks,
     };
@@ -1183,6 +1158,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: car across the lane (a plan round it, no touch, no standstill)",
   "ai: passes a slow car (60 km/h lead on a straight and a slalom, hard and medium, within 8-10 s, no contact)",
   "ai: backs out and drives round (nose 1 m from a wall)",
+  "ai: a barrier drops in front of a column (the head of the jam opens the road)",
   "ai: a crane shuts the lane late (takes the open lane or backs out, no reset)",
   "ai: bots slow for a flood that starts mid-race",
   "ai: a bot that respawns behind a hazard it had seen avoids it (test-oval)",
@@ -1780,6 +1756,19 @@ export async function runAiScenarios(
         rec.ok(`${tag}: no second knock against the wall`, r.hitsAfter === 0, String(r.hitsAfter), "0");
       }
     }
+  });
+  await guard("ai: a barrier drops in front of a column (the head of the jam opens the road)", async (rec) => {
+    let sum = 0;
+    for (const { map, arc } of JAM_HEAD_SPOTS) {
+      const r = await runJamHead(ctx, map, arc);
+      const tag = `${map} @${arc}`;
+      sum += r.allPastS;
+      table.push(`  jam head ${tag.padEnd(22)} all past in ${f(r.allPastS, 1)} s  the first car in ${f(r.headPastS, 1)} s  resets ${r.resets}`);
+      rec.ok(`${tag}: the column is past within ${JAM_HEAD_LIMIT_S} s`, r.allPastS <= JAM_HEAD_LIMIT_S, f(r.allPastS, 1), `<= ${JAM_HEAD_LIMIT_S}`);
+      rec.ok(`${tag}: no reset`, r.resets === 0, String(r.resets), "0");
+    }
+    const mean = sum / JAM_HEAD_SPOTS.length;
+    rec.ok(`the column is past within ${JAM_HEAD_MEAN_S} s on average`, mean <= JAM_HEAD_MEAN_S, f(mean, 1), `<= ${JAM_HEAD_MEAN_S}`);
   });
   await guard("ai: a crane shuts the lane late (takes the open lane or backs out, no reset)", async (rec) => {
     for (const c of CRANE_CASES) {

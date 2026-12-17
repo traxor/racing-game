@@ -727,9 +727,13 @@ export const TUNING = {
   },
 
   missile: {
-    speed: 85, // m/s (must clearly outrun a car at top speed)
-    turnRate: 3.2, // rad/s
-    lifetime: 4, // [spec] seconds before self-destruct
+    speed: 85, // m/s at launch
+    // The booster (weapons/boosterFlight.ts): lights delayS after the launch, then accel m/s^2 up to maxSpeed. A missile at a constant
+    // 85 m/s gained only ~130 m on a car at top speed in its whole life, far less than its lock range.
+    boost: { delayS: 0.3, accel: 40, maxSpeed: 150 },
+    rangeM: 400, // m flown, then it is spent: reaches a car at top speed from the full lock range, not one that also burns a Boost
+    turnRate: 3.2, // rad/s at launch speed; grows with the speed, so the turning circle stays the same
+    lifetime: 4, // [spec] seconds before self-destruct (a backstop: rangeM ends the flight first)
     armTime: 0.15, // cannot hit anything (incl. owner) before this
     lockRange: 200, // v27 (was 150)
     lockConeDeg: 35, // [spec] half-angle in front of the owner
@@ -965,6 +969,8 @@ export const TUNING = {
     // Tail-gunner: the Seeker's flight, always launched backward at the rear lock.
     tailgunner: {
       speed: 85,
+      boost: { delayS: 0.3, accel: 40, maxSpeed: 150 }, // as the Seeker
+      rangeM: 400,
       turnRate: 3.2,
       lifetime: 4,
       armTime: 0.15,
@@ -995,9 +1001,13 @@ export const TUNING = {
       arcM: 30, // m: extra height of the cruise arc at mid-flight
       leadS: 0.5, // s of the target's velocity added to the aim point during the cruise (the dive tracks it directly)
       upFraction: 0.75, // v26: share of the direct-hit impulse that points up (the Seeker's is 0.48; 0.85 wrecked a Wasp driving 120 km/h, see PLAN-v26)
+      impulseK: 1.3, // x the Seeker's impulse: the throw of the target and the shove of everyone around it
+      blastRadius: 18, // m (the Seeker's: 10): splash, shove, reticle
+      splashFactor: 0.75, // share of the impulse a neighbour gets at the centre, falling to 0 at the radius
+      splashHp: 0.6, // share of the direct hit's HP a neighbour loses at the centre, same falloff
       roll: 4400, // the mine's roll value (a blast under the car pitches it nose up, see blastRollShare)
       spin: 0,
-      fxScale: 1.6,
+      fxScale: 2.6, // the biggest blast in the game (Particles.explosion: a fireball column; was 1.6)
       coverRayM: 40, // m: the cover test ray starts this high above the point
       coverMinM: 2.2, // m above the car's origin where the cover ray ends (just above the roof)
       hitRadius: 2.5, // m: the dive reaches the car (centre) this close horizontally and above
@@ -1022,6 +1032,8 @@ export const TUNING = {
       lockConeDeg: 30,
       maxTargets: 3,
       speed: 75,
+      boost: { delayS: 0.25, accel: 40, maxSpeed: 130 },
+      rangeM: 300,
       turnRate: 1.4,
       lifetime: 3.5,
       armTime: 0.12,
@@ -1441,6 +1453,8 @@ export const TUNING = {
       pullOutStillS: 1, // s: ... and is an obstacle once it has stood this long (a car launching off the grid is not)
       pullCrawlMs: 1.5, // m/s: the slowest approach limit to a stood-still car that has to be turned round
       pullOutRangeM: 15, // m: gap within which that check applies
+      nosedGapM: 5, // m (bumper): something that will not move this close ahead, in the car's path, holds the head of a jam (its way out is planned whatever moves near it)
+      nosedMarginM: 0.3, // m added to the two half widths for "in the path"
       pullOutMarginM: 0.3, // m: clearance (box to box) the pull-out needs beside the stopped car
       turnRadiusM: 6, // m: the tightest circle the pull-out is assumed to turn (rear axle path at an easy lock)
       stopGapM: 4, // m: stopping distance kept to an obstacle
@@ -1712,6 +1726,7 @@ export const TUNING = {
       idleSeconds: 3, // or: at a standstill this long while the profile wants this much speed but traffic holds the throttle off (stopped behind a car or dummy in the lane)
       idleBumpM: 1, // m: a shove (a car queuing behind touches it) that moves the car less than this does not restart the idle count
       boxedInSeconds: 1.6, // or: this long boxed in right behind a stopped car (a grid slot behind a parked one): back off
+      boxedInRacedSeconds: 0.3, // ... in a car that has raced (a barrier in a jam, no grid slot): nothing to wait for, the queue behind only grows
       idleIntentMs: 8,
       noProgressM: 2.5, // or: moved less than this over noProgressSeconds while throttling (pushing on an obstacle)
       noProgressSeconds: 2,
@@ -1720,6 +1735,7 @@ export const TUNING = {
       crawlSeconds: 3,
       crawlMaxKmh: 20,
       reverseSeconds: 1.3, // reverse this long with the opposite steer, then forward again
+      reverseSwingRad: 0.35, // rad: the fixed reverse stops steering once it has turned the car this far from the road (it ended 45 degrees across it and shut the gap)
       reverseMaxKmh: 14, // the brake pedal is released above this reverse speed
       cooldownSeconds: 1, // no stuck detection this long after an attempt
       attempts: 3, // failed attempts within attemptWindowS, then the reset button
@@ -1738,6 +1754,8 @@ export const TUNING = {
       wrongWayDeg: 120, // heading error above this at low speed (or the race's wrong-way flag) starts the turn round
       wrongWayKmh: 25,
       wrongWayExitDeg: 60,
+      uTurnCentreDeg: 135, // facing back further than this, a U-turn goes round toward the road centre instead of the short way ...
+      uTurnCentreM: 2, // ... when the car is at least this far from the centre line
       turnKmh: 14, // speed held while turning round
       turnPhaseMax: 2.2, // s: a forward / reverse leg of a 3-point turn ends at the road edge or after this
       turnEdgeM: 1.2, // m: a leg ends this close to the road edge

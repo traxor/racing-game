@@ -291,7 +291,17 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
       const n = racers.length;
       const used = new Set<number>();
       let wrongTicks = 0;
+      // a blast can throw a car round to face back: its warning while it turns round says nothing about the road it picked
+      const HIT_GRACE_S = 10;
+      const hitAt = racers.map(() => -Infinity);
+      session.onDamageEvent = (target, e) => {
+        // (hitCount misses splash and the harpoon that drags a car round; Gatling rounds do not turn a car)
+        if (target < n && e.source >= 0 && e.source !== target && e.item !== "gatling") hitAt[target] = t;
+      };
       let missedTicks = 0;
+      // the gate each car went past uncounted, and whether a hit or a harpoon had carried it there (then it really missed it: not a fault
+      // of its driving; the bot presses reset when the next gate tells it)
+      const passed = racers.map(() => ({ gate: -1, carried: false }));
       let t = 0;
       const limit = 900;
       for (; t < limit; t += DT) {
@@ -302,8 +312,16 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
         }
         if (Math.round(t / DT) % 6 === 0) {
           const st = session.captureNet().raceStates;
+          const racersNow = session.debug.snapshot().racers;
           for (let i = 0; i < n; i++) {
-            if (st[i]!.wrongWay) {
+            const next = racersNow[i]!.nextCheckpoint;
+            const gate = session.track.checkpoints[next];
+            if (gate && passed[i]!.gate !== next) {
+              const L = session.track.length;
+              const past = session.track.nearest(session.racers[i]!.position).progress * L - gate.distance;
+              if (past > 0 && past < 300) passed[i] = { gate: next, carried: t - hitAt[i]! <= HIT_GRACE_S };
+            }
+            if (st[i]!.wrongWay && t - hitAt[i]! > HIT_GRACE_S) {
               wrongTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
@@ -313,7 +331,7 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
                 );
               }
             }
-            if (st[i]!.missed) {
+            if (st[i]!.missed && !(passed[i]!.gate === next && passed[i]!.carried)) {
               missedTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
@@ -339,8 +357,8 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
         `${snap.racers.filter((r) => r.finished).length} of ${n}`,
         `${n}`,
       );
-      rec.range("city pack: wrong-way samples (0.1 s each)", wrongTicks, 0, 0, 0);
-      rec.range("city pack: missed-gate samples", missedTicks, 0, 0, 0);
+      rec.range("city pack: wrong-way samples (0.1 s each) of a car not hit within 10 s", wrongTicks, 0, 0, 0);
+      rec.range("city pack: missed-gate samples (0.1 s each) of a car not carried past the gate by a hit", missedTicks, 0, 0, 0);
       rec.range("city pack: failed jumps (of 8 bots)", falls, 0, 1, 0);
       rec.ok("city pack: a branch road is used by someone", used.size > 0, [...used].join(","));
     },

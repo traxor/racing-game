@@ -9,7 +9,7 @@ import type { CarAssist, CarClassId, CarSpec } from "../vehicle/CarClass";
 import { mulberry32 } from "../core/rng";
 import { drive, newControlMemory, resetControlMemory } from "./Controller";
 import { HumanModel } from "./HumanModel";
-import type { Traffic } from "./Perception";
+import { HZ_BARRIER, type Traffic } from "./Perception";
 import { Tactics } from "./Tactics";
 import { Combat } from "./Combat";
 import { botAssist, resolveBotSkill } from "./skill";
@@ -23,7 +23,7 @@ import { rampPlan } from "./Ramps";
 import { rampsOffMask } from "./jumpState";
 import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
-import type { BotDebug, BotDifficulty, BotRaceView, BotSkill } from "./types";
+import type { BotDebug, BotDifficulty, BotRaceView, BotSkill, BotWhy } from "./types";
 
 /** Small integer hash (xorshift-multiply) so neighbouring racer indices give unrelated seeds. */
 export function hashIndex(i: number): number {
@@ -226,6 +226,8 @@ export class BotDriver {
     // what the escape needs to know about the surroundings: the room behind and the nearest car
     rec.rearGapM = Infinity;
     rec.carNearM = Infinity;
+    rec.nosedIn = this.tactics.hasRaced && this.tactics.nosedIn;
+    rec.raced = this.tactics.hasRaced;
     rec.escape.clearCars();
     if (traffic !== null) {
       const f0 = traffic.frameAt(0);
@@ -239,6 +241,15 @@ export class BotDriver {
           if (this.tactics.stillSeconds(i) >= R.escapeStandS) rec.escape.addCar(f0.x[i]!, f0.z[i]!, f0.heading[i]!, f0.halfL[i]!, f0.halfW[i]!);
           else if (dn < rec.carNearM) rec.carNearM = dn;
         }
+      }
+    }
+    if (traffic !== null) {
+      // barriers are no cars and not on the hazard grid: without them the escape planned its way out through one
+      const w = traffic.world;
+      for (let k = 0; k < w.hazardCount; k++) {
+        if (w.hKind[k] !== HZ_BARRIER || Math.hypot(w.hx[k]! - car.position.x, w.hz[k]! - car.position.z) >= TUNING.ai.recovery.escapeCarsM) continue;
+        // (a barrier is wider than long: its discs run across its heading)
+        rec.escape.addCar(w.hx[k]!, w.hz[k]!, w.hYaw[k]! + Math.PI / 2, w.hHalfAcross[k]!, w.hHalfAlong[k]!);
       }
     }
     if (traffic !== null && rec.state !== "racing") {
@@ -350,6 +361,27 @@ export class BotDriver {
     }
     if (rec.machine.pressReset) out.reset = true;
     return out;
+  }
+
+  /** Why the bot does what it does this tick (the sim's race trace, debug/raceTrace). Reads only; nothing calls it in a real race. */
+  explain(car: Car): BotWhy {
+    const rec = this.recovery;
+    const racing = rec.state === "racing" || rec.state === "rejoin";
+    const out = racing ? this.mem.out : rec.out;
+    return {
+      state: rec.state === "racing" ? this.tactics.name : rec.state,
+      // (the tactics do not run outside the racing state: their last limits mean nothing there)
+      ...(rec.state === "racing"
+        ? this.tactics.explain(Math.max(car.forwardSpeed, 0), TUNING.sim.fixedDt)
+        : { holds: [], lead: null, leadGapM: Infinity, offsetM: 0, targetM: 0, corridor: false, shut: false }),
+      leg: racing ? null : rec.machine.phase,
+      planned: rec.escapePlanned,
+      stuckBy: rec.machine.stuckBy,
+      wantMs: this.mem.vStar,
+      throttle: out.throttle,
+      brake: out.brake,
+      steer: out.steer,
+    };
   }
 
   /** The human model (tests read its counters). */

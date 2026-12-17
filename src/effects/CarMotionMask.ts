@@ -209,6 +209,9 @@ export class CarMotionMask {
     const m = new StandardMaterial("carMotionMaskMat", scene);
     m.disableLighting = true;
     m.emissiveColor = new Color3(1, 1, 1);
+    // Emissive added after the vertex colours, not multiplied by them: the weapon models carry dark vertex colours, which
+    // made their mask nearly black (so they were blurred while the car under them stayed sharp)
+    m.useEmissiveAsIllumination = true;
     m.diffuseColor = new Color3(0, 0, 0);
     m.specularColor = new Color3(0, 0, 0);
     m.backFaceCulling = false; // the flattened silhouettes face either way

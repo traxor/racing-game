@@ -18,18 +18,18 @@ import type { SkyPlan } from "./skyFlight";
 const DOWN = Vector3.Down();
 const WORLD_MASK = CollisionGroup.WALL | GROUND_QUERY;
 
-/** The blast of a Skyhammer: the Seeker's numbers (damage = Car.onHit's default, impulse, radius, splash), the Skyhammer's push and tumble. */
+/** The blast of a Skyhammer: the Seeker's HP (Car.onHit's default) for the struck car, a much harder and wider blast around it. */
 export function skyBlastSpec(): BlastSpec {
   const M = TUNING.missile;
   const S = TUNING.weapons.skyhammer;
   return {
-    impulse: M.explosionImpulse,
-    radius: M.explosionRadius,
-    splashFactor: M.splashFactor,
+    impulse: M.explosionImpulse * S.impulseK,
+    radius: S.blastRadius,
+    splashFactor: S.splashFactor,
     upFraction: S.upFraction,
     spin: S.spin,
     roll: S.roll,
-    splashHp: M.splashHp,
+    splashHp: S.splashHp,
     fxScale: S.fxScale,
     ice: "missile",
     item: "skyhammer",

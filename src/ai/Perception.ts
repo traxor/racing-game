@@ -146,6 +146,10 @@ export class WorldView {
   /** Half extents of the footprint along / across the road. */
   readonly hExtA = new Float64Array(WORLD_HAZARDS);
   readonly hExtL = new Float64Array(WORLD_HAZARDS);
+  /** World yaw and half size along / across that heading. */
+  readonly hYaw = new Float64Array(WORLD_HAZARDS);
+  readonly hHalfAlong = new Float64Array(WORLD_HAZARDS);
+  readonly hHalfAcross = new Float64Array(WORLD_HAZARDS);
   readonly hAge = new Float64Array(WORLD_HAZARDS);
   /** The route piece each hazard lies on (0 = the main road): a bot on another piece does not see it (its track frame is another road's). */
   readonly hPiece = new Uint8Array(WORLD_HAZARDS);
@@ -191,6 +195,9 @@ export class WorldView {
     this.hd[k] = c.d;
     this.hExtA[k] = c.extA;
     this.hExtL[k] = c.extL;
+    this.hYaw[k] = h.yaw;
+    this.hHalfAlong[k] = h.halfAlong;
+    this.hHalfAcross[k] = h.halfAcross;
     this.hAge[k] = h.age;
     this.hPiece[k] = c.piece;
     if (moving) {

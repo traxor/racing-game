@@ -11,6 +11,7 @@
 import { TUNING } from "../config/tuning";
 import type { ItemId } from "../types";
 import { isShield } from "../weapons/loadout";
+import { boosterDistance, boosterFlightOf } from "../weapons/boosterFlight";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import { TICK_RATE } from "./protocol";
 import type { NetProjectile } from "./protocol";
@@ -62,7 +63,7 @@ export function isShotKind(k: string): k is ShotKind {
   return k === "missile" || k === "tailgunner" || k === "hornet" || k === "dart" || k === "chainshot" || k === "grapple" || k === "skyhammer";
 }
 
-/** How a projectile of `kind` leaves the car: metres/second, metres ahead of (or, aimed back, behind) the car, metres up. */
+/** How a projectile of `kind` leaves the car: metres/second at launch, metres ahead of (or, aimed back, behind) the car, metres up. */
 export function launchSpec(kind: ShotKind, grappleMode: "harpoon" | "anchor" | "miss" = "harpoon"): { speed: number; ahead: number; up: number } {
   const M = TUNING.missile;
   switch (kind) {
@@ -141,10 +142,11 @@ export interface Shot {
 export function shotPosition(s: Shot, t: number, out: { x: number; y: number; z: number }): void {
   let sec = Math.max(0, (t - s.t0) / TICK_RATE);
   if (s.kind === "skyhammer") sec = Math.min(sec, TUNING.weapons.skyhammer.climbS); // it stops at the apex: the cruise is the server's
-  const age = sec * s.speed;
-  out.x = s.px + s.dx * age;
-  out.y = s.py + s.dy * age;
-  out.z = s.pz + s.dz * age;
+  const flight = boosterFlightOf(s.kind);
+  const dist = flight ? boosterDistance(flight, sec) : sec * s.speed;
+  out.x = s.px + s.dx * dist;
+  out.y = s.py + s.dy * dist;
+  out.z = s.pz + s.dz * dist;
 }
 
 export interface Match {

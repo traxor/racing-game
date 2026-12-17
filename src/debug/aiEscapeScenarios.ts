@@ -7,6 +7,7 @@ import { hazardGrid } from "../ai/Hazards";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { RaceTrace } from "./raceTrace";
 import { RaceSession } from "../race/RaceSession";
 
 const DT = TUNING.sim.fixedDt;
@@ -188,6 +189,83 @@ export async function runCraneClosure(ctx: Ctx, c: CraneCase): Promise<CraneResu
       }
     }
     return { reachedMerge: seconds >= 0, seconds, healthLost: hp0 - sn.racers[0]!.health, resets: bot.recover.machine.resets };
+  } finally {
+    s.dispose();
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ the head of a jam
+
+/** A column of bots at speed, and a barrier that drops right in front of the first one's nose: the first car stands against it
+ *  with the others close behind. It must plan its way out although cars move near it, or the road stays shut for all of them. */
+export const JAM_HEAD_SPOTS: { map: string; arc: number }[] = [
+  { map: "canal-quarter", arc: 1110 },
+  { map: "canal-quarter", arc: 320 },
+  { map: "stockholm", arc: 900 },
+  { map: "skyline-loop", arc: 1300 },
+  { map: "pinewood-ridge", arc: 600 },
+  { map: "frostline-pass", arc: 500 },
+];
+/** Every car is past the barrier within this long (s) of its drop, on average over the spots, and at any one spot. */
+export const JAM_HEAD_MEAN_S = 13;
+export const JAM_HEAD_LIMIT_S = 20;
+const JAM_HEAD_CARS = 4;
+const JAM_HEAD_MS = 15;
+const JAM_HEAD_CAP_S = 40;
+
+export interface JamHeadResult {
+  /** Seconds from the drop until all cars are 20 m past the barrier (JAM_HEAD_CAP_S: never), and until the first car is. */
+  allPastS: number;
+  headPastS: number;
+  resets: number;
+}
+
+export async function runJamHead(ctx: Ctx, mapId: string, arc: number, trace?: RaceTrace): Promise<JamHeadResult> {
+  const s = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap(mapId)!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    racers: Array.from({ length: JAM_HEAD_CARS }, (_, i) => ({ name: `bot ${i}`, control: "ai" as const, carClass: "striker" as const, ai: { difficulty: "hard" as const } })),
+    gridSeed: 1,
+    dummies: false,
+    laps: 3,
+  });
+  try {
+    const track = s.track;
+    const L = track.length;
+    const d = s.debug;
+    d.reset({ laps: 3 });
+    for (let i = 0; i < JAM_HEAD_CARS; i++) {
+      s.botOf(i)!.combatOff = true;
+      const sp = track.spotAt(wrap(arc - 60 - 14 * i, L), 0, 0);
+      d.teleportCar(i, sp.position.x, sp.position.z, sp.heading, JAM_HEAD_MS);
+    }
+    const head = s.racers[0]!;
+    const toArc = (i: number, a: number): number => {
+      const x = track.nearest(s.racers[i]!.position).progress * L - a;
+      return x - L * Math.round(x / L);
+    };
+    for (let k = 0; k < 10 / DT && toArc(0, arc) < 0; k++) d.advance(DT);
+    const ahead = head.spec.length / 2 + 5;
+    const fx = Math.sin(head.heading);
+    const fz = Math.cos(head.heading);
+    const at = track.nearest(head.position);
+    const b = s.spawnBarrier({ x: head.position.x + fx * ahead, y: head.position.y, z: head.position.z + fz * ahead, yaw: at.heading });
+    b.ttl = JAM_HEAD_CAP_S * 2;
+    const past = new Array<number>(JAM_HEAD_CARS).fill(JAM_HEAD_CAP_S);
+    trace?.attach(s);
+    for (let k = 1; k <= JAM_HEAD_CAP_S / DT; k++) {
+      const sn = d.advance(DT);
+      if (k % 6 === 0) trace?.sample(sn, 0);
+      const barrierArc = track.nearest(b.position).progress * L;
+      for (let i = 0; i < JAM_HEAD_CARS; i++) if (past[i] === JAM_HEAD_CAP_S && toArc(i, barrierArc) > 20) past[i] = k * DT;
+      if (past.every((t) => t < JAM_HEAD_CAP_S)) break;
+    }
+    let resets = 0;
+    for (let i = 0; i < JAM_HEAD_CARS; i++) resets += s.botOf(i)!.recover.machine.resets;
+    return { allPastS: Math.max(...past), headPastS: past[0]!, resets };
   } finally {
     s.dispose();
   }

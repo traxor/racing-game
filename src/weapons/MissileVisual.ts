@@ -10,6 +10,7 @@ import type { Particles } from "../effects/Particles";
 import { TUNING } from "../config/tuning";
 import { addFlightCable, removeFlightCable } from "../effects/TetherFx";
 import type { FlightCable } from "../effects/TetherFx";
+import { boosterFlightOf } from "./boosterFlight";
 import { meshOn, projectileGeometry, sceneWeaponMaterial } from "./models/weaponMesh";
 import type { ProjectileModelKind } from "./models/weaponModels";
 
@@ -196,8 +197,15 @@ export function acquireMissileMeshes(scene: Scene, kind: string = "missile", qua
     n.rotationQuaternion = null;
   }
   n.rotation.set(0, 0, 0);
+  setBooster(m, false);
   n.setEnabled(true);
   return m;
+}
+
+/** The nozzle glow of a lit booster (longer and wider) or of the plain motor. Scaling only: nothing is built. */
+export function setBooster(m: MissileMeshes, on: boolean): void {
+  if (on) m.exhaust.scaling.set(1.4, 2.4, 1.4);
+  else m.exhaust.scaling.set(1, 1, 1);
 }
 
 /** Parks a visual in its scene's pool (disabled). */
@@ -222,7 +230,9 @@ export function prefillMissilePool(scene: Scene): void {
 export class MissileVisual {
   private readonly parts: MissileMeshes;
   private readonly scene: Scene;
-  private trail: { stop(): void } | null;
+  private trail: { stop(): void; boost(): void } | null;
+  /** When the booster lights (performance.now ms, from its creation); 0 = no booster, or lit already. */
+  private boostAtMs = 0;
   /** Until the trail has started (first pose). */
   private particles: Particles | null;
   private disposed = false;
@@ -252,6 +262,8 @@ export class MissileVisual {
     this.scene = scene;
     this.parts = acquireMissileMeshes(scene, kind, true);
     this.particles = particles;
+    const flight = boosterFlightOf(kind);
+    if (flight) this.boostAtMs = performance.now() + flight.boost.delayS * 1000;
     this.trail = null; // started by the first setPose: the trail reads the nozzle's world position, which a pooled visual only has once posed
   }
 
@@ -265,6 +277,11 @@ export class MissileVisual {
     // a Chain shot spins flat about the vertical (the sim spins it with its age; a replica by the clock)
     if (this.parts.spinner)
       this.parts.spinner.rotation.y = (performance.now() / 1000) * TUNING.weapons.chainshot.spinRate;
+    if (this.boostAtMs > 0 && performance.now() >= this.boostAtMs) {
+      this.boostAtMs = 0;
+      setBooster(this.parts, true);
+      this.trail?.boost();
+    }
     if (this.particles) {
       const look = projectileLook(this.kind);
       if (look.trail > 0) this.trail = this.particles.missileTrail(this.parts.exhaust, look.trail);

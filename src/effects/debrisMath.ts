@@ -46,7 +46,7 @@ export function violentScale(scale: number): number {
 
 /** Pieces for one blast: 8-16 at the Seeker's scale, a few for a micro-missile; `quality` (0.5 on low / phones) halves them. */
 export function pieceCount(scale: number, quality = 1): number {
-  const n = Math.round(12 * Math.min(Math.max(scale, 0), 1.6) * quality + 2 * quality);
+  const n = Math.round(12 * Math.min(Math.max(scale, 0), 2.6) * quality + 2 * quality);
   return Math.max(quality < 0.6 ? 2 : 3, Math.min(DEBRIS_POOL, n));
 }
 

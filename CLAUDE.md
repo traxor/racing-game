@@ -49,6 +49,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   line is now flagged missed. Measurement probe `scripts/probes/aiBlocked.ts` (baseline `docs/bot-baseline-v32.json`; pack sums
   need 72+ races to compare), `aiCrossQueue.ts`, `aiDodge.ts`. Checks: `unit:` corridor / escape suites, `ai:` parked car, two
   parked cars, car across the lane, backs out, crane, flood, slow car.
+  **Jams (v0.42, `docs/AI.md` "Jams"):** a bot that stopped mid-race keeps planning (`Tactics.hasRaced`), backs off at once, and the car with its nose on the
+  obstacle plans its way out even in traffic (`nosedIn`). Why is a bot slow in a sim race: `node scripts/run-ts.mjs scripts/probes/aiRaceTrace.ts <map> [seeds]`
+  (`debug/raceTrace.ts`, `BotDriver.explain`; sim only, read-only; failing pack checks print it).
 - **Maps v31 (`docs/PLAN-v31-maps.md`): live hazards and long laps.** Six more menu maps and the systems behind them:
   - **World events** (`MapDefinition.events`: `TrainEventSpec`, `AircraftEventSpec`, `BasculeEventSpec`, `CraneEventSpec`): a pure
     schedule from the world seed and the tick (`race/worldEventMath.ts`: period, jitter, warning and occupied windows), run by
@@ -195,8 +198,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `[0.8, 0.8]`, `rollWeights.ts` `LEADER_NEVER_ROLLS`; ~6% of a non-leader's rolls; after any launch no box gives one to anyone for 20 s: `skyhammer.rollCooldownS`, `GameContext.skyhammerLockS`,
   mounted ones stay usable; measured 4-5 launches per 8-bot race; the last car's offensive band is 57-65%). It climbs 70 m,
   crosses the field and dives on the best-placed other racer, locked at launch (`weapons/Skyhammer.ts` press rules and target pick, `SkyMissile.ts`,
-  pure `skyFlight.ts`; `TUNING.weapons.skyhammer`; 3.5-6 s; steering does not dodge it). Damage and impulse are the Seeker's (45 HP), the blast sits under the
-  car with `upFraction` 0.75 and a mine-like roll, so the car is thrown up (Striker 3.8 m; every class keeps >= 5 HP at 0-160 km/h). **Cover:**
+  pure `skyFlight.ts`; `TUNING.weapons.skyhammer`; 3.5-6 s; steering does not dodge it). Damage is the Seeker's (45 HP), the blast its own (impulse x1.3, radius 18 m, harder splash, `fxScale` 2.6), the blast sits under the
+  car with `upFraction` 0.75 and a mine-like roll, so the car is thrown up (Striker 6.4 m; every class keeps >= 5 HP at 0-160 km/h). **Cover:**
   downward rays on `WALL | GROUND_QUERY` (`weapons/cover.ts`, `BlastSpec.los`, `track.inTunnel` > 0.5 is a guarantee): a car in a tunnel or under a
   bridge / expressway deck is not hit, the missile bursts on the roof. `HitSpec.fromAbove` skips bumper shield sectors; Flares and Smoke break the lock.
   A press with no target or from under cover is refused and keeps the charge (HUD NO TARGET / NO SKY). Presentation: `effects/SkyReticle.ts` ground

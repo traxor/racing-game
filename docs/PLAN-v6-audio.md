@@ -159,6 +159,10 @@ One cue set per item (`docs/WEAPONS.md` roster), hooked at the same calls as the
   cooled click; bullet impacts on cars and the world (`gunFx.impact`).
 - **Shields:** ram plate hit, shield hit, shield break; **flares** pop and fizz; **oil** splat; **spikes** drop and
   the puncture; **barrier** drop thud and impacts; **mine** arm beep, proximity chirp, blast.
+- **Explosions over distance (2026-12):** the sound travels at 343 m/s and plays when it reaches the (moving) listener
+  (`RaceAudio.updateBlasts`, `soundArrived`); from 50 to 260 m the close recording blends into the distant one at constant power, with a
+  falling lowpass and up to 45% lower pitch (`mixLogic.ts` `explosionLayers`). The level falls only 1.8 dB per doubling of the distance
+  (other sounds: 6 dB) and fades out over the last 30% of the range (`blastCarry`).
 - **Explosions** in sizes by `fxScale`, a distant variant (low-passed) and a short slap-back in canyons and between
   city towers (a per-map reverb send).
 

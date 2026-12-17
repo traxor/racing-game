@@ -2,7 +2,8 @@
 // tyre / surface / wind levels, impact and explosion classification.
 import {
   chooseEngines,
-  explosionCue,
+  explosionLayers,
+  soundArrived,
   iceEventPlan,
   iceHissLevel,
   iceLaneTarget,
@@ -246,11 +247,48 @@ function raceAudio(r: UnitRecorder): void {
   // impacts, explosions
   r.eq("impact classes", [impactCue(4), impactCue(8), impactCue(14)], ["impactSmall", "impactMedium", "impactHeavy"]);
   r.eq("landing classes", [landingCue(1), landingCue(4), landingCue(9)], [null, "landingLight", "landingHeavy"]);
+  const cues = (scale: number, d: number): string[] => explosionLayers(scale, d).map((l) => l.cue);
   r.eq(
-    "explosion cues by size and distance",
-    [explosionCue(0.4, 20), explosionCue(1, 20), explosionCue(1.5, 20), explosionCue(1.5, 300)],
-    ["explosionSmall", "explosionMedium", "explosionBig", "explosionBigFar"],
+    "explosion cues by size, close",
+    [cues(0.4, 20), cues(1, 20), cues(1.5, 20)],
+    [["explosionSmall"], ["explosionMedium"], ["explosionBig"]],
   );
+  r.eq("half way both recordings play, far away only the distant one", [cues(1.5, 155), cues(1.5, 300)], [["explosionBig", "explosionBigFar"], ["explosionBigFar"]]);
+  let dull = true;
+  for (let d = 0; d < 600; d += 10) {
+    const a = explosionLayers(1, d);
+    const b = explosionLayers(1, d + 10);
+    dull &&= b[0]!.cutoff <= a[0]!.cutoff && b[0]!.pitch <= a[0]!.pitch;
+  }
+  r.ok("explosions only get duller and deeper with distance", dull);
+  // the level at the ear: the layers' gains, the cues' own and the panner's inverse distance law, summed as power
+  const level = (scale: number, d: number): number =>
+    Math.sqrt(explosionLayers(scale, d).reduce((p, l) => p + (l.gain * CUES[l.cue].gain * Math.min(1, CUES[l.cue].ref / d)) ** 2, 0));
+  let falls = true;
+  let smoothly = true;
+  for (const scale of [0.4, 1.2, 1.6])
+    for (let d = 10; d < 1400; d += 10) {
+      falls &&= level(scale, d + 10) <= level(scale, d) * 1.01;
+      // (a ratio, so not asked in the fade-out to nothing, which starts at 1400 m for the small blast)
+      smoothly &&= level(scale, d + 10) > level(scale, d) * 0.85;
+    }
+  r.ok("a blast never gets louder with distance (the blend has no bump)", falls);
+  r.ok("... and has no sudden drop", smoothly);
+  r.range("a Seeker's blast carries: level at 300 m", level(1.2, 300), 0.6, 0.7);
+  r.range("... at 1 km", level(1.2, 1000), 0.4, 0.5);
+  r.ok("... and is faded out at the end of its range", level(1.2, 2595) < 0.01);
+  const at = (d: number) => explosionLayers(1, d)[0]!;
+  r.ok("a blast beside the car keeps its crack", at(10).cutoff > 15000 && at(10).pitch === 1);
+  r.ok("a blast 300 m away is a dull, deep boom", at(300).cutoff < 600 && at(300).pitch < 0.9);
+  r.ok("... and 1 km away only a rumble", at(1000).cutoff < 300 && at(1000).pitch < 0.6);
+  r.eq("sound travels 343 m/s", [soundArrived(0.99, 343), soundArrived(1, 343), soundArrived(0, 0)], [false, true, true]);
+  // driving toward the blast the sound is met earlier
+  const heardAt = (v: number): number => {
+    let t = 0;
+    while (!soundArrived(t, 343 - v * t)) t += 1 / 60;
+    return t;
+  };
+  r.ok("... and is met sooner when driving toward it", heardAt(50) < heardAt(0) - 0.08);
 }
 
 export function raceAudioSuites(): UnitSuite[] {

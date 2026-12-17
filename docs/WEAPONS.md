@@ -541,11 +541,27 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
 - **Checks:** `npm run sim -- chainshot` (`unit:` span / wrap / pair rope / roll bands, 16 scenarios), `-- weapons`, `-- ai`; netsim `chainNet`.
 
 
+### Booster: the homing missiles accelerate (`weapons/boosterFlight.ts`)
+
+At a constant 85 m/s a Seeker gained only ~130 m on a car at top speed (53 m/s) in its whole life, the Hornet ~77 m: both far less than
+their lock range. Now they launch at that speed, the booster lights, and they accelerate to a limit; `rangeM` of flight ends them (no blast).
+
+| Missile | Launch | Booster after | Acceleration | Top speed | Range |
+| --- | --- | --- | --- | --- | --- |
+| Seeker, Tail-gunner | 85 m/s | 0.3 s | 40 m/s² | 150 m/s | 400 m |
+| Hornet | 75 m/s | 0.25 s | 40 m/s² | 130 m/s | 300 m |
+
+- A car at top speed is caught from the full lock range; one that burns a Boost can still outrun a Seeker locked at the edge of it.
+- The turn rate grows with the speed (same turning circle), so does the terrain look-ahead. `lifetime` stays as a backstop.
+- The nozzle flame and trail grow and the motor winds up when the booster lights. An online client's predicted shot flies the same curve.
+- Darts (140 m/s, unguided) and the Skyhammer (its own flight, no range limit) are unchanged.
+- Checks: `unit: weapons booster flight`, `weapons:seekerCatchesFastCar`.
+
 ### v27: lock ranges, dumb fire, wider chain (`docs/PLAN-v27-weapons-balance.md`)
 
 - **Lock ranges** (one query, `weapons/locks.ts`, shared by the weapons, the bots and the HUD): Seeker front 200 m (was 150, cone 35
   unchanged); rear lock (Look back Seeker, Tail-gunner, rear Hornet) 220 m / 50 degrees (was 120 / 40); Hornet front 140 m (was 100).
-  The Seeker and Tail-gunner reach 340 m (85 m/s, 4 s), the Hornet 262 m (75 m/s, 3.5 s), so every lock is inside the flight.
+  (The reach is now set by the booster, next section.)
 - **Dumb fire:** a homing missile with no target (a press with no lock, or a lock cleared by Flares / smoke) flies straight along its
   launch heading (x/z never change) and holds `flyHeight` over the TERRAIN (`weapons/dumbFire.ts`, `TUNING.missile.dumbFire`: descent
   capped at 0.25 so a bridge edge is not a dive into the valley, climb at 0.6). It leaves along the owner's nose pitch (clamped), so a
@@ -571,6 +587,13 @@ the span's sweep is tested against every car's footprint (an oriented rectangle,
 item, veil), v23 wire / replica pools; scenarios `tether:`, `smoke:`, `chainshot:`, `grapple:`; netsim `tetherNet`, `smokeNet`,
 `grappleNet`, `chainNet`.
 
+### Explosion flash (`effects/blastFlash.ts`)
+
+Every explosion goes off with a white-hot pop (~0.1 s) that falls into an orange glow: one pure curve for the light on the
+surroundings (`NightLights` at night, peak `NL.blastPeak`, reach ~60-135 m; the pooled `explosionLight` of `Particles` by day) and an HDR
+sprite at the blast (`GunFx.blast`, the muzzle flash's billboards). Strength and length follow `fxScale`. No light is added: the
+pools are the same. Check: `unit: explosion flash`.
+
 ## v26: Skyhammer (`docs/PLAN-v26-skyhammer.md`)
 
 The 17th item and the first one aimed at a place in the race, not at a car in front of you: a rare roof missile that stops the
@@ -588,10 +611,11 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
   blast point. A target with `track.inTunnel` over 0.5 is never hit, whatever the colliders say. Covered: the Frostline tunnel, the
   street under Skyline's expressway, Pinewood under the bridge crossover (a car on the deck is hit). Not covered: tree canopy, lamp
   posts, a kicker in flight, a building beside the road.
-- **The hit:** the Seeker's 45 HP, impulse, radius, `splashFactor` and `splashHp`, read from the Seeker's numbers. The blast is placed
+- **The hit:** the Seeker's 45 HP, with a blast of its own (2026-12; before, the Seeker's numbers): impulse x1.3 (`impulseK`), radius 18 m
+  (`blastRadius`, the Seeker's 10), `splashFactor` 0.75, `splashHp` 0.6 (a car 6 m away loses ~18 HP, was ~7). The blast is placed
   under the car with `upFraction` 0.75 (the plan said 0.85, which nearly wrecked a Wasp at 120 km/h; the Seeker's is 0.48), the mine's
   roll 4400, no spin. The horizontal part of the push is opposite the target's travel direction. Measured throw heights, parked:
-  Striker 3.8 m (Seeker 1.6), Bulwark 2.5, Wasp 5.9, Lance 4.5. Every class keeps at least 5 HP at 0 / 80 / 120 / 160 km/h. The landing HP
+  Striker 6.4 m (Seeker 1.6), Bulwark 4.2, Wasp 10.1, Lance 7.6. Every class keeps at least 5 HP at 0 / 80 / 120 / 160 km/h. The landing HP
   (`crashFactor`, `roofHp`) is credited to the shooter under item `skyhammer`. On Frostline's ice it breaks the ice like a Seeker: a
   leader over the hole is "drowned".
 - **Shields:** `HitSpec.fromAbove`: the direct hit skips the bumper shield sectors, so Rear guard and Ram plate do not stop it.
@@ -610,7 +634,8 @@ leader. Roof mount, **Primary fire**, 1 charge (`TUNING.weapons.items.skyhammer`
 - **Look and sound (`effects/SkyReticle.ts`, `weapons/MissileVisual.ts`):** a procedural top-attack missile with a heavy smoke trail, a
   vertical launch tube on the roof mount, an HUD icon, the red `▲ INCOMING` warning for the target from launch to impact (a green `SAFE`
   while its car is under cover), a ground reticle under the aim point (a pool of 2, about the last 0.5 s of the cruise through the
-  dive), a dust ring on the blast, and the cues `skyhammerLaunch` (heard by the whole field), `skyhammerWhistle`, `skyhammerRefuse`.
+  dive), the biggest explosion in the game (`fxScale` 2.6: three stacked bursts, `Particles.boom`, more and bigger debris, a wider shock
+  shell, light and camera shake, a deeper boom), a dust ring on the blast, and the cues `skyhammerLaunch` (heard by the whole field), `skyhammerWhistle`, `skyhammerRefuse`.
 - **Bots (`docs/AI.md`):** they fire it. Hard and expert hold it while the target is or will be covered (`ai/coverMap.ts`, covered arc
   ranges built at load), up to a cap. A targeted bot answers with Flares, else Smoke, a little late on easy.
 - **Online (protocol v11):** the item id in `ld`, projectile kind `skyhammer` with `NetProjectile.a` (the aim point), owner `o` and

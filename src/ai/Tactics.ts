@@ -27,7 +27,7 @@ import { onOtherRoad } from "./forks";
 import { rampGone, rampPlan } from "./Ramps";
 import { Obstructions, carIsObstruction, hazardIsObstruction } from "./Obstructions";
 import { Corridor, CorridorInput, CorridorResult, MAX_STATIONS, VERDICT_SHUT, offsetAt } from "./Corridor";
-import type { BotSkill } from "./types";
+import type { BotHold, BotSkill, BotWhy } from "./types";
 
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 const lerp2 = (pair: readonly number[], t: number): number => pair[0]! + (pair[1]! - pair[0]!) * t;
@@ -62,6 +62,9 @@ export class Tactics {
   private fast = false; // the slew uses the avoid rate
   private vNow = 0; // forward speed at the last step, m/s
   private standT = 0; // seconds at a standstill
+  private capId = -1; // the car (or hazard id) the follow limit is for
+  private raced = false; // the car has been at racing speed since the start or the last respawn: stopped again, it is in a jam, not on a grid
+  private dNow = 0; // my lateral (m) at the last decision
   private launched = false; // the car has been above pullOutMs since the start or the last respawn (not a standing start any more)
   private side = 0; // + right / - left, of the overtake
   private passId = -1; // car index being passed
@@ -250,6 +253,7 @@ export class Tactics {
     this.stillSide = 0;
     this.pullCap = Infinity;
     this.launched = false;
+    this.raced = false;
     this.standT = 0;
     this.emergency = false;
     this.followId = -1;
@@ -314,6 +318,51 @@ export class Tactics {
     return this.tooClose && this.vNow < 1;
   }
 
+  /** The speed limits in force at speed `vMe`, lowest first, and what the bot follows (the sim's race trace; on demand only). */
+  explain(vMe: number, dt: number): Pick<BotWhy, "holds" | "lead" | "leadGapM" | "offsetM" | "targetM" | "corridor" | "shut"> {
+    const holds: BotHold[] = [];
+    const add = (by: string, capMs: number): void => {
+      if (capMs < Infinity) holds.push({ by, capMs });
+    };
+    if (this.capActive && !this.ramming) add("behind", this.limitFor(this.capGap0 - (vMe - this.capV) * (this.tick - this.capTick) * dt, this.capV, vMe));
+    if (this.tooClose) add("standing-start", 0);
+    if (this.corrV < Infinity) {
+      const g = this.corrGap0 - vMe * (this.tick - this.corrTick) * dt - (this.corrStop ? TUNING.ai.corridor.stopGapM : 1);
+      add(this.corrStop ? "shut" : "squeeze", Math.sqrt(this.corrV * this.corrV + 2 * this.bComf * Math.max(g, 0)));
+    }
+    add("crawl", this.pullCap);
+    add("item", this.itemSpeedCap);
+    if (this.emergency && !this.ramming) add("emergency", Math.max(0, vMe - TUNING.ai.tactics.emergencyDropMs));
+    holds.sort((a, b) => a.capMs - b.capMs);
+    return {
+      holds,
+      lead: !this.capActive ? null : this.capId >= this.hazBase ? "hazard" : this.capId,
+      leadGapM: this.capActive ? this.capGap0 : Infinity,
+      offsetM: this.T,
+      targetM: this.Tc,
+      corridor: this.corrActive,
+      shut: this.corrShut,
+    };
+  }
+
+  /** The car has raced (not a standing start). */
+  get hasRaced(): boolean {
+    return this.raced;
+  }
+
+  /** Something that will not move (a barrier, a parked or wrecked car) stands right in front of the nose. */
+  get nosedIn(): boolean {
+    const C = TUNING.ai.tactics;
+    for (let i = 0; i < this.rm; i++) {
+      const id = this.rId[i]!;
+      if (this.rSoft[i] === 1 || this.rs[i]! <= 0 || this.rs[i]! - this.rEA[i]! - this.halfA > C.nosedGapM) continue;
+      if (!(id >= this.hazBase || this.rW[i] === 1 || this.everMoved[id] === 0)) continue;
+      if (this.still[id]! < C.pullOutStillS) continue;
+      if (Math.abs(this.rd[i]! - this.dNow) < this.rEL[i]! + this.halfL + C.nosedMarginM) return true;
+    }
+    return false;
+  }
+
   /** The side (+1 right, -1 left) the car boxed in should point its nose to, for backing off (0: not boxed in). */
   get boxedSide(): number {
     return this.boxedIn ? this.tooCloseSide : 0;
@@ -360,6 +409,7 @@ export class Tactics {
     this.settleW = !this.inLaunch && mods.goT <= LC.launchS + LC.settleS ? (mods.goT - LC.launchS) / LC.settleS : -1;
     this.blind = mods.launch && mods.goT < this.delay * dt + TUNING.ai.launch.viewS;
     if (vMe > TUNING.ai.tactics.pullOutMs) this.launched = true;
+    if (vMe > TUNING.ai.corridor.crawlMs) this.raced = true;
     this.standT = vMe < 1 ? this.standT + dt : 0;
     this.humanOff = mods.offsetM;
     // a late-braking pass in progress: the braking point moves later by the margin until the corner is entered
@@ -504,6 +554,7 @@ export class Tactics {
     const near = track.nearest(car.position, mem.hint < 0 ? undefined : mem.hint);
     const sMe = near.progress * L;
     this.sMe = sMe;
+    this.dNow = near.lateral;
     this.dev0 = near.lateral - this.lineOffAt(sMe);
     const idx = near.index;
 
@@ -740,6 +791,7 @@ export class Tactics {
       const gap = this.rs[leadF]! - this.rEA[leadF]! - this.halfA;
       this.capActive = true;
       this.capGap0 = gap;
+      this.capId = this.rId[leadF]!;
       this.capV = Math.max(this.rvA[leadF]!, 0);
       this.capTick = this.tick;
       // a wider gap before and in corners: the car ahead brakes there, and the bot must not need more than the grip allows
@@ -792,7 +844,7 @@ export class Tactics {
     this.corrBlockGap = Infinity;
     this.corrV = Infinity;
     this.obs.clear();
-    if (this.blind || this.inLaunch || vMe < K.minSpeedMs) {
+    if (this.blind || this.inLaunch || (vMe < K.minSpeedMs && !this.raced)) {
       this.corrPrevN = -1;
       return;
     }
@@ -942,7 +994,7 @@ export class Tactics {
     for (let i = 0; i < this.rm; i++) {
       const rel = this.rs[i]!;
       if (rel <= 0 || this.rSoft[i] === 1 || this.still[this.rId[i]!]! < C.pullOutStillS) continue;
-      if (this.rObs[i] === 1 && this.launched) continue; // rolling: the corridor has a way round it (a standing start keeps the old rule)
+      if (this.rObs[i] === 1) continue; // the corridor has a way round it (it plans nothing on a standing start: the old rule stays there)
       const gap = rel - this.rEA[i]! - this.halfA;
       if (gap > C.pullOutRangeM) continue;
       const need = this.rEL[i]! + this.halfL + C.pullOutMarginM;
