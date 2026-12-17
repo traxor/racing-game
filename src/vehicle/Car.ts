@@ -271,7 +271,7 @@ export class Car {
   /** Health state (src/vehicle/Damage.ts). */
   readonly hp: CarHealth;
   /** Where this car respawns by default (dummies; the player respawns at a checkpoint). */
-  readonly spot: Spot;
+  spot: Spot;
   private readonly env: CarEnvironment | null;
   private readonly prevVel = new Vector3();
   /** Stuck-hint timer (offline / server: ticked in postPhysics). */
@@ -345,6 +345,7 @@ export class Car {
   private model!: CarModel;
   private shimmerT = 0;
   private braking = false;
+  private shown = true;
   private contactShadow: ContactShadow | null = null;
   /** The contact-shadow blob (browser only), for the motion blur mask. */
   get contactShadowMesh(): Mesh | null {
@@ -1848,7 +1849,25 @@ export class Car {
     this.model.setShield(Math.min(1, left / 0.5) * (0.35 + 0.65 * pulse));
   }
 
+  /**
+   * Draws the car (default) or nothing at all in any pass (main, shadows, depth, probe, motion mask): far parked cars.
+   * The root node is disabled, so every mesh below it (body, wheels, weapon mounts, shields) is out whatever its own flag says;
+   * the physics body goes on (Babylon's Physics V2 never reads a node's enabled state). The contact-shadow blob is a separate
+   * root mesh and is suppressed with it. Idempotent.
+   */
+  setShown(on: boolean): void {
+    if (on === this.shown) return;
+    this.shown = on;
+    this.root.setEnabled(on);
+    this.contactShadow?.setSuppressed(!on);
+  }
+
+  get isShown(): boolean {
+    return this.shown;
+  }
+
   updateVisuals(dt: number): void {
+    if (!this.shown) return; // nothing draws: the next frame it is shown again catches up
     const c = this.spec;
     this.model.setBraking(this.braking, dt);
     this.model.surface?.tick(dt, this.hp.wrecked);

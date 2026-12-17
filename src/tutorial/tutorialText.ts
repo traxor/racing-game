@@ -7,7 +7,8 @@ import type { Action } from "../input/bindings";
 import type { InputDevice, PadStyle } from "../input/InputDevice";
 import { actionPrompt, keyPrompt } from "../ui/hud/itemPrompt";
 import type { Prompt } from "../ui/hud/itemPrompt";
-import type { GateSpec, HudSpot, TutorialStep } from "./script";
+import { TOW_SECONDS } from "./objectives";
+import type { GateSpec, HudSpot, ObjectiveSpec, TutorialStep } from "./script";
 import type { TutorialNotice, TutorialObjectiveView } from "./types";
 
 /** The touch settings the words depend on (a structural subset of TouchSettings). */
@@ -254,16 +255,16 @@ const WORDS: Record<string, WordsFn> = {
         ? "Steer with the stick through the bends. Stay on the road."
         : "Steer through the bends. Stay on the road.",
   }),
-  brake: (t, s) => ({
+  brake: (t) => ({
     title: "BRAKE",
     tail: "to brake",
     body: t.joystick
-      ? `Pull the stick down to brake. Get under ${objectiveNumber(s)} km/h before the hairpin.`
+      ? "Pull the stick down to brake. Lose half your speed before the hairpin."
       : t.pedals
-        ? `Hold the BRAKE pedal. Get under ${objectiveNumber(s)} km/h before the hairpin.`
+        ? "Hold the BRAKE pedal. Lose half your speed before the hairpin."
         : t.device === "pad"
-          ? `Squeeze to brake. Get under ${objectiveNumber(s)} km/h before the hairpin.`
-          : `Brake before the hairpin: get under ${objectiveNumber(s)} km/h.`,
+          ? "Squeeze to brake. Lose half your speed before the hairpin."
+          : "Brake before the hairpin: lose half your speed.",
   }),
   reverse: () => ({ title: "REVERSE", body: "Stopped? Hold brake to reverse." }),
   grass: () => ({ title: "RUN-OFF", body: "Grass is drivable but slow. Trees and rocks are solid." }),
@@ -669,31 +670,82 @@ export function stripPrompt(
 const fixed1 = (v: number): string => (Math.round(v * 10) / 10).toFixed(1);
 const whole = (v: number): string => String(Math.round(v));
 
-/** The objective strip's text with progress: "Reach 60 km/h  42/60", "Drift 0.8 / 1.5 s", "Hit a target 0/1". */
-export function objectiveText(
-  step: TutorialStep,
-  view: Pick<TutorialObjectiveView, "progress" | "target" | "done">,
-  playground = false,
-): string {
+/** What the strip's words read from the view (the bar fraction is the overlay's). */
+export type ObjectiveTextView = Pick<TutorialObjectiveView, "progress" | "target" | "done"> &
+  Partial<Pick<TutorialObjectiveView, "tone" | "aux">>;
+
+/** The target a finished strip shows (the spec's own number; `fallback` for the types without one). */
+function specTarget(spec: ObjectiveSpec, fallback: number): number {
+  switch (spec.type) {
+    case "speedAtLeast":
+    case "speedBelowAt":
+      return spec.kmh;
+    case "driftSeconds":
+    case "boostSeconds":
+      return spec.seconds;
+    case "hitDummy":
+      return spec.count;
+    case "anchorSwing":
+      return spec.degrees;
+    case "harpoonTow":
+      return TOW_SECONDS;
+    case "stayOnRoad":
+    case "slowDown":
+    case "reach":
+    case "repaired":
+    case "finish":
+      return fallback;
+    default:
+      return 1;
+  }
+}
+
+/** The strip of a finished objective (always the final value with its tick). */
+export function doneObjectiveText(step: TutorialStep, playground = false): string {
+  return objectiveText(step, { progress: 0, target: 1, done: true }, playground);
+}
+
+/**
+ * The objective strip's text: "Reach 60 km/h  42 km/h", "Stay on the road through the bends  180 m to go", "Drift 0.8 / 1.5 s",
+ * "Hit a target  0/1". `done`: the finished form, never a live number or an unfinished count ("Hit a target  1/1",
+ * "Drift 1.5 / 1.5 s", "Lose half your speed").
+ */
+export function objectiveText(step: TutorialStep, view: ObjectiveTextView, playground = false): string {
   const spec = step.objective?.spec;
   if (!spec) return "";
   if (playground && spec.type === "finish") return "Playground: cross the finish line when you are done";
-  const p = view.progress;
-  const count = (): string => `${Math.min(Math.floor(p), view.target)}/${view.target}`;
+  const done = view.done;
+  const target = done ? specTarget(spec, view.target) : view.target;
+  const p = done ? target : view.progress;
+  const count = (): string => `${Math.min(Math.floor(p), target)}/${target}`;
+  const toGo = (): string => (view.target > 0 ? `  ${Math.max(0, Math.ceil(view.target - p))} m to go` : "");
   switch (spec.type) {
     case "speedAtLeast":
-      return `Reach ${spec.kmh} km/h  ${Math.min(Math.round(p), spec.kmh)}/${spec.kmh}`;
+      return done ? `Reach ${spec.kmh} km/h  ${spec.kmh}/${spec.kmh}` : `Reach ${spec.kmh} km/h  ${Math.round(p)} km/h`;
     case "stayOnRoad":
-      return `Stay on the road  off-road ${fixed1(Math.min(p, spec.maxOffRoadS))} / ${secondsText(spec.maxOffRoadS)} s`;
-    case "speedBelowAt":
-      return step.id === "puddle"
-        ? `Slow below ${spec.kmh} km/h before the puddle  ${whole(p)} km/h`
-        : `Slow below ${spec.kmh} km/h before the turn  ${whole(p)} km/h`;
-    case "reach":
-      if (step.id === "crossing") return `Cross when the road is clear  ${whole(p)}/1`;
-      if (step.id === "jump") return `Clear the gap  ${whole(p)}/1`;
-      if (step.id === "rockfall") return `Get past the falling rocks  ${whole(p)}/1`;
-      return `Get through  ${whole(p)}/1`;
+      if (done) return "Stay on the road through the bends";
+      if (view.tone === "warn") return `Get back on the road!  ${fixed1(Math.max(0, view.aux ?? 0))} s left`;
+      return `Stay on the road through the bends${toGo()}`;
+    case "speedBelowAt": {
+      if (done) return `Slow below ${spec.kmh} km/h before the puddle`;
+      if (view.tone === "good") return `Good speed, hold it to the puddle  ${whole(p)} km/h`;
+      return `Slow below ${spec.kmh} km/h before the puddle  ${whole(p)} km/h`;
+    }
+    case "slowDown": {
+      const words = spec.share === 0.5 ? "Lose half your speed" : `Lose ${whole(spec.share * 100)}% of your speed`;
+      return done ? words : `${words}  ${Math.min(Math.floor(p), target)} / ${target} km/h`;
+    }
+    case "reach": {
+      const words =
+        step.id === "crossing"
+          ? "Cross when the road is clear"
+          : step.id === "jump"
+            ? "Clear the gap"
+            : step.id === "rockfall"
+              ? "Get past the falling rocks"
+              : "Get through";
+      return done ? words : `${words}${toGo()}`;
+    }
     case "driftSeconds":
       return `Drift ${fixed1(Math.min(p, spec.seconds))} / ${secondsText(spec.seconds)} s`;
     case "hitDummy": {
@@ -712,7 +764,7 @@ export function objectiveText(
     case "chainPair":
       return `Catch two cars in one shot  ${count()}`;
     case "harpoonTow":
-      return `Harpoon the car ahead and get towed  ${fixed1(Math.min(p, view.target))} / ${secondsText(view.target)} s`;
+      return `Harpoon the car ahead and get towed  ${fixed1(Math.min(p, target))} / ${secondsText(target)} s`;
     case "tetherBroken":
       return `Drift to cut the harpoon line  ${count()}`;
     case "anchorSwing":

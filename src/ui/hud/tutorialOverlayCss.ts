@@ -63,7 +63,12 @@ export const TUTORIAL_OVERLAY_CSS = `
 .tut-objective { position: absolute; left: 50%; top: calc(5.5vh + var(--tut-safe-t)); transform: translateX(-50%); display: none; align-items: center; gap: 10px;
   max-width: calc(100vw - 32px); padding: 6px 18px; border-radius: 999px; background: var(--tf-glass, rgba(12, 18, 30, 0.72)); border: 1px solid var(--tf-line, rgba(255, 255, 255, 0.1));
   font-size: 1.15em; font-weight: 800; letter-spacing: 0.04em; white-space: nowrap; text-shadow: 0 1px 4px #000; }
-.tut-objective.tut-on { display: flex; }
+.tut-objective.tut-on { display: flex; overflow: hidden; }
+.tut-obj-bar { position: absolute; left: 0; bottom: 0; width: 100%; height: 3px; transform-origin: 0 50%; transform: scaleX(0); background: rgba(255, 255, 255, 0.75); }
+.tut-objective.tut-good .tut-obj-bar, .tut-objective.tut-done .tut-obj-bar { background: var(--tut-ok); }
+.tut-objective.tut-warn { border-color: var(--tut-accent); color: #ffe2a8; }
+.tut-objective.tut-warn .tut-obj-bar { background: var(--tut-accent); }
+.tut-obj-text { white-space: pre; font-variant-numeric: tabular-nums; }
 .tut-obj-tick { display: none; color: var(--tut-ok); font-size: 1.2em; }
 .tut-objective.tut-done { border-color: var(--tut-ok); color: #eafff1; }
 .tut-objective.tut-done .tut-obj-tick { display: inline; }

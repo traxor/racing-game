@@ -91,7 +91,8 @@ Push to `main` (or run the workflow from the Actions tab: "Run workflow") and wa
 ## 4. Optional: custom domains
 
 - **Client:** Pages project -> Custom domains -> add `play.example.com`. Cloudflare creates the DNS record if the domain
-  is on Cloudflare. Add `https://play.example.com` to `ALLOWED_ORIGINS` in `fly.toml`.
+  is on Cloudflare. Add `https://play.example.com` to `ALLOWED_ORIGINS` in `fly.toml`. Change the `og:url` and `og:image`
+  addresses in `index.html` too (link previews need full URLs).
 - **Server:** `fly certs add race.example.com`, then create the DNS record Fly prints (a CNAME to
   `racing-game-server.fly.dev`). If the domain is on Cloudflare, set that record to **DNS only** (grey cloud) so Fly
   can issue the certificate. Set `gh variable set VITE_GAME_SERVER --body "wss://race.example.com"` and push.

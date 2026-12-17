@@ -51,6 +51,8 @@ const SAMPLE: ObjSample = {
   towing: false,
   anchored: false,
   lockLost: false,
+  way: 0,
+  wayTotal: 0,
 };
 const rule = (spec: ObjectiveSpec, more: Partial<ObjectiveRule> = {}): ObjectiveRule => ({ spec, ...more });
 const step = (id: string): TutorialStep => TUTORIAL_STEPS.find((s) => s.id === id)!;

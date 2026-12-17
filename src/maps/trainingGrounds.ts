@@ -39,7 +39,7 @@ const BEND_R = 140;
 const BENDS_OUT = BENDS_IN + arc(30, BEND_R) + arc(60, BEND_R) + arc(30, BEND_R);
 const HAIRPIN_R = 26;
 const HAIRPIN_IN = 760;
-const BRAKE_BOARD = HAIRPIN_IN - 130;
+const BRAKE_BOARD = HAIRPIN_IN - 100; // full braking from ~190 km/h to 80 takes ~57 m; the hairpin holds ~80 at full throttle
 const HAIRPIN_OUT = HAIRPIN_IN + arc(180, HAIRPIN_R);
 const GRASS_HINT = HAIRPIN_OUT + 60;
 // chapter 2: handling. A 180 degree sweeper (radius 70), the pad just after it, a kicker on the straight after

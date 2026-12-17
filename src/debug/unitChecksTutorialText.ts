@@ -194,7 +194,7 @@ function objectives(r: UnitRecorder): void {
   r.eq(
     "speed progress",
     objectiveText(find("throttle"), { progress: 42.4, target: 60, done: false }),
-    "Reach 60 km/h  42/60",
+    "Reach 60 km/h  42 km/h",
   );
   r.eq("hit progress", objectiveText(find("seeker"), { progress: 0, target: 1, done: false }), "Hit a target  0/1");
   r.eq(

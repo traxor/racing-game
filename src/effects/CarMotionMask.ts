@@ -19,6 +19,8 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { Matrix } from "@babylonjs/core/Maths/math.vector";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum";
+import { Plane } from "@babylonjs/core/Maths/math.plane";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh";
@@ -107,6 +109,39 @@ export interface MaskCar {
   readonly contactShadowMesh: Mesh | null;
 }
 
+/** A car farther than this from the camera is left out of the mask render (its blur is not visible at that size). */
+export const MASK_CULL_DISTANCE_M = 150;
+/** Radius of the sphere around a car's centre that must touch the view for the mask to draw it (covers the projected shadow). */
+export const MASK_CULL_RADIUS_M = 8;
+
+/**
+ * Pure: does the mask draw a car whose centre is (px, py, pz)? Not when it is farther than `maxDist` from the camera
+ * (cx, cy, cz), nor when the sphere of `radius` around the centre is wholly outside one of the six frustum planes
+ * (`planes`: nx, ny, nz, d per plane, normals pointing inward, as Babylon's Frustum.GetPlanes; null = no frustum test).
+ */
+export function maskCarVisible(
+  px: number,
+  py: number,
+  pz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  planes: ArrayLike<number> | null,
+  maxDist = MASK_CULL_DISTANCE_M,
+  radius = MASK_CULL_RADIUS_M,
+): boolean {
+  const dx = px - cx;
+  const dy = py - cy;
+  const dz = pz - cz;
+  if (dx * dx + dy * dy + dz * dz > maxDist * maxDist) return false;
+  if (planes) {
+    for (let i = 0; i + 3 < planes.length; i += 4) {
+      if (planes[i]! * px + planes[i + 1]! * py + planes[i + 2]! * pz + planes[i + 3]! < -radius) return false;
+    }
+  }
+  return true;
+}
+
 /** Mask resolution: half the render size, at most MASK_MAX_HEIGHT pixels tall (it is sampled with filtering). */
 const MASK_MAX_HEIGHT = 540;
 function maskSize(scene: Scene): { width: number; height: number } {
@@ -123,6 +158,10 @@ const MIN_LIGHT_DOWN = 0.3;
 interface Silhouette {
   car: MaskCar;
   instances: { source: Mesh; inst: InstancedMesh; world: Matrix }[];
+  /** Everything of this car the mask draws (meshes, silhouette instances, the blob), fixed at setCars. */
+  items: AbstractMesh[];
+  /** Decided in updateSilhouettes of each mask render: the car is drawn. */
+  drawn: boolean;
 }
 
 export class CarMotionMask {
@@ -135,13 +174,26 @@ export class CarMotionMask {
   private overridden: AbstractMesh[] = [];
   private silhouettes: Silhouette[] = [];
   private readonly shadowMatrix = Matrix.Identity();
+  /** Skip the cars that are far away or outside the view (off while the scene warms up: every variant must compile). */
+  cull = false;
+  private readonly cullList: AbstractMesh[] = [];
+  private readonly planes = new Float64Array(24);
+  private readonly viewProj = Matrix.Identity();
+  private readonly frustum: Plane[] = [
+    new Plane(0, 0, 0, 0),
+    new Plane(0, 0, 0, 0),
+    new Plane(0, 0, 0, 0),
+    new Plane(0, 0, 0, 0),
+    new Plane(0, 0, 0, 0),
+    new Plane(0, 0, 0, 0),
+  ];
   private readonly beforeRender: Observer<number> | null;
   private readonly afterRender: Observer<number> | null;
   private readonly resizeObs: Observer<AbstractEngine> | null;
 
   constructor(
     private readonly scene: Scene,
-    camera: Camera,
+    private readonly camera: Camera,
   ) {
     register();
     // explicit size: a { ratio } size is rounded up to a power of two (2048x2048 on a supersampled 4K canvas)
@@ -174,6 +226,9 @@ export class CarMotionMask {
     this.blobMaterial = b;
     scene.customRenderTargets.push(this.texture);
     this.beforeRender = this.texture.onBeforeRenderObservable.add(() => this.updateSilhouettes());
+    // read after onBeforeRender (objectRenderer._render): the silhouettes are enabled and the per-car decision is made by then.
+    // The same reused array every render; renderList itself is never rebuilt (a push onto it marks every mesh light-dirty)
+    this.texture.getCustomRenderList = () => this.cullRenderList();
     // The silhouettes are instances of the real car meshes. Left enabled after the mask pass, they were drawn in the
     // main pass too (with the car paint, flattened on the ground: a ghost car beside the player on WebGL), because
     // instances are drawn in their source mesh's batch and alwaysSelectAsActiveMesh skips the layer check. They are
@@ -191,10 +246,11 @@ export class CarMotionMask {
     this.clear();
     const list: AbstractMesh[] = [];
     for (const car of cars) {
-      const sil: Silhouette = { car, instances: [] };
+      const sil: Silhouette = { car, instances: [], items: [], drawn: true };
       for (const mesh of car.meshes) {
         if (mesh.isDisposed()) continue;
         list.push(mesh);
+        sil.items.push(mesh);
         this.override(mesh, this.material);
         if (mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
           const inst = mesh.createInstance(`${mesh.name}_maskShadow`);
@@ -205,6 +261,7 @@ export class CarMotionMask {
           inst.setEnabled(false); // enabled only around the mask render (updateSilhouettes / hideSilhouettes)
           sil.instances.push({ source: mesh, inst, world: new Matrix() });
           list.push(inst);
+          sil.items.push(inst);
         }
       }
       const blob = car.contactShadowMesh;
@@ -213,6 +270,7 @@ export class CarMotionMask {
         if (tex) {
           this.blobMaterial.opacityTexture = tex;
           list.push(blob);
+          sil.items.push(blob);
           this.override(blob, this.blobMaterial);
         }
       }
@@ -240,7 +298,13 @@ export class CarMotionMask {
       ly = Math.min(d.y / len, -MIN_LIGHT_DOWN);
       lz = d.z / len;
     }
+    const cull = this.cull;
+    if (cull) this.readFrustum();
+    const cam = this.camera.globalPosition;
     for (const sil of this.silhouettes) {
+      const rp = sil.car.renderPosition;
+      sil.drawn = !cull || maskCarVisible(rp.x, rp.y, rp.z, cam.x, cam.y, cam.z, this.planes);
+      if (!sil.drawn) continue; // its silhouettes stay disabled (hideSilhouettes), nothing is computed
       const y0 = sil.car.renderPosition.y - sil.car.rideHeight;
       // planar projection along the light onto y = y0 (row vectors: p' = p * S)
       // prettier-ignore
@@ -260,6 +324,32 @@ export class CarMotionMask {
     }
   }
 
+  /** The camera's six frustum planes of this frame into `planes`. */
+  private readFrustum(): void {
+    const cam = this.camera;
+    cam.getViewMatrix().multiplyToRef(cam.getProjectionMatrix(), this.viewProj);
+    Frustum.GetPlanesToRef(this.viewProj, this.frustum);
+    for (let i = 0; i < 6; i++) {
+      const p = this.frustum[i]!;
+      this.planes[i * 4] = p.normal.x;
+      this.planes[i * 4 + 1] = p.normal.y;
+      this.planes[i * 4 + 2] = p.normal.z;
+      this.planes[i * 4 + 3] = p.d;
+    }
+  }
+
+  /** The render list of this mask render: every car, or only the ones decided as drawn by updateSilhouettes. */
+  private cullRenderList(): AbstractMesh[] | null {
+    if (!this.cull) return null; // the full renderList
+    const out = this.cullList;
+    out.length = 0;
+    for (const sil of this.silhouettes) {
+      if (!sil.drawn) continue;
+      for (const m of sil.items) out.push(m);
+    }
+    return out;
+  }
+
   /** After each mask render: the silhouettes must never be enabled during the main pass. */
   private hideSilhouettes(): void {
     for (const sil of this.silhouettes) for (const { inst } of sil.instances) inst.setEnabled(false);
@@ -275,6 +365,7 @@ export class CarMotionMask {
 
   dispose(): void {
     if (CarMotionMask.active === this) CarMotionMask.active = null;
+    this.texture.getCustomRenderList = null;
     if (this.beforeRender) this.texture.onBeforeRenderObservable.remove(this.beforeRender);
     if (this.afterRender) this.texture.onAfterRenderObservable.remove(this.afterRender);
     if (this.resizeObs) this.scene.getEngine().onResizeObservable.remove(this.resizeObs);

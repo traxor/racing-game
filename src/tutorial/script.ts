@@ -129,6 +129,8 @@ export type ObjectiveSpec =
   | { type: "stayOnRoad"; maxOffRoadS: number }
   /** Evaluated when the car reaches the rule's `by` zone: the speed must be below this (km/h). */
   | { type: "speedBelowAt"; kmh: number }
+  /** Slow down by this share (0..1) of the speed the car had when the objective started (`slowDownTarget`). */
+  | { type: "slowDown"; share: number }
   /** One continuous powerslide of at least this many seconds. */
   | { type: "driftSeconds"; seconds: number }
   /** The player's `item` damaged parked dummies `count` times (distinct: `count` different dummies). */
@@ -279,9 +281,9 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     at: "brakeBoard",
     gate: press("brake"),
     objective: {
-      spec: { type: "speedBelowAt", kmh: 55 },
+      spec: { type: "slowDown", share: 0.5 },
       by: "hairpinIn",
-      retry: { zone: "brakeBoard", back: 80, speedKmh: 95, max: 2 },
+      retry: { zone: "brakeBoard", back: 60, speedKmh: 130, max: 2 },
     },
   },
   { id: "reverse", chapter: 1, kind: "hint", at: "hairpinOut" },
