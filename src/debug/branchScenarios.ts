@@ -60,6 +60,7 @@ async function withSession(
   fn: Run,
   rec = new Rec(),
   mapId = MAP,
+  rngSeed?: number,
 ): Promise<{ rec: Rec; error?: string }> {
   let error: string | undefined;
   const session = await RaceSession.create({
@@ -71,6 +72,7 @@ async function withSession(
     dummies: false,
     racers,
     laps,
+    rngSeed,
   });
   try {
     session.debug.reset();
@@ -108,14 +110,44 @@ function put(session: RaceSession, i: number, dist: number, lateral = 0, speed =
   session.debug.teleportCar(i, s.position.x, s.position.z, s.heading, speed, keep);
 }
 
+/**
+ * Does a car at `pos` that moved by (`dx`, `dz`) go backward on EVERY road near it? Asked of each road by itself, never of
+ * `nearest` (which picks the road the race's own warning is based on): a wrong pick there must not excuse its wrong warning.
+ */
+function movesBackward(
+  session: RaceSession,
+  pos: Parameters<RaceSession["track"]["nearest"]>[0],
+  dx: number,
+  dz: number,
+): boolean {
+  if (Math.hypot(dx, dz) < 0.02) return false;
+  for (let p = 0; p <= session.track.branches.length; p++) {
+    const r = session.track.nearestOnPiece(pos, p);
+    if (p > 0 && r.distance > 30) continue;
+    if (dx * Math.sin(r.heading) + dz * Math.cos(r.heading) >= 0) return false;
+  }
+  return true;
+}
+
 /** The pack of the ai scenario / the pack checks: 8 bots, two of each class. */
 const PACK: BotDifficulty[] = ["hard", "hard", "medium", "medium", "expert", "easy", "medium", "hard"];
 
 /**
- * The 8-bot pack race on branch-test (the ai: scenario "ai: pack race on the branch map"): everybody finishes, no wrong-way
- * or missed-gate warning, both branches are used, and nobody takes branch B after it closes.
+ * The race seed of the pack race (it feeds the route preferences and the item rolls). At the default seed no healthy bot prefers
+ * branch A, only one below half health takes it (for the repair kit), so "both branches are used" hung on who got hit.
  */
-export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">, verbose = false): Promise<void> {
+export const BRANCH_PACK_SEED = 301922;
+
+/**
+ * The 8-bot pack race on branch-test (the ai: scenario "ai: pack race on the branch map"): everybody finishes, no wrong-way
+ * warning on a car that drives forward, no gate that fails to count a car driving through it, both branches are used, and nobody takes branch B after it closes.
+ */
+export async function branchPackScenario(
+  ctx: Ctx,
+  rec: Pick<Rec, "ok" | "range">,
+  verbose = false,
+  rngSeed = BRANCH_PACK_SEED,
+): Promise<void> {
   const racers: RacerSpec[] = PACK.map((difficulty, i) => ({
     name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
     control: "ai" as const,
@@ -133,6 +165,15 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
       let wrongTicks = 0;
       let missedTicks = 0;
       let enteredBClosed = 0;
+      const gates = session.track.checkpoints;
+      // per racer: how far past the road edge it was (m, negative = on the road) when it last drove past each gate's lap distance
+      const passedAt: (number | undefined)[][] = Array.from({ length: n }, () => []);
+      const lastNext = new Array<number>(n).fill(-1);
+      // per racer: its position at the last sample, when it last went backward, and when the warning it has came up
+      const px = session.racers.map((r) => r.position.x);
+      const pz = session.racers.map((r) => r.position.z);
+      const backwardAt = new Array<number>(n).fill(-Infinity);
+      const warnedAt = new Array<number>(n).fill(Infinity);
       const last = new Array<number>(n).fill(0);
       const lastLap = new Array<number>(n).fill(0);
       const approachClosed = new Array<boolean>(n).fill(false);
@@ -158,14 +199,25 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
                 );
             }
           }
+          for (let g = 1; g < gates.length; g++) {
+            const d = gates[g]!.distance;
+            if (lastLap[i]! < d && lap >= d && lap - lastLap[i]! < 40)
+              passedAt[i]![g] = Math.abs(nn.lateral) - session.track.halfWidthAt(nn.index, nn.piece ?? 0);
+          }
           lastLap[i] = lap;
           if (p >= 0) last[i] = p;
         }
         if (Math.round(t / DT) % 6 === 0) {
           const st = session.captureNet().raceStates;
           for (let i = 0; i < n; i++) {
-            if (st[i]!.wrongWay) {
-              // a spin in the pack's first corner is ordinary traffic: count the warnings in the branch zones (fork - 60 m .. merge + 60 m)
+            const pos = session.racers[i]!.position;
+            if (movesBackward(session, pos, pos.x - px[i]!, pos.z - pz[i]!)) backwardAt[i] = t;
+            px[i] = pos.x;
+            pz[i] = pos.z;
+            // a car that spun or backs out of a pile-up is rightly warned; the fault looked for is a warning on a car that drives
+            // forward, in the branch zones (fork - 60 m .. merge + 60 m). (The warning stays up while the car stands still.)
+            warnedAt[i] = st[i]!.wrongWay ? Math.min(warnedAt[i]!, t) : Infinity;
+            if (st[i]!.wrongWay && backwardAt[i]! < warnedAt[i]! - 2) {
               const nn = session.track.nearest(session.racers[i]!.position);
               const lap = nn.progress * session.track.length;
               if (session.track.branches.some((b) => lap > b.from - 60 && lap < b.to + 60)) {
@@ -176,14 +228,20 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
                   );
               }
             }
-            // (a missed finish line, `next` 0, is not counted: v32 flags a car that runs wide past the line off the road, which a
-            // hit in the pack does now and then; this check is about the gates' twins on the branches)
-            if (st[i]!.missed && st[i]!.next !== 0) {
+            const next = st[i]!.next;
+            if (next !== lastNext[i]) passedAt[i]!.length = 0; // a gate was counted: what is noted from here on is about the next one
+            lastNext[i] = next;
+            // This check is about the gates' twins on the branches: a gate must count every car that drives through it. A car
+            // knocked off the road past the gate's end (1 m of tolerance) has really missed it, which a hit in the pack does now and then (so
+            // the finish line, `next` 0, is not counted either: v32 flags a car that runs wide past it). A missed gate the
+            // car was never seen passing counts as a failure.
+            const wide = passedAt[i]![next];
+            if (st[i]!.missed && next !== 0 && !(wide !== undefined && wide > TUNING.race.checkpoints.margin - 1)) {
               missedTicks++;
               if (verbose) {
                 const nn = session.track.nearest(session.racers[i]!.position);
                 console.log(
-                  `  missed: racer ${i} t=${t.toFixed(1)} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} next ${st[i]!.next} route ${(session as unknown as { controls: { bot: { routePiece: number } | null }[] }).controls[i]!.bot?.routePiece}`,
+                  `  missed: racer ${i} t=${t.toFixed(1)} past the edge ${wide?.toFixed(1) ?? "not seen"} lap ${(nn.progress * session.track.length).toFixed(0)} piece ${nn.piece} next ${next} route ${(session as unknown as { controls: { bot: { routePiece: number } | null }[] }).controls[i]!.bot?.routePiece}`,
                 );
               }
             }
@@ -202,12 +260,14 @@ export async function branchPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range"
         `${snap.racers.filter((r) => r.finished).length} of ${n}`,
         `${n}`,
       );
-      rec.range("branch pack: wrong-way samples in the branch zones", wrongTicks, 0, 0, 0);
-      rec.range("branch pack: missed-gate samples", missedTicks, 0, 0, 0);
+      rec.range("branch pack: wrong-way samples on a car driving forward in the branch zones", wrongTicks, 0, 0, 0);
+      rec.range("branch pack: samples with a gate missed by a car that drove through it", missedTicks, 0, 0, 0);
       rec.ok("branch pack: bots use both branches", used.has(1) && used.has(2), `${[...used].sort().join(",")}`, "1,2");
       rec.range("branch pack: entries into the closed branch B", enteredBClosed, 0, 0, 0);
     },
     undefined,
+    MAP,
+    rngSeed,
   );
   if (error) rec.ok("branch pack: ran without error", false, error, "no error");
 }
