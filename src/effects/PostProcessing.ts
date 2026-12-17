@@ -469,6 +469,11 @@ export class PostProcessing {
     this.shafts = null;
   }
 
+  /** Far and off-screen cars are left out of the motion mask render (off while the scene warms up: every variant must compile). */
+  setMotionMaskCulling(on: boolean): void {
+    if (this.carMask) this.carMask.cull = on;
+  }
+
   /** Cars kept sharp under the motion blur (meshes, contact shadow, cast shadow). */
   setMotionMaskCars(cars: readonly MaskCar[]): void {
     this.carMask?.setCars(cars);

@@ -10,6 +10,7 @@ import type { TutorialHost } from "../tutorial/TutorialDirector";
 import { tutorialStepsFor } from "../tutorial/script";
 import type { TutorialRun } from "../tutorial/script";
 import { lapDistance, zoneTable } from "../tutorial/zones";
+import { PARKED_POOL_SIZE, ParkedPool, parkedShown } from "../tutorial/parkedPool";
 import { FUEL_PER_S } from "../weapons/boostItem";
 import { partIndex } from "../vehicle/Damage";
 import { sharedInputDevice } from "../input/InputDevice";
@@ -678,6 +679,10 @@ export class RaceSession implements GameContext {
   private tut: TutorialDirector | null = null;
   /** Playground mode: seconds each parked dummy has been far from its spot. */
   private readonly strayDummyS: number[] = [];
+  /** Tutorial race: the window that assigns the pooled parked cars to spots (null: one car per spot). */
+  private dummyPool: ParkedPool | null = null;
+  /** Far parked cars are hidden and far cars are left out of the motion mask: on once the warm-up has compiled everything. */
+  private parkedCull = false;
   private readonly tutorialOpt: boolean;
   private readonly tutorialRun: TutorialRun | undefined;
   private readonly tutorialSince: number;
@@ -1176,14 +1181,24 @@ export class RaceSession implements GameContext {
       this.cars.push(car);
       this.carColors.push(c);
     }
-    if (this.withDummies)
-      this.track.dummySpots.forEach((spot, i) => {
+    if (this.withDummies) {
+      const spots = this.track.dummySpots;
+      // a tutorial race pools its parked cars (src/tutorial/parkedPool.ts): PARKED_POOL_SIZE cars follow a window over the spots
+      if (this.tutorialOpt && spots.length > PARKED_POOL_SIZE)
+        this.dummyPool = new ParkedPool(
+          this.map.dummies.map((d) => d.distance),
+          PARKED_POOL_SIZE,
+        );
+      const count = this.dummyPool ? this.dummyPool.size : spots.length;
+      for (let i = 0; i < count; i++) {
+        const spot = spots[this.dummyPool ? this.dummyPool.spotOf[i]! : i]!;
         const c = DUMMY_COLORS[i % DUMMY_COLORS.length]!;
         this.cars.push(
           new Car(scene, { name: `dummy${i + 1}`, spot, color: c, role: "dummy", env, damage: this.carDamageMode() }),
         );
         this.carColors.push(c);
-      });
+      }
+    }
     for (const c of this.cars) this.bodyToCar.set(c.body, c);
     this.cars.forEach((c, i) => {
       c.index = i;
@@ -1324,6 +1339,7 @@ export class RaceSession implements GameContext {
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
+      this.post?.setMotionMaskCulling(this.parkedCull);
       this.reattachPasses("post"); // snow, then rain: after the post chain (the smoke veil is built below, last)
       {
         const { SmokeVeil: SV } = await import("../effects/SmokeVeil"); // browser only: never loaded by the sim or the server
@@ -1829,6 +1845,8 @@ export class RaceSession implements GameContext {
         /* disposed with the scene */
       }
       P?.end("warmup");
+      this.parkedCull = true;
+      this.post?.setMotionMaskCulling(true);
     }
   }
 
@@ -3169,7 +3187,9 @@ export class RaceSession implements GameContext {
     if (this.tut) {
       // the tutorial director: after the input stage, before the items stage, so a gate press and its effect land on the same tick
       this.tutThreat = this.incomingThreat(this.racers[0]!) !== null;
+      this.updateDummyWindow();
       this.tut.step(dt, inputs[0]!);
+      this.updateDummyWindow(); // a retry / checkpoint teleport inside the step
       // v24 release mask: the director's mask (also masks a gate latch merged above) is applied before the edge stage, so
       // a button held through a Continue needs a new press (edge tracking goes on)
       const lock = this.tut.lockedButtons;
@@ -6660,6 +6680,7 @@ export class RaceSession implements GameContext {
     }
     this.chase?.setLookBack(this.lookBackHeld && !this.paused && !this.spectating); // spectating: never
     this.chase?.update(dt);
+    if (this.parkedCull && this.chase && !this.headless) this.updateParkedVisibility(this.chase.camera.position);
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
     const view = this.viewCar;
     if (this.chase && view) {
@@ -6854,7 +6875,10 @@ export class RaceSession implements GameContext {
       // the short "New items" run: on the road a little before the first step's zone, at a walking pace for a card
       const first = steps[0];
       const at = first?.at ? zones.get(first.at) : undefined;
-      if (at !== undefined) host.teleportPlayer(at - 90, 60);
+      if (at !== undefined) {
+        host.teleportPlayer(at - 90, 60);
+        this.updateDummyWindow();
+      }
     }
     this.controls[TUTORIAL_ROOKIE]!.inputOverride = this.tut.rookieInput;
     const player = this.racers[0]!;
@@ -6905,6 +6929,42 @@ export class RaceSession implements GameContext {
     return false;
   }
 
+  /** Parked cars far from the camera draw nothing (browser only; after the warm-up, which compiles every car as shown). */
+  private updateParkedVisibility(cam: Vector3): void {
+    for (let i = this.racers.length; i < this.cars.length; i++) {
+      const c = this.cars[i]!;
+      const p = c.renderPosition;
+      const dx = p.x - cam.x;
+      const dy = p.y - cam.y;
+      const dz = p.z - cam.z;
+      c.setShown(parkedShown(c.isShown, dx * dx + dy * dy + dz * dz));
+    }
+  }
+
+  /** Puts the parked car `carIndex` back on its spot at rest, repaired, with its tethers released and oil cleared. */
+  private parkDummy(carIndex: number): void {
+    const d = this.cars[carIndex]!;
+    this.tethers.releaseCar(carIndex, "reset");
+    d.teleport(d.spot, 0);
+    d.restore();
+    this.hazards.clearOily(carIndex);
+    this.strayDummyS[carIndex - this.racers.length] = 0;
+  }
+
+  /** Tutorial: moves the window of pooled parked cars to the player's lap distance; a car that changes spot is parked there. */
+  private updateDummyWindow(): void {
+    const pool = this.dummyPool;
+    if (!pool) return;
+    const s = lapDistance(this.raceManager.progress(this.racers[0]!), this.track.length);
+    pool.update(s, this.moveDummyFn);
+  }
+
+  private readonly moveDummyFn = (car: number, spot: number): void => {
+    const n = this.racers.length;
+    this.cars[n + car]!.spot = this.track.dummySpots[spot]!;
+    this.parkDummy(n + car);
+  };
+
   /**
    * A fresh attempt's world (v24): parked dummies repaired and back on their spots with their tethers released, and everything
    * the player put into the world removed: its weapons in flight (a Rookie missile survives), barriers, ground hazards, tethers
@@ -6912,15 +6972,7 @@ export class RaceSession implements GameContext {
    */
   private tutorialResetTargets(dummies = true): void {
     const n = this.racers.length;
-    if (dummies)
-      this.track.dummySpots.forEach((spot, i) => {
-        const d = this.cars[n + i];
-        if (!d) return;
-        this.tethers.releaseCar(n + i, "reset");
-        d.teleport(spot, 0);
-        d.restore();
-        this.hazards.clearOily(n + i);
-      });
+    if (dummies) for (let i = n; i < this.cars.length; i++) this.parkDummy(i);
     this.tethers.releaseCar(0, "reset");
     const player = this.racers[0]!;
     const keep: Weapon[] = [];
@@ -7009,21 +7061,13 @@ export class RaceSession implements GameContext {
       },
       fixStrayDummies: (dt) => {
         const n = this.racers.length;
-        const spots = this.track.dummySpots;
         const away = this.strayDummyS;
-        for (let i = 0; i < spots.length; i++) {
-          const d = this.cars[n + i];
-          if (!d) continue;
-          const sp = spots[i]!.position;
+        for (let i = 0; i < this.cars.length - n; i++) {
+          const d = this.cars[n + i]!;
+          const sp = d.spot.position;
           if (Math.hypot(d.position.x - sp.x, d.position.z - sp.z) > STRAY_DUMMY_M) away[i] = (away[i] ?? 0) + dt;
           else away[i] = 0;
-          if ((away[i] ?? 0) >= STRAY_DUMMY_S) {
-            away[i] = 0;
-            this.tethers.releaseCar(n + i, "reset");
-            d.teleport(spots[i]!, 0);
-            d.restore();
-            this.hazards.clearOily(n + i);
-          }
+          if ((away[i] ?? 0) >= STRAY_DUMMY_S) this.parkDummy(n + i);
         }
       },
       giveItem: (id) => {
@@ -7297,8 +7341,13 @@ export class RaceSession implements GameContext {
     this.iceKills.fill(0);
     this.traffic?.world.clearHazards();
     this.netEvents = [];
-    if (this.withDummies)
-      this.track.dummySpots.forEach((spot, i) => this.cars[this.racers.length + i]!.teleport(spot, 0));
+    if (this.withDummies) {
+      this.dummyPool?.place(
+        0,
+        (car, spot) => (this.cars[this.racers.length + car]!.spot = this.track.dummySpots[spot]!),
+      );
+      for (let i = this.racers.length; i < this.cars.length; i++) this.cars[i]!.teleport(this.cars[i]!.spot, 0);
+    }
     this.racers.forEach((car, i) => car.teleport(this.track.gridSpot(this.gridSlots[i]!, this.racers.length), 0));
     for (const c of this.cars) {
       c.loadout = emptyLoadout();

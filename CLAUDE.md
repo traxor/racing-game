@@ -332,6 +332,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   empty observed `renderList` marks every mesh light-dirty). There is an optional dynamic resolution
   (`GraphicsConfig.dynamicResolution`). Debug: `__game.perfCounters()` (compiles, new materials / meshes / textures,
   long tasks, light-dirty marks, dirty prepares after ready) and `__game.perfSweep({maps, seconds, bots, weapons})`.
+  The motion-blur car mask (`effects/CarMotionMask.ts` `maskCarVisible`) draws only cars in the view frustum within 150 m (every race, not only the tutorial).
 - **Mobile (v10, `docs/PLAN-v10-mobile.md`):** touch devices (landscape) are detected by capability
   (`input/deviceProfile.ts`; `?touch=1|0`, Settings > Controls > Touch controls Auto/On/Off) and get `html[data-touch]`,
   a DOM touch overlay (`input/TouchControls.ts`, pure maths + pointer reducer in `input/touchMath.ts`, numbers in
@@ -412,6 +413,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   button held through Continue). Item timeouts run from the item's use (a reminder pulse before it); the Rookie re-fires
   (`rookieRefire`) and Rear guard ends with a scripted shield hit (`strike`). Fool students in `tutorial:` (button masher, resetter,
   continue only, bad aim, swerve, wreck, never presses, continueNoDamage).
+  **Live progress and the parked-car pool (v0.41):** the objective strip shows live progress for every objective
+  (`tutorial/objectives.ts` `objectiveProgress` -> `{progress, target, fraction, tone, aux}`; `fraction` -1 = no bar; `tone` normal / good / warn),
+  from the same thresholds as the verdict (`speedIsLow`, `DRIFT_GRACE_S`), so strip and verdict cannot disagree; "stay on the road" counts metres
+  to go and the time left off road. A new objective type needs its progress there and its words in `objectiveText` / `doneObjectiveText` (`unit:` strip suite).
+  The brake step asks for half the speed the car arrived with (`slowDown`, `slowDownTarget`; board 100 m before the hairpin), done the moment it is lost. The parked targets are a **pool of 10 cars**
+  (`tutorial/parkedPool.ts`, pure; `RaceSession.updateDummyWindow`) moved on to the spots ahead as the player drives; add spots freely, but no
+  more than 10 may be needed at once. Cars over 320 m away are hidden (shown again at 300 m, `Car.setShown`).
 - **Visual polish (v29):** ACES tonemapper (`TUNING.graphics.toneMapping`, every exposure x `acesExposure` 1.2) with dithering. A real
   sun on day maps (`effects/SunGlare.ts`, pure `sunGlareMath.ts`, `TUNING.graphics.sun`, per-map `EnvironmentTheme.sun` disc / glare scale):
   an HDR billboard sprite (analytic profile, no texture; rendering group 1 with group 0's depth kept, so scenery hides it) that is also the

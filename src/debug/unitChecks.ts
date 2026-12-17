@@ -121,6 +121,8 @@ import { fiveBoroughsSuites } from "./unitChecksFiveBoroughs";
 import { tutorialTextSuites } from "./unitChecksTutorialText";
 import { tutorialAppSuites } from "./unitChecksTutorialApp";
 import { tutorialMapSuites } from "./unitChecksTutorialMap";
+import { tutorialStripSuites } from "./unitChecksTutorialStrip";
+import { parkedPoolSuites } from "./unitChecksParkedPool";
 import { tutorialV23Suites } from "./unitChecksTutorialV23";
 import { chatSuites } from "./unitChecksChat";
 import { setupSuites } from "./unitChecksSetup";
@@ -1082,7 +1084,9 @@ export function unitSuites(): UnitSuite[] {
     ...tutorialTextSuites(),
     ...tutorialAppSuites(),
     ...tutorialMapSuites(),
+    ...parkedPoolSuites(),
     ...tutorialV23Suites(),
+    ...tutorialStripSuites(),
     ...deploySuites(),
     ...damageSuites(),
     ...sunSuites(),

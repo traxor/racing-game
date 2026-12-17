@@ -6,6 +6,7 @@ import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { lapDistance } from "../tutorial/zones";
+import { doneObjectiveText, objectiveText } from "../tutorial/tutorialText";
 import { TUTORIAL_MAP_ID, getMap } from "../maps";
 import { autopilotInput } from "../race/Autopilot";
 import { RaceSession } from "../race/RaceSession";
@@ -35,6 +36,7 @@ class Rec {
 export const TUTORIAL_SCENARIO_NAMES = [
   "tutorial:studentFinishes",
   "tutorial:noBrakeRetries",
+  "tutorial:flatOutBrake",
   "tutorial:deterministic",
   "tutorial:lazyStudent",
   "tutorial:newItemsRun",
@@ -94,6 +96,8 @@ interface Options {
   limitS?: number;
   /** The student never brakes for the hairpin. */
   noBrake?: boolean;
+  /** The student arrives at the brake card flat out (~180 km/h) and brakes at 100% from the card. */
+  flatOut?: boolean;
   /** Stop once the tutorial's current step index reaches this (default: run to the end). */
   stopAtStep?: string;
   /** Steps the student does nothing for: no press at the gate (confirm instead), no extra input (the v23 steps). */
@@ -141,6 +145,16 @@ interface RunLog {
   refillChecks: { key: string; ok: boolean; what: string }[];
   /** resetRefill: moments that could not be exercised ("step/moment: why"). */
   refillSkips: string[];
+  /** The objective strip per step: the first / largest bar fraction seen while the objective ran, whether the tone was
+   *  ever "good" / "warn", the done text (what the strip shows on completion) and the live text at its first / last tick. */
+  strip: Record<
+    string,
+    { first: number; max: number; good: boolean; warn: boolean; done: string; firstText: string; lastText: string }
+  >;
+  /** flatOut: the speed at the brake card, km/h. */
+  brakeCardKmh: number;
+  /** Pooled parked cars: cars built, and the cards where a spot ahead of the player had no car on it. */
+  pool: { cars: number; cards: number; problems: string[] };
   /** playground: what the student saw in playground mode. */
   pg: {
     ticks: number;
@@ -245,6 +259,9 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       caps: [],
       refillChecks: [],
       refillSkips: [],
+      strip: {},
+      brakeCardKmh: 0,
+      pool: { cars: session.cars.length, cards: 0, problems: [] },
       pg: {
         ticks: 0,
         mounted: new Set(),
@@ -397,6 +414,24 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
               `${step.id}#${view.attempt}/${view.phase}: ${have} charges, want ${want} @${session.currentTick}`,
             );
         }
+        if (entering || (restarted && view.phase !== "retrying")) {
+          // pooled parked cars: every spot in the 300 m ahead of the player has a car on it (nothing there was shot yet)
+          const sc = sNow();
+          log.pool.cards++;
+          for (let k = 0; k < dummies.length; k++) {
+            const ds = lapDistance(track.nearest(dummies[k]!.position).progress, track.length);
+            if (ds < sc || ds > sc + 300) continue;
+            let found = false;
+            for (let j = session.racers.length; j < session.cars.length && !found; j++) {
+              const c = session.cars[j]!;
+              found = Math.hypot(c.position.x - dummies[k]!.position.x, c.position.z - dummies[k]!.position.z) < 2.5;
+            }
+            if (!found)
+              log.pool.problems.push(
+                `${step.id}#${view.attempt}: spot ${k} (${ds.toFixed(0)} m) empty at s=${sc.toFixed(0)}`,
+              );
+          }
+        }
         lastAttempt = view.attempt;
         // longest stretch outside waiting / frozen
         const counting = view.phase !== "waiting" && view.phase !== "frozen" && view.phase !== "finished";
@@ -419,6 +454,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         windows.push({ from: t, to: t + Math.round((TUTORIAL_TUNING.retryFadeS + 1) / DT), what: `retry ${step?.id}` });
       }
       if (view.phase === "frozen") lastFrozenSpeed = car.speedKmh;
+      if (view.phase === "frozen" && step?.id === "brake") log.brakeCardKmh = car.speedKmh;
       {
         const ch = step?.give ? charges(step.give) : -1;
         if (step && step.id === prevChargeStep && prevCharges === 0 && ch > 0 && view.phase !== "frozen") {
@@ -505,7 +541,7 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (active) activeTicks++;
         else activeTicks = 0;
         let target = SPEED_BY_CHAPTER[chapter] ?? 80;
-        if (active && step?.id === "brake") target = 35; // the student slows down for the hairpin
+        if (opt.flatOut && step?.id === "brake" && !active) target = 250;
         if (active && step?.id === "repair") target = 45;
         if (active && step?.id === "ramPlate") target = 100; // the plate only hurts at speed
         if (mode === "fast" && step?.aim && !active) target = 130; // arrive at the aim card fast
@@ -528,6 +564,11 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
         if (active && step?.id === "jump") target = mode === "heedless" ? 25 : 90;
         const ap = autopilotInput(car, track, target);
         input = { ...ap };
+        if (active && step?.id === "brake") {
+          // brakes until the step is done
+          input.throttle = 0;
+          input.brake = 1;
+        }
         if (opt.noBrake && step?.id === "brake") {
           input.throttle = 1;
           input.brake = 0;
@@ -871,6 +912,28 @@ async function play(ctx: Ctx, opt: Options = {}): Promise<RunLog> {
       d.advance(DT);
       if (session.currentTick === tick0) log.frozenSteps++;
 
+      const ov = view.objective;
+      if (ov && view.step?.objective && (view.phase === "active" || view.phase === "easingIn")) {
+        const sid = view.step.id;
+        const text = objectiveText(view.step, ov, view.playground);
+        const e = (log.strip[sid] ??= {
+          first: ov.fraction,
+          max: ov.fraction,
+          good: false,
+          warn: false,
+          done: "",
+          firstText: text,
+          lastText: text,
+        });
+        e.max = Math.max(e.max, ov.fraction);
+        e.good ||= ov.tone === "good";
+        e.warn ||= ov.tone === "warn";
+        e.lastText = text;
+      }
+      if (view.notice?.kind === "done" && view.notice.step?.objective) {
+        const e = log.strip[view.notice.stepId];
+        if (e && e.done === "") e.done = doneObjectiveText(view.notice.step, view.playground);
+      }
       if (view.completed.length > seenCompleted) {
         for (let k = seenCompleted; k < view.completed.length; k++)
           log.completed.push(`${view.completed[k]}@${session.currentTick}`);
@@ -925,6 +988,16 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       "none",
     );
 
+  /** The parked cars are pooled: 2 racers + 10 parked cars, and at every card the parked cars ahead stand on their spots. */
+  const poolCheck = (r: Rec, log: RunLog, minCards = 1): void => {
+    r.ok("a tutorial session has 2 racers + 10 parked cars", log.pool.cars === 12, String(log.pool.cars), "12");
+    r.ok(
+      "the spots ahead of the player had their cars at every card",
+      log.pool.cards >= minCards && log.pool.problems.length === 0,
+      `${log.pool.cards} cards: ${log.pool.problems.slice(0, 3).join(" | ") || "ok"}`,
+    );
+  };
+
   let full: RunLog | null = null;
   await run("tutorial:studentFinishes", async (r) => {
     const log = (full = await play(ctx));
@@ -942,7 +1015,56 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
     r.ok("every step completed (none passed anyway)", missing.length === 0, missing.join(",") || "none", "none");
     r.ok("no retries or pass-anyway notices", log.notices.length === 0, log.notices.join(" ") || "none", "none");
     r.ok("the student froze at the cards", log.frozenSteps > 20, String(log.frozenSteps));
+    poolCheck(r, log, 20);
     noCrash(r, log);
+    // the objective strip: every objective ends on its finished value with a tick, and the live measures move
+    const LIVE = new Set([
+      "speedAtLeast",
+      "stayOnRoad",
+      "speedBelowAt",
+      "slowDown",
+      "reach",
+      "driftSeconds",
+      "harpoonTow",
+      "anchorSwing",
+      "boostSeconds",
+    ]);
+    for (const st of TUTORIAL_STEPS) {
+      if (!st.objective || st.id === "finish" || !done.has(st.id)) continue;
+      const e = log.strip[st.id];
+      if (!e) {
+        r.ok(`strip ${st.id}: seen`, false, "never shown");
+        continue;
+      }
+      r.ok(
+        `strip ${st.id}: finished text without an unfinished count`,
+        e.done !== "" && !/(^|\D)0\/\d/.test(e.done),
+        e.done || "empty",
+      );
+      const spec = st.objective.spec;
+      if (!LIVE.has(spec.type)) continue;
+      const moved = spec.type === "speedBelowAt" ? e.good || e.max - e.first >= 0.2 : e.max - e.first >= 0.2;
+      r.ok(
+        `strip ${st.id}: the bar moves before completion`,
+        moved,
+        `${e.first.toFixed(2)} -> ${e.max.toFixed(2)}${e.good ? " good" : ""} | ${e.firstText} | ${e.lastText}`,
+      );
+    }
+    if (verbose)
+      for (const [id, e] of Object.entries(log.strip))
+        console.log(
+          `  strip ${id}: ${e.first.toFixed(2)} -> ${e.max.toFixed(2)} | ${e.firstText} | ${e.lastText} | ${e.done}`,
+        );
+  });
+  await run("tutorial:flatOutBrake", async (r) => {
+    const log = await play(ctx, { flatOut: true, stopAtStep: "brake" });
+    r.ok("arrives at the brake card fast", log.brakeCardKmh >= 150, log.brakeCardKmh.toFixed(0), ">= 150");
+    r.ok(
+      "the brake step passes on the first attempt",
+      ids(log).includes("brake") && (log.attempts["brake"] ?? 0) === 1,
+      `${ids(log).includes("brake")} attempts ${log.attempts["brake"] ?? 0}`,
+    );
+    r.ok("no retry notice", !log.notices.some((n) => n.includes(":brake@")), log.notices.join(" ") || "none");
   });
   await run("tutorial:noBrakeRetries", async (r) => {
     const log = await play(ctx, { noBrake: true, stopAtStep: "brake" });
@@ -1025,6 +1147,7 @@ export async function runTutorialScenarios(ctx: Ctx, filter?: string, verbose = 
       log.notices.join(" ") || "none",
       "none",
     );
+    poolCheck(r, log);
     noCrash(r, log);
   });
   // ---- v24 fool-proofing: each student must still finish every objective step, with no pass-anyway notice

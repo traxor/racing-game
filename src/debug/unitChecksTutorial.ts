@@ -160,6 +160,8 @@ const SAMPLE: ObjSample = {
   towing: false,
   anchored: false,
   lockLost: false,
+  way: 0,
+  wayTotal: 0,
 };
 const rule = (spec: ObjectiveRule["spec"], more: Partial<ObjectiveRule> = {}): ObjectiveRule => ({ spec, ...more });
 
@@ -185,7 +187,7 @@ function objectives(r: UnitRecorder): void {
   s = newObjState();
   r.eq("objective: reaching the end zone on the road is done", tickObjective(rl, s, SAMPLE, DT, true), "done");
 
-  rl = rule({ type: "speedBelowAt", kmh: 55 }, { by: "hairpinIn" });
+  rl = rule({ type: "speedBelowAt", kmh: 80 }, { by: "hairpinIn" });
   s = newObjState();
   r.eq(
     "objective: speedBelowAt is decided at the zone only",
@@ -203,7 +205,7 @@ function objectives(r: UnitRecorder): void {
   rl = rule({ type: "driftSeconds", seconds: 1.5 }, { by: "sweeperOut" });
   s = newObjState();
   for (let i = 0; i < 60; i++) tickObjective(rl, s, { ...SAMPLE, drifting: true }, DT, false); // 1 s
-  tickObjective(rl, s, SAMPLE, DT, false); // the slide ends: the run restarts
+  for (let i = 0; i < 15; i++) tickObjective(rl, s, SAMPLE, DT, false); // the slide ends (0.25 s, past the grace): the run restarts
   for (let i = 0; i < 60; i++) res = tickObjective(rl, s, { ...SAMPLE, drifting: true }, DT, false);
   r.eq("objective: two short slides do not add up", res, "pending");
   for (let i = 0; i < 40; i++) res = tickObjective(rl, s, { ...SAMPLE, drifting: true }, DT, false);
@@ -287,8 +289,8 @@ function objectives(r: UnitRecorder): void {
 
   // retry / pass-anyway decisions
   const rr = rule(
-    { type: "speedBelowAt", kmh: 55 },
-    { by: "hairpinIn", retry: { zone: "brakeBoard", back: 80, speedKmh: 95, max: 2 } },
+    { type: "speedBelowAt", kmh: 80 },
+    { by: "hairpinIn", retry: { zone: "brakeBoard", back: 60, speedKmh: 130, max: 2 } },
   );
   r.eq("retry: the first failure retries", failureOutcome(rr, 1), "retry");
   r.eq("retry: the failure that reaches max passes anyway", failureOutcome(rr, 2), "passAnyway");

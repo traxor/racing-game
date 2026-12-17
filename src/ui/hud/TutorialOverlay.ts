@@ -9,7 +9,14 @@ import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { TouchControls } from "../../input/TouchControls";
 import { CHAPTER_TITLES, TUTORIAL_STEPS, TUTORIAL_TUNING } from "../../tutorial/script";
 import type { HudSpot, TutorialStep } from "../../tutorial/script";
-import { cardFor, hintText, noticeText, objectiveText, stripPrompt } from "../../tutorial/tutorialText";
+import {
+  cardFor,
+  doneObjectiveText,
+  hintText,
+  noticeText,
+  objectiveText,
+  stripPrompt,
+} from "../../tutorial/tutorialText";
 import type { PromptItem, StripPart, TutorialCard } from "../../tutorial/tutorialText";
 import type { Action } from "../../input/bindings";
 import type { TutorialView } from "../../tutorial/types";
@@ -90,6 +97,7 @@ export class TutorialOverlay {
   private readonly footerEl: HTMLDivElement;
   private readonly objEl: HTMLDivElement;
   private readonly objText: HTMLSpanElement;
+  private readonly objBar: HTMLDivElement;
   private readonly objPrompt: HTMLSpanElement;
   private readonly hintEl: HTMLDivElement;
   private readonly noticeEl: HTMLDivElement;
@@ -115,8 +123,8 @@ export class TutorialOverlay {
   private objRemind = false;
   private objDone = false;
   private objOn = false;
-  private lastObjText = "";
-  private lastObjStep = "";
+  private objBarQ = -2;
+  private objTone: "normal" | "good" | "warn" = "normal";
   private hintKey = "";
   private hintOpacity = -1;
   private noticeKey = "";
@@ -195,7 +203,9 @@ export class TutorialOverlay {
     this.objEl = el("div", "tut-objective");
     this.objText = el("span", "tut-obj-text");
     this.objPrompt = el("span", "tut-obj-prompt");
-    this.objEl.append(el("span", "tut-obj-tick", "✓"), this.objText, this.objPrompt);
+    this.objBar = el("div", "tut-obj-bar");
+    this.objBar.hidden = true;
+    this.objEl.append(el("span", "tut-obj-tick", "✓"), this.objText, this.objPrompt, this.objBar);
     this.hintEl = el("div", "tut-hint");
     this.noticeEl = el("div", "tut-notice");
     this.fadeEl = el("div", "tut-fade");
@@ -484,22 +494,27 @@ export class TutorialOverlay {
     let text = "";
     let done = false;
     let on = false;
+    let frac = -1;
+    let tone: "normal" | "good" | "warn" = "normal";
     let parts: StripPart[] | null = null;
     let pkey = "";
     if (live && step && view.objective && step.objective && (view.phase === "active" || view.phase === "easingIn")) {
       text = objectiveText(step, view.objective, view.playground);
       done = view.objective.done;
+      frac = view.objective.fraction;
+      tone = view.objective.tone;
       on = text !== "";
       if (on) {
-        this.lastObjText = text;
-        this.lastObjStep = step.id;
         pkey = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}|${view.reminder ? 1 : 0}`;
         if (pkey !== this.objPromptKey) parts = stripPrompt(step, ctx.device, ctx.padStyle, ctx.touch, view.reminder);
       }
     } else if (view.notice?.kind === "done" && view.notice.age < 1.2) {
       // the step already moved on: keep the strip up with its tick for a moment
-      text = this.lastObjStep === view.notice.stepId ? this.lastObjText : noticeText(view.notice);
+      const ns = view.notice.step;
+      text = ns?.objective ? doneObjectiveText(ns, view.playground) : noticeText(view.notice);
       done = true;
+      frac = 1;
+      tone = "good";
       on = text !== "";
     }
     if (on !== this.objOn) {
@@ -523,6 +538,17 @@ export class TutorialOverlay {
     if (text !== this.objKey) {
       this.objKey = text;
       this.objText.textContent = text;
+    }
+    const q = frac < 0 ? -1 : Math.round(frac * 100);
+    if (q !== this.objBarQ) {
+      this.objBarQ = q;
+      this.objBar.hidden = q < 0;
+      if (q >= 0) this.objBar.style.transform = `scaleX(${q / 100})`;
+    }
+    if (tone !== this.objTone) {
+      this.objTone = tone;
+      this.objEl.classList.toggle("tut-warn", tone === "warn");
+      this.objEl.classList.toggle("tut-good", tone === "good");
     }
     if (done !== this.objDone) {
       this.objDone = done;

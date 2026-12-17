@@ -20,10 +20,15 @@ export type TutorialPhase =
   | "finished";
 
 export interface TutorialObjectiveView {
-  /** Current value toward the target (km/h, seconds, hits...). For "fail if exceeded" objectives (stayOnRoad) this is
-   *  the seconds used so far and `target` the allowance. */
+  /** Current value toward the target (km/h, seconds, hits, metres through the way for stayOnRoad / reach). */
   progress: number;
   target: number;
+  /** 0..1 for the strip's bar; -1 = no bar. */
+  fraction: number;
+  /** normal, good (a measure that is already enough, e.g. slow enough), warn (e.g. off the road). */
+  tone: "normal" | "good" | "warn";
+  /** stayOnRoad: seconds of the off-road allowance left (0 for the others). */
+  aux: number;
   done: boolean;
   /** Seconds since the step started (for timeouts). */
   elapsed: number;
@@ -35,6 +40,8 @@ export interface TutorialNotice {
   stepId: string;
   /** Seconds since the notice started. */
   age: number;
+  /** The step the notice is about (the overlay words a finished objective's strip from it); null when unknown. */
+  step: TutorialStep | null;
 }
 
 export interface TutorialView {

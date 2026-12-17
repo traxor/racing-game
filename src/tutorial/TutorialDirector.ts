@@ -27,7 +27,7 @@ import type { RookiePose } from "./rookieDriver";
 import { nextPlaygroundItem } from "./playground";
 import { PLAYGROUND_STEP_ID, TUTORIAL_STEPS, TUTORIAL_TUNING, buttonOfItem, stepCheckpoint } from "./script";
 import type { StepCheckpoint } from "./script";
-import type { TutorialStep, TutorialZoneId } from "./script";
+import type { ObjectiveRule, TutorialStep, TutorialZoneId } from "./script";
 import type { TutorialControl, TutorialNotice, TutorialObjectiveView, TutorialPhase, TutorialView } from "./types";
 import { zoneReached } from "./zones";
 
@@ -222,6 +222,8 @@ export class TutorialDirector implements TutorialControl {
     towing: false,
     anchored: false,
     lockLost: false,
+    way: 0,
+    wayTotal: 0,
   };
   private readonly completed: string[] = [];
   private hintId = "";
@@ -278,9 +280,17 @@ export class TutorialDirector implements TutorialControl {
   private readonly trail = new Trail();
   private readonly driver = new RookieDriver();
   private readonly tmpPt = { x: 0, z: 0 };
-  private readonly objView: TutorialObjectiveView = { progress: 0, target: 1, done: false, elapsed: 0 };
+  private readonly objView: TutorialObjectiveView = {
+    progress: 0,
+    target: 1,
+    fraction: -1,
+    tone: "normal",
+    aux: 0,
+    done: false,
+    elapsed: 0,
+  };
   private readonly hintView = { stepId: "", age: 0 };
-  private readonly noticeView: TutorialNotice = { kind: "done", stepId: "", age: 0 };
+  private readonly noticeView: TutorialNotice = { kind: "done", stepId: "", age: 0, step: null };
 
   constructor(
     private readonly host: TutorialHost,
@@ -677,6 +687,12 @@ export class TutorialDirector implements TutorialControl {
     this.deferred = null;
     this.deferredNoCount = false;
     this.objActive = true;
+    const step = this.steps[this.idx];
+    if (step?.objective) {
+      this.fillWay(this.osample, step, step.objective, this.sample.s);
+      this.obj.wayTotal = this.osample.wayTotal;
+      this.obj.way = this.osample.way;
+    }
     this.rookieHoldFront = this.steps[this.idx]?.rookieHoldFront === true;
   }
 
@@ -875,6 +891,18 @@ export class TutorialDirector implements TutorialControl {
     if (step.rookieFire && !step.freezeOn) this.fireRookie(step);
   }
 
+  /** The way of the objective strip: metres driven from the step's start zone toward the rule's `by` zone (0 / 0 without both). */
+  private fillWay(o: ObjSample, step: TutorialStep, rule: ObjectiveRule, s: number): void {
+    if (step.at !== null && rule.by !== undefined) {
+      const from = this.zone(step.at);
+      o.wayTotal = Math.max(0, this.zone(rule.by) - from);
+      o.way = Math.min(Math.max(0, s - from), o.wayTotal);
+    } else {
+      o.way = 0;
+      o.wayTotal = 0;
+    }
+  }
+
   private stepObjective(dt: number, p: PlayerSample): void {
     const step = this.steps[this.idx]!;
     const rule = step.objective;
@@ -890,6 +918,7 @@ export class TutorialDirector implements TutorialControl {
     o.towing = p.towing;
     o.anchored = p.anchored;
     o.lockLost = p.lockLost;
+    this.fillWay(o, step, rule, p.s);
     const atBy = rule.by !== undefined && zoneReached(p.s, this.zone(rule.by));
     if (this.gated) {
       // the item's use starts the clock: a fall of its charges
@@ -1102,10 +1131,13 @@ export class TutorialDirector implements TutorialControl {
     }
     const rule = step?.objective;
     if (rule && this.objActive && (this.phase === "active" || this.phase === "easingIn")) {
-      const pr = objectiveProgress(rule.spec, this.obj, this.sample.speedKmh);
+      const pr = objectiveProgress(rule.spec, this.obj, this.sample.speedKmh, this.osample.rookieOily);
       const ov = this.objView;
       ov.progress = pr.progress;
       ov.target = pr.target;
+      ov.fraction = pr.fraction;
+      ov.tone = pr.tone;
+      ov.aux = pr.aux;
       ov.done = false;
       ov.elapsed = this.obj.elapsed;
       v.objective = ov;
@@ -1119,6 +1151,7 @@ export class TutorialDirector implements TutorialControl {
       const n = this.noticeView;
       n.kind = this.noticeKind;
       n.stepId = this.noticeStep;
+      n.step = this.steps.find((s) => s.id === this.noticeStep) ?? null;
       n.age = this.noticeAge;
       v.notice = n;
     } else v.notice = null;

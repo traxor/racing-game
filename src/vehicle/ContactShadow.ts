@@ -83,6 +83,7 @@ export class ContactShadow {
   private readonly right = new Vector3();
   private readonly fwd = new Vector3();
   private disposed = false;
+  private suppressed = false;
   private readonly spec: CarSpec;
 
   constructor(scene: Scene, name: string, spec: CarSpec) {
@@ -124,9 +125,15 @@ export class ContactShadow {
     return this.mesh;
   }
 
+  /** A hidden car (far parked cars): the blob draws nothing and `update` does no work until shown again. */
+  setSuppressed(on: boolean): void {
+    this.suppressed = on;
+    if (on) this.mesh.setEnabled(false);
+  }
+
   /** Once per frame, after the car's cached pose is current. */
   update(car: ContactShadowCar): void {
-    if (this.disposed) return;
+    if (this.disposed || this.suppressed) return;
     const s = this.spec.visual.contactShadow;
     // ground below the car: mean of the grounded wheel contacts, else the last known ground
     let n = 0;
