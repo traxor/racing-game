@@ -38,6 +38,8 @@ export interface PlayOpts {
   pitch?: number;
   /** Seconds from now. */
   delay?: number;
+  /** One-shots with a position: the distance lowpass in Hz, instead of the cue's own air absorption. */
+  cutoff?: number;
 }
 
 export interface LoopHandle {
@@ -340,7 +342,7 @@ export class SfxPlayer {
     if (!this.admit(id, def, loud, start)) return;
     const nodes = this.build(def, buffer, opts.position, false);
     nodes.gain.gain.value = gain * def.gain;
-    if (spatial) nodes.filter.frequency.value = distanceCutoff(dist, def.air);
+    if (spatial) nodes.filter.frequency.value = opts.cutoff ?? distanceCutoff(dist, def.air);
     nodes.src.playbackRate.value = rate;
     const base = this.info(id, def, gain, start, start + dur + 0.05, dist);
     const voice: Voice = {
@@ -369,7 +371,7 @@ export class SfxPlayer {
 
   // ------------------------------------------------------------ loops
 
-  loop(id: SfxCueId, opts: Omit<PlayOpts, "delay" | "pitch"> & { rate?: number } = {}): LoopHandle {
+  loop(id: SfxCueId, opts: Omit<PlayOpts, "delay" | "pitch" | "cutoff"> & { rate?: number } = {}): LoopHandle {
     if (this.disposed || !this.system.running) return INERT;
     const def = CUES[id];
     const ctx = this.system.context;

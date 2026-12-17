@@ -517,6 +517,36 @@ What a bot does when something is in its way and will not move. Measured numbers
   `docs/bot-baseline-v32.json`; `pack --seeds 4,5,6` adds grid seeds: pack sums differ by ~10% between seed sets, compare at
   least 72 races).
 
+## Jams (v0.42)
+
+A pack that met a Barrier or a parked car could stand for 10 s: the bots that had stopped went on as if on a starting grid.
+Measured on 144 pack races (seven maps, 8 bots): total time in jams 275 s -> 131 s, jams of 5 s or more 19 -> 8.
+
+- **A stopped car keeps planning.** The corridor was off below `corridor.minSpeedMs` (3 m/s); it now is only for a car that has not
+  raced since the start or its last respawn (`Tactics.hasRaced`), so a car that stopped mid-race sees the free road beside it.
+- **No grid wait in a race.** Too close behind something that stands, a car that has raced backs off after
+  `recovery.boxedInRacedSeconds` (0.3 s; a grid slot still `boxedInSeconds`, 1.6 s).
+- **The head of the jam plans its way out.** A moving car within `escapeCarsM` still means the fixed reverse, except for the car with its
+  nose against something that will not move (`Tactics.nosedIn`): it alone can open the road. Barriers are in the escape planner now
+  (they are on no hazard grid: it planned ways out through them).
+- **The fixed reverse stops turning** at `recovery.reverseSwingRad` (20 degrees); it left cars 45 degrees across the only gap.
+- Tried and dropped: a least reverse of 1.5 m for the head, nudging the car behind it (no gain over the pack races).
+- **Check:** `ai: a barrier drops in front of a column`.
+
+### Debugging a sim race: the race trace
+
+`src/debug/raceTrace.ts` says why each bot is slow: every speed limit in force (`behind`, `shut`, `squeeze`, `crawl`, `standing-start`,
+`emergency`, `item`) with the car or hazard it follows, the recovery leg (planned or fixed) and what started it, offsets, pedals. It
+reads the session between ticks (`BotDriver.explain`) and changes nothing; real races never build one. A pack check prints the
+longest jam of 4 s or more with it. By hand:
+
+```bash
+node scripts/run-ts.mjs scripts/probes/aiRaceTrace.ts canal-quarter 4
+```
+
+`--window 46-62 --cars 1,3 --every 0.5` gives the rows of chosen cars over any stretch, `--events` adds state changes, hits, wrecks and resets,
+`--summary` with a list of seeds (`1,2,3`) only the jams and the car-seconds by reason.
+
 ## Known limits
 
 - v32, blocked roads: a car parked across the lane is still touched at 4 of 23 measured spots; a container landing 10 m ahead

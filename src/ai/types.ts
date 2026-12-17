@@ -65,6 +65,39 @@ export interface BotDebug {
   gripScale: number;
 }
 
+/** One speed limit the traffic tactics hold a bot to (m/s) and where it comes from. */
+export interface BotHold {
+  /** standing-start | emergency | behind | shut | squeeze | crawl | item */
+  by: string;
+  capMs: number;
+}
+
+/** Why a bot does what it does this tick: built on demand for the sim's race trace (debug/raceTrace), never during a race. */
+export interface BotWhy {
+  /** The tactics' or the recovery's state, as BotDebug.state. */
+  state: string;
+  /** Every finite speed limit, the lowest (the one in force) first. */
+  holds: BotHold[];
+  /** What the "behind" limit follows: a car index, "hazard" (a barrier, ...) or null; and the bumper gap to it (m). */
+  lead: number | "hazard" | null;
+  leadGapM: number;
+  /** Offset from the racing line the bot steers now, and the one it is moving to (m, + = right). */
+  offsetM: number;
+  targetM: number;
+  /** The corridor drives the lateral target / found no way through. */
+  corridor: boolean;
+  shut: boolean;
+  /** Out of the racing state: the leg ("rev" / "fwd"), whether the escape is planned, and what started the last unstuck. */
+  leg: string | null;
+  planned: boolean;
+  stuckBy: string;
+  /** Speed the profile wants (m/s) and the pedals / steer sent. */
+  wantMs: number;
+  throttle: number;
+  brake: number;
+  steer: number;
+}
+
 /** What a bot may know about its own race state: the same things the HUD shows a human driver. Scratch, owned by the caller. */
 export interface BotRaceView {
   /** The race is on (after GO, before this car's finish). */

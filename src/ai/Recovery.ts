@@ -58,6 +58,18 @@ export function uTurnFits(spec: CarSpec, roadWidth: number): boolean {
   return roadWidth >= uTurnWidth(spec, maxSteer) + TUNING.ai.recovery.turnWidthSlack;
 }
 
+/**
+ * Pure: which way a U-turn steers (+1 right) at heading error `hErr` (track minus car, rad) and `lateral` m right of the centre.
+ * Facing nearly straight back both ways round are about as long, so it turns toward the road centre, where the room is (the short
+ * way could point at the wall beside the car, and the nose then scrapes along it); else the short way.
+ */
+export function uTurnSide(hErr: number, lateral: number): number {
+  const C = TUNING.ai.recovery;
+  if (Math.abs(hErr) > (C.uTurnCentreDeg * Math.PI) / 180 && Math.abs(lateral) > C.uTurnCentreM)
+    return lateral > 0 ? 1 : -1;
+  return hErr >= 0 ? 1 : -1;
+}
+
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x);
 
 function wrapAngle(a: number): number {
@@ -98,6 +110,8 @@ export interface RecoverySense {
   missedBehind: number;
   /** Steer sign (+1 right) that turns the car toward the track direction by the short way. */
   turnDir: number;
+  /** The steer sign for a U-turn: the short way, or toward the road centre when the car faces nearly straight back (uTurnSide). */
+  uTurnDir: number;
   /** The road is wide enough for a U-turn (or the car is off the road). */
   uTurnFits: boolean;
   /** The car's front / rear is at the road edge. */
@@ -109,6 +123,8 @@ export interface RecoverySense {
   trafficBusy: boolean;
   /** Held at a standstill right behind a stopped car (too close to turn round it): 0 = no, else the side to pass on (+1 right). */
   boxedIn: number;
+  /** The car has raced since the start or the last respawn (stopped again = a jam, not a grid slot). */
+  raced: boolean;
   /** v32: the planned escape drives the unstuck legs (Recovery sets it); false = the old fixed reverse for `reverseSeconds`. */
   escapePlanned: boolean;
   /** The planned escape says the reverse leg is done (a way out is clear, or no more room) / the way out is driven. */
@@ -140,12 +156,14 @@ export function newSense(): RecoverySense {
     lineErr: 0,
     missedBehind: NO_MISSED_GATE,
     turnDir: 1,
+    uTurnDir: 1,
     uTurnFits: true,
     frontEdge: false,
     rearEdge: false,
     wantSteer: 0,
     trafficBusy: false,
     boxedIn: 0,
+    raced: false,
     escapePlanned: false,
     escapeRevDone: false,
     escapeFwdDone: false,
@@ -178,6 +196,8 @@ export class RecoveryMachine {
     water: 0,
   };
   resets = 0;
+  /** What started the last unstuck (the sim's race trace). */
+  stuckBy = "";
   /** Resets pressed because the planned escape found the car boxed in (a subset of `resets`; tests and tuning). */
   giveUps = 0;
   /** Ticks spent in any state but racing. */
@@ -368,14 +388,18 @@ export class RecoveryMachine {
 
     // stuck detection (only while driving normally or rejoining)
     let stuck = false;
+    const note = (by: string): void => {
+      stuck = true;
+      this.stuckBy = by;
+    };
     if (this.state === "racing" || this.state === "rejoin") {
       if (this.cooldown <= 0) {
         this.stuckT = s.speedKmh < C.stuckKmh && s.throttleCmd > C.stuckThrottle ? this.stuckT + dt : 0;
-        if (this.stuckT >= C.stuckSeconds) stuck = true;
+        if (this.stuckT >= C.stuckSeconds) note("no-motion");
         // a crane's container lies in the lane ahead and the other lane is open: back out to the fork, no waiting for the box to move
         this.rerouteT = s.rerouteWanted ? this.rerouteT + dt : 0;
         if (this.rerouteT >= C.rerouteStopS) {
-          stuck = true;
+          note("reroute");
           s.rerouting = true;
         }
         // not throttling although the profile wants to go: held by traffic (a dummy or stopped car in the lane)
@@ -392,14 +416,15 @@ export class RecoveryMachine {
         } else this.idleT = 0;
         // ... or held right behind a car that has stayed stopped (a grid slot behind a parked car): back off at once
         this.boxedT = s.boxedIn !== 0 && this.idleT > 0 ? this.boxedT + dt : 0;
-        if (this.idleT >= C.idleSeconds || this.boxedT >= C.boxedInSeconds) stuck = true;
+        if (this.boxedT >= (s.raced ? C.boxedInRacedSeconds : C.boxedInSeconds)) note("boxed-in");
+        else if (this.idleT >= C.idleSeconds) note("idle");
         // crawl watchdog: held in one spot for crawlSeconds without ever picking up speed is a wedge, whatever the throttle does and
         // however the cars queued behind shove it about (micro-creeps below idleBumpM / above stuckKmh reset the other counters)
         if (!(this.crawlX === this.crawlX) || Math.hypot(s.x - this.crawlX, s.z - this.crawlZ) > C.crawlM || s.speedKmh > C.crawlMaxKmh || s.intentMs <= C.idleIntentMs) {
           this.crawlX = s.x;
           this.crawlZ = s.z;
           this.crawlT = 0;
-        } else if ((this.crawlT += dt) >= C.crawlSeconds) stuck = true;
+        } else if ((this.crawlT += dt) >= C.crawlSeconds) note("crawl");
         if (!(this.anchorX === this.anchorX) || Math.hypot(s.x - this.anchorX, s.z - this.anchorZ) > C.noProgressM) {
           this.anchorX = s.x;
           this.anchorZ = s.z;
@@ -412,7 +437,7 @@ export class RecoveryMachine {
           this.anchorMaxKmh = Math.max(this.anchorMaxKmh, s.speedKmh);
           if (this.anchorT >= C.noProgressSeconds) {
             // pushing on something is slow all the time; a car crawling off a crowded grid speeds up
-            if (this.anchorThr / this.anchorT > C.stuckThrottle && this.anchorMaxKmh < C.noProgressMaxKmh) stuck = true;
+            if (this.anchorThr / this.anchorT > C.stuckThrottle && this.anchorMaxKmh < C.noProgressMaxKmh) note("no-progress");
             this.anchorX = s.x;
             this.anchorZ = s.z;
             this.anchorT = 0;
@@ -492,8 +517,8 @@ export class RecoveryMachine {
     // (the race's flag also rises while reversing along the track: only a car turned away from it needs to turn round)
     if ((onRoad && s.wrongWayFlag && s.headingErr > (C.wrongWayExitDeg * Math.PI) / 180) || this.wrongT >= 0.3) {
       this.enter("wrongWay");
-      this.turnSign = s.turnDir;
       this.uTurn = s.uTurnFits;
+      this.turnSign = this.uTurn ? s.uTurnDir : s.turnDir;
       this.phase = s.fwd > 8 ? "brake" : "fwd";
       return this.state;
     }
@@ -617,6 +642,9 @@ export class Recovery {
   rearGapM = Infinity;
   /** v32: distance to the nearest other car (m, centre to centre; set by the driver). */
   carNearM = Infinity;
+  /** Something that will not move is right in front of the nose, and the car has raced (set by the driver: Tactics). */
+  nosedIn = false;
+  raced = false;
   private planOk = true;
   /** The breadcrumb trail, blocker memory and planner of the escape. */
   readonly escape = new EscapePlanner();
@@ -663,6 +691,11 @@ export class Recovery {
     this.escLastSide = 2;
     this.clockS = 0;
     this.sense.escapeRevDone = this.sense.escapeFwdDone = false;
+  }
+
+  /** The unstuck in progress follows a planned way out (else the fixed reverse). */
+  get escapePlanned(): boolean {
+    return this.planOk;
   }
 
   /** The state to show (the machine's). */
@@ -744,11 +777,14 @@ export class Recovery {
     s.wantSteer = lastSteer;
     s.trafficBusy = trafficBusy;
     s.boxedIn = boxedIn;
+    s.raced = this.raced;
     s.x = px;
     s.z = pz;
     s.turnDir = hErr >= 0 ? 1 : -1;
-    // the planned escape reverses and turns in free space; with cars about (a jam: each backs into the next) the plain reverse leg of old is kept
-    if (this.machine.state !== "unstuck") this.planOk = this.carNearM >= C.escapeCarsM;
+    s.uTurnDir = uTurnSide(hErr, nr.lateral);
+    // the planned escape reverses and turns in free space; with moving cars about (a jam: each backs into the next) the plain reverse
+    // leg of old is kept, except for the car at the head of the jam: nose against the obstacle, it alone can open the road
+    if (this.machine.state !== "unstuck") this.planOk = this.carNearM >= C.escapeCarsM || this.nosedIn;
     s.escapePlanned = this.planOk;
     this.clockS += dt;
     // breadcrumbs: where the bot drove while racing (the way back is known to be drivable)
@@ -804,7 +840,11 @@ export class Recovery {
         return true;
       case "unstuck":
         if (s.escapePlanned || s.rerouting) this.escapeStep(car, track, nr.index, out);
-        else this.reverse(out, car.forwardSpeed, this.machine.turnSign, C.reverseMaxKmh / 3.6);
+        else {
+          let u = this.machine.turnSign;
+          if (u * hErr > 0 && s.headingErr > C.reverseSwingRad) u = 0; // turned far enough: a car across the road shuts it for the pack
+          this.reverse(out, car.forwardSpeed, u, C.reverseMaxKmh / 3.6);
+        }
         return true;
       case "wrongWay":
         this.turnPedals(out, car.forwardSpeed);

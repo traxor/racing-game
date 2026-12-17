@@ -642,6 +642,39 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     });
   });
 
+  // The booster: a Seeker fired from 150 m at a car driving away at top speed catches it (at a constant 85 m/s it ran out of life).
+  await run("weapons:seekerCatchesFastCar", async (r) => {
+    await withScene(ctx, 2, ({ d, place, session }) => {
+      const v = TUNING.car.maxSpeedKmh / 3.6;
+      place(0, 0, 0, "fwd", v);
+      place(1, 150, 0, "fwd", v);
+      d.giveItemTo(0, "missile");
+      d.setRacerInput(0, { throttle: 1 });
+      d.setRacerInput(1, { throttle: 1 });
+      d.pressUseItem(0, "primary");
+      d.advance(2 * DT);
+      const m = session.liveMissiles()[0];
+      r.equal("the missile has the target", m?.targetCar === session.racers[1], true);
+      let hitAt = -1;
+      let flown = 0;
+      let last = m ? m.position.clone() : null;
+      let peak = 0;
+      for (let t = 0; t < TUNING.missile.lifetime && hitAt < 0; t += DT) {
+        d.advance(DT);
+        if (m && last && !m.done) {
+          const step = Math.hypot(m.position.x - last.x, m.position.y - last.y, m.position.z - last.z);
+          flown += step;
+          peak = Math.max(peak, step / DT);
+          last = m.position.clone();
+        }
+        if (hits(d, 1) > 0) hitAt = t;
+      }
+      r.range("it catches the car (s)", hitAt, 1.5, 3.2);
+      r.range("the booster took it well past its launch speed (m/s)", peak, 120, TUNING.missile.boost.maxSpeed + 0.5);
+      r.range("inside its range (m)", flown, 200, TUNING.missile.rangeM);
+    });
+  });
+
   // The gatling: hold Primary at a car in the cone; each hit costs 0.9 HP and each round one charge. Nothing else is hit.
   await run("weapons:gatlingHitsAhead", async (r) => {
     await withScene(ctx, 2, ({ d, place, session }) => {

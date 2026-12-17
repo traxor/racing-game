@@ -207,14 +207,14 @@ export class Debris {
       if (sh.live) continue;
       sh.live = true;
       sh.age = 0;
-      sh.maxR = SHELL_RADIUS * (0.35 + 0.65 * Math.min(scale, 1.6));
+      sh.maxR = SHELL_RADIUS * (0.35 + 0.65 * Math.min(scale, 2.6));
       sh.mesh.position.copyFrom(at);
       sh.mesh.isVisible = true;
       break;
     }
     const n = pieceCount(scale, this.quality);
-    const sizeK = 0.45 + 0.55 * Math.min(scale, 1.4);
-    const speedK = 0.6 + 0.4 * Math.min(scale, 1.3);
+    const sizeK = 0.45 + 0.55 * Math.min(scale, 2);
+    const speedK = 0.6 + 0.4 * Math.min(scale, 2);
     const dir = this.dir;
     const rq = this.rq;
     for (let i = 0; i < n; i++) {

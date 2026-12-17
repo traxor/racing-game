@@ -47,6 +47,7 @@ import {
   streakLength,
 } from "./gunFxMath";
 import type { Vec3 } from "./gunFxMath";
+import { BLAST_SPRITE_S, blastSpriteAlpha } from "./blastFlash";
 
 const TRACERS = 64;
 const SPARKS = 320;
@@ -57,6 +58,8 @@ const WISPS = 96;
 /** Sprites one muzzle pulse draws at most: halo, core, tongue and up to four jets. */
 const PULSE_SPRITES = 8;
 const MAX_GUNS = 16;
+/** Explosion flashes alive at once (a Hornet salvo is 6). */
+const BLASTS = 12;
 const TRACER_LEN = 5; // m of the streak behind its head
 const TRACER_WIDTH = 0.07;
 const FLASH_LIFE = 0.05;
@@ -232,6 +235,7 @@ export class GunFx {
   private readonly flashes = new Ring(FLASHES);
   private readonly dust = new Ring(DUST);
   private readonly wisps = new Ring(WISPS);
+  private readonly blasts = new Ring(BLASTS);
   private readonly pulses: MuzzlePulse[] = [];
   private nextPulse = 0;
   private readonly heat = new Float32Array(MAX_GUNS);
@@ -255,7 +259,7 @@ export class GunFx {
     this.addPool = new BillboardPool(
       scene,
       "gunFxAdd",
-      TRACERS + SPARKS + FLASHES + MUZZLE_PULSES * PULSE_SPRITES,
+      TRACERS + SPARKS + FLASHES + BLASTS * 2 + MUZZLE_PULSES * PULSE_SPRITES,
       add,
     );
     this.alphaPool = new BillboardPool(scene, "gunFxAlpha", DUST + CHIPS + WISPS, alpha);
@@ -288,6 +292,17 @@ export class GunFx {
     p.car = car;
     p.age = 0;
     rollPulse(this.rndFn, p.shape);
+  }
+
+  /** An explosion's flash: a white-hot core in a wide halo (HDR, so it blooms like the muzzle flash). `scale` 1 = the Seeker's. */
+  blast(at: Vector3, scale: number): void {
+    const b = this.blasts.spawn();
+    const s = Math.min(2.6, Math.max(0.3, scale));
+    b.x = at.x;
+    b.y = at.y + 0.8 + 0.8 * s;
+    b.z = at.z;
+    b.size = s;
+    b.life = BLAST_SPRITE_S * (0.8 + 0.2 * s);
   }
 
   /** A tracer from `from` to `to` (a streak that flies the path at tracerSpeed). */
@@ -471,6 +486,14 @@ export class GunFx {
       if (f.age >= f.life) continue;
       const k = f.age / f.life;
       ap.push(f.x, f.y, f.z, f.size * (1 + 0.6 * k), 0, 0, 0, SHAPE_GLOW, f.vx, f.vy, f.vz, flashAlpha(k));
+    }
+    for (const b of this.blasts.items) {
+      if (b.age >= b.life) continue;
+      const k = b.age / b.life;
+      const a = blastSpriteAlpha(k);
+      ap.push(b.x, b.y, b.z, 13 * b.size * (1 - 0.2 * k), 0, 0, 0, SHAPE_HALO, 1.9, 1.35, 0.75, a * 0.6);
+      ap.push(b.x, b.y, b.z, 5 * b.size * (1 + 0.3 * k), 0, 0, 0, SHAPE_HALO, 7, 6, 4.4, a * a);
+      b.age += dt; // drawn before it ages: a blast shows at any frame rate
     }
     this.drawPulses(ap, dt);
     ap.end();
@@ -670,6 +693,7 @@ export class GunFx {
     this.dust.clear();
     this.chips.clear();
     this.wisps.clear();
+    this.blasts.clear();
     for (const p of this.pulses) p.car = null;
   }
 }

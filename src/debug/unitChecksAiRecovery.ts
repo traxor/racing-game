@@ -2,12 +2,22 @@
 // inputs. Pure logic (no physics).
 import { HazardGrid, hazardGrid, obstacleRadius, segmentDistance } from "../ai/Hazards";
 import { maxSteerAngle } from "../ai/Controller";
-import { RecoveryMachine, newSense, turningRadius, uTurnFits, uTurnWidth, NO_MISSED_GATE } from "../ai/Recovery";
+import {
+  RecoveryMachine,
+  newSense,
+  turningRadius,
+  uTurnFits,
+  uTurnSide,
+  uTurnWidth,
+  NO_MISSED_GATE,
+} from "../ai/Recovery";
 import type { RecoverySense } from "../ai/Recovery";
+import type { BotWhy } from "../ai/types";
 import { TUNING } from "../config/tuning";
 import type { SolidObstacle, TrackLayout } from "../track/TrackLayout";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import { JamTracker } from "./jamTracker";
+import { reasonOf, tallyLines } from "./raceTrace";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -254,6 +264,14 @@ function machineChecks(r: UnitRecorder): void {
   run(m, { ...back, uTurnFits: true }, 0.5);
   r.eq("wrong way on a wide road: a U-turn", m.uTurn, true);
   r.eq(
+    "U-turn facing back beside the left wall: toward the centre, not the short way into the wall",
+    uTurnSide(2.84, -10),
+    -1,
+  );
+  r.eq("... beside the right wall", uTurnSide(-2.84, 10), 1);
+  r.eq("... in the middle of the road: the short way", [uTurnSide(2.84, -1), uTurnSide(-2.84, 1)], [1, -1]);
+  r.eq("... across the road: the short way", [uTurnSide(2, -10), uTurnSide(-2, 10)], [1, -1]);
+  r.eq(
     "a U-turn's forward leg is not cut short by the road edge",
     (run(m, { ...back, uTurnFits: true, frontEdge: true, speedKmh: 12 }, 3), m.phase),
     "fwd",
@@ -338,6 +356,12 @@ function machineChecks(r: UnitRecorder): void {
   r.eq("crawl: not yet after one second", backs(creep, 1), 0);
   r.eq("crawl: above crawlMaxKmh it is driving", backs({ ...creep, speedKmh: C.crawlMaxKmh + 10 }, C.crawlSeconds + 2), 0);
 
+  // boxed in right behind something: a car that has raced is in a jam and backs off at once, one on a grid slot waits a moment
+  const boxed = { ...idle, boxedIn: 1 };
+  r.eq("boxed in after racing: backs out at once", backs({ ...boxed, raced: true }, C.boxedInRacedSeconds + 0.1), 1);
+  r.eq("boxed in on a standing start: not yet", backs({ ...boxed, raced: false }, C.boxedInRacedSeconds + 0.1), 0);
+  r.eq("boxed in on a standing start: after boxedInSeconds", backs({ ...boxed, raced: false }, C.boxedInSeconds + 0.1), 1);
+
   // priorities: wrecked beats everything, flipped beats stuck
   m = new RecoveryMachine();
   r.eq(
@@ -417,9 +441,23 @@ function giveUpChecks(r: UnitRecorder): void {
   r.eq("back to racing in between: the give-up timer starts over", back.resets, 0);
 }
 
+/** The race trace's words: what holds a slow car, and the tally over a jam (debug/raceTrace.ts). */
+function raceTraceChecks(r: UnitRecorder): void {
+  const why: BotWhy = {
+    state: "overtake L", holds: [], lead: null, leadGapM: Infinity, offsetM: 0, targetM: 0, corridor: false, shut: false,
+    leg: null, planned: false, stuckBy: "", wantMs: 40, throttle: 0, brake: 0, steer: 0,
+  };
+  r.eq("trace: no limit, rolling", reasonOf(why, 4), "overtake: free, rolling");
+  r.eq("trace: the lowest limit is the reason", reasonOf({ ...why, holds: [{ by: "behind", capMs: 0 }, { by: "crawl", capMs: 1.5 }] }, 0.2), "overtake: behind, standing");
+  r.eq("trace: a limit the car is nowhere near holds nothing", reasonOf({ ...why, holds: [{ by: "behind", capMs: 12 }] }, 4), "overtake: free, rolling");
+  r.eq("trace: an unstuck leg", reasonOf({ ...why, state: "unstuck", leg: "rev", planned: true }, -3), "unstuck rev planned");
+  r.eq("trace: the tally, longest first", tallyLines(new Map([["a", 1], ["b", 2.5], ["c", 1]]), 2), ["2.5 s b", "1.0 s a"]);
+}
+
 export function aiRecoverySuites(): UnitSuite[] {
   return [
     { name: "unit: pack jam metric", run: jamChecks },
+    { name: "unit: race trace", run: raceTraceChecks },
     { name: "unit: ai recovery geometry", run: geometryChecks },
     { name: "unit: ai hazard grid", run: hazardChecks },
     { name: "unit: ai recovery state machine", run: machineChecks },

@@ -15,6 +15,7 @@ import {
   stepDebris,
 } from "../effects/debrisMath";
 import type { DebrisBody } from "../effects/debrisMath";
+import { blastLight, blastLightLife, blastLightScale, blastSpriteAlpha } from "../effects/blastFlash";
 import type { UnitRecorder } from "./unitRecorder";
 import type { UnitSuite } from "./unitChecks";
 
@@ -148,11 +149,25 @@ function shapeChecks(r: UnitRecorder): void {
   }
 }
 
+function flashChecks(r: UnitRecorder): void {
+  const at = (age: number, life = 0.8) => blastLight(age, life, { k: 0, r: 0, g: 0, b: 0 });
+  r.near("blast flash: full at once", at(0).k, 1);
+  r.ok("... white-hot, then orange", at(0).b > 0.7 && at(0.3).b < 0.25 && at(0.3).g < 0.6);
+  let falls = true;
+  for (let t = 0; t < 1; t += 0.01) falls &&= at(t + 0.01).k <= at(t).k + 1e-9;
+  r.ok("... only gets darker", falls);
+  r.ok("... the pop is over in 0.15 s, the fire still glows", at(0.15).k < 0.3 && at(0.15).k > 0.1);
+  r.eq("... dark at the end of its life", [at(0.8).k, at(5).k], [0, 0]);
+  r.ok("... a bigger blast lights more and longer", blastLightScale(2.6) > blastLightScale(1.2) && blastLightScale(1.2) > blastLightScale(0.3) && blastLightLife(2.6) > blastLightLife(0.3));
+  r.eq("... the sprite ends", [blastSpriteAlpha(0), blastSpriteAlpha(1)], [1, 0]);
+}
+
 export function debrisSuites(): UnitSuite[] {
   return [
     { name: "unit: debris motion and bounce", run: motionChecks },
     { name: "unit: debris launch directions", run: launchChecks },
     { name: "unit: debris counts, fade, shell", run: countChecks },
     { name: "unit: debris shapes", run: shapeChecks },
+    { name: "unit: explosion flash", run: flashChecks },
   ];
 }

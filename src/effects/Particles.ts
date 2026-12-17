@@ -39,6 +39,8 @@ import { PART_ENGINE } from "../vehicle/Damage";
 import type { Car } from "../vehicle/Car";
 import { PROJECTILE_LOOKS } from "../weapons/MissileVisual";
 import { smokeTrailing } from "../weapons/smokeItem";
+import { blastLight, blastLightLife, blastLightScale } from "./blastFlash";
+import type { BlastLight } from "./blastFlash";
 import { violentScale } from "./debrisMath";
 import { mistAlpha, sprayRate, sprayStrength } from "./rainMath";
 import type { RainQuality } from "../app/GraphicsConfig";
@@ -172,7 +174,7 @@ interface Trail {
   stopped: boolean;
   disposeAt: number;
   /** The handle given to the owner (one per record). */
-  handle: { stop(): void };
+  handle: { stop(): void; boost(): void };
 }
 
 /** Trail records built ahead (warm-up) per projectile kind's trail scale, so a launch finds one ready. Sized for a
@@ -242,10 +244,13 @@ export class Particles {
 
   private readonly light: PointLight;
   private lightAge = 99;
+  private lightPeak = 0;
   /** Night maps: the explosion flash goes to NightLights' pool instead of the one light below (see setFlashSink). */
   private flashSink: ((position: Vector3, scale: number) => void) | null = null;
-  private static readonly LIGHT_LIFE = 0.7;
-  private static readonly LIGHT_PEAK = 9;
+  private lightLife = 0.7;
+  private readonly lightOut: BlastLight = { k: 0, r: 1, g: 1, b: 1 };
+  /** Peak of the flash at the Seeker's scale on a day map (the sun outshines most of it; shade and tunnels show it). */
+  private static readonly LIGHT_PEAK = 20;
 
   /** Alpine maps: the off-road wheels throw white snow (lighter, slower, brighter) instead of brown dust. */
   private readonly snow: boolean;
@@ -685,6 +690,7 @@ export class Particles {
       o.ps.maxSize = spec.size[1];
       o.ps.minEmitPower = spec.power[0];
       o.ps.maxEmitPower = spec.power[1];
+      o.ps.minScaleX = o.ps.maxScaleX = o.ps.minScaleY = o.ps.maxScaleY = 1; // a big blast scales them (boom)
       return o;
     }
     const at = new Vector3(0, -500, 0);
@@ -816,9 +822,15 @@ export class Particles {
       proxy,
       stopped: false,
       disposeAt: 0,
-      handle: { stop: () => this.stopTrail(trail) },
+      handle: { stop: () => this.stopTrail(trail), boost: () => this.boostTrail(trail) },
     };
     return trail;
+  }
+
+  /** The missile's booster lit: a denser trail (it flies faster, so the same rate would thin out). Back to normal at the next take. */
+  private boostTrail(t: Trail): void {
+    if (t.stopped) return;
+    for (let i = 0; i < t.systems.length; i++) t.systems[i]!.emitRate = t.rates[i]! * 1.6;
   }
 
   private parkTrail(t: Trail): void {
@@ -1437,11 +1449,13 @@ export class Particles {
     }
 
     // pooled explosion light
-    if (!this.flashSink && this.lightAge < Particles.LIGHT_LIFE) {
+    if (!this.flashSink && this.lightAge < this.lightLife) {
+      const b = blastLight(this.lightAge, this.lightLife, this.lightOut); // (read before ageing: one frame shows the full pop)
+      this.light.diffuse.set(b.r, b.g, b.b);
+      this.light.specular.set(b.r, b.g, b.b);
+      this.light.intensity = this.lightPeak * b.k;
       this.lightAge += dt;
-      const k = Math.max(1 - this.lightAge / Particles.LIGHT_LIFE, 0);
-      this.light.intensity = Particles.LIGHT_PEAK * k * k;
-      if (this.lightAge >= Particles.LIGHT_LIFE) this.light.intensity = 0;
+      if (this.lightAge >= this.lightLife) this.light.intensity = 0;
     }
 
     if (this.warmEndAt >= 0 && this.time >= this.warmEndAt) this.endWarm();
@@ -1500,11 +1514,34 @@ export class Particles {
     } else {
       this.lightAge = 0;
       this.light.position.copyFrom(p);
-      this.light.position.y += 1.5;
-      this.light.intensity = Particles.LIGHT_PEAK * Math.min(1, Math.max(0.15, scale));
+      const k = blastLightScale(scale);
+      this.light.position.y += 2 + 2 * k;
+      this.light.range = 40 + 35 * k;
+      this.lightLife = blastLightLife(scale);
+      this.lightPeak = Particles.LIGHT_PEAK * k;
+      this.light.intensity = this.lightPeak;
     }
 
-    const full = scale >= 0.999;
+    this.boom(p, scale, carry, 1);
+    if (scale >= SKY_RING_MIN) {
+      // the Skyhammer: two more bursts stacked over the first, so the fireball stands up as a column with a dark head
+      const y = p.y;
+      p.y = y + 2.6 * scale;
+      this.boom(p, scale * 0.8, carry, 0.6);
+      p.y = y + 4.8 * scale;
+      this.boom(p, scale * 0.6, carry, 0.5);
+      p.y = y;
+    } else {
+      // a fast flat ring of dust over the ground (the Skyhammer adds its own bigger one in RaceSession.explosionAt)
+      const k = Math.min(1, Math.max(0.3, scale));
+      this.dustRing(position, 0.45 * k, Math.round(26 * k * this.quality));
+    }
+    this.blastHook?.(p, scale, carry);
+  }
+
+  /** One burst of every explosion layer at `p`; `density` scales the particle counts. Above scale 1.3 the particles grow with it. */
+  private boom(p: Vector3, scale: number, carry: Carry | null, density: number): void {
+    const full = scale >= 0.999 && scale <= 1.3;
     const size = 0.35 + 0.65 * scale;
     const power = 0.45 + 0.55 * scale;
     for (const e of this.kExplosion) {
@@ -1514,7 +1551,7 @@ export class Particles {
       if (black) {
         // one cloud: its size follows the blast (violentScale keeps a floor for Hornet / Darts / mine, the Skyhammer is
         // bigger) through the particle scale (the scaled size gradient ignores minSize); low / touch make it a bit smaller
-        const k = Math.min(violentScale(scale), 1.6) * (0.85 + 0.15 * this.quality);
+        const k = Math.min(violentScale(scale), 2) * (0.85 + 0.15 * this.quality);
         o.ps.minScaleX = o.ps.maxScaleX = o.ps.minScaleY = o.ps.maxScaleY = k;
         o.at.y += 0.24 * e.kind.spec.size[0] * k; // centred above the road: a sprite cut by the road would show a hard line
         const box = o.box!;
@@ -1531,22 +1568,23 @@ export class Particles {
         this.fire(o, 1);
         continue;
       }
-      const n = full ? e.count : Math.max(3, Math.round(e.count * scale));
+      // (the counts stop at 1.3 x: a big blast has bigger particles, not a wall of overdraw; low / phones get fewer of them)
+      const many = scale > 1.3 ? 1.3 * this.quality : Math.min(1, scale);
+      const n = Math.max(3, Math.round(e.count * many * density));
       if (!full) {
         const sp = e.kind.spec;
         o.ps.minSize = sp.size[0] * size;
         o.ps.maxSize = sp.size[1] * size;
         o.ps.minEmitPower = sp.power[0] * power;
         o.ps.maxEmitPower = sp.power[1] * power;
+        if (scale > 1.3 && sp.sizeGradient) {
+          // a size gradient replaces min / maxSize (it is the size in metres): only the particle scale makes these bigger
+          o.ps.minScaleX = o.ps.minScaleY = 1.1 * scale;
+          o.ps.maxScaleX = o.ps.maxScaleY = 1.9 * scale;
+        }
       }
       this.fire(o, n);
     }
-    // a fast flat ring of dust over the ground (the Skyhammer adds its own bigger one in RaceSession.explosionAt)
-    if (scale < SKY_RING_MIN) {
-      const k = Math.min(1, Math.max(0.3, scale));
-      this.dustRing(position, 0.45 * k, Math.round(26 * k * this.quality));
-    }
-    this.blastHook?.(p, scale, carry);
   }
 
   /** The flare burst behind a car: bright sparks thrown backward (`back` = unit direction away from the car's nose) and a short glow. */
@@ -1784,7 +1822,7 @@ export class Particles {
   }
 
   /** A rocket trail on `emitter`; `scale` 1 = the Seeker's, less for darts and hornets (thinner, fewer particles). */
-  missileTrail(emitter: AbstractMesh, scale = 1): { stop(): void } {
+  missileTrail(emitter: AbstractMesh, scale = 1): { stop(): void; boost(): void } {
     const t = this.takeTrail(this.trailKind(scale));
     t.emitter = emitter;
     // the emitter may have just been placed (a pooled visual): bring its world matrix up to date before reading it

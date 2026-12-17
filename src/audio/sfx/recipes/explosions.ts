@@ -17,6 +17,7 @@ import {
   ring,
   seconds,
   sum,
+  wander,
   whiteNoise,
 } from "./kit";
 import { metalModes } from "./car";
@@ -71,7 +72,7 @@ const SPEC: ExplosionSpec[] = [
 function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
   const s = SPEC[size]!;
   const r = rng(seed);
-  const n = seconds(s.dur);
+  const n = seconds(s.dur + (far ? 1.2 : 0));
   const sub = env(osc(n, expSweep(s.sub[0], s.sub[1], s.sub[2])), attDecay(0.004, s.sub[3]));
   const crack = env(filt(whiteNoise(n, seed), "highpass", 1200, 0.7), attDecay(0.0003, s.crackTau));
   const crack2 = env(filt(whiteNoise(n, seed + 9), "bandpass", 700, 0.7), attDecay(0.0006, s.crackTau * 2.5));
@@ -126,6 +127,15 @@ function explosion(seed: number, size: 0 | 1 | 2, far: boolean): Float32Array {
     [rumble, far ? 1.1 : 0.75],
     [pk(debris, 1), far ? 0.1 : 0.35, 0.02],
   ];
+  if (far) {
+    // the rolling rumble: a low band whose level surges and sinks as the echoes arrive one after the other. It sits at
+    // 60-260 Hz because a far blast is played slower (mixLogic.explosionLayers), which moves it down by up to an octave
+    const surge = wander(n, seed + 7, 5);
+    const band = filt(filt(whiteNoise(n, seed + 8), "highpass", 60, 0.7), "lowpass", 260, 0.7);
+    const roll = env(band, (t) => Math.min(1, t / 0.09) * Math.exp(-t / (s.rumbleTau * 1.5)));
+    for (let i = 0; i < n; i++) roll[i]! *= 0.15 + 1.5 * surge[i]! ** 2;
+    layers.push([pk(roll, 1), 1.1]);
+  }
   if (s.clang > 0) {
     const exc = env(whiteNoise(n, seed + 4), attDecay(0.0003, 0.008));
     layers.push([

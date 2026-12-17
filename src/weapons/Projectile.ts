@@ -5,7 +5,7 @@ import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
-import { releaseMissileMeshes } from "./MissileVisual";
+import { releaseMissileMeshes, setBooster } from "./MissileVisual";
 import type { MissileMeshes } from "./MissileVisual";
 import type { Weapon } from "./Weapon";
 
@@ -82,9 +82,19 @@ export abstract class Projectile implements Weapon {
     this.node.rotation.x = -Math.asin(Math.max(-1, Math.min(1, dir.y / (dir.length() || 1))));
   }
 
-  /** A world push (force zones): bends the heading by acceleration (ax, ay, az) m/s^2 over dt seconds at the missile speed. */
+  /** Current speed (m/s). */
+  protected get speedNow(): number {
+    return TUNING.missile.speed;
+  }
+
+  /** The booster lit: a longer, wider nozzle flame. */
+  protected showBooster(): void {
+    if (this.visual) setBooster(this.visual, true);
+  }
+
+  /** A world push (force zones): bends the heading by acceleration (ax, ay, az) m/s^2 over dt seconds at its current speed. */
   nudge(ax: number, ay: number, az: number, dt: number): void {
-    const k = dt / TUNING.missile.speed;
+    const k = dt / this.speedNow;
     this.dir.x += ax * k;
     this.dir.y += ay * k;
     this.dir.z += az * k;

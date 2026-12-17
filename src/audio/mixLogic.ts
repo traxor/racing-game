@@ -1,6 +1,7 @@
 // Pure decisions of the per-race audio view (RaceAudio): which cars get an engine voice, how loud the tyres and the wind
 // are, which rolling surface plays, how an impact is classified. DOM-free and Babylon-free (unit-tested in Node).
 import type { RoadSurfaceKind } from "../maps/types";
+import { CUES } from "./sfx/cues";
 import type { SfxCueId } from "./sfx/cues";
 
 export const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -236,17 +237,61 @@ export type ExplosionSize = "small" | "medium" | "big";
 export function explosionSize(scale: number): ExplosionSize {
   return scale < 0.6 ? "small" : scale < 1.3 ? "medium" : "big";
 }
-export const EXPLOSION_FAR_M = 250;
-export function explosionCue(scale: number, distance: number): SfxCueId {
-  const far = distance > EXPLOSION_FAR_M;
-  switch (explosionSize(scale)) {
-    case "small":
-      return far ? "explosionSmallFar" : "explosionSmall";
-    case "medium":
-      return far ? "explosionMediumFar" : "explosionMedium";
-    case "big":
-      return far ? "explosionBigFar" : "explosionBig";
-  }
+export const SPEED_OF_SOUND_MS = 343;
+
+/** Has the sound front of a blast `elapsedS` ago reached a listener `distance` m away? (Asked every frame with the current distance.) */
+export function soundArrived(elapsedS: number, distance: number): boolean {
+  return elapsedS * SPEED_OF_SOUND_MS >= distance;
+}
+
+/** Closer than this a blast is the plain close recording, from the second one on only the distant (deep, long) one. */
+export const EXPLOSION_NEAR_M = 50;
+export const EXPLOSION_FAR_M = 260;
+/** Level ~ distance ^ -this (1 = the panner's inverse law, 0 = no falloff). */
+const BLAST_FALLOFF = 0.3;
+
+export interface ExplosionLayer {
+  cue: SfxCueId;
+  gain: number;
+  /** Lowpass, Hz. */
+  cutoff: number;
+  /** Playback rate. */
+  pitch: number;
+}
+
+/**
+ * A blast's level falls by only 1.8 dB per doubling of the distance, not 6 dB like every other sound (the panner's law): a real
+ * one is so loud that it still carries for kilometres, which a game's level range cannot hold.
+ * This is the gain that turns the panner's law into that, fading out over the last 30% of the cue's range (no hard edge).
+ */
+export function blastCarry(distance: number, ref: number, max: number): number {
+  return Math.max(1, distance / ref) ** (1 - BLAST_FALLOFF) * (1 - smooth(0.7 * max, max, distance));
+}
+
+/**
+ * What a blast sounds like from `distance` m: the close recording (crack, roar, debris) blends into the distant one (boom and
+ * rumble, long tail) at constant power, the air takes the top end away, and both play slower, so deeper. One or two layers.
+ */
+export function explosionLayers(scale: number, distance: number): ExplosionLayer[] {
+  const [near, far]: [SfxCueId, SfxCueId] =
+    explosionSize(scale) === "small"
+      ? ["explosionSmall", "explosionSmallFar"]
+      : explosionSize(scale) === "medium"
+        ? ["explosionMedium", "explosionMediumFar"]
+        : ["explosionBig", "explosionBigFar"];
+  const k = smooth(EXPLOSION_NEAR_M, EXPLOSION_FAR_M, distance);
+  const cutoff = Math.max(450 - 230 * smooth(285, 1200, distance), 20000 * Math.exp(-distance / 75));
+  const heavy = scale >= 2 ? 0.85 : 1; // the Skyhammer: deeper and longer than any other blast
+  const pitch = heavy * (1 - 0.45 * smooth(EXPLOSION_NEAR_M, 700, distance));
+  const layers: ExplosionLayer[] = [];
+  const gNear = Math.cos((k * Math.PI) / 2);
+  const gFar = Math.sin((k * Math.PI) / 2);
+  const add = (cue: SfxCueId, gain: number): void => {
+    if (gain > 0.05) layers.push({ cue, gain: gain * blastCarry(distance, CUES[cue].ref, CUES[cue].max), cutoff, pitch });
+  };
+  add(near, gNear);
+  add(far, gFar);
+  return layers;
 }
 
 // ------------------------------------------------------------------ race flow

@@ -1,5 +1,6 @@
 // Unit suites for WP4 of the netcode plan (docs/PLAN-v20-netcode-prediction.md part D): presenting a press once, matching the own
 // car's predicted shots with the server's projectiles, the handover maths, the pickup roll verdicts. Pure logic: no physics.
+import { boosterDistance } from "../weapons/boosterFlight";
 import { TUNING } from "../config/tuning";
 import {
   PendingFx,
@@ -104,6 +105,13 @@ function matchChecks(r: UnitRecorder): void {
   const out = { x: 0, y: 0, z: 0 };
   shotPosition(hs[0]!, 500 + 6, out);
   r.near("a shot flies along its direction at its speed (6 ticks = 0.1 s)", out.z - 3, hs[0]!.speed * 0.1, 1e-9);
+  shotPosition(hs[0]!, 500 + 90, out);
+  r.near(
+    "... with the booster of the server's missile (1.5 s)",
+    out.z - 3,
+    boosterDistance(TUNING.weapons.hornet, 1.5),
+    1e-9,
+  );
   r.near("... the direction is normalised", out.x, 1, 1e-12);
   shotPosition(hs[0]!, 499, out);
   r.eq("before its launch it is at the launch point", [out.x, out.y, out.z], [1, 2, 3]);
