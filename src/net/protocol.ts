@@ -9,6 +9,7 @@ import type { CarState } from "../vehicle/CarState";
 import type { DebugCommand, ScenarioProbe } from "../sandbox/scenario";
 import type { InputState, ItemId, RacePhase } from "../types";
 import { ITEM_IDS } from "../types";
+import { killCauseFromCode } from "../race/killFeed";
 import { itemMeta, mountItem } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -696,7 +697,13 @@ export type NetEvent =
    */
   | { type: "worldHit"; tick: number; car: number; s: 0 | 1; i: number; o?: number }
   /** v31: a blast by racer `o` (-1 nobody) triggered a fall of rockfall zone `zone` at `at` (the fall itself is in the snapshot's `rocks` list). */
-  | { type: "rockfall"; tick: number; zone: number; o: number; at: [number, number, number] };
+  | { type: "rockfall"; tick: number; zone: number; o: number; at: [number, number, number] }
+  /**
+   * Kill feed (additive, no version bump: an older client drops the unknown type): racer `car` was wrecked by racer `by`
+   * (-1 = nobody: the world, its own doing) with cause `c` (race/killFeed.ts `killCauseCode`: an item, or a crash, a train,
+   * an aircraft, ...). Sent to every client; the authoritative session decides it once per wreck.
+   */
+  | { type: "kill"; tick: number; car: number; by: number; c: number };
 
 /**
  * v31: a rockfall that is not purely the schedule's: `[zone, startTick, owner, shatteredMask]`. A blast-triggered fall (owner = the
@@ -748,6 +755,21 @@ export function isNetEventV23(e: unknown): boolean {
   if (ev.type === "smoke") return isFiniteNum(ev.car) && isFiniteNum(ev.r) && ev.r >= 0 && ev.r <= 60;
   if (!["id", "k", "o", "a", "b"].every((k) => Number.isInteger(ev[k]))) return false;
   return ev.type === "tetherHit" || Number.isInteger(ev.c);
+}
+
+/** Is `e` a well-formed `kill` event (or another type, not judged here)? The client drops the bad ones. */
+export function isNetKillEvent(e: unknown): boolean {
+  if (!e || typeof e !== "object") return false;
+  const ev = e as Record<string, unknown>;
+  if (ev.type !== "kill") return true;
+  return (
+    isFiniteNum(ev.tick) &&
+    Number.isInteger(ev.car) &&
+    (ev.car as number) >= 0 &&
+    Number.isInteger(ev.by) &&
+    (ev.by as number) >= -1 &&
+    killCauseFromCode(ev.c) !== null
+  );
 }
 
 export interface NetSnapshot {

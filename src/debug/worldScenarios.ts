@@ -105,6 +105,14 @@ const waitFor = (session: RaceSession, cond: () => boolean, maxS: number): numbe
   return cond() ? maxS : -1;
 };
 
+/** Kill feed: the wreck of car 0 is recorded with `cause`, nobody credited, and announced to the clients (a `kill` event). */
+const killedBy = (r: Parameters<Run>[0], session: RaceSession, cause: string): void => {
+  const k = session.kills.find((x) => x.victim === 0);
+  r.ok(`the kill feed names the ${cause}`, k?.cause === cause && k.killer === -1, JSON.stringify(k ?? null), cause);
+  const ev = session.captureNet().events.find((e) => e.type === "kill" && e.car === 0);
+  r.ok("... and the clients get a kill event", !!ev);
+};
+
 const row = (session: RaceSession, id: string): { phase: string; nextOpenS: number; detail: string } =>
   session.debug.worldEvents().find((e) => e.id === id)!;
 
@@ -127,6 +135,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     r.ok("the car on the crossing was wrecked", t >= 0 && car.wrecked);
     r.ok("... while the train was passing (a window of about 12 s)", t >= 4 && t <= 13);
     r.ok("the world event row reports the train", s.debug.worldEvents().some((e) => e.id === "train-1"));
+    killedBy(r, s, "train");
   });
 
   await run(EVENTS_SCENARIO_NAMES[1]!, 1, 12, (r, s) => {
@@ -185,6 +194,7 @@ export async function runEventsScenarios(ctx: Ctx, filter?: string, verbose = fa
     const t = waitFor(s, () => car.wrecked, 24);
     log(`  aircraft wrecked after ${t.toFixed(2)} s`);
     r.ok("the car on the taxiway crossing was wrecked", t >= 0 && car.wrecked);
+    killedBy(r, s, "aircraft");
   });
 
   await run(EVENTS_SCENARIO_NAMES[5]!, 1, 16, (r, s) => {
@@ -388,8 +398,7 @@ export async function runRockfallScenarios(ctx: Ctx, filter?: string, verbose = 
     log(`  car wrecked after ${t.toFixed(2)} s`);
     r.ok("the rumble was reported", rumbleSeen);
     r.ok("the car under the landing point was wrecked", t >= 0 && car.wrecked);
-    const evs = s.captureNet().events;
-    void evs;
+    killedBy(r, s, "rockfall");
   });
 
   await run(ROCKFALL_SCENARIO_NAMES[1]!, 1, 22, (r, s) => {

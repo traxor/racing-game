@@ -6618,6 +6618,7 @@ const worldEventsNet: ScenarioFn = async (env, c) => {
         srvWrecked: false,
         cliWrecked: false,
         hitSeen: false,
+        killSeen: false,
       };
       let phase = "wait" as "wait" | "placed" | "done";
       let placedAt = 0;
@@ -6659,12 +6660,14 @@ const worldEventsNet: ScenarioFn = async (env, c) => {
             F.srvWrecked ||= sc.wrecked;
             F.cliWrecked ||= car.wrecked;
             F.hitSeen ||= (tap.events["worldHit"] ?? 0) > 0;
+            F.killSeen ||= session.kills.some((k) => k.victim === me && k.cause === "train");
             if (!sc.wrecked) {
               // the autopilot keeps pushing the throttle: hold the car on the crossing until the train arrives
               const s = srv.track.spotAt(train.crossings[0]!.distance, 0);
               srv.debug.teleportCar(me, s.position.x, s.position.z, s.heading, 0, true);
             }
-            if ((F.srvWrecked && F.cliWrecked && F.hitSeen) || performance.now() - placedAt > 14000) phase = "done";
+            if ((F.srvWrecked && F.cliWrecked && F.hitSeen && F.killSeen) || performance.now() - placedAt > 14000)
+              phase = "done";
           }
         },
         log: env.verbose ? (m) => console.log(`    ${m}`) : undefined,
@@ -6679,6 +6682,7 @@ const worldEventsNet: ScenarioFn = async (env, c) => {
       c.check(`worldEvents ${rttMs}: the server's train wrecked it`, F.srvWrecked, "");
       c.check(`worldEvents ${rttMs}: the wire carried a worldHit event`, F.hitSeen, "");
       c.check(`worldEvents ${rttMs}: the client's car is wrecked too`, F.cliWrecked, "");
+      c.check(`worldEvents ${rttMs}: the client's kill feed names the train (kill event)`, F.killSeen, "");
     });
   }
 };

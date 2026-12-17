@@ -16,6 +16,7 @@ import {
   encode,
   fromNetInput,
   isNetEventV23,
+  isNetKillEvent,
   isNetHazard,
   isNetHole,
   isNetRock,
@@ -666,7 +667,9 @@ export class NetClient implements ReplicaSource {
       else delete s.smoke;
     }
     if (s.phases !== undefined) {
-      const ok = Array.isArray(s.phases) ? s.phases.filter((p): p is string => typeof p === "string" && p.length < 64) : [];
+      const ok = Array.isArray(s.phases)
+        ? s.phases.filter((p): p is string => typeof p === "string" && p.length < 64)
+        : [];
       if (ok.length > 0) s.phases = ok.slice(0, 32);
       else delete s.phases;
     }
@@ -677,7 +680,8 @@ export class NetClient implements ReplicaSource {
     }
     if (Array.isArray(s.cars)) for (const c of s.cars) if (c.wr !== undefined && !isNetWrap(c.wr)) delete c.wr;
     if (Array.isArray(s.events)) {
-      if (!s.events.every(isNetEventV23)) s.events = s.events.filter(isNetEventV23);
+      const okEvent = (e: unknown): boolean => isNetEventV23(e) && isNetKillEvent(e);
+      if (!s.events.every(okEvent)) s.events = s.events.filter(okEvent);
     } else s.events = [];
     if (s.me !== undefined && !isNetMe(s.me)) delete s.me; // the prediction restores a car from it: never trust the shape
     if (Array.isArray(s.stats)) {

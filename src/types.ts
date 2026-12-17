@@ -457,6 +457,11 @@ export interface DebugApi {
   /** Debug: shows a floating damage number as if the sim had reported the hit (HUD only, no damage). `car` is the target's
    *  index in the car list; side "taken" targets your own car whatever `car` says. */
   damageNumberTest(spec: DamageNumberTestSpec): void;
+  /** Kill feed: every wreck of this race (victim, killer -1 = nobody, cause: an item id or crash / water / ice / fall / train /
+   *  aircraft / bridge / container / rockfall / world / wreck) and the lines the HUD shows now. */
+  killFeed(): { kills: { victim: number; killer: number; cause: string }[]; lines: string[] };
+  /** Debug: puts a line on the kill feed (HUD only; nothing is wrecked). `killer` -1 = nobody. */
+  killFeedTest(victim: number, killer: number, cause: string): void;
   /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
    *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */
   renderPoseCycle(alpha: number): void;

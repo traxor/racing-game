@@ -42,6 +42,9 @@ export interface DebugHost {
   damageStats(): RacerDamageStats[];
   /** Shows a floating damage number (HUD only; no-op headless). */
   damageNumberTest(spec: DamageNumberTestSpec): void;
+  /** The kill feed (DebugApi.killFeed) and a fake line (DebugApi.killFeedTest). */
+  killFeed(): ReturnType<DebugApi["killFeed"]>;
+  killFeedTest(victim: number, killer: number, cause: string): void;
   /** Body damage update counts and costs (RaceSession.bodyDamageStats). */
   bodyDamageStats(reset: boolean): ReturnType<DebugApi["bodyDamageStats"]>;
   /** Racer cars in grid order (a prefix of `cars`). */
@@ -265,6 +268,8 @@ export function createDebugApi(host: DebugHost): DebugApi {
     },
     giveItemTo: (i, item: ItemId | null) => host.grantItem(car(i), item),
     damageNumberTest: (spec) => host.damageNumberTest(spec),
+    killFeed: () => host.killFeed(),
+    killFeedTest: (victim, killer, cause) => host.killFeedTest(victim, killer, cause),
     renderPoseCycle: (alpha) => {
       for (const c of host.cars) {
         c.applyRenderPose(alpha);

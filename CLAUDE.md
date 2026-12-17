@@ -4,7 +4,7 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed:
 - **Steady frame rate (v36, v0.44, `docs/PLAN-v36-frame-rate.md`):** fewer draws for the same picture. Depth for atmosphere / snow / rain comes from the main pass's prepass
   (`effects/sceneDepth.ts`; only water has its own small depth pass, `Water.ts` `underWater`), casters are tested per cascade (`effects/shadowCulling.ts`), probe faces are spread
   over frames (`effects/probeSlices.ts`), the motion mask draws one merged outline per class as thin instances, `effects/viewCulling.ts` hands Babylon only enabled meshes and drops
@@ -14,6 +14,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   Warm-up step 4c draws one mesh of every variant (`ViewCulling.warmDraw`): the GPU builds a pipeline at the first draw, a 40-250 ms stall `perfCounters()` does not count (the probe's `drive.pipelines` does).
   Light shafts are off (`TUNING.graphics.lightShafts.strength` 0: the old pass never showed any). Measure with `node scripts/perf-probe.mjs --dist <build>` (CPU / GPU ms per map at
   12 spots, `--drive`, `--shots`, `--headed --vsync --pacer` for real-display judder); debug `__game.pacer()`. Checks: `unit:` frame pacer / stamps / shadow cascade / view culling / probe / shaft suites.
+- **Kill feed (v0.45):** Counter-Strike style "KILLER [icon] VICTIM" lines top right, under the lap / position block (`ui/hud/KillFeed.ts`, DOM, positioned from
+  `Hud.topRightRect()`; 5 lines, 6 s, 9 s and a red frame for lines with the local player: `TUNING.hud.killFeed`). Pure `race/killFeed.ts`: `resolveKill` decides each wreck once
+  in `RaceSession.drainPass` where the sim is authoritative (the wrecking `DamageEvent` is held until `car.wrecked`: it can come a tick earlier), credited like a ledger KO; causes are
+  the 17 items (item art) or `ENV_KILL_CAUSES` crash / water / ice / fall / train / aircraft / bridge / container / rockfall / world / wreck (flat glyphs, `ui/hud/icons/killCauses.ts`;
+  world hits via `worldHitCause` from `onWorldHit`). Online: the server broadcasts `kill {car, by, c}` (additive, no version bump; `isNetKillEvent`). Off in the tutorial.
+  Debug `__game.killFeed()`, `killFeedTest(victim, killer, cause)`. Checks: `unit:` kill feed suites, `events:` / `rockfall:` name the hazard, netsim `worldEventsNet`.
 - **Clean road surface (v0.44):** no ground stands in a road and no line runs across a junction. `track/clearRoad.ts` (pure, last step of the terrain heights, the coarse LODs and the ice sheet): terrain
   points sit 6 cm under the road, but the flat triangles between them cut through a road that dips, banks or curves; their corners are lowered until every road sample is clear (only lowers; the collider follows).
   `track/roadOutline.ts` (pure): where a branch forks or merges, or the road crosses itself at street level, edge lines, kerbs and curbs stop where they lie on the other road, so they follow the outside of both
