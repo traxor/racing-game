@@ -357,6 +357,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
   opt-in, `ServerRace` sets 25 ms) so a slow or cold host keeps answering pings. Hashed build output lives in `dist/build/`
   (`public/_headers`: immutable), unhashed `public/assets/` under `/assets/`. Raspberry Pi notes: `docs/PLAN-v11-deploy.md`.
+- **Link preview (share card):** Open Graph tags in `index.html` (static, full https URLs: update them with a custom domain) and `public/share/card-v1.jpg`
+  (1200 x 630, under 300 KB). The picture is a Blender render of the game's own models, not a screenshot: `node scripts/share-card/build.mjs [out.jpg]` (needs Blender
+  and Chrome; `--draft` is quick) runs `scripts/share-card/` `export.ts` (car / weapon / damage geometry), `fire.py`, `scene.py`, `grade.py`, `compose.mjs` (logo). Apps cache
+  previews: give a new picture a new file name.
 - **Debug mode (v13, `docs/PLAN-v13-release-polish.md`, `app/debugMode.ts`):** one switch for every dev tool. On in a dev build,
   off in a production build; `?debug` / `?debug=1` turns it on in any build and is remembered (`localStorage rg.debug`),
   `?debug=0` turns it off (in a dev build: the player view). `main.ts` resolves it once, `App` gets `AppOptions.debug`
