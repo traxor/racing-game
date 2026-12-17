@@ -69,11 +69,15 @@ export function filt(
   gainDb = 0,
   step = 16,
 ): Float32Array {
+  if (typeof freq === "number") {
+    const buf = src.slice();
+    new Biquad(type, freq, q, gainDb).run(buf);
+    return buf;
+  }
   const out = new Float32Array(src.length);
-  const isFn = typeof freq === "function";
-  const f = new Biquad(type, isFn ? freq(0) : freq, q, gainDb);
+  const f = new Biquad(type, freq(0), q, gainDb);
   for (let i = 0; i < src.length; i++) {
-    if (isFn && i % step === 0) f.set(freq(i / SR), q, gainDb);
+    if (i % step === 0) f.set(freq(i / SR), q, gainDb);
     out[i] = f.process(src[i]!);
   }
   return out;
@@ -83,7 +87,7 @@ export function filt(
 export const expSweep =
   (f0: number, f1: number, dur: number): Fn =>
   (t) =>
-    f0 * Math.pow(f1 / f0, clamp(t / dur, 0, 1));
+    t >= dur ? f1 : f0 * Math.pow(f1 / f0, clamp(t / dur, 0, 1));
 
 /** Phase-accumulating sine oscillator following `freq(t)`. */
 export function osc(n: number, freq: Fn, phase0 = 0): Float32Array {
@@ -332,10 +336,10 @@ export function bell(
   for (const [ratio, amp, dm] of parts) {
     const w = (TAU * f * ratio) / SR;
     const tau = decay * dm * SR;
-    for (let i = 0; i < n; i++) {
-      const e = i < 64 ? i / 64 : 1;
-      out[i]! += Math.sin(w * i) * amp * e * Math.exp(-i / tau);
-    }
+    // a running multiply instead of an exp per sample, until the partial has died away (-120 dB)
+    const k = Math.exp(-1 / tau);
+    const m = Math.min(n, Math.ceil(13.8 * tau));
+    for (let i = 0, d = amp; i < m; i++, d *= k) out[i]! += Math.sin(w * i) * (i < 64 ? i / 64 : 1) * d;
   }
   const a = opts.amp ?? 1;
   for (let i = 0; i < n; i++) out[i]! *= a;
