@@ -18,12 +18,12 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
-import type { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
 import type { Scene } from "@babylonjs/core/scene";
 import type { RainQuality } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import type { TrackLayout } from "../track/TrackLayout";
-import { lensWetnessStep, rainLayerCount, rainPresence, rainShutter } from "./rainMath";
+import { RAINBOW_COS, lensWetnessStep, rainLayerCount, rainPresence, rainShutter, rainbowStrength } from "./rainMath";
+import { sceneDepthTexture } from "./sceneDepth";
 import {
   SNOW_CELL_PERIOD,
   SNOW_SEEDS,
@@ -40,7 +40,16 @@ const NAME = "racingRain";
 // uP3 = (fog colour (display space), fog density), uP4 = (a.x, a.y, b.x, b.y): lateral view velocity of a drop relative to the
 // camera, qdot = a + b * z, uP5 = (approach m/s, global alpha, presence, max streak m), uP6 = (lens wetness, refraction,
 // size min, size max: screen height fractions), uP7 = (brightness, aspect w/h, lens on 0/1, 0), uL<i> = (layer depth z,
-// offset x, offset y, seed)
+// offset x, offset y, seed), uP8 = (the antisolar direction in camera space (right, up, forward), rainbow strength: 0 = none),
+// uP9 = (world up in camera space, the bow's distance mask: 1 / (farM - nearM)), uPA = (nearM, peak alpha, secondary, inner glow)
+const f4 = (x: number): string => x.toFixed(4);
+const BOW = {
+  in1: f4(RAINBOW_COS.primaryIn),
+  w1: f4(RAINBOW_COS.primaryIn - RAINBOW_COS.primaryOut),
+  out2: f4(RAINBOW_COS.secondaryOut),
+  w2: f4(RAINBOW_COS.secondaryIn - RAINBOW_COS.secondaryOut),
+};
+
 function glsl(n: number): string {
   const decl = Array.from({ length: n }, (_, i) => `uniform vec4 uL${i};`).join("\n");
   const calls = Array.from(
@@ -52,6 +61,7 @@ varying vec2 vUV;
 uniform sampler2D textureSampler;
 uniform sampler2D depthSampler;
 uniform vec4 uP0; uniform vec4 uP1; uniform vec4 uP2; uniform vec4 uP3; uniform vec4 uP4; uniform vec4 uP5; uniform vec4 uP6; uniform vec4 uP7;
+uniform vec4 uP8; uniform vec4 uP9; uniform vec4 uPA;
 ${decl}
 uint pcg(uint v) {
   uint s = v * 747796405u + 2891336453u;
@@ -101,6 +111,23 @@ vec4 rainLayer(vec4 L, vec2 ndcT, float zs) {
   vec3 fc = mix(mix(vec3(0.78, 0.83, 0.9) * uP7.x, uP3.rgb, 0.3), uP3.rgb, fogK * 0.85);
   return vec4(fc, best * fade * uP5.y * (1.0 - 0.6 * fogK));
 }
+vec3 bowHue(float t) {
+  // t 0 = violet .. 1 = red
+  return clamp(abs(fract(0.78 * (1.0 - t) + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+}
+// The rainbow: a ring 42 degrees round the antisolar point, hanging in the rain beyond the near scenery, above the horizon.
+vec3 rainbow(vec2 ndcT, float zs) {
+  vec3 d = normalize(vec3(ndcT, 1.0));
+  float c = dot(d, uP8.xyz);
+  if (c < ${BOW.out2} || c > 0.86) return vec3(0.0);
+  float m = clamp((zs - uPA.x) * uP9.w, 0.0, 1.0) * smoothstep(0.0, 0.07, dot(d, uP9.xyz)) * uP8.w;
+  if (m <= 0.0) return vec3(0.0);
+  float t1 = (${BOW.in1} - c) / ${BOW.w1};
+  float t2 = (c - ${BOW.out2}) / ${BOW.w2};
+  vec3 bow = bowHue(t1) * smoothstep(0.0, 0.22, t1) * (1.0 - smoothstep(0.78, 1.0, t1));
+  bow += bowHue(t2) * smoothstep(0.0, 0.25, t2) * (1.0 - smoothstep(0.75, 1.0, t2)) * uPA.z;
+  return (bow * uPA.y + vec3(uPA.w) * smoothstep(${BOW.in1}, 0.86, c)) * m;
+}
 vec4 lensDrops(vec2 uv) {
   float asp = uP7.y;
   vec2 p = vec2(uv.x * asp, uv.y);
@@ -142,6 +169,7 @@ void main(void) {
   float zs = zd <= 0.0 ? 1e9 : zd;
   vec2 ndcT = (vUV * 2.0 - 1.0) * uP0.zw;
   vec3 col = base.rgb;
+  if (uP8.w > 0.0) { col += rainbow(ndcT, zs) * (1.0 - 0.6 * col); }
   vec4 r;
 ${calls}
   gl_FragColor = vec4(col, base.a);
@@ -167,6 +195,9 @@ uniform uP4: vec4f;
 uniform uP5: vec4f;
 uniform uP6: vec4f;
 uniform uP7: vec4f;
+uniform uP8: vec4f;
+uniform uP9: vec4f;
+uniform uPA: vec4f;
 ${decl}
 fn pcg(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;
@@ -217,6 +248,21 @@ fn rainLayer(L: vec4f, ndcT: vec2f, zs: f32) -> vec4f {
   let fc = mix(mix(vec3f(0.78, 0.83, 0.9) * uniforms.uP7.x, uniforms.uP3.rgb, 0.3), uniforms.uP3.rgb, fogK * 0.85);
   return vec4f(fc, best * fade * uniforms.uP5.y * (1.0 - 0.6 * fogK));
 }
+fn bowHue(t: f32) -> vec3f {
+  return clamp(abs(fract(0.78 * (1.0 - t) + vec3f(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
+}
+fn rainbow(ndcT: vec2f, zs: f32) -> vec3f {
+  let d = normalize(vec3f(ndcT, 1.0));
+  let c = dot(d, uniforms.uP8.xyz);
+  if (c < ${BOW.out2} || c > 0.86) { return vec3f(0.0); }
+  let m = clamp((zs - uniforms.uPA.x) * uniforms.uP9.w, 0.0, 1.0) * smoothstep(0.0, 0.07, dot(d, uniforms.uP9.xyz)) * uniforms.uP8.w;
+  if (m <= 0.0) { return vec3f(0.0); }
+  let t1 = (${BOW.in1} - c) / ${BOW.w1};
+  let t2 = (c - ${BOW.out2}) / ${BOW.w2};
+  var bow = bowHue(t1) * smoothstep(0.0, 0.22, t1) * (1.0 - smoothstep(0.78, 1.0, t1));
+  bow = bow + bowHue(t2) * smoothstep(0.0, 0.25, t2) * (1.0 - smoothstep(0.75, 1.0, t2)) * uniforms.uPA.z;
+  return (bow * uniforms.uPA.y + vec3f(uniforms.uPA.w) * smoothstep(${BOW.in1}, 0.86, c)) * m;
+}
 fn lensDrops(uv: vec2f) -> vec4f {
   let asp = uniforms.uP7.y;
   let p = vec2f(uv.x * asp, uv.y);
@@ -259,6 +305,7 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
   let zs = select(zd, 1e9, zd <= 0.0);
   let ndcT = (input.vUV * 2.0 - 1.0) * uniforms.uP0.zw;
   var col = base.rgb;
+  if (uniforms.uP8.w > 0.0) { col = col + rainbow(ndcT, zs) * (1.0 - 0.6 * col); }
   var r: vec4f;
 ${calls}
   fragmentOutputs.color = vec4f(col, base.a);
@@ -274,17 +321,15 @@ function shaderName(n: number): string {
   return name;
 }
 
-/** The scene's view-space depth renderer: Atmosphere's, else Water's own (null on the low preset: no occlusion). */
-function findDepth(scene: Scene, camera: Camera): DepthRenderer | null {
-  const reg = (scene as unknown as { _depthRenderer?: Record<string, DepthRenderer> })._depthRenderer;
-  return reg?.[`atmosphere_${camera.uniqueId}`] ?? reg?.[String(camera.uniqueId)] ?? null;
-}
-
 export interface RainfallOptions {
   /** Wind m/s (x, z). */
   wind: readonly [number, number];
   /** 0..1 brightness of the streaks (1 by day, dim at night). */
   brightness: number;
+  /** 0..1: the map's rainbow (`weather.rain.rainbow`), 0 = none. */
+  rainbow?: number;
+  /** The direction the sunlight travels now (the sun light's; it may move over the race). Needed for the rainbow. */
+  sun?: () => { x: number; y: number; z: number } | null | undefined;
 }
 
 export class Rainfall {
@@ -323,6 +368,10 @@ export class Rainfall {
   private bx = 0;
   private by = 0;
   private dummyDepth: RawTexture | null = null;
+  /** The rainbow: the antisolar direction and world up in camera space, and its strength now (0 = not drawn). */
+  private readonly bowDir = new Vector3(0, 0, 1);
+  private readonly bowUp = new Vector3(0, 1, 0);
+  private bow = 0;
 
   constructor(
     private readonly scene: Scene,
@@ -407,6 +456,9 @@ export class Rainfall {
         "uP5",
         "uP6",
         "uP7",
+        "uP8",
+        "uP9",
+        "uPA",
         ...Array.from({ length: n }, (_, i) => `uL${i}`),
       ],
       samplers: ["depthSampler"],
@@ -431,9 +483,13 @@ export class Rainfall {
       effect.setFloat4("uP5", this.approach, this.fade * R.alpha, this.presenceNow, R.maxStreakCells * R.cell * 0.98);
       effect.setFloat4("uP6", this.lensWet, R.lens.refract, R.lens.sizeMin, R.lens.sizeMax);
       effect.setFloat4("uP7", this.opts.brightness, aspect, lensOn ? 1 : 0, 0);
+      const B = R.rainbow;
+      effect.setFloat4("uP8", this.bowDir.x, this.bowDir.y, this.bowDir.z, this.bow);
+      effect.setFloat4("uP9", this.bowUp.x, this.bowUp.y, this.bowUp.z, 1 / Math.max(1, B.farM - B.nearM));
+      effect.setFloat4("uPA", B.nearM, B.alpha * this.opts.brightness, B.secondary, B.inner * this.opts.brightness);
       for (let i = 0; i < this.n; i++)
         effect.setFloat4(`uL${i}`, this.z[i]!, this.offX[i]!, this.offY[i]!, this.wrap[i]! + i * SNOW_SEEDS);
-      const depth = findDepth(this.scene, cam)?.getDepthMap();
+      const depth = sceneDepthTexture(this.scene, cam);
       effect.setTexture("depthSampler", depth ?? this.dummyDepth);
     });
     this.pp = pp;
@@ -476,10 +532,26 @@ export class Rainfall {
     let depth = 0;
     const near = this.track.nearest(pos, this.nearHint);
     this.nearHint = near.index;
-    if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length);
+    if (near.distance < 25) depth = this.track.inTunnel(near.progress * this.track.length, near.piece);
     this.fade += (tunnelFade(depth) - this.fade) * (1 - Math.exp(-dt * 6));
     this.lensWet = lensWetnessStep(this.lensWet, this.intensity, speedMps, depth, dt);
     this.presenceNow = rainPresence(this.intensity, this.n);
+    // the rainbow: opposite the sun, so along the way its light travels
+    const sun = this.opts.rainbow ? this.opts.sun?.() : null;
+    this.bow = 0;
+    if (sun) {
+      const l = Math.hypot(sun.x, sun.y, sun.z) || 1;
+      const sx = sun.x / l;
+      const sy = sun.y / l;
+      const sz = sun.z / l;
+      this.bow = rainbowStrength(this.opts.rainbow ?? 0, sy, this.intensity, this.fade);
+      this.bowDir.set(
+        sx * this.right.x + sy * this.right.y + sz * this.right.z,
+        sx * this.up.x + sy * this.up.y + sz * this.up.z,
+        sx * this.fwd.x + sy * this.fwd.y + sz * this.fwd.z,
+      );
+      this.bowUp.set(this.right.y, this.up.y, this.fwd.y);
+    }
 
     const [wx, wz] = this.opts.wind;
     const vx = wx - this.camVel.x;

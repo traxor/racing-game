@@ -1,5 +1,5 @@
 // Unit suites: the tutorial's parked-car pool (tutorial/parkedPool.ts) and the motion mask's cull test (effects/CarMotionMask.ts).
-import { maskCarVisible } from "../effects/CarMotionMask";
+import { maskCarVisible, mergeProxyParts, packMatrix, planarShadowToArray } from "../effects/CarMotionMask";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
 import { TrackSpline } from "../track/TrackSpline";
 import { PARKED_BEHIND_M, PARKED_POOL_SIZE, ParkedPool, parkedShown } from "../tutorial/parkedPool";
@@ -121,10 +121,39 @@ function mask(r: UnitRecorder): void {
   );
 }
 
+function maskBatch(r: UnitRecorder): void {
+  // two parts: a triangle shifted by (10, 0, 0) and a triangle left alone, row-vector matrices
+  const shift = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1];
+  const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const tri = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+  const merged = mergeProxyParts([
+    { positions: tri, indices: [0, 1, 2], matrix: shift },
+    { positions: tri, indices: [0, 1, 2, 2], matrix: id }, // a stray index is dropped
+  ]);
+  r.eq("merge: vertices", merged.positions.length, 18);
+  r.eq("merge: translated vertex", [merged.positions[3], merged.positions[4], merged.positions[5]], [11, 0, 0]);
+  r.eq("merge: indices offset per part", Array.from(merged.indices), [0, 1, 2, 3, 4, 5]);
+  const empty = mergeProxyParts([]);
+  r.ok("merge: nothing in, nothing out", empty.positions.length === 0 && empty.indices.length === 0);
+
+  // planar shadow: a point 2 m above the ground, sun leaning to +x, lands on y0 along the light
+  const S = new Float32Array(16);
+  planarShadowToArray(0.6, -0.8, 0, 1, S);
+  const p = [3, 3, 5];
+  const q = [0, 1, 2].map((c) => p[0]! * S[c]! + p[1]! * S[4 + c]! + p[2]! * S[8 + c]! + S[12 + c]!);
+  r.ok("shadow: lands on the ground plane", Math.abs(q[1]! - 1) < 1e-6);
+  r.ok("shadow: moves along the light", Math.abs(q[0]! - (3 + (0.6 / 0.8) * 2)) < 1e-6 && Math.abs(q[2]! - 5) < 1e-6);
+
+  const buf = new Float32Array(48);
+  packMatrix(buf, 2, shift);
+  r.eq("pack: slot 2 holds the matrix", [buf[32], buf[44], buf[47], buf[0]], [1, 10, 1, 0]);
+}
+
 export function parkedPoolSuites(): UnitSuite[] {
   return [
     { name: "unit: tutorial parked pool", run: (r) => pool(r) },
     { name: "unit: parked car hide hysteresis", run: (r) => hysteresis(r) },
     { name: "unit: motion mask cull", run: (r) => mask(r) },
+    { name: "unit: motion mask batch", run: (r) => maskBatch(r) },
   ];
 }

@@ -28,6 +28,7 @@ import { SHADOW_SETTINGS } from "../app/GraphicsConfig";
 import type { GraphicsConfig, ShadowQuality } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import type { EnvironmentTheme, NightTheme } from "../maps/types";
+import { installCascadeCulling, type CascadeCulling } from "./shadowCulling";
 
 export interface Environment {
   /** The map's night theme (WP6b), null on day maps. At night `sun` is the weak cool moon. */
@@ -46,6 +47,9 @@ export interface Environment {
    *  caster added so far is re-added, `shadows` / `shadowCasterRange` are updated. Callers holding the old
    *  generator (scenery) must release it first and re-bind the new one. */
   setShadowQuality(quality: ShadowQuality): void;
+  /** Per-cascade caster culling of the CSM (effects/shadowCulling.ts): each cascade draws only the casters that touch its box. Off
+   *  until switched on (keep it off while warming up so every shader variant compiles); kept over `setShadowQuality`. */
+  setShadowCulling(on: boolean): void;
   /** Scenery chunks within this horizontal distance of the camera should cast shadows, metres (0 = shadows off). */
   shadowCasterRange: number;
   /** Multiplier for the car paint's HDR reflection + clear coat (per-map look, 1 = TUNING.car.visual as is). */
@@ -396,7 +400,10 @@ export function createEnvironment(
   }
 
   // --- shadows (rebuilt in place by setShadowQuality) ---
+  let shadowCullingOn = false; // per-cascade caster culling (effects/shadowCulling.ts), off until the race is warmed up
+  let cascadeCulling: CascadeCulling | null = null;
   const buildShadows = (q: ShadowQuality): ShadowGenerator | null => {
+    cascadeCulling = null;
     if (q === "off") return null;
     const quality = SHADOW_SETTINGS[q];
     try {
@@ -418,6 +425,8 @@ export function createEnvironment(
       } else csm.usePercentageCloserFiltering = true;
       csm.filteringQuality = FILTERING[quality.filtering];
       csm.darkness = 0.15;
+      cascadeCulling = installCascadeCulling(csm, quality.mapSize);
+      cascadeCulling.setEnabled(shadowCullingOn);
       // Babylon's CSM renders one layered map: no per-cascade refresh, and freezing the casters' bounding info would
       // need map-wide bounds (a deeper light-space range, softer depth precision). Low only: every other frame.
       if (q === "low") {
@@ -619,6 +628,10 @@ export function createEnvironment(
       sun.diffuse.set(color[0], color[1], color[2]);
       sun.specular.set(color[0] * 0.22, color[1] * 0.22, color[2] * 0.22);
       sun.intensity = intensity;
+    },
+    setShadowCulling(on: boolean): void {
+      shadowCullingOn = on;
+      cascadeCulling?.setEnabled(on);
     },
     setShadowQuality(quality: ShadowQuality): void {
       shadows?.dispose();

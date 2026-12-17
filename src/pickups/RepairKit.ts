@@ -3,6 +3,7 @@
 // wrecked car drive through and the kit stays. A taken kit is back after TUNING.repair.respawnS. Headless (sim, server):
 // no meshes, only the logic. Look: a squat white case with a green band and a wrench emblem (original: not a red cross),
 // bobbing in a green glow; all kits of a session share one set of materials (RepairKitSet).
+import { setViewCull } from "../effects/viewCulling";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -238,6 +239,7 @@ export class RepairKit {
     const ring = MeshBuilder.CreateDisc("repairKitRing", { radius: 1.35, tessellation: 28 }, scene);
     ring.rotation.x = Math.PI / 2;
     keep(ring, set.ring!, vis, 0, 0.06, 0);
+    for (const m of this.meshes) setViewCull(m, { cullSmall: true });
     this.show();
   }
 

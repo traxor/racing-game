@@ -7,10 +7,13 @@
 // mounds, pulled to the road surface near the road, cut under bridges), so a tiled terrain and a single grid of the
 // same spacing hold the same numbers (unit check `unit: terrain tiles`). What it does not do (they need one global
 // grid): wallRise, land masks, frozen lakes, channels, tunnels.
+import { runSync } from "../core/slicing";
 import type { Sliced } from "../core/slicing";
 import { TUNING } from "../config/tuning";
 import type { TerrainSpec, TerrainTilesSpec, TunnelSpec } from "../maps/types";
-import { moundHeight, sampleTerrainHeights, TERRAIN_BELOW_ROAD, terrainNoise } from "./Terrain";
+import { clearRoadGen } from "./clearRoad";
+import type { GroundGrid } from "./clearRoad";
+import { moundHeight, ROAD_CLEARANCE, sampleTerrainHeights, TERRAIN_BELOW_ROAD, terrainNoise } from "./Terrain";
 import type { BridgeRange } from "./Terrain";
 import type { RoadNet } from "./RoadNet";
 import { corridorHalfWidth, tunnelDims, tunnelZone } from "./Tunnel";
@@ -97,6 +100,37 @@ export class TiledHeights {
 
   all(): readonly Tile[] {
     return this.tiles;
+  }
+
+  /** The near tiles as one grid at `stride` fine cells per point (roads only cross near tiles, so nothing else is asked for). A
+   *  point on a tile border is stored in every tile that has it: `set` writes them all. With `out` the heights of a render
+   *  LOD are written there instead (key = iz * n + ix), the tiles keep theirs. */
+  grid(stride: number, out?: Map<number, number>): GroundGrid {
+    const L = this.layout;
+    const cell = this.nearCell * stride;
+    const per = Math.round(L.tileSize / cell); // cells per tile
+    const n = per * L.count + 1;
+    const tileOf = (i: number): number => Math.min(L.count - 1, Math.floor(i / per));
+    const get = (ix: number, iz: number): number => {
+      const own = out?.get(iz * n + ix);
+      if (own !== undefined) return own;
+      const t = this.tileAt(tileOf(ix), tileOf(iz));
+      if (!t.near) return this.sample(-this.half + ix * cell, -this.half + iz * cell);
+      return t.heights[(iz - t.tz * per) * stride * t.n + (ix - t.tx * per) * stride]!;
+    };
+    const set = (ix: number, iz: number, h: number): void => {
+      if (out) {
+        out.set(iz * n + ix, h);
+        return;
+      }
+      for (const tz of iz % per === 0 ? [iz / per - 1, iz / per] : [Math.floor(iz / per)])
+        for (const tx of ix % per === 0 ? [ix / per - 1, ix / per] : [Math.floor(ix / per)]) {
+          if (tx < 0 || tz < 0 || tx >= L.count || tz >= L.count) continue;
+          const t = this.tileAt(tx, tz);
+          if (t.near) t.heights[(iz - tz * per) * stride * t.n + (ix - tx * per) * stride] = h;
+        }
+    };
+    return { x0: -this.half, z0: -this.half, cell, n, get, set };
   }
 
   /** Terrain height at (x, z), the same triangulation as each tile's mesh and heightfield. Clamped at the map edge. */
@@ -326,7 +360,9 @@ export function* tiledHeightsGen(
       tiles.push({ tx, tz, x0, z0, cell, n, near: isNear, heights });
     }
   }
-  return new TiledHeights(layout, tiles, tunnels.length > 0 ? groundOf : null);
+  const tiled = new TiledHeights(layout, tiles, tunnels.length > 0 ? groundOf : null);
+  yield* clearRoadGen(tiled.grid(1), roadSplines, ROAD_CLEARANCE);
+  return tiled;
 }
 
 // ---------------------------------------------------------------------------------------------------- mesh data
@@ -339,6 +375,18 @@ export interface TileMeshData {
   indices: Uint32Array;
   /** Triangles in `indices` (surface + skirt). */
   triangles: number;
+}
+
+/** The points of a coarse render LOD that must sit lower than the data so the road stays visible (its larger triangles cut off the
+ *  dips the fine ground has): render only. The tunnel cap mesh covers what is lowered over a tunnel. */
+export function lodRoadHeights(
+  tiled: TiledHeights,
+  splines: readonly TrackSpline[],
+  stride: number,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  runSync(clearRoadGen(tiled.grid(stride, out), splines, ROAD_CLEARANCE));
+  return out;
 }
 
 /** Vertices per side of the surface grid of a tile of `n` data vertices at `stride`. */
@@ -355,7 +403,14 @@ export function lodTriangles(n: number, stride: number): number {
  * same b-c diagonal as the collider, normals from the neighbouring terrain (seamless across tiles) and a skirt (a
  * wall hanging `skirtDepth` below the edge, drawn from both sides) that hides the cracks where neighbouring LODs differ.
  */
-export function tileMeshData(tiled: TiledHeights, tile: Tile, stride: number, skirtDepth: number): TileMeshData {
+export function tileMeshData(
+  tiled: TiledHeights,
+  tile: Tile,
+  stride: number,
+  skirtDepth: number,
+  /** Heights of this LOD that differ from the data (`lodRoadHeights`), keyed as `TiledHeights.grid(stride)`. */
+  lowered?: ReadonlyMap<number, number>,
+): TileMeshData {
   const m = lodVerts(tile.n, stride);
   const step = tile.cell * stride;
   const surfaceVerts = m * m;
@@ -364,13 +419,15 @@ export function tileMeshData(tiled: TiledHeights, tile: Tile, stride: number, sk
   const positions = new Float32Array(total * 3);
   const normals = new Float32Array(total * 3);
   const uvs = new Float32Array(total * 2);
+  const gn = (m - 1) * tiled.layout.count + 1;
   for (let iz = 0; iz < m; iz++) {
     for (let ix = 0; ix < m; ix++) {
       const i = iz * m + ix;
+      const key = (tile.tz * (m - 1) + iz) * gn + tile.tx * (m - 1) + ix;
       const x = tile.x0 + ix * step;
       const z = tile.z0 + iz * step;
       positions[i * 3] = x;
-      positions[i * 3 + 1] = tile.heights[iz * stride * tile.n + ix * stride]!;
+      positions[i * 3 + 1] = lowered?.get(key) ?? tile.heights[iz * stride * tile.n + ix * stride]!;
       positions[i * 3 + 2] = z;
       uvs[i * 2] = x / 20;
       uvs[i * 2 + 1] = z / 20;

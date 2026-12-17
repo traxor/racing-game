@@ -34,6 +34,8 @@ export class RainWorld {
     private camera: Camera,
     private readonly particles: Particles | null,
     private readonly night: boolean,
+    /** The direction the sunlight travels now (the rainbow stands opposite the sun). */
+    private readonly sun?: () => { x: number; y: number; z: number } | null | undefined,
   ) {
     this.hub = nightLightHub(scene);
     this.syncPass();
@@ -80,7 +82,12 @@ export class RainWorld {
     } else {
       this.rainfall = new Rainfall(
         this.scene,
-        { wind: this.rain.wind, brightness: this.night ? 0.3 : 1 },
+        {
+          wind: this.rain.wind,
+          brightness: this.night ? 0.3 : 1,
+          rainbow: this.night ? 0 : (this.rain.rainbow ?? 0),
+          sun: this.sun,
+        },
         this.g.rain,
         this.g.rainLens,
         this.track,

@@ -34,6 +34,8 @@ import type { ReflectChunk } from "./Scenery";
 import { CASTER_OPS_PER_FRAME } from "./roundRobin";
 
 export interface AirportRender {
+  /** Every mesh that may cast a shadow when near (the warm-up compiles their shadow variants). */
+  readonly casters: readonly Mesh[];
   setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void;
   /** 0 = day .. 1 = night: the runway, taxiway and stop-bar lights. */
   setNight(level: number): void;
@@ -78,6 +80,7 @@ export function buildAirport(
 ): AirportRender {
   const spec = map.airport;
   const noop: AirportRender = {
+    casters: [],
     setShadowGenerator: () => undefined,
     setNight: () => undefined,
     reflectChunks: [],
@@ -288,6 +291,7 @@ export function buildAirport(
 
   let disposed = false;
   return {
+    casters: items.filter((it) => it.shadow).map((it) => it.mesh),
     reflectChunks,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
       clear();

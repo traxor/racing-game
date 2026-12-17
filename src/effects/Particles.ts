@@ -192,6 +192,22 @@ const DEPLOY_TINTS: [number, number, number][] = [
 ];
 const DEFAULT_TINT: [number, number, number] = [0.5, 0.45, 0.4];
 
+function carSystems(fx: CarFx): Tracked[] {
+  const { exhaust, flames, drift, dust, hoodSmoke, fire, steam, smokeTrail, spray, mist } = fx;
+  return [
+    exhaust,
+    ...flames,
+    ...drift,
+    ...dust,
+    hoodSmoke,
+    ...fire,
+    steam,
+    smokeTrail,
+    ...(spray ?? []),
+    ...(mist ? [mist] : []),
+  ];
+}
+
 export class Particles {
   private readonly scene: Scene;
   private useGpu: boolean;
@@ -235,6 +251,7 @@ export class Particles {
   private blastHook: ((position: Vector3, scale: number, carry: Carry | null) => void) | null = null;
   private readonly smokeDense: Texture;
   private readonly warmTrails: Trail[] = [];
+  private readonly warmCar: { ps: IParticleSystem; rate: number }[] = [];
   /** this.time at which a warm-up started by setGpu parks its systems (-1: none pending). */
   private warmEndAt = -1;
   private readonly tmpV = new Vector3();
@@ -744,7 +761,7 @@ export class Particles {
    * compile now. They are the very systems the race reuses: `endWarm()` parks them in their pools. Builds synchronously
    * (about 25 systems): `prefillTrails` adds the extra trail records after a yield.
    */
-  warmAll(pos: Vector3): void {
+  warmAll(pos: Vector3, withCar = false): void {
     for (const kind of this.kinds) {
       const o = this.take(kind);
       o.at.copyFrom(pos);
@@ -755,6 +772,15 @@ export class Particles {
       this.warmShots.push(o);
     }
     for (const tk of this.trailKinds) this.warmTrail(tk, pos);
+    // a car's own systems (boost flames, drift smoke, dust, fire, spray) run at rate 0 until needed, and a GPU system that never
+    // emitted is not drawn: the first boost of a race built its pipelines. Every car's are alike: the first one's emit now.
+    // Only behind the loading screen (`withCar`): they emit at the car, where a live settings change would show it.
+    const fx = this.cars[0];
+    if (!fx || !withCar) return;
+    for (const t of carSystems(fx)) {
+      this.warmCar.push({ ps: t.ps, rate: t.ps.emitRate });
+      t.ps.emitRate = 600;
+    }
   }
 
   /** Warm-up, after `warmAll`: builds the extra systems of every burst kind (Kind.prefill) and starts them too. */
@@ -802,6 +828,11 @@ export class Particles {
     this.warmShots.length = 0;
     for (const t of this.warmTrails) this.parkTrail(t);
     this.warmTrails.length = 0;
+    for (const w of this.warmCar) {
+      w.ps.emitRate = w.rate;
+      w.ps.reset(); // they emitted at the car: nothing of it may show at the grid
+    }
+    this.warmCar.length = 0;
     this.warmEndAt = -1;
   }
 
@@ -868,19 +899,7 @@ export class Particles {
       if (want) this.guardMultiRender();
     }
     for (const fx of this.cars) {
-      for (const t of [
-        fx.exhaust,
-        ...fx.flames,
-        ...fx.drift,
-        ...fx.dust,
-        ...fx.fire,
-        ...(fx.spray ?? []),
-        ...(fx.mist ? [fx.mist] : []),
-        fx.hoodSmoke,
-        fx.steam,
-        fx.smokeTrail,
-      ])
-        this.rebuild(t);
+      for (const t of carSystems(fx)) this.rebuild(t);
     }
     // pooled systems are of the old kind: drop them all (the pools refill lazily and by the warm-up below)
     for (const o of this.oneShots) o.ps.dispose(false);

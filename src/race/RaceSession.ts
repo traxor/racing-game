@@ -67,7 +67,7 @@ import { routeItemInput, tickItems } from "../pickups/ItemTypes";
 import { PickupBox, PickupBoxSet, mayTakeBox } from "../pickups/PickupBox";
 import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
-import { waterMirrorWarm } from "../scenery/Water";
+import { setWaterDepthWarm, waterMirrorWarm } from "../scenery/Water";
 import type { Snowfall } from "../effects/Snowfall";
 import type { RainWorld } from "../effects/RainWorld";
 import { sunAt } from "../effects/timeOfDay";
@@ -149,6 +149,7 @@ import { crossingState, debugRow, deriveWorldSeed, newCrossingState } from "./wo
 import type { WorldEventDebug } from "../types";
 import { pickWarning, warningText } from "./hazardWarnings";
 import { HazardWarning } from "../ui/hud/HazardWarning";
+import { ViewCulling } from "../effects/viewCulling";
 import { WorldEventFx } from "../effects/WorldEventFx";
 import { RockfallFx } from "../effects/RockfallFx";
 import { ForceZones, accelAt, buildForceZones } from "./ForceZones";
@@ -492,6 +493,9 @@ function ownerField(w: Weapon, racers: readonly Car[]): { o?: number } {
   return idx >= 0 ? { o: idx } : {};
 }
 
+/** Brake discs and calipers of a car farther than this (m) from the camera are not drawn (8 draws a car, a few pixels each). */
+const WHEEL_DETAIL_M = 60;
+
 /** Everything that changes a mesh's shader variants (material, instancing, vertex streams, lights, shadows, skinning);
  *  null = never dedupe (no material). Warm-up readiness is checked once per key. */
 function warmVariantKey(m: AbstractMesh, casters: ReadonlySet<AbstractMesh>): string | null {
@@ -516,6 +520,9 @@ function warmVariantKey(m: AbstractMesh, casters: ReadonlySet<AbstractMesh>): st
     kinds,
   ].join(":");
 }
+
+/** Warm-up: first draws per render (each may build a GPU pipeline). */
+const WARM_DRAWS_PER_RENDER = 12;
 
 /** Levels the warm-up draws on every deformable body (a mixed and a heavy one, so the hanging, gone and dented paths all run once). */
 const WARM_LEVELS_A: readonly number[] = [3, 5, 2, 0, 4, 6, 1, 0, 3, 0];
@@ -684,6 +691,7 @@ export class RaceSession implements GameContext {
   private dummyPool: ParkedPool | null = null;
   /** Far parked cars are hidden and far cars are left out of the motion mask: on once the warm-up has compiled everything. */
   private parkedCull = false;
+  private viewCulling: ViewCulling | null = null;
   private readonly tutorialOpt: boolean;
   private readonly tutorialRun: TutorialRun | undefined;
   private readonly tutorialSince: number;
@@ -1321,6 +1329,7 @@ export class RaceSession implements GameContext {
       this.ownCar = this.pureSpectator ? null : this.viewCar; // a pure spectator has no car of its own
       if (local >= 0) this.input = new Input();
       this.chase = new CarCamera(scene, this.viewCar, g);
+      this.viewCulling = new ViewCulling(scene, this.chase.camera);
       if (this.iceHoles) this.chase.groundAt = (x, z, y) => track.heightAt(x, z, y);
       if (this.track.tunnels.length > 0) this.chase.tunnel = new TunnelShape(this.track.spline, this.track.tunnels);
       scene.activeCamera = this.chase.camera;
@@ -1486,9 +1495,12 @@ export class RaceSession implements GameContext {
       }
       far[i] = f;
       car.setWeaponsFar(f);
+      const d = car.renderPosition.subtractToRef(cam, this.tmpDetail).lengthSquared();
+      car.setWheelsFar(this.parkedCull && car !== this.viewCar && d > WHEEL_DETAIL_M * WHEEL_DETAIL_M);
     }
   }
   private readonly weaponFar: boolean[] = [];
+  private readonly tmpDetail = new Vector3();
 
   // ---- v35 visible body damage (vehicle/damageSchedule.ts)
   /** The geometry a race car is built with at this race start: off (headless, the setting off), plain or dense vertices (touch: plain). */
@@ -1606,6 +1618,7 @@ export class RaceSession implements GameContext {
     const scene = this.scene;
     P?.begin("warmup");
     const temps: { dispose(): void }[] = [];
+    setWaterDepthWarm(scene, true);
     try {
       // the weapon models (every item at both detail levels): shared geometry, built here and never in a race
       for (const [id, detail] of WEAPON_PREFILL) {
@@ -1651,7 +1664,7 @@ export class RaceSession implements GameContext {
       // particles: one system of every pooled spec (the very ones the race reuses), the thin-instance pools with one
       // instance (THIN_INSTANCES is a shader define that exists only while the instance count is above 0), and on a frozen
       // map one hole in each visual phase; endWarm() (in `finally`) puts all of it back
-      if (this.particles) this.particles.warmAll(far);
+      if (this.particles) this.particles.warmAll(far, true);
       this.debris?.warm(far);
       this.partDebris?.warm(far);
       this.gunFx?.warm(far);
@@ -1753,6 +1766,23 @@ export class RaceSession implements GameContext {
           sliceStart = performance.now();
         }
       }
+      // scenery joins the shadow map only near the camera: a kind that does not grow at the grid has no caster yet, and its
+      // shadow variant compiled in the race, at the first chunk that came near
+      const shadowSeen = new Set<string>();
+      const shadowWarm: AbstractMesh[] = []; // one caster per variant, drawn into the shadow map in (4c)
+      const shadowGens = scene.lights.map((l) => l.getShadowGenerator()).filter((g) => g !== null);
+      for (const m of this.scenery?.casters ?? []) {
+        const key = `${m.material?.uniqueId}:${m.hasThinInstances ? 1 : 0}:${(m as Mesh).getVerticesDataKinds().join(",")}`;
+        if (!m.material || shadowSeen.has(key)) continue;
+        shadowSeen.add(key);
+        shadowWarm.push(m);
+        for (const sub of m.subMeshes ?? [])
+          for (const g of shadowGens) g.isReady(sub, m.hasThinInstances, m.material.needAlphaBlendingForMesh(m));
+        if (effects.pending() >= EFFECTS_PER_SLICE) {
+          await effects.settle();
+          if (this.isCancelled()) return;
+        }
+      }
       await effects.settle();
       await Promise.race([scene.whenReadyAsync(), pause(4000)]); // never hang the load on a scene that is not "ready"
       if (this.isCancelled()) return;
@@ -1811,6 +1841,34 @@ export class RaceSession implements GameContext {
             P?.within("warmup", 0.7 + (0.28 * (li * 4 + i + 1)) / (lightStates.length * 4));
           }
         }
+        // (4c) one draw of every variant, in view or not: the renders above only drew what the grid sees, and the GPU builds a
+        // render pipeline at the first draw (park grass, ramp sides, tunnel lamps and missiles stalled the race 40-250 ms)
+        if (this.viewCulling) {
+          const drawn = new Set<string>();
+          const variants = scene.meshes.filter((m) => {
+            if (!m.material || m.getTotalVertices() === 0 || m.isDisposed()) return false;
+            const key = `${warmVariantKey(m, casters)}:${m.material.getClassName()}:${m.getWorldMatrix().determinant() < 0 ? 1 : 0}`;
+            return drawn.has(key) ? false : drawn.add(key);
+          });
+          this.post?.setGlareWarm(true);
+          for (let i = 0; i < variants.length + shadowWarm.length; i += WARM_DRAWS_PER_RENDER) {
+            const batch = [...shadowWarm, ...variants].slice(i, i + WARM_DRAWS_PER_RENDER);
+            const csm = this.env?.shadows ?? null;
+            const registered = csm?.getShadowMap()?.renderList ?? [];
+            const cast = batch.filter((m) => shadowWarm.includes(m) && !registered.includes(m));
+            for (const m of cast) csm?.addShadowCaster(m, false);
+            this.viewCulling.warmDraw(batch);
+            try {
+              scene.render();
+            } finally {
+              this.viewCulling.warmDone();
+              for (const m of cast) csm?.removeShadowCaster(m, false);
+            }
+            await pause(16);
+            if (this.isCancelled()) return;
+          }
+          this.post?.setGlareWarm(false);
+        }
         // (4b) the smoke veil leaves the chain while there is no smoke, and the pass before it then draws to the canvas instead
         // of a render target (a pipeline variant of its own). The renders above ran with the veil in the chain; these run
         // without it, and the warm-up ends in the state a race starts in. No other pass in the chain: the veil never leaves.
@@ -1849,8 +1907,11 @@ export class RaceSession implements GameContext {
         /* disposed with the scene */
       }
       P?.end("warmup");
+      setWaterDepthWarm(scene, false);
       this.parkedCull = true;
       this.post?.setMotionMaskCulling(true);
+      this.env?.setShadowCulling(true);
+      this.viewCulling?.setEnabled(true);
     }
   }
 
@@ -1956,6 +2017,7 @@ export class RaceSession implements GameContext {
         this.chase.camera,
         this.particles,
         !!this.map.theme?.night,
+        () => this.env?.sun.direction,
       );
       this.reattachPasses("rain"); // it landed last: the smoke veil goes after it
     });
@@ -4546,10 +4608,13 @@ export class RaceSession implements GameContext {
   private respawnOnRoad(car: Car): void {
     const a = car.anchor;
     let pick: ReturnType<typeof respawnSpot> | null;
-    const fell = car.wreckCause === "fell" ? this.jumps.fallAnchor(car.fellJump) : null;
+    // v31: a car that fell into a mandatory jump's chasm comes back a full run-up before the kicker (not at its anchor), and so
+    // does one wrecked on the run-up or over the gap: from its anchor it could not reach the speed the jump needs
+    const jump =
+      car.wreckCause === "fell" ? car.fellJump : a && !a.piece ? this.jumps.runUpAt(a.dist, this.track.length) : -1;
+    const fell = jump >= 0 ? this.jumps.fallAnchor(jump) : null;
     if (fell) {
-      // v31: a car that fell into a mandatory jump's chasm comes back a full run-up before the kicker (not at its anchor)
-      const plan = this.jumps.plans[car.fellJump]!;
+      const plan = this.jumps.plans[jump]!;
       const base = this.anchorCtxFor(car);
       const ctx: AnchorContext = {
         ...base,
@@ -6786,10 +6851,10 @@ export class RaceSession implements GameContext {
       this.tunnelHints[ci] = n.index;
       const s = n.progress * L;
       const near = n.distance < 25;
-      const dark = near ? track.inTunnel(s) : 0;
+      const dark = near ? track.inTunnel(s, n.piece) : 0;
       car.setTunnelDark(dark);
       if (car === view) this.partDebris?.setDark(dark); // parts lying in a tunnel are dark too
-      if (car === view && n.distance < 60) viewS = s;
+      if (car === view && n.distance < 60 && !n.piece) viewS = s;
     }
     const lights = this.nightLights;
     if (lights) {
@@ -6805,7 +6870,7 @@ export class RaceSession implements GameContext {
     if (cam) {
       const n = track.nearest(cam, this.tunnelCamHint);
       this.tunnelCamHint = n.index;
-      if (n.distance < 25) depth = track.inTunnel(n.progress * L);
+      if (n.distance < 25) depth = track.inTunnel(n.progress * L, n.piece);
     }
     stepEye(this.eye, depth, dt);
     this.post?.setEye(this.eye, depth);

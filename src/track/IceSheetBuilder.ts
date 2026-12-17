@@ -104,7 +104,8 @@ export class IceSheetObjects {
     this.shape = shape;
   }
 
-  /** Render mesh: the grid at `iceSheetRenderCell`, only the cells that touch the lake outline (plus one cell of margin). */
+  /** Render mesh: the grid at `iceSheetRenderCell`, only the cells that touch the lake outline (plus one cell of margin). Cells
+   *  that are not flat (the berms beside the lane) use the grid's own cell, or their slopes would reach over the lane's edge. */
   private buildMesh(g: IceSheetGrid): void {
     const step = Math.max(1, Math.round(TUNING.track.build.iceSheetRenderCell / g.cell));
     const m = Math.floor((g.n - 1) / step); // cells per side at the render step
@@ -127,31 +128,37 @@ export class IceSheetObjects {
         }
       }
     }
-    const vid = new Int32Array((m + 1) * (m + 1)).fill(-1);
+    const vid = new Int32Array(g.n * g.n).fill(-1);
     const positions: number[] = [];
     const indices: number[] = [];
+    /** Vertex at a grid point (fine indices). */
     const vert = (ix: number, iz: number): number => {
-      const k = iz * (m + 1) + ix;
+      const k = iz * g.n + ix;
       let id = vid[k]!;
       if (id < 0) {
         id = positions.length / 3;
         vid[k] = id;
-        positions.push(
-          g.minX + ix * step * g.cell,
-          g.heights[iz * step * g.n + ix * step]!,
-          g.minZ + iz * step * g.cell,
-        );
+        positions.push(g.minX + ix * g.cell, g.heights[k]!, g.minZ + iz * g.cell);
       }
       return id;
+    };
+    const flat = (x: number, z: number): boolean => {
+      for (let jz = z; jz <= z + step; jz++)
+        for (let jx = x; jx <= x + step; jx++) if (g.heights[jz * g.n + jx] !== g.heights[z * g.n + x]) return false;
+      return true;
     };
     for (let iz = 0; iz < m; iz++) {
       for (let ix = 0; ix < m; ix++) {
         if (!used[iz * m + ix]) continue;
-        const a = vert(ix, iz);
-        const b = vert(ix + 1, iz);
-        const c = vert(ix, iz + 1);
-        const d = vert(ix + 1, iz + 1);
-        indices.push(a, b, c, b, d, c); // up-facing (same winding as the water grid)
+        const size = flat(ix * step, iz * step) ? step : 1;
+        for (let jz = iz * step; jz < (iz + 1) * step; jz += size)
+          for (let jx = ix * step; jx < (ix + 1) * step; jx += size) {
+            const a = vert(jx, jz);
+            const b = vert(jx + size, jz);
+            const c = vert(jx, jz + size);
+            const d = vert(jx + size, jz + size);
+            indices.push(a, b, c, b, d, c); // up-facing (same winding as the water grid)
+          }
       }
     }
     if (indices.length === 0) return;

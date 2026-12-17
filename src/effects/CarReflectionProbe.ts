@@ -9,8 +9,13 @@
 //    pebbles, water, particles, sprites, contact shadows, skid marks, HUD.
 //  - per face the list is culled against the 90 degree face frustum (getCustomRenderList, bounding spheres), so a
 //    face only draws what it can see.
-//  - the cube is rendered every `every` frames (RTT refreshRate), without post-processes and the SSAO prepass
-//    (a plain RenderTargetTexture is not part of the main camera's chain).
+//  - the cube is refreshed once per `every` frames, without post-processes and the SSAO prepass (a plain
+//    RenderTargetTexture is not part of the main camera's chain), but in SLICES (effects/probeSlices.ts): every frame
+//    draws 6 / every of the faces, so the cost is the same on average and even from frame to frame (all six faces in
+//    every third frame was ~390 extra draws, 2-3 ms, a judder). The faces of one cycle are drawn from the origin
+//    captured at the cycle's start; a face that is not due is skipped before its render pass begins (the instance's
+//    `_renderToTarget` is wrapped), keeping its old content. The mip chain is built once, when face 5 (the last of a
+//    cycle) is done. A first render, a camera cut (setView, a jump of the view car) and the warm-up draw all six at once.
 //
 // Diffuse light: the PBR shader takes irradiance from reflectionTexture.sphericalPolynomial. Computing it from the
 // render target would need a GPU readback, so the cube is given the static environment's polynomial instead,
@@ -38,8 +43,10 @@ import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import type { Scene } from "@babylonjs/core/scene";
+import { bigEnough, inRange } from "./viewCulling";
 import type { Car } from "../vehicle/Car";
 import type { Scenery } from "../scenery/Scenery";
+import { cycleFrames, probeSlice } from "./probeSlices";
 
 /** Trees/rocks whose chunk lies within this distance (m) of the view car are drawn into the cube. */
 const SCENERY_RANGE = 70;
@@ -51,8 +58,16 @@ const SQRT2 = Math.SQRT2;
 /** The terrain goes into the cube as a coarser copy (every n-th grid line): its 180k triangles would otherwise be
  *  drawn on five of the six faces, about two thirds of everything the probe draws. */
 const TERRAIN_STEP = 2;
+/** Contribution culling: smallest bounding-sphere radius drawn, as a share of half a face (0.02 = 1.3 of 64 texels). */
+const FACE_MIN_RADIUS = 0.02;
+/** Road pieces, edge lines and kerbs are drawn within this distance (m): a flat strip covers no texel beyond it. */
+const FLAT_RANGE = 220;
+const FLAT_NAME = /^(road|edgeLine|curb|kerb)/;
+
 /** The coarse terrain sits this far (m) below the real one so it cannot cover the road, kerbs or pads. */
 const TERRAIN_DROP = 0.4;
+/** The view car moving this far (m) from the held origin between two renders is a cut: all six faces at once. */
+const CUT_DISTANCE = 25;
 
 /** Coarser copy of a regular-grid heightfield mesh (row-major N x N vertices, as Terrain builds it): same material,
  *  invisible except while the probe renders. Null for anything that is not such a grid. */
@@ -196,10 +211,26 @@ export class CarReflectionProbe {
   private view: Car;
   private readonly fixed: AbstractMesh[];
   private readonly proxies: Mesh[] = [];
+  private readonly flat = new Set<AbstractMesh>();
   private scenery: Scenery | null;
   private readonly master: AbstractMesh[] = [];
   private readonly faceList: AbstractMesh[] = [];
+  /** The cube's origin: captured at the start of a slice cycle and held to its end (the culling reads it). */
   private readonly origin = new Vector3();
+  /** Where the view car is now (set by update, read when a cycle starts). */
+  private readonly live = new Vector3();
+  /** Faces drawn by the render in progress (all true outside the sliced mode). */
+  private readonly due = [true, true, true, true, true, true];
+  private firstDue = 0;
+  private lastDue = 5;
+  /** Slice cycle length in frames; 1 = every render draws all six faces (no slicing). */
+  private readonly cycle: number;
+  private slicing = false;
+  private renderCount = 0;
+  /** Where in the cycle the next render is; a render that is not a cycle's first continues the held origin. */
+  private cycleStep = 0;
+  private cycleEnds = true;
+  private fullNext = true;
   private readonly axis = [0, 0, 0];
   /** Warm-up mode (beginWarm .. endWarm): every face renders this list instead of the culled one. */
   private warmList: AbstractMesh[] | null = null;
@@ -228,6 +259,7 @@ export class CarReflectionProbe {
       this.proxies.push(proxy);
       return proxy;
     });
+    for (const m of this.fixed) if (FLAT_NAME.test(m.name)) this.flat.add(m);
     this.scenery = src.scenery;
     const standIn = new RenderTargetTexture(
       "carProbeStandIn",
@@ -256,6 +288,7 @@ export class CarReflectionProbe {
     this.probe = probe;
     const cube = probe.cubeTexture;
     cube.gammaSpace = false;
+    this.cycle = cycleFrames(opts.every);
     cube.refreshRate = Math.max(1, Math.round(opts.every));
     // PBR picks the mip from the roughness through lodGenerationScale/Offset (a render target defaults to 0 = always
     // the sharp level, the prefiltered HDR uses 0.8): the plain box-filtered chain is blurrier the rougher the paint
@@ -266,17 +299,18 @@ export class CarReflectionProbe {
     cube.getCustomRenderList = (face): AbstractMesh[] => this.cullFace(face);
     this.observers = {
       before: cube.onBeforeRenderObservable.add((face) => {
-        if (face === 0) for (const p of this.proxies) p.isVisible = true;
+        if (face === this.firstDue) for (const p of this.proxies) p.isVisible = true;
       }),
       after: cube.onAfterRenderObservable.add((face) => {
-        if (face !== 5) return;
+        if (face !== this.lastDue) return;
         for (const p of this.proxies) p.isVisible = false;
-        if (!this.active) {
+        if (!this.active && this.cycleEnds) {
           this.rendered = true;
           this.tryActivate();
         }
       }),
     };
+    this.installSlicing(cube);
     // Babylon renders a cube that a visible material uses as its reflectionTexture (scene._materialsRenderTargets),
     // once per refresh. Nothing uses it before activation, so it is driven as a custom render target until then.
     scene.customRenderTargets.push(standIn, cube);
@@ -286,6 +320,66 @@ export class CarReflectionProbe {
       this.applySh();
       this.tryActivate();
     });
+  }
+
+  /**
+   * Wraps the cube's `_renderToTarget` (private in Babylon's typings, called once per face by its `_render`) so that a
+   * face that is not due begins no render pass at all. Needs refreshRate 1 (a render per frame, the slicing is ours).
+   * If the member is missing the probe keeps Babylon's refresh rate and draws all six faces in every n-th frame.
+   */
+  private installSlicing(cube: RenderTargetTexture): void {
+    if (this.cycle < 2) return;
+    const rtt = cube as unknown as { _renderToTarget?: (face: number, ...rest: unknown[]) => void };
+    const original = rtt._renderToTarget;
+    if (typeof original !== "function" || !cube.isCube) {
+      console.warn("[CarReflectionProbe] RenderTargetTexture._renderToTarget not found; rendering all faces at once");
+      return;
+    }
+    rtt._renderToTarget = (face: number, ...rest: unknown[]): void => {
+      if (face === 0) this.planRender();
+      if (this.due[face]) original.call(cube, face, ...rest);
+    };
+    cube.refreshRate = 1;
+    this.slicing = true;
+  }
+
+  /** Called at the start of every cube render (face 0): decides which faces this render draws and from where. */
+  private planRender(): void {
+    const live = this.live;
+    const o = this.origin;
+    const cut =
+      this.fullNext ||
+      !this.rendered ||
+      this.warmList !== null ||
+      Math.hypot(live.x - o.x, live.y - o.y, live.z - o.z) > CUT_DISTANCE;
+    let first = 0;
+    let last = 5;
+    let end = true;
+    if (cut || !this.slicing) {
+      this.due.fill(true);
+      o.copyFrom(live);
+      this.cycleStep = 0;
+      this.fullNext = false;
+    } else {
+      const s = probeSlice(this.cycleStep, this.cycle);
+      if (s.start) o.copyFrom(live);
+      this.due.fill(false);
+      for (const f of s.faces) this.due[f] = true;
+      first = s.faces[0] ?? 0;
+      last = s.faces[s.faces.length - 1] ?? 5;
+      end = s.end;
+      this.cycleStep = s.end ? 0 : this.cycleStep + 1;
+    }
+    this.firstDue = first;
+    this.lastDue = last;
+    this.cycleEnds = end;
+    this.renderCount++;
+    this.probe.position.copyFrom(o);
+  }
+
+  /** Renders that planRender has planned (debug / tests). */
+  get renders(): number {
+    return this.renderCount;
   }
 
   /** The cube (assigned to the car materials once it is ready). */
@@ -308,14 +402,18 @@ export class CarReflectionProbe {
     if (this.disposed || car === this.view || !this.cars.includes(car)) return;
     this.view = car;
     this.listTimer = 0;
+    this.fullNext = true; // a camera cut: the next render redraws every face from the new car
   }
 
   /** Per frame, before scene.render(): moves the cube to the view car and refreshes the render list on a timer. */
   update(dt: number): void {
     if (this.disposed) return;
     const p = this.view.renderPosition;
-    this.probe.position.set(p.x, p.y + LIFT, p.z);
-    this.origin.copyFrom(this.probe.position);
+    this.live.set(p.x, p.y + LIFT, p.z);
+    if (!this.slicing) {
+      this.probe.position.copyFrom(this.live);
+      this.origin.copyFrom(this.live);
+    }
     this.listTimer -= dt;
     if (this.listTimer <= 0) this.refreshList();
   }
@@ -447,7 +545,7 @@ export class CarReflectionProbe {
     for (const c of this.cars) if (c !== this.view) for (const m of c.meshes) list[n++] = m;
     const s = this.scenery;
     if (s) {
-      const o = this.origin;
+      const o = this.live;
       for (const ch of s.reflectChunks) {
         if (Math.hypot(ch.x - o.x, ch.z - o.z) - (ch.radius ?? s.chunkRadius) < SCENERY_RANGE)
           for (const m of ch.meshes) list[n++] = m;
@@ -482,6 +580,10 @@ export class CarReflectionProbe {
       if (t < -r) continue;
       const lim = t + r * SQRT2;
       if (Math.abs(d[f.u]!) > lim || Math.abs(d[f.v]!) > lim) continue;
+      // contribution culling: a mesh under about a texel of the face, and flat road pieces seen edge-on from far away
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (!bigEnough(d2, bs.radiusWorld, 1, FACE_MIN_RADIUS)) continue;
+      if (this.flat.has(m) && !inRange(d2, bs.radiusWorld, FLAT_RANGE)) continue;
       out.push(m);
     }
     return out;
@@ -498,6 +600,7 @@ export class CarReflectionProbe {
     cube.onBeforeRenderObservable.remove(this.observers.before);
     cube.onAfterRenderObservable.remove(this.observers.after);
     cube.getCustomRenderList = null;
+    delete (cube as unknown as { _renderToTarget?: unknown })._renderToTarget; // back to the prototype's
     cube.renderList = null;
     this.master.length = 0;
     this.faceList.length = 0;

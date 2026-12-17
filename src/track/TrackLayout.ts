@@ -149,8 +149,9 @@ export interface TrackLayout {
   /** Road surface kind at a lap distance (asphalt unless a MapDefinition.surfaces range covers it, or a course phase changed it). */
   surfaceAt(distance: number, piece?: number): RoadSurfaceKind;
   /** 0 outside every tunnel, easing to 1 over TUNING.track.tunnel.portalRamp inside a portal (lighting, audio, camera,
-   *  snow). */
-  inTunnel(distance: number): number;
+   *  snow). `piece`: the route piece of the point (`NearestResult.piece`; default the main road). Tunnels are on the main
+   *  road only: a branch beside one has the same lap distances under an open sky. */
+  inTunnel(distance: number, piece?: number): number;
   /** Open water at (x, z): below the water level with no ice over it (a frozen lake is not open water; an ice hole is). */
   isOpenWater(x: number, z: number): boolean;
   /** (x, z) is on a frozen lake's ice sheet. */

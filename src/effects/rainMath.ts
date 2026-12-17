@@ -30,6 +30,30 @@ export function rainIntensity(rain: RainSpec | undefined | null, t: number): num
   return clamp01(pts[pts.length - 1]![1]);
 }
 
+/** The rainbow's rings as cosines of the angle from the antisolar point (the shader works in cosines: no acos per pixel).
+ *  Primary: violet at 40.0 degrees inside to red at 42.6 outside (a little wider than the real 40.6..42.4, so it reads at
+ *  game resolution); secondary: red at 50.4 inside to violet at 53.6 outside. */
+export const RAINBOW_COS = {
+  primaryIn: Math.cos((40.0 * Math.PI) / 180),
+  primaryOut: Math.cos((42.6 * Math.PI) / 180),
+  secondaryIn: Math.cos((50.4 * Math.PI) / 180),
+  secondaryOut: Math.cos((53.6 * Math.PI) / 180),
+};
+
+/**
+ * How strong the rainbow is right now, 0..1: the map's `base`, times the rain (full from `fullRain`), the camera's tunnel
+ * fade (1 outside) and the sun's height. `sunDirY` is the y of the unit direction the sunlight travels (negative: the sun is
+ * up). The bow's top stands 42 degrees minus the sun's elevation above the horizon: no bow with the sun above `maxSunDeg`,
+ * and none with the sun down.
+ */
+export function rainbowStrength(base: number, sunDirY: number, rain: number, tunnelFade: number): number {
+  const B = TUNING.weather.rain.rainbow;
+  if (!(base > 0) || !(sunDirY < 0)) return 0;
+  const elev = (Math.asin(Math.min(1, -sunDirY)) * 180) / Math.PI;
+  const sun = clamp01((B.maxSunDeg - elev) / B.fadeDeg) * clamp01(elev / 2);
+  return clamp01(base) * sun * clamp01(rain / B.fullRain) * clamp01(tunnelFade);
+}
+
 /** How wet the asphalt is, 0..1, for a rain intensity: the road is soaked well before the rain is heavy
  *  (a drizzle at 0.15 already gives half), full at intensity 0.6. */
 export function roadWetness(intensity: number): number {

@@ -1633,6 +1633,7 @@ export const TUNING = {
       grappleStraightKappa: 0.0067, // 1/m: the line ahead is straight-ish below this (radius 150 m)
       grappleReleaseLookM: 38, // m ahead: a corner (kappa above grappleCornerKappa) that close lets the bot go
       grappleCornerKappa: 0.011, // 1/m (radius 90 m)
+      grappleJumpPadM: 120, // m before a mandatory jump's run-up from which the bot throws no harpoon (the reel would still be on at the kicker)
       grappleReleaseM: 8, // m: the bot lets go of a harpoon when this close to the target (the ram is the payoff)
       grappleCooldownS: 2.5, // s between two grapple presses
       grappleMinSpeedMs: 14, // m/s: no harpoon below this
@@ -1967,7 +1968,9 @@ export const TUNING = {
       fogBrightness: 0.72, // fog colour scale: keeps fogged far trees from glowing brighter than the HDR horizon
     },
     // Light shafts: sun disc mesh + radial scattering (effects/PostProcessing.ts)
-    lightShafts: { exposure: 0.16, decay: 0.965, weight: 0.45, density: 0.85, discSize: 120, distance: 1100 },
+    // strength 0 = no shafts are drawn, only the x1.1 scene brightness the effect always had (effects/lightShaftMath.ts
+    // SHAFT_SCENE_GAIN): the old Babylon pass cost a full geometry pass and never showed a shaft. Above 0 = effects/LightShafts.ts.
+    lightShafts: { strength: 0, exposure: 0.16, decay: 0.965, weight: 0.45, density: 0.85 },
     // Sun (effects/SunGlare.ts): an HDR sprite (blooms), a glare post-process (halo, starburst, streak, ghosts, dirt, veil) and
     // a small exposure dip when looking into it. All glare strengths are linear HDR adds before the tonemapper.
     dithering: 1 / 255, // tonemapper dither amplitude: removes sky banding
@@ -2349,6 +2352,17 @@ export const TUNING = {
         sizeMin: 0.012, // droplet radius, fraction of the screen height
         sizeMax: 0.034,
         dryPerSec: 1.5, // wetness lost per second inside a tunnel (it dries off)
+      },
+      // A rainbow opposite the sun (maps with weather.rain.rainbow): a few lines in the rain overlay's shader, no pass of its own
+      rainbow: {
+        alpha: 0.34, // peak brightness added at strength 1 (display space)
+        secondary: 0.28, // x the primary: the faint outer bow with its colours reversed
+        inner: 0.035, // brightening of the sky inside the bow
+        nearM: 70, // m: nothing nearer than this shows the bow (it hangs in the rain beyond) ...
+        farM: 260, // ... and it is at full strength from here on
+        maxSunDeg: 40, // degrees: with the sun higher than this the bow is below the horizon ...
+        fadeDeg: 10, // ... and it fades in over this many degrees below that
+        fullRain: 0.35, // rain intensity from which the bow is at full strength
       },
     },
     // wet-road look: the hub's `rain` (0..1) darkens and glosses the asphalt, puddles appear (scenery/TrackShadingPlugin.ts)

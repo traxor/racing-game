@@ -22,8 +22,10 @@ import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Frustum } from "@babylonjs/core/Maths/math.frustum";
 import { Plane } from "@babylonjs/core/Maths/math.plane";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
-import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { PostProcess } from "@babylonjs/core/PostProcesses/postProcess";
@@ -107,6 +109,90 @@ export interface MaskCar {
   readonly rideHeight: number;
   /** The soft blob under the car (vehicle/ContactShadow.ts), if any. */
   readonly contactShadowMesh: Mesh | null;
+  // Batched path (all four needed; a car without them is drawn mesh by mesh, as before): the outline of the car is one
+  // merged proxy per class, drawn as thin instances at the car root's rendered pose.
+  readonly maskClassId?: string;
+  readonly root?: TransformNode;
+  /** Meshes that make the outline (merged once, from the geometry at setCars). */
+  readonly maskOutlineMeshes?: readonly Mesh[];
+  /** Meshes that come and go in a race (weapon mounts, shields): drawn one by one, only for a car within MASK_DYNAMIC_M. */
+  readonly maskDynamicMeshes?: readonly Mesh[];
+  /** False for a car hidden by distance (Car.setShown): no mask instance. */
+  readonly isShown?: boolean;
+}
+
+/** Weapon mounts and shields of a car are drawn in the mask only within this distance of the camera. */
+export const MASK_DYNAMIC_M = 60;
+
+/** Pure: one source part of a proxy: positions (x y z ...), triangle indices and the row-vector matrix into car-root space. */
+export interface ProxyPart {
+  positions: ArrayLike<number>;
+  indices: ArrayLike<number>;
+  matrix: ArrayLike<number>;
+}
+
+/** Pure: merges parts into one position-only triangle soup in car-root space (row-vector matrices, as Babylon's). */
+export function mergeProxyParts(parts: readonly ProxyPart[]): { positions: Float32Array; indices: Uint32Array } {
+  let nv = 0;
+  let ni = 0;
+  for (const p of parts) {
+    nv += Math.floor(p.positions.length / 3);
+    ni += p.indices.length - (p.indices.length % 3);
+  }
+  const positions = new Float32Array(nv * 3);
+  const indices = new Uint32Array(ni);
+  let vo = 0;
+  let io = 0;
+  for (const p of parts) {
+    const m = p.matrix;
+    const n = Math.floor(p.positions.length / 3);
+    for (let i = 0; i < n; i++) {
+      const x = p.positions[i * 3]!;
+      const y = p.positions[i * 3 + 1]!;
+      const z = p.positions[i * 3 + 2]!;
+      const o = (vo + i) * 3;
+      positions[o] = x * m[0]! + y * m[4]! + z * m[8]! + m[12]!;
+      positions[o + 1] = x * m[1]! + y * m[5]! + z * m[9]! + m[13]!;
+      positions[o + 2] = x * m[2]! + y * m[6]! + z * m[10]! + m[14]!;
+    }
+    const nt = p.indices.length - (p.indices.length % 3);
+    for (let i = 0; i < nt; i++) indices[io + i] = p.indices[i]! + vo;
+    io += nt;
+    vo += n;
+  }
+  return { positions, indices };
+}
+
+/** Pure: the planar projection along the light (lx, ly, lz; ly < 0) onto y = y0, row vectors (p' = p * S), into `out`. */
+export function planarShadowToArray(
+  lx: number,
+  ly: number,
+  lz: number,
+  y0: number,
+  out: ArrayLike<number> & { [i: number]: number },
+): void {
+  // prettier-ignore
+  const v = [
+    1, 0, 0, 0,
+    -lx / ly, 0, -lz / ly, 0,
+    0, 0, 1, 0,
+    (lx * y0) / ly, y0, (lz * y0) / ly, 1,
+  ];
+  for (let i = 0; i < 16; i++) out[i] = v[i]!;
+}
+
+/** Pure: copies a 16-number matrix into slot `slot` of a packed instance buffer. */
+export function packMatrix(buffer: { [i: number]: number }, slot: number, m: ArrayLike<number>): void {
+  const o = slot * 16;
+  for (let i = 0; i < 16; i++) buffer[o + i] = m[i]!;
+}
+
+/** One class's merged outline, drawn as thin instances: the cars' own poses, then (shadows on) their flattened copies. */
+interface ProxyGroup {
+  mesh: Mesh;
+  buffer: Float32Array;
+  cars: Silhouette[];
+  count: number;
 }
 
 /** A car farther than this from the camera is left out of the mask render (its blur is not visible at that size). */
@@ -157,11 +243,14 @@ const MIN_LIGHT_DOWN = 0.3;
 
 interface Silhouette {
   car: MaskCar;
-  instances: { source: Mesh; inst: InstancedMesh; world: Matrix }[];
-  /** Everything of this car the mask draws (meshes, silhouette instances, the blob), fixed at setCars. */
+  /** The meshes drawn one by one: weapons, shields (every mesh of a car without the batched path). */
   items: AbstractMesh[];
+  blob: AbstractMesh | null;
+  group: ProxyGroup | null;
   /** Decided in updateSilhouettes of each mask render: the car is drawn. */
   drawn: boolean;
+  /** ... and its individually drawn meshes too (near cars only). */
+  itemsDrawn: boolean;
 }
 
 export class CarMotionMask {
@@ -173,7 +262,12 @@ export class CarMotionMask {
   private readonly blobMaterial: StandardMaterial;
   private overridden: AbstractMesh[] = [];
   private silhouettes: Silhouette[] = [];
+  private groups: ProxyGroup[] = [];
+  /** Merged outline geometry per class, read once from the first car of the class (undamaged then). */
+  private readonly proxyData = new Map<string, { positions: Float32Array; indices: Uint32Array } | null>();
+  private readonly projection = new Float32Array(16);
   private readonly shadowMatrix = Matrix.Identity();
+  private readonly tmpMatrix = new Matrix();
   /** Skip the cars that are far away or outside the view (off while the scene warms up: every variant must compile). */
   cull = false;
   private readonly cullList: AbstractMesh[] = [];
@@ -232,40 +326,49 @@ export class CarMotionMask {
     // read after onBeforeRender (objectRenderer._render): the silhouettes are enabled and the per-car decision is made by then.
     // The same reused array every render; renderList itself is never rebuilt (a push onto it marks every mesh light-dirty)
     this.texture.getCustomRenderList = () => this.cullRenderList();
-    // The silhouettes are instances of the real car meshes. Left enabled after the mask pass, they were drawn in the
-    // main pass too (with the car paint, flattened on the ground: a ghost car beside the player on WebGL), because
-    // instances are drawn in their source mesh's batch and alwaysSelectAsActiveMesh skips the layer check. They are
-    // enabled only for the mask render: the object renderer notifies onBeforeRender before it picks its meshes.
+    // The proxies are enabled only for the mask render (alwaysSelectAsActiveMesh would put them in the main pass too):
+    // the object renderer notifies onBeforeRender before it picks its meshes.
     this.afterRender = this.texture.onAfterRenderObservable.add(() => this.hideSilhouettes());
     CarMotionMask.active = this;
   }
 
   /**
-   * The cars kept sharp: their meshes, their contact-shadow blobs, and (with real shadows on) their cast shadow,
-   * approximated by every car mesh flattened onto the ground plane under the car along the sun direction (hidden
-   * instances with layerMask 0, so only this mask renders them). Replaces the previous list.
+   * The cars kept sharp: their outline, their contact-shadow blobs, and (with real shadows on) their cast shadow,
+   * approximated by the outline flattened onto the ground plane under the car along the sun direction. Outline and
+   * shadow are thin instances of one merged mesh per class (one draw). Weapons and shields are drawn by their own meshes,
+   * without a shadow of their own (it falls inside the car's) and never with createInstance: an instance gives its source
+   * an INSTANCES shader variant, and whichever of the two variants the warm-up missed then compiled in the race.
+   * Replaces the previous list.
    */
   setCars(cars: readonly MaskCar[]): void {
     this.clear();
     const list: AbstractMesh[] = [];
+    const byClass = new Map<string, ProxyGroup>();
     for (const car of cars) {
-      const sil: Silhouette = { car, instances: [], items: [], drawn: true };
-      for (const mesh of car.meshes) {
+      const sil: Silhouette = { car, items: [], blob: null, group: null, drawn: true, itemsDrawn: true };
+      let drawn: readonly Mesh[] = car.meshes as readonly Mesh[];
+      const classId = car.maskClassId;
+      if (classId !== undefined && car.root && car.maskOutlineMeshes && car.maskDynamicMeshes) {
+        let group = byClass.get(classId);
+        if (!group) {
+          const data = this.proxyFor(classId, car.root, car.maskOutlineMeshes);
+          if (data) {
+            group = this.makeGroup(classId, data, cars.filter((c) => c.maskClassId === classId).length);
+            byClass.set(classId, group);
+            list.push(group.mesh);
+          }
+        }
+        if (group) {
+          sil.group = group;
+          group.cars.push(sil);
+          drawn = car.maskDynamicMeshes;
+        }
+      }
+      for (const mesh of drawn) {
         if (mesh.isDisposed()) continue;
         list.push(mesh);
         sil.items.push(mesh);
         this.override(mesh, this.material);
-        if (mesh instanceof Mesh && mesh.getTotalVertices() > 0) {
-          const inst = mesh.createInstance(`${mesh.name}_maskShadow`);
-          inst.layerMask = 0; // never in the main render (the mask's own renderList skips the layer check)
-          inst.isPickable = false;
-          inst.alwaysSelectAsActiveMesh = true;
-          inst.setParent(null);
-          inst.setEnabled(false); // enabled only around the mask render (updateSilhouettes / hideSilhouettes)
-          sil.instances.push({ source: mesh, inst, world: new Matrix() });
-          list.push(inst);
-          sil.items.push(inst);
-        }
       }
       const blob = car.contactShadowMesh;
       if (blob && !blob.isDisposed()) {
@@ -273,13 +376,59 @@ export class CarMotionMask {
         if (tex) {
           this.blobMaterial.opacityTexture = tex;
           list.push(blob);
-          sil.items.push(blob);
+          sil.blob = blob;
           this.override(blob, this.blobMaterial);
         }
       }
       this.silhouettes.push(sil);
     }
+    this.groups = [...byClass.values()];
     this.texture.renderList = list;
+  }
+
+  /** The merged outline of a class (cached): the outline meshes in car-root space, position only. */
+  private proxyFor(
+    classId: string,
+    root: TransformNode,
+    meshes: readonly Mesh[],
+  ): { positions: Float32Array; indices: Uint32Array } | null {
+    if (this.proxyData.has(classId)) return this.proxyData.get(classId)!;
+    const inv = root.computeWorldMatrix(true).clone().invert();
+    const parts: ProxyPart[] = [];
+    for (const m of meshes) {
+      if (m.isDisposed() || m.getTotalVertices() === 0) continue;
+      const positions = m.getVerticesData(VertexBuffer.PositionKind); // read only, once
+      const indices = m.getIndices();
+      if (!positions || !indices) continue;
+      parts.push({ positions, indices, matrix: m.computeWorldMatrix(true).multiply(inv).m });
+    }
+    const data = parts.length > 0 ? mergeProxyParts(parts) : null;
+    this.proxyData.set(classId, data);
+    return data;
+  }
+
+  private makeGroup(
+    classId: string,
+    data: { positions: Float32Array; indices: Uint32Array },
+    cars: number,
+  ): ProxyGroup {
+    const mesh = new Mesh(`carMaskProxy_${classId}`, this.scene);
+    const vd = new VertexData();
+    vd.positions = data.positions;
+    vd.indices = data.indices;
+    vd.applyToMesh(mesh, false);
+    mesh.layerMask = 0; // never in a normal pass; the mask enables it around its own render
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true; // thin instances: the source's bounding box covers none of them
+    mesh.doNotSyncBoundingInfo = true;
+    mesh.receiveShadows = false;
+    mesh.setEnabled(false);
+    // two slots per car (the car and its flattened shadow); the matrices are rewritten each mask render
+    const buffer = new Float32Array(16 * Math.max(1, cars * 2));
+    mesh.thinInstanceSetBuffer("matrix", buffer, 16, false);
+    mesh.thinInstanceCount = 1; // the instance variant of the shader exists from the start (warm-up)
+    this.override(mesh, this.material);
+    return { mesh, buffer, cars: [], count: 0 };
   }
 
   private override(mesh: AbstractMesh, mat: StandardMaterial): void {
@@ -304,26 +453,43 @@ export class CarMotionMask {
     const cull = this.cull;
     if (cull) this.readFrustum();
     const cam = this.camera.globalPosition;
+    const maxDyn = MASK_DYNAMIC_M * MASK_DYNAMIC_M;
+    for (const g of this.groups) g.count = 0;
     for (const sil of this.silhouettes) {
-      const rp = sil.car.renderPosition;
-      sil.drawn = !cull || maskCarVisible(rp.x, rp.y, rp.z, cam.x, cam.y, cam.z, this.planes);
-      if (!sil.drawn) continue; // its silhouettes stay disabled (hideSilhouettes), nothing is computed
-      const y0 = sil.car.renderPosition.y - sil.car.rideHeight;
+      const car = sil.car;
+      const rp = car.renderPosition;
+      const present = car.isShown !== false && (!car.root || car.root.isEnabled(false));
+      sil.drawn = present && (!cull || maskCarVisible(rp.x, rp.y, rp.z, cam.x, cam.y, cam.z, this.planes));
+      const dx = rp.x - cam.x;
+      const dy = rp.y - cam.y;
+      const dz = rp.z - cam.z;
+      sil.itemsDrawn = sil.drawn && (!cull || dx * dx + dy * dy + dz * dz <= maxDyn);
+      if (!sil.drawn) continue; // nothing of it is drawn, nothing is computed
+      const y0 = rp.y - car.rideHeight;
       // planar projection along the light onto y = y0 (row vectors: p' = p * S)
-      // prettier-ignore
-      Matrix.FromValuesToRef(
-        1, 0, 0, 0,
-        -lx / ly, 0, -lz / ly, 0,
-        0, 0, 1, 0,
-        (lx * y0) / ly, y0, (lz * y0) / ly, 1,
-        this.shadowMatrix,
-      );
-      for (const { source, inst, world } of sil.instances) {
-        inst.setEnabled(shadows && source.isEnabled() && source.isVisible);
-        if (!shadows) continue;
-        source.computeWorldMatrix(true).multiplyToRef(this.shadowMatrix, world);
-        inst.freezeWorldMatrix(world); // keeps the reference: `world` is this instance's own matrix
+      planarShadowToArray(lx, ly, lz, y0, this.projection);
+      Matrix.FromArrayToRef(this.projection, 0, this.shadowMatrix);
+      const S = this.shadowMatrix;
+      const g = sil.group;
+      if (g && car.root) {
+        const world = car.root.computeWorldMatrix(false);
+        packMatrix(g.buffer, g.count++, world.m);
+        if (shadows) {
+          world.multiplyToRef(S, this.tmpMatrix);
+          packMatrix(g.buffer, g.count++, this.tmpMatrix.m);
+        }
       }
+    }
+    for (const g of this.groups) {
+      if (g.count === 0 && !cull) {
+        // warm-up (every variant must compile): one degenerate instance keeps the thin-instance shader variant
+        g.buffer.fill(0, 0, 16);
+        g.count = 1;
+      }
+      if (g.count === 0) continue; // not in the render list (cullRenderList), never drawn as a plain mesh
+      g.mesh.thinInstanceBufferUpdated("matrix");
+      g.mesh.thinInstanceCount = g.count;
+      g.mesh.setEnabled(true);
     }
   }
 
@@ -346,23 +512,26 @@ export class CarMotionMask {
     if (!this.cull) return null; // the full renderList
     const out = this.cullList;
     out.length = 0;
+    for (const g of this.groups) if (g.count > 0) out.push(g.mesh);
     for (const sil of this.silhouettes) {
       if (!sil.drawn) continue;
-      for (const m of sil.items) out.push(m);
+      if (sil.blob) out.push(sil.blob);
+      if (sil.itemsDrawn) for (const m of sil.items) out.push(m);
     }
     return out;
   }
 
-  /** After each mask render: the silhouettes must never be enabled during the main pass. */
+  /** After each mask render: the silhouettes and proxies must never be enabled during the main pass. */
   private hideSilhouettes(): void {
-    for (const sil of this.silhouettes) for (const { inst } of sil.instances) inst.setEnabled(false);
+    for (const g of this.groups) g.mesh.setEnabled(false);
   }
 
   private clear(): void {
     for (const mesh of this.overridden) if (!mesh.isDisposed()) this.texture.setMaterialForRendering(mesh, undefined);
     this.overridden = [];
-    for (const sil of this.silhouettes) for (const { inst } of sil.instances) inst.dispose();
     this.silhouettes = [];
+    for (const g of this.groups) g.mesh.dispose();
+    this.groups = [];
     this.texture.renderList = [];
   }
 

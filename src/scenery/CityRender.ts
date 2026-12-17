@@ -128,6 +128,8 @@ const VISIBLE = {
 const GLOW_FADE_FROM = 90;
 
 export interface CityRender {
+  /** Every mesh that may cast a shadow when near (the warm-up compiles their shadow variants). */
+  readonly casters: readonly Mesh[];
   /** Registers/unregisters nearby buildings and trees as shadow casters as the camera moves. */
   setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void;
   /** 0 = day .. 1 = night: lit windows (a seeded share, warm / cool) and the streetlight lenses. */
@@ -183,6 +185,7 @@ export async function buildCity(
   const layout = track.city ?? null;
   const channels = map.terrain.channels ?? [];
   const noop: CityRender = {
+    casters: [],
     setShadowGenerator: () => undefined,
     setNight: () => undefined,
     reflectChunks: [],
@@ -1316,6 +1319,7 @@ export async function buildCity(
   update();
 
   const api: CityRender = {
+    casters: items.filter((it) => it.shadow).map((it) => it.mesh),
     reflectChunks,
     setShadowGenerator(sg: ShadowGenerator | null, casterRange?: number): void {
       clearCasters();

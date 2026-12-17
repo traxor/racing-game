@@ -34,6 +34,8 @@ import { PostMarkers, postObstacle } from "./Posts";
 import { buildIceSheet, iceMarkerSpots, iceSheetCovers, iceSheetHeight } from "./IceSheet";
 import type { IceLaneFrame, IceSheetGrid } from "./IceSheet";
 import { IceSheetObjects } from "./IceSheetBuilder";
+import { onAnyRoad, selfCrossings } from "./roadOutline";
+import { arrayGrid, clearRoadGen } from "./clearRoad";
 import { hashString, Terrain, terrainHeightsGen, terrainSampler, tunnelGround } from "./Terrain";
 import { tiledHeightsGen } from "./TerrainTiles";
 import type { TiledHeights } from "./TerrainTiles";
@@ -271,6 +273,7 @@ export function* prepareTrack(map: MapDefinition, opts: Pick<TrackOptions, "data
             return { x: f.x, y: f.y, z: f.z, heading: f.heading, halfWidth: f.hw };
           },
           noProps: tunnelExclusion(spline, map.tunnels ?? [], cell),
+          onRoad: (x, y, z) => onAnyRoad(net.splines, x, y, z),
         }),
         0.8,
         1,
@@ -366,6 +369,7 @@ export class Track implements TrackLayout {
       heights: pre.heights,
       tiled: pre.tiled ?? undefined,
       minLod: opts.terrainMinLod,
+      roads: pre.net.splines,
       tunnels: map.tunnels,
       parks: (map.city?.open ?? [])
         .filter((o) => o.kind === "park")
@@ -402,6 +406,12 @@ export class Track implements TrackLayout {
         surfaces: this.surfaces,
         chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
         roadLooks: map.roadLooks,
+        joins: opts.lite
+          ? undefined
+          : [
+              ...pre.branches.map((b) => ({ spline: b.spline, from: b.from, to: b.to })),
+              ...selfCrossings(sp).map((r) => ({ spline: sp, ...r })),
+            ],
       },
     );
     this.visuals = this.builder.visuals;
@@ -579,6 +589,7 @@ export class Track implements TrackLayout {
         colliders: opts.colliders,
         kerbStyle: map.city ? "curb" : "rumble",
         branch: true,
+        joins: [{ spline: this.spline }],
         chunkM: map.terrain.tiles ? TUNING.longMap.roadChunkM : undefined,
       });
       this.branchBuilders.push(bb);
@@ -866,6 +877,8 @@ export class Track implements TrackLayout {
       bermWidth: T.bermWidth,
       bermPeak: T.bermPeak,
     });
+    // the berms are a 1 m grid beside the lane: their triangles may not reach over its edge (but meet it flush: no dark seam)
+    runSync(clearRoadGen(arrayGrid(grid.heights, grid.n, grid.minX, grid.minZ, grid.cell), [sp], 0.005));
     const markers = opts.lite ? [] : iceMarkerSpots(grid, frames, sp.ds, T.iceMarkerSpacing, T.bermPeak);
     this.iceSheetObjects = new IceSheetObjects(scene, grid, this.terrain.water, {
       lite: opts.lite,
@@ -906,7 +919,7 @@ export class Track implements TrackLayout {
     this.surfaceOverrides.length = 0;
   }
 
-  inTunnel(distance: number): number {
-    return tunnelDepthAt(this.tunnels, distance, this.length);
+  inTunnel(distance: number, piece = 0): number {
+    return piece > 0 ? 0 : tunnelDepthAt(this.tunnels, distance, this.length);
   }
 }

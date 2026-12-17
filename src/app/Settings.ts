@@ -136,6 +136,7 @@ export function parseSettings(raw: string | null): UserSettings {
     botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
     touch: sanitizeTouch(data.touch),
     frameCap: sanitizeFrameCap(data.frameCap),
+    steadyFrames: data.steadyFrames !== false,
     minimap: sanitizeMinimap(data.minimap),
     showFps: data.showFps === true,
     nametags: data.nametags !== false,

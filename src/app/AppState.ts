@@ -139,6 +139,9 @@ export interface UserSettings {
   touch: TouchSettings;
   /** Render frame cap: 0 = uncapped (the cap itself is applied by the performance work package). */
   frameCap: 0 | 30 | 60;
+  /** Steady frame rate (app/framePacer.ts): with the frame cap off, lock to an even fraction of the screen's refresh rate
+   *  when its full rate cannot be held. Missing / invalid values fall back to true. */
+  steadyFrames: boolean;
   /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
   minimap: MinimapSetting;
   /** Show the FPS readout in the race HUD (debug mode always shows it). Missing / invalid values fall back to false. */
@@ -208,6 +211,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   botDifficulty: "medium",
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
+  steadyFrames: true,
   minimap: "auto",
   showFps: false,
   nametags: true,

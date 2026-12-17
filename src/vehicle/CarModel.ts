@@ -95,6 +95,10 @@ export interface CarModel {
   /** The surface of the deformable body (wear, lights, glass): null when `bodyShape` is. */
   surface: SurfaceView | null;
   meshes: Mesh[];
+  /** The meshes that make the car's outline (body shell, glass, trim, tyres), for the motion mask's merged proxy. */
+  maskOutline: Mesh[];
+  /** The meshes that come and go during a race (weapon mounts, bumper shields): the motion mask draws them one by one. */
+  maskDynamic: Mesh[];
   /** The body's damage geometry (part ranges, rest buffers, inner structure); null unless built with `damage`. */
   damageGeometry: DamageGeometry | null;
   nodes: TransformNode[];
@@ -104,6 +108,8 @@ export interface CarModel {
   setWeapons(roof: MountItem | null, front: MountItem | null, rear: MountItem | null): void;
   /** Far (reduced) weapon models for a distant car or the low preset; near ones otherwise. */
   setWeaponsFar(far: boolean): void;
+  /** Hides the brake discs and calipers (a distant car). Idempotent. */
+  setWheelsFar(far: boolean): void;
   /** The gatling turret pose: yaw relative to the car (rad), barrel angle (rad), muzzle flash lit. */
   setGun(yaw: number, barrel: number): void;
   /** World muzzle position and turret axes of the roof gatling (false: none mounted). */
@@ -294,7 +300,8 @@ export function buildCarModel(
   const meshes: Mesh[] = [];
   const sx = c.width / profile.nomWidth;
   const sz = c.length / profile.nomLength;
-  const finishStatic = (m: Mesh | null, mat: PBRMaterial, small = false, baked = false): void => {
+  const maskOutline: Mesh[] = [];
+  const finishStatic = (m: Mesh | null, mat: PBRMaterial, small = false, baked = false, outline = false): void => {
     if (!m) return;
     // the shell is built for the profile's nominal size; arches and wheels already follow the spec
     if (!baked && (Math.abs(sx - 1) > 1e-3 || Math.abs(sz - 1) > 1e-3))
@@ -304,6 +311,7 @@ export function buildCarModel(
     m.isPickable = false;
     if (small) m.metadata = NO_SHADOW_CASTER;
     meshes.push(m);
+    if (outline) maskOutline.push(m);
   };
 
   // ---------------------------------------------------------------- static body: one merged mesh per material
@@ -313,9 +321,9 @@ export function buildCarModel(
   let damageGeometry: DamageGeometry | null = null;
   const damageMode = options.damage ?? "off";
   if (damageMode === "off") {
-    finishStatic(merge(`${n}_paintMesh`, [...body.paint, ...det.paint]), paint);
-    finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass, true);
-    finishStatic(merge(`${n}_trimMesh`, [...body.trim, ...det.trim]), trim);
+    finishStatic(merge(`${n}_paintMesh`, [...body.paint, ...det.paint]), paint, false, false, true);
+    finishStatic(merge(`${n}_glassMesh`, [...body.glass, ...det.glass]), glass, true, false, true);
+    finishStatic(merge(`${n}_trimMesh`, [...body.trim, ...det.trim]), trim, false, false, true);
     finishStatic(merge(`${n}_metalMesh`, det.metal), metal, true);
     finishStatic(merge(`${n}_lensMesh`, det.lens), tailLens, true);
     finishStatic(merge(`${n}_headMesh`, det.head), head, true);
@@ -325,12 +333,15 @@ export function buildCarModel(
     damageGeometry = built.data;
     const mats = { paint, glass, trim, metal, lens: tailLens, head, tail };
     const small = { paint: false, glass: true, trim: false, metal: true, lens: true, head: true, tail: true };
-    for (const d of built.data.meshes) finishStatic(d.mesh, mats[d.key], small[d.key], true);
+    for (const d of built.data.meshes)
+      finishStatic(d.mesh, mats[d.key], small[d.key], true, d.key === "paint" || d.key === "glass" || d.key === "trim");
   }
 
   // ---------------------------------------------------------------- wheels
   // tyre + rim spin; the brake disc and caliper hang on the steer pivot (they steer but do not spin)
   const wheels: WheelParts[] = [];
+  const brakes: Mesh[] = [];
+  let wheelsFar = false;
   const nodes: TransformNode[] = [root];
   for (let i = 0; i < 4; i++) {
     const side = wheelAnchors[i]!.x > 0 ? 1 : -1;
@@ -351,6 +362,8 @@ export function buildCarModel(
       m.isPickable = false;
       if (mat !== rubber) m.metadata = NO_SHADOW_CASTER; // rim, disc, caliper: hidden inside the tyre / arch
       meshes.push(m);
+      if (mat === rubber) maskOutline.push(m);
+      if (node === pivot) brakes.push(m);
     }
     nodes.push(pivot, spin);
     wheels.push({ pivot, spin });
@@ -368,6 +381,7 @@ export function buildCarModel(
     : NO_BUMPERS;
   meshes.push(...bumpers.meshes);
   nodes.push(...bumpers.nodes);
+  const maskDynamic = [...weaponMounts.meshes, ...bumpers.meshes];
   const bodyShape = damageGeometry
     ? makeBodyShape(damageGeometry, c, weaponMounts, bumpers.nodes, `${n}_`, weaponMat !== null)
     : null;
@@ -479,12 +493,19 @@ export function buildCarModel(
     bodyShape,
     surface,
     meshes,
+    maskOutline,
+    maskDynamic,
     damageGeometry,
     nodes,
     wheels,
     materials,
     setWeapons: (r, f, b) => weaponMounts.set(r, f, b),
     setWeaponsFar: (far) => weaponMounts.setFar(far),
+    setWheelsFar: (far) => {
+      if (far === wheelsFar) return;
+      wheelsFar = far;
+      for (const m of brakes) m.setEnabled(!far);
+    },
     setGun: (yaw, barrel) => weaponMounts.setGun(yaw, barrel),
     gunMuzzle: (pos, dir, right, up) => weaponMounts.gunMuzzle(pos, dir, right, up),
     setShields: (f, r, dt) => bumpers.set(f, r, dt),

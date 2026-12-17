@@ -31,7 +31,9 @@ export function tunnelDims(spec: TunnelSpec): TunnelDims {
   const T = TUNING.track.tunnel;
   const building = spec.build === "building";
   // a building's ceiling is flat (a hand's breadth of rounding at the corners), its walls reach the ceiling
-  const height = building ? Math.max(spec.height ?? T.height, 4) : Math.max(spec.height ?? T.height, T.wallHeight + 0.5);
+  const height = building
+    ? Math.max(spec.height ?? T.height, 4)
+    : Math.max(spec.height ?? T.height, T.wallHeight + 0.5);
   return {
     gap: spec.wallGap ?? T.wallGap,
     wallH: building ? height - T.buildingRoundM : T.wallHeight,
@@ -179,6 +181,10 @@ const smin = (a: number, b: number, k: number): number => {
 };
 const smax = (a: number, b: number, k: number): number => -smin(-a, -b, k);
 
+/** A point this far outside the tube's wall is not in the tunnel at all but on another road or street beside it (m): the
+ *  chase camera trails its car by less. */
+const BESIDE_M = 10;
+
 /** Locating points in the tunnels of a spline, and keeping a point (the chase camera) inside the tube. */
 export class TunnelShape {
   readonly dims: TunnelDims[];
@@ -202,8 +208,8 @@ export class TunnelShape {
     return -1;
   }
 
-  /** Locates (x, y, z) against the nearest road point; returns it when that point is inside a tunnel's range, else
-   *  null. `out` is filled and returned. */
+  /** Locates (x, y, z) against the nearest road point; returns it when that point is inside a tunnel's range (and the
+   *  given one not far beside the tube), else null. `out` is filled and returned. */
   locate(x: number, y: number, z: number, out: TubeLocation): TubeLocation | null {
     const sp = this.spline;
     const { i } = sp.nearestFrame3D(x, y, z, this.hint, 24);
@@ -216,6 +222,7 @@ export class TunnelShape {
     out.lateral = h.lateral;
     out.lift = y - roadSurfaceHeight(h, h.lateral);
     out.W = tunnelHalfWidth(h.hw, this.dims[k]!);
+    if (Math.abs(h.lateral) > out.W + BESIDE_M) return null; // e.g. on the other road of a fork
     return out;
   }
 

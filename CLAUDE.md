@@ -4,7 +4,30 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v35, `docs/PLAN-v*.md`) are done:
+**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done:
+- **Steady frame rate (v36, v0.44, `docs/PLAN-v36-frame-rate.md`):** fewer draws for the same picture. Depth for atmosphere / snow / rain comes from the main pass's prepass
+  (`effects/sceneDepth.ts`; only water has its own small depth pass, `Water.ts` `underWater`), casters are tested per cascade (`effects/shadowCulling.ts`), probe faces are spread
+  over frames (`effects/probeSlices.ts`), the motion mask draws one merged outline per class as thin instances, `effects/viewCulling.ts` hands Babylon only enabled meshes and drops
+  opted-in small ones (`setViewCull(mesh, { cullSmall, viewRange })`: only for meshes that stand still), idle passes leave the post chain (`effects/postChain.ts`). All culling switches on at the
+  end of `RaceSession.warmUp`. **Frame pacer** (`app/framePacer.ts`, pure; setting `steadyFrames`, default on, used while the frame cap is off): locks to an even fraction of the refresh rate
+  (120 -> 60 -> 40 -> 30) when the full rate cannot be held. Frame times come from the animation frame's timestamp (`app/frameStamp.ts`): `performance.now()` intervals hide judder.
+  Warm-up step 4c draws one mesh of every variant (`ViewCulling.warmDraw`): the GPU builds a pipeline at the first draw, a 40-250 ms stall `perfCounters()` does not count (the probe's `drive.pipelines` does).
+  Light shafts are off (`TUNING.graphics.lightShafts.strength` 0: the old pass never showed any). Measure with `node scripts/perf-probe.mjs --dist <build>` (CPU / GPU ms per map at
+  12 spots, `--drive`, `--shots`, `--headed --vsync --pacer` for real-display judder); debug `__game.pacer()`. Checks: `unit:` frame pacer / stamps / shadow cascade / view culling / probe / shaft suites.
+- **Clean road surface (v0.44):** no ground stands in a road and no line runs across a junction. `track/clearRoad.ts` (pure, last step of the terrain heights, the coarse LODs and the ice sheet): terrain
+  points sit 6 cm under the road, but the flat triangles between them cut through a road that dips, banks or curves; their corners are lowered until every road sample is clear (only lowers; the collider follows).
+  `track/roadOutline.ts` (pure): where a branch forks or merges, or the road crosses itself at street level, edge lines, kerbs and curbs stop where they lie on the other road, so they follow the outside of both
+  and meet; taper chevrons and street furniture on another road are dropped. A branch's control points must not lie behind the one before (the road folds over itself) and it must be level with the main road while
+  they overlap. Checks: `unit:` clear road, road outline runs, road lines on / ground under the road on every menu map; probe `node scripts/run-ts.mjs scripts/probes/roadClip.ts all` (what covers the road, per mesh).
+- **Branches beside a tunnel, jump run-ups (v0.44):** tunnels are on the main road only, and a branch shares its lap distances: `track.inTunnel(distance, piece)` is 0 on a branch
+  (pass `NearestResult.piece`: camera depth, car dark, rain / snow, reverb, Skyhammer cover) and `TunnelShape.locate` ignores points more than 10 m outside the tube (the chase camera was
+  pulled into Thames Reach's tunnel from the street beside it: a grey screen). A car wrecked on a mandatory jump's run-up respawns at the run-up start like one that fell
+  (`Jumps.runUpAt`), and bots throw no harpoon from `TUNING.ai.combat.grappleJumpPadM` before a run-up. Checks: `unit:` a branch beside a tunnel, `jump:` wrecked on the run-up / no harpoon.
+- **Rainbow and parked vehicles (v0.44):** `weather.rain.rainbow` (0..1, Thames Reach only) draws a rainbow opposite the sun inside the rain overlay's shader (`effects/Rainfall.ts` `rainbow()`, GLSL + WGSL,
+  uniforms `uP8` / `uP9` / `uPA`: no pass, texture or shader variant of its own): a 42 degree ring round the antisolar point plus a faint secondary, hidden by anything nearer than
+  `TUNING.weather.rain.rainbow.nearM`, above the horizon only; `rainMath.ts` `rainbowStrength` (rain, tunnel fade, a sun under 40 degrees), `unit:` rainbow strength and rings. The parked taxi, black cab and
+  double-decker (`scenery/CityGeometry.ts`) are swept silhouettes with window / lamp panels 3 cm proud of the skin and round wheels (`sweepX`, `sidePanels`, `facePanel`, `wheels`); `Soup.box` takes
+  y0 and y1 (not a height): boxes entered as a height turn inside out and flicker.
 - **Checkpoint globe and missed watch (v0.43):** the next gate is a big translucent globe resting in the road instead of posts (`race/CheckpointGates.ts`: one unit sphere per road the gate stands on
   plus a spare set for the pop, one small unlit `ShaderMaterial` each, `effects/checkpointGlobeShader.ts` GLSL + WGSL: clear middle, HDR fresnel rim, glow band at the road, rising bands, fades as the camera
   nears or is inside; cyan, yellow on the start / finish line (hidden until its first crossing), red when missed; the passed globe expands and fades; `TUNING.race.checkpoints.globe`; no depth write, built in the constructor before the warm-up). The view car is told

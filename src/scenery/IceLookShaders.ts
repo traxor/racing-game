@@ -60,7 +60,7 @@ export const GLSL_ICE_LANE = `
       float edge = sB.x - abs(dot(ap, vec2(dir.y, -dir.x)));
       if (edge > bestEdge) { bestEdge = edge; bestDir = dir; }
     }
-    if (bestEdge > -0.02) {
+    if (bestEdge > -0.4) {
       // road-aligned coordinates: x across the lane, y along the driving direction
       vec2 q = vec2(dot(ip, vec2(bestDir.y, -bestDir.x)), dot(ip, bestDir));
       float depthN = tFbm(ip * 0.09 + 13.0);
@@ -82,7 +82,7 @@ export const GLSL_ICE_LANE = `
       // thin drifted snow along the lane edge, ragged
       float snowW = 1.0 - smoothstep(0.1 + 0.9 * tNoise(vec2(q.y * 0.6, q.x * 0.3)), 1.4 + 1.8 * tFbm(ip * 0.4), max(bestEdge, 0.0));
       vec3 snow = vec3(0.78, 0.82, 0.88) * (0.9 + 0.15 * tNoise(ip * 3.0));
-      float onLane = smoothstep(-0.02, 0.05, bestEdge);
+      float onLane = smoothstep(-0.4, -0.3, bestEdge); // past the edge: the ribbon ends there, and the segments cut the curves
       vec3 alb = mix(ice, snow, snowW);
       surfaceAlbedo = mix(surfaceAlbedo, alb, onLane);
       normalW = normalize(mix(normalW, tN0, onLane));
@@ -114,7 +114,7 @@ export const WGSL_ICE_LANE = `
       let edge = sB.x - abs(dot(ap, vec2f(dir.y, -dir.x)));
       if (edge > bestEdge) { bestEdge = edge; bestDir = dir; }
     }
-    if (bestEdge > -0.02) {
+    if (bestEdge > -0.4) {
       let q = vec2f(dot(ip, vec2f(bestDir.y, -bestDir.x)), dot(ip, bestDir));
       let depthN = tFbm(ip * 0.09 + 13.0);
       var ice = mix(vec3f(0.02, 0.05, 0.075), vec3f(0.07, 0.13, 0.18), depthN);
@@ -131,7 +131,7 @@ export const WGSL_ICE_LANE = `
       let streak = smoothstep(0.45, 0.75, tNoise(vec2f(q.x * 1.3, q.y * 0.045) + 5.0));
       let snowW = 1.0 - smoothstep(0.1 + 0.9 * tNoise(vec2f(q.y * 0.6, q.x * 0.3)), 1.4 + 1.8 * tFbm(ip * 0.4), max(bestEdge, 0.0));
       let snow = vec3f(0.78, 0.82, 0.88) * (0.9 + 0.15 * tNoise(ip * 3.0));
-      let onLane = smoothstep(-0.02, 0.05, bestEdge);
+      let onLane = smoothstep(-0.4, -0.3, bestEdge);
       let alb = mix(ice, snow, snowW);
       surfaceAlbedo = mix(surfaceAlbedo, alb, onLane);
       normalW = normalize(mix(normalW, tN0, onLane));

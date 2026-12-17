@@ -8,12 +8,10 @@
 //    at the screen position distorted by the normal.
 // No new varyings: everything is derived from vPositionW / the fragment coordinate / scene uniforms.
 //
-// The depth map (view-space z, sky cleared to 0) is Atmosphere's DepthRenderer when atmosphere is on (both store
-// camera-space z; found in scene._depthRenderer under `atmosphere_<camera id>`, resolved every frame because
-// Atmosphere is created after the track). Only without atmosphere (or when it failed) Water enables its own
-// `enableDepthRenderer(camera, false, false, undefined, true)`, and drops it again once Atmosphere appears.
-// Neither is disposed here when shared. Both skip the low plants (see skipLowPlantsInDepth). Alpha-blended meshes
-// (the water itself) are not drawn into it. Reading it by texel needs no sampler.
+// The depth map (view-space z, 0 = nothing) is a small pass of Water's own: the water reads it DURING the main pass, so the
+// main pass's own depth (effects/sceneDepth.ts) comes too late. It draws only what can lie under a water surface: meshes
+// that reach below the water level where the map is wet (the bed, quay walls, piers, a sinking car), and it is skipped
+// while no water is in view. Reading it by texel needs no sampler.
 //
 // The planar mirror is the expensive part (CPU: one draw per scenery chunk mesh). It is limited to what a lake
 // can show: a WetMap (coarse cells over the real water vertices, not the 1500 m bbox of the water mesh) decides
@@ -25,6 +23,8 @@ import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase
 import { MirrorTexture } from "@babylonjs/core/Materials/Textures/mirrorTexture";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum";
+import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { Plane } from "@babylonjs/core/Maths/math.plane";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage";
@@ -32,7 +32,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
-import type { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
+import { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer";
 import type { Material } from "@babylonjs/core/Materials/material";
 
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
@@ -45,7 +45,6 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { WATER_REFLECTION_RATIO } from "../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../app/GraphicsConfig";
-import { skipLowPlantsInDepth } from "../effects/Atmosphere";
 import { makeRng } from "./MeshData";
 
 // ------------------------------------------------------------------------------------------------ ripples
@@ -276,8 +275,8 @@ positionUpdated.y = positionUpdated.y + wWaves(positionUpdated.xz, uniforms.wPar
 interface WaterPluginInputs {
   normal: BaseTexture;
   mirror: RenderTargetTexture | null;
-  /** The current depth renderer (shared with Atmosphere, Water's own, or none). */
-  getDepth: () => DepthRenderer | null;
+  /** View-space depth of what lies under the water (null: flat colour). */
+  depth: RenderTargetTexture | null;
   /** Whether the mirror should be rendered this frame (the lake is in view). Null: always. */
   mirrorWanted: (() => boolean) | null;
 }
@@ -310,13 +309,13 @@ class WaterPlugin extends MaterialPluginBase {
     const d = defines as unknown as Record<string, unknown>;
     d.WATER_PLUGIN = true;
     d.WATER_MIRROR = this.inputs.mirror !== null;
-    d.WATER_DEPTH = this.inputs.getDepth() !== null;
+    d.WATER_DEPTH = this.inputs.depth !== null;
   }
 
   private textures(): BaseTexture[] {
     const out: BaseTexture[] = [this.inputs.normal];
     if (this.inputs.mirror) out.push(this.inputs.mirror);
-    const dm = this.inputs.getDepth()?.getDepthMap();
+    const dm = this.inputs.depth;
     if (dm) out.push(dm);
     return out;
   }
@@ -348,7 +347,7 @@ class WaterPlugin extends MaterialPluginBase {
   override getSamplers(samplers: string[]): void {
     samplers.push("wNormTex");
     if (this.inputs.mirror) samplers.push("wMirrorTex");
-    if (this.inputs.getDepth()) samplers.push("wDepthTex");
+    if (this.inputs.depth) samplers.push("wDepthTex");
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string }[]; vertex: string; fragment: string } {
@@ -379,7 +378,7 @@ class WaterPlugin extends MaterialPluginBase {
     uniformBuffer.updateFloat4("wViewZ", vm[2], vm[6], vm[10], vm[14]);
     uniformBuffer.setTexture("wNormTex", this.inputs.normal);
     if (this.inputs.mirror) uniformBuffer.setTexture("wMirrorTex", this.inputs.mirror);
-    const dm = this.inputs.getDepth()?.getDepthMap();
+    const dm = this.inputs.depth;
     if (dm) uniformBuffer.setTexture("wDepthTex", dm);
   }
 
@@ -430,6 +429,8 @@ const MIRROR_MAX_DISTANCE = 450;
 /** Track visuals (road pieces, lines, kerbs) are drawn into the mirror out to MIRROR_MAX_DISTANCE plus this (m, x drawDistance)
  *  from the camera: beyond it they are a few pixels in the reflection (and a long lap has hundreds of pieces). */
 const MIRROR_FIXED_EXTRA = 250;
+/** Bushes, rocks and boulders are drawn into the mirror within this distance of the camera (m); trees twice MIRROR_MAX_DISTANCE. */
+const MIRROR_SMALL_RANGE = 250;
 /** Mirror refresh: every Nth frame (cost halves; the texture is half-res and rippled anyway). */
 const MIRROR_REFRESH: Record<GraphicsPreset, number> = { low: 2, medium: 2, high: 2, ultra: 1 };
 const WET_CELL = 32;
@@ -627,54 +628,81 @@ function waterVertexXZ(waterMeshes: readonly AbstractMesh[]): number[] {
   return out;
 }
 
-/** Depth for the water thickness: Atmosphere's renderer when it exists, else Water's own. Resolved per frame. */
-function createDepthSource(
-  scene: Scene,
-  camera: Camera,
-  atmosphereWanted: boolean,
-  onChange: () => void,
-): { get: () => DepthRenderer | null; update: () => void; dispose: () => void } {
-  const reg = (): Record<string, DepthRenderer> | undefined =>
-    (scene as unknown as { _depthRenderer?: Record<string, DepthRenderer> })._depthRenderer;
-  const sharedKey = `atmosphere_${camera.uniqueId}`;
-  let current: DepthRenderer | null = null;
-  let own: DepthRenderer | null = null;
-  let ownCreated = false; // false: borrowed (an existing renderer under the camera key), never disposed here
-  let waited = 0;
-  const dropOwn = (): void => {
-    if (own && ownCreated) scene.disableDepthRenderer(camera);
-    own = null;
-    ownCreated = false;
-  };
-  const update = (): void => {
-    const shared = reg()?.[sharedKey] ?? null;
-    let next: DepthRenderer | null;
-    if (shared) {
-      dropOwn();
-      next = shared;
-    } else {
-      // atmosphere is created after the track: give it a few frames before building our own
-      if (!own && (!atmosphereWanted || ++waited > 30)) {
-        try {
-          ownCreated = !reg()?.[String(camera.uniqueId)];
-          own = scene.enableDepthRenderer(camera, false, false, undefined, true);
-          const map = own.getDepthMap();
-          if (ownCreated) skipLowPlantsInDepth(map);
-        } catch (e) {
-          console.warn("[Water] depth renderer unavailable; flat water colour", e);
-          own = null;
-          ownCreated = false;
-          waited = -1e9;
-        }
-      }
-      next = own;
+/** Waves and foam look this far (m) above the water level for the ground. */
+const DEPTH_ABOVE = 0.6;
+/** Meshes wider than this (m, half diagonal in xz) are not tested against the wet cells: terrain, long quays. */
+const DEPTH_WIDE = 80;
+
+/**
+ * Pure: can a mesh lie behind a water surface? `minY` is its lowest point, (x, z) and `r` its extent in plan. Everything that
+ * stays above the water level, or stands where the map is dry, never shows through water.
+ */
+export function underWater(wet: WetMap, level: number, minY: number, x: number, z: number, r: number): boolean {
+  return minY < level + DEPTH_ABOVE && (r > DEPTH_WIDE || wet.within(x, z, r));
+}
+
+/** Scenes whose water depth pass draws everything in view, water or not: the shader warm-up (RaceSession.warmUp). */
+const depthWarm = new WeakSet<Scene>();
+export function setWaterDepthWarm(scene: Scene, on: boolean): void {
+  if (on) depthWarm.add(scene);
+  else depthWarm.delete(scene);
+}
+
+interface WaterDepth {
+  readonly map: RenderTargetTexture;
+  /** Once per frame before the camera's render targets: skips the pass while no water is in view. */
+  update(): void;
+  dispose(): void;
+}
+
+/** The water's own depth pass (see the file header). Null where it cannot be built: flat water colour. */
+function createWaterDepth(scene: Scene, camera: Camera, wet: WetMap, level: number): WaterDepth | null {
+  let depth: DepthRenderer;
+  const key = `water_${camera.uniqueId}`;
+  try {
+    depth = new DepthRenderer(
+      scene,
+      Constants.TEXTURETYPE_HALF_FLOAT,
+      camera,
+      false,
+      Texture.NEAREST_SAMPLINGMODE,
+      true,
+      "waterDepth",
+    );
+  } catch (e) {
+    console.warn("[Water] depth renderer unavailable; flat water colour", e);
+    return null;
+  }
+  depth.useOnlyInActiveCamera = false;
+  ((scene as unknown as { _depthRenderer?: Record<string, DepthRenderer> })._depthRenderer ??= {})[key] = depth;
+  const map = depth.getDepthMap();
+  const out: AbstractMesh[] = [];
+  map.getCustomRenderList = (_layer, list, length) => {
+    if (!list || depthWarm.has(scene)) return null;
+    out.length = 0;
+    for (let i = 0; i < length; i++) {
+      const m = list[i] as AbstractMesh;
+      const box = m.getBoundingInfo().boundingBox;
+      if (box.minimumWorld.y >= level + DEPTH_ABOVE) continue; // most of the scene: no call
+      if (m.material?.needAlphaTesting()) continue; // leaves
+      const ex = box.extendSizeWorld;
+      const c = box.centerWorld;
+      if (underWater(wet, level, box.minimumWorld.y, c.x, c.z, Math.hypot(ex.x, ex.z))) out.push(m);
     }
-    if (next !== current) {
-      current = next;
-      onChange();
-    }
+    return out;
   };
-  return { get: () => current, update, dispose: dropOwn };
+  const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
+  const viewProj = new Matrix();
+  return {
+    map,
+    update(): void {
+      camera.getViewMatrix().multiplyToRef(camera.getProjectionMatrix(), viewProj);
+      Frustum.GetPlanesToRef(viewProj, planes);
+      const p = camera.globalPosition;
+      depth.enabled = depthWarm.has(scene) || wet.inView(planes, p.x, p.z, Infinity, level);
+    },
+    dispose: () => depth.dispose(), // also leaves scene._depthRenderer
+  };
 }
 
 /** Builds the water material for `waterMeshes` (Terrain's water mesh) and assigns it. `reflectable` are the
@@ -706,19 +734,18 @@ export function createWater(
   // ---- wet extent (the real water area, not the water mesh bounds)
   const wet = new WetMap(waterVertexXZ(waterMeshes));
 
-  // ---- scene depth for the thickness-based colour (Atmosphere's when on, see createDepthSource)
+  // ---- depth for the thickness-based colour
   // Under ice: none. The depth pass draws the ice sheet / lane without their hole cut-outs, so through a hole the
   // water would read zero thickness and turn into shoreline foam (white). Without depth it is deep and opaque.
-  let matRef: PBRMaterial | null = null;
-  const depthSrc =
-    camera && !underIce
-      ? createDepthSource(scene, camera, graphics.atmosphere, () =>
-          matRef?.markAsDirty(Constants.MATERIAL_MiscDirtyFlag),
-        )
-      : null;
-  if (depthSrc) {
-    depthSrc.update();
-    disposers.push(() => depthSrc.dispose());
+  const depth = camera && !underIce ? createWaterDepth(scene, camera, wet, waterLevel) : null;
+  if (depth && camera) {
+    const obs = scene.onBeforeCameraRenderObservable.add((cam) => {
+      if (cam === camera) depth.update();
+    });
+    disposers.push(() => {
+      scene.onBeforeCameraRenderObservable.remove(obs);
+      depth.dispose();
+    });
   }
 
   // ---- planar reflection (waterQuality high)
@@ -778,9 +805,7 @@ export function createWater(
   mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   mat.backFaceCulling = false;
   mat.environmentIntensity = underIce ? 0.35 : mirror ? 0.5 : 1.2;
-  const plugin = new WaterPlugin(mat, { normal, mirror, getDepth: () => depthSrc?.get() ?? null, mirrorWanted }, scene);
-  matRef = mat;
-  disposers.push(() => (matRef = null));
+  const plugin = new WaterPlugin(mat, { normal, mirror, depth: depth?.map ?? null, mirrorWanted }, scene);
   for (const mesh of waterMeshes) {
     mesh.material = mat;
     mesh.receiveShadows = false;
@@ -791,7 +816,6 @@ export function createWater(
   });
 
   const obs: Observer<Scene> = scene.onBeforeRenderObservable.add(() => {
-    depthSrc?.update();
     plugin.time += engine.getDeltaTime() * 0.001;
   })!;
   disposers.push(() => scene.onBeforeRenderObservable.remove(obs));
@@ -974,6 +998,12 @@ function setupMirrorList(
         const bs = m.getBoundingInfo().boundingSphere;
         const c = bs.centerWorld;
         if (Math.hypot(c.x - cx, c.z - cz) - bs.radiusWorld > fixedRange) continue;
+      } else if (((m as Mesh).thinInstanceCount ?? 0) > 0) {
+        // scenery chunks: the far small ones (bushes, rocks) are a few texels of a rippling reflection
+        const bs = m.getBoundingInfo().boundingSphere;
+        const c = bs.centerWorld;
+        const range = (nameFlags.get(m) ?? 0) & 6 ? MIRROR_MAX_DISTANCE * 2 : MIRROR_SMALL_RANGE;
+        if (Math.hypot(c.x - cx, c.z - cz) - bs.radiusWorld > range) continue;
       }
       view.push(m);
     }
