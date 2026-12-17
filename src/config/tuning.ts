@@ -2500,6 +2500,30 @@ export const TUNING = {
       heightWindow: 4, // m above/below the road height (separates the decks of a crossover)
       openSkyAbove: 12, // m above a gate with no other road level over it (a car thrown up by a blast still passes it)
       wrongWaySeconds: 1.5,
+      // The next gate as a big translucent globe (race/CheckpointGates.ts, effects/checkpointGlobeShader.ts); presentation only.
+      globe: {
+        radiusPad: 1.5, // m added to the road half width
+        radiusMin: 6,
+        radiusMax: 14,
+        lift: 0.25, // centre height above the road, in radii
+        bodyAlpha: 0.025, // the nearly clear middle
+        rimAlpha: 0.5, // the fresnel rim
+        bandAlpha: 0.16, // the glow where the globe meets the road
+        rimGain: 1.5, // HDR boost of the rim colour (bloom)
+        popSeconds: 0.45, // the passed globe expands and fades
+        popScale: 1.35,
+        fadeRadii: 1, // fades out as the camera comes within this many radii of the surface (and inside)
+      },
+      // Early "missed checkpoint" detection for the view car (race/missedGateWatch.ts); presentation only, the sim flag is unchanged.
+      missedWatch: {
+        pastM: 6, // m past the gate (along the lap) before it counts as missed
+        holdS: 0.25,
+        holdJumpS: 1, // hold when the arc jumped (a shortcut, another road deck)
+        arcJumpM: 40,
+        backM: 3, // back this far before the gate clears the flag
+        teleportM: 20, // a position jump this big is a respawn: reset
+        maxLapFraction: 1 / 3,
+      },
     },
   },
 

@@ -640,6 +640,88 @@ const scenarios: Record<string, Scenario> = {
     d.setInput(null);
   },
 
+  // The next gate counts from either side: a missed gate is passed by backing up through it (missed clears, one gate), the
+  // forward re-crossing afterwards does nothing; the armed finish line counts one lap backward (never two); the unarmed start
+  // line, a later gate and a whole lap in reverse count nothing.
+  backwardPass(d, r) {
+    const gates = d.track().checkpoints;
+    const ahead = (gi: number, m: number): [number, number] => {
+      const g = gates[gi]!;
+      return [g.x + Math.sin(g.heading) * m, g.z + Math.cos(g.heading) * m];
+    };
+    const toNext = (n: number): void => {
+      d.reset({ laps: 3 });
+      d.setAutopilot(true);
+      for (let t = 0; t < 40 && d.snapshot().nextCheckpoint !== n; t += DT) d.advance(DT);
+      d.setAutopilot(false);
+      d.setInput(null);
+    };
+    // missed gate 2 (gate 3 crossed forward), then back through gate 2
+    toNext(1);
+    const g3 = gates[2]!;
+    const [bx, bz] = ahead(2, -4);
+    d.teleport(bx, bz, g3.heading, 14, true);
+    d.setInput({ throttle: 1 });
+    let s = run(d, 1);
+    r.equal("gate 2 forward: missed", s.missedCheckpoint, true);
+    r.equal("next still 1", s.nextCheckpoint, 1);
+    const [px, pz] = ahead(1, 3);
+    d.teleport(px, pz, gates[1]!.heading, 0, true);
+    d.setInput({ brake: 1 });
+    s = run(d, 4);
+    r.equal("backed up through gate 1: next is 2", s.nextCheckpoint, 2);
+    r.equal("backed up through gate 1: missed cleared", s.missedCheckpoint, false);
+    d.setInput({ throttle: 1 });
+    s = run(d, 3);
+    r.equal("forward again over gate 1: next stays 2", s.nextCheckpoint, 2);
+    r.equal("forward again over gate 1: no missed flag", s.missedCheckpoint, false);
+    // a later gate backward: nothing
+    toNext(1);
+    const [lx, lz] = ahead(3, 3);
+    d.teleport(lx, lz, gates[3]!.heading, 0, true);
+    d.setInput({ brake: 1 });
+    s = run(d, 4);
+    r.equal("later gate backward: next unchanged", s.nextCheckpoint, 1);
+    r.equal("later gate backward: no missed flag", s.missedCheckpoint, false);
+    // armed finish line backward: exactly one lap, forward again adds none
+    toNext(gates.length - 1);
+    d.setAutopilot(true);
+    for (let t = 0; t < 40 && d.snapshot().nextCheckpoint !== 0; t += DT) d.advance(DT);
+    d.setAutopilot(false);
+    d.setInput(null);
+    s = d.snapshot();
+    r.equal("armed: next is the line", s.nextCheckpoint, 0);
+    const lap0 = s.lap;
+    const [fx, fz] = ahead(0, 3);
+    d.teleport(fx, fz, gates[0]!.heading, 0, true);
+    d.setInput({ brake: 1 });
+    s = run(d, 4);
+    r.equal("armed line backward: one lap", s.lap, lap0 + 1);
+    r.equal("armed line backward: next is gate 1", s.nextCheckpoint, 1);
+    d.setInput({ throttle: 1 });
+    s = run(d, 3);
+    r.equal("line forward again: still one lap", s.lap, lap0 + 1);
+    // unarmed start line backward: nothing
+    d.reset({ laps: 3 });
+    const next0 = d.snapshot().nextCheckpoint;
+    const [sx, sz] = ahead(0, 3);
+    d.teleport(sx, sz, gates[0]!.heading, 0, true);
+    d.setInput({ brake: 1 });
+    s = run(d, 4);
+    r.equal("unarmed start line backward: no lap", s.lap, 0);
+    r.equal("unarmed start line backward: next unchanged", s.nextCheckpoint, next0);
+    // a whole lap in reverse gains no lap
+    d.reset({ laps: 3 });
+    for (let k = gates.length - 1; k >= 0; k--) {
+      const [qx, qz] = ahead(k, 4);
+      d.teleport(qx, qz, gates[k]!.heading + Math.PI, 12, true);
+      d.setInput({ throttle: 1 });
+      s = run(d, 0.8);
+    }
+    r.equal("reverse lap: no lap", s.lap, 0);
+    d.setInput(null);
+  },
+
   // ---------------------------------------------------------------- several racers (multiplayer step 1)
 
   // External inputs pushed per tick drive racer 0 exactly like setInput; a tick without an input repeats the last.

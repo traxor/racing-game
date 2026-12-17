@@ -129,8 +129,13 @@ export interface HudState {
   ownFinishPosition?: number;
   /** Gate the player must cross next (minimap marker). */
   nextCheckpoint: number;
-  /** A later gate was crossed while `nextCheckpoint` is still missing: "MISSED CHECKPOINT". */
+  /** The next gate was passed by (the view car drove on past it, `race/missedGateWatch.ts`) or a later gate was crossed
+   *  while `nextCheckpoint` is still missing: "MISSED CHECKPOINT". */
   missedCheckpoint: boolean;
+  /** While `missedCheckpoint`: straight-line metres to the gate to go back through, and its bearing from the car's heading
+   *  (radians, 0 = ahead, positive = right). */
+  missedGateDist?: number;
+  missedGateAngle?: number;
   /** Driving against the track direction for a while: "WRONG WAY". */
   wrongWay: boolean;
   /** Last in-order gate pass (flash "CHECKPOINT +split" while raceTime - time < ~2 s), or null. `delta`
@@ -267,6 +272,12 @@ const SPEC_W = 900;
 /** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
 const SPEC_W_TOUCH = 640;
 const SPEC_TOP = 232;
+/** The "MISSED CHECKPOINT" plate. */
+const MISSED_W = 720;
+const MISSED_H = 124;
+/** Its top (px): desktop, and touch (clear of the idle warning and the spectator plate at SPEC_TOP_TOUCH). */
+const MISSED_TOP = 152;
+const MISSED_TOP_TOUCH = 190;
 const SPEC_TOP_TOUCH = 380;
 /** Idle warning (online): desktop just above the stuck hint at the bottom centre (clear of the MISSILE warning above
  *  it); touch where the spectate banner would be (the two never show together: the warning is only for a racing own
@@ -471,6 +482,13 @@ export class Hud {
   private readonly glowOuter: Rectangle;
   private readonly glowInner: Rectangle;
   private readonly missedBox: Rectangle;
+  private readonly missedArrow: TextBlock;
+  private readonly missedDist: TextBlock;
+  private readonly missedParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
+  private lastMissedKey = "";
+  private lastMissedDist = -1;
+  private lastMissedAngle = 99;
+  private missedShownAt = 0;
   private readonly wrongBox: Rectangle;
   private readonly incomingBox: Rectangle;
   private readonly incomingText: TextBlock;
@@ -1066,32 +1084,62 @@ export class Hud {
     this.cpDelta.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     this.cpBox.addControl(this.cpDelta);
 
-    this.missedBox = box(1000, 130);
+    // missed checkpoint: a dark plate with a red accent (readable on snow), the title, an arrow to the gate with the
+    // distance, and the reset hint with the device's own control ("or tap RESET" on touch)
+    this.missedBox = panel(MISSED_W, MISSED_H);
+    this.missedBox.color = COLORS.bad;
+    this.missedBox.thickness = 3;
     this.missedBox.horizontalAlignment = C;
     this.missedBox.verticalAlignment = TOP;
     this.missedBox.top = "300px";
     this.missedBox.isVisible = false;
+    this.missedBox.transformCenterX = 0.5;
+    this.missedBox.transformCenterY = 0.5;
     adt.addControl(this.missedBox);
+    const missedBar = box(10, MISSED_H - 24, COLORS.bad);
+    missedBar.horizontalAlignment = L;
+    missedBar.left = "12px";
+    missedBar.cornerRadius = 5;
+    this.missedBox.addControl(missedBar);
     this.missedBox.addControl(
-      text("MISSED CHECKPOINT", 72, {
+      text("MISSED CHECKPOINT", 54, {
         h: C,
-        top: 0,
+        top: 4,
         weight: "800",
         color: COLORS.bad,
-        width: "1000px",
-        height: "86px",
+        width: `${MISSED_W}px`,
+        height: "64px",
       }),
     );
-    this.missedBox.addControl(
-      text("Go back through the gate  -  R resets to the last checkpoint", 30, {
-        h: C,
-        top: 90,
-        color: WHITE,
-        width: "1000px",
-        height: "38px",
-        weight: "600",
-      }),
-    );
+    this.missedArrow = text("▲", 38, {
+      top: 66,
+      left: 48,
+      color: WHITE,
+      weight: "800",
+      width: "60px",
+      height: "46px",
+    });
+    this.missedArrow.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER; // it turns round its own middle
+    this.missedBox.addControl(this.missedArrow);
+    this.missedDist = text("Go back", 36, {
+      top: 68,
+      left: 114,
+      weight: "800",
+      width: "260px",
+      height: "46px",
+    });
+    this.missedDist.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    this.missedBox.addControl(this.missedDist);
+    const missedPre = text("or press", 30, { weight: "700", width: "10px", height: "40px", color: DIM });
+    const missedPost = text("to reset", 30, { weight: "700", width: "10px", height: "40px", color: DIM });
+    const missedPrompt = new ButtonPrompt("missedPrompt", 30);
+    missedPrompt.top = "79px";
+    missedPre.top = "72px";
+    missedPost.top = "72px";
+    this.missedBox.addControl(missedPre);
+    this.missedBox.addControl(missedPrompt);
+    this.missedBox.addControl(missedPost);
+    this.missedParts = { pre: missedPre, prompt: missedPrompt, post: missedPost, box: this.missedBox };
 
     this.wrongBox = box(800, 100);
     this.wrongBox.horizontalAlignment = C;
@@ -1889,6 +1937,42 @@ export class Hud {
     post.left = `${x0 + w1 + gap + pw + gap}px`;
   }
 
+  /** "or press [glyph] to reset" (touch: "or tap RESET"): centred, re-laid only when the device or the layout changes. */
+  private layoutMissed(s: HudState): void {
+    const touch = this.layoutMode === "touch";
+    const key = `${s.inputDevice}|${s.padStyle}|${touch ? 1 : 0}`;
+    if (key === this.lastMissedKey) return;
+    this.lastMissedKey = key;
+    const { pre, prompt, post, box } = this.missedParts;
+    const font = `700 30px ${FONT}`;
+    const bw = parseInt(box.width as string, 10);
+    this.missedBox.top = `${touch ? MISSED_TOP_TOUCH + this.safe.top : MISSED_TOP}px`;
+    if (touch) {
+      pre.text = "or tap RESET";
+      post.text = "";
+      prompt.isVisible = false;
+      const w1 = Math.ceil(measureText(pre.text, font)) + 4;
+      pre.width = `${w1}px`;
+      pre.left = `${bw - w1 - 36}px`;
+      post.width = "10px";
+      return;
+    }
+    pre.text = "or press";
+    post.text = "to reset";
+    prompt.isVisible = true;
+    prompt.set(resetPrompt(s.inputDevice, s.padStyle), false);
+    const w1 = Math.ceil(measureText(pre.text, font)) + 4;
+    const w2 = Math.ceil(measureText(post.text, font)) + 4;
+    const gap = 12;
+    const pw = prompt.contentWidth;
+    const x0 = bw - 36 - (w1 + gap + pw + gap + w2); // right end of the row; the arrow and the distance are at its left
+    pre.width = `${w1}px`;
+    pre.left = `${x0}px`;
+    prompt.left = `${x0 + w1 + gap}px`;
+    post.width = `${w2}px`;
+    post.left = `${x0 + w1 + gap + pw + gap}px`;
+  }
+
   /** "Press [glyph] again to reset": laid out like the stuck hint, re-laid only when the device changes. */
   private layoutArm(s: HudState): void {
     const key = `${s.inputDevice}|${s.padStyle}`;
@@ -2026,8 +2110,30 @@ export class Hud {
     // missed checkpoint / wrong way (blinking)
     const blink = 0.65 + 0.35 * Math.sin(performance.now() / 120);
     const missed = racing && s.missedCheckpoint;
-    if (missed !== this.missedBox.isVisible) this.missedBox.isVisible = missed;
-    if (missed) this.missedBox.alpha = blink;
+    if (missed !== this.missedBox.isVisible) {
+      this.missedBox.isVisible = missed;
+      if (missed) this.missedShownAt = performance.now();
+    }
+    if (missed) {
+      this.layoutMissed(s);
+      const dist = Math.max(5, Math.round((s.missedGateDist ?? 0) / 5) * 5);
+      if (dist !== this.lastMissedDist) {
+        this.lastMissedDist = dist;
+        this.missedDist.text = s.missedGateDist === undefined ? "Go back" : `Go back ${dist} m`;
+      }
+      const ang = Math.round((s.missedGateAngle ?? 0) * 20) / 20;
+      if (ang !== this.lastMissedAngle) {
+        this.lastMissedAngle = ang;
+        this.missedArrow.rotation = ang;
+      }
+      this.missedArrow.isVisible = s.missedGateAngle !== undefined;
+      // a quick pop in, then a light pulse that never gets faint (it must read on bright maps)
+      const k = Math.min(1, (performance.now() - this.missedShownAt) / 180);
+      const ease = 1 - (1 - k) * (1 - k);
+      this.missedBox.scaleX = 0.8 + 0.2 * ease;
+      this.missedBox.scaleY = 0.8 + 0.2 * ease;
+      this.missedBox.alpha = (0.88 + 0.12 * Math.sin(performance.now() / 160)) * ease;
+    }
     const inc = racing && !s.wrecked ? s.incoming : null;
     if ((inc !== null) !== this.incomingBox.isVisible) this.incomingBox.isVisible = inc !== null;
     if (inc) {
@@ -2046,7 +2152,7 @@ export class Hud {
     if (wrong !== this.wrongBox.isVisible) this.wrongBox.isVisible = wrong;
     if (wrong) {
       this.wrongBox.alpha = blink;
-      const top = missed ? "450px" : "300px";
+      const top = missed ? `${MISSED_TOP + MISSED_H + 10}px` : "300px";
       if (top !== this.lastWrongTop) {
         this.lastWrongTop = top;
         this.wrongBox.top = top;

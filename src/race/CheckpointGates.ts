@@ -1,135 +1,163 @@
-// CheckpointGates: browser-only gate visuals. Slim posts just outside both road edges of every gate (one
-// mesh, thin instances: a single draw call), plus a taller, emissive pair on the gate the player must pass
-// next (red while a gate was missed). Simple StandardMaterials without extra UV sets: keeps the vertex
-// output well under WebGPU's 16 inter-stage varyings. Disposed with the session.
-import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+// CheckpointGates: browser-only visual of the gate the player must pass next: a big translucent globe resting in the road
+// (one per road the gate stands on: the gate and each twin on a route branch, v31 WP4b). Cyan, yellow on the start / finish
+// line (hidden there until the race's first crossing: a car on the grid stands in it), red once a gate was missed.
+// When the gate is passed the old globe expands and fades (the pop). One unit sphere mesh and one small unlit ShaderMaterial
+// per slot (effects/checkpointGlobeShader.ts), all built here, before the warm-up compiles them; nothing is allocated per
+// frame. No depth write (so no SSAO / atmosphere depth), not pickable, no shadows. Disposed with the session.
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { createGlobeMaterial } from "../effects/checkpointGlobeShader";
+import type { GlobeMaterial } from "../effects/checkpointGlobeShader";
 import type { TrackLayout } from "../track/TrackLayout";
 
-const POST_HEIGHT = 3.2;
-const POST_WIDTH = 0.22;
-const GLOW_HEIGHT = 5;
-const GLOW_WIDTH = 0.34;
-/** Distance of a post from the road edge, metres. */
-const EDGE_OFFSET = 1.3;
-const NEXT_COLOR = new Color3(0.25, 0.8, 1);
-const MISSED_COLOR = new Color3(1, 0.2, 0.15);
+const NEXT_COLOR: readonly [number, number, number] = [0.25, 0.8, 1];
+/** The start / finish line (gate 0), shown once the lap's other gates are passed. */
+const LINE_COLOR: readonly [number, number, number] = [1, 0.76, 0.08];
+const MISSED_COLOR: readonly [number, number, number] = [1, 0.2, 0.15];
+
+interface Slot {
+  mesh: Mesh;
+  gm: GlobeMaterial;
+  radius: number;
+}
+
+/** Globe geometry of one gate piece: centre and radius. */
+interface Piece {
+  readonly centre: Vector3;
+  readonly radius: number;
+}
 
 export class CheckpointGates {
-  private readonly posts: Mesh | null;
-  private readonly glow: Mesh[] = [];
-  private readonly glowMat: StandardMaterial;
-  private readonly postMat: StandardMaterial;
-  /** Per gate: the post pair of the gate and of each twin on a route branch (v31 WP4b). */
-  private readonly sides: [Vector3, Vector3][][] = [];
+  /** Two sets of slots: the shown globes and the ones popping; they swap roles when a gate is passed. */
+  private readonly sets: Slot[][] = [[], []];
+  private front = 0;
+  private readonly pieces: Piece[][] = [];
   private next = -1;
   private missed = false;
+  private hidden = false;
+  private popLine = false;
+  private popAge = Infinity;
+  private noPop = true;
 
   constructor(scene: Scene, track: TrackLayout) {
-    this.postMat = new StandardMaterial("gatePostMat", scene);
-    this.postMat.diffuseColor = new Color3(0.8, 0.83, 0.88);
-    this.postMat.specularColor = Color3.Black();
-    this.postMat.emissiveColor = new Color3(0.14, 0.15, 0.17);
-    this.glowMat = new StandardMaterial("gateGlowMat", scene);
-    this.glowMat.diffuseColor = NEXT_COLOR;
-    this.glowMat.specularColor = Color3.Black();
-    this.glowMat.emissiveColor = NEXT_COLOR;
-
-    const gates = track.checkpoints;
+    const G = TUNING.race.checkpoints.globe;
     const margin = TUNING.race.checkpoints.margin;
-    let total = 0;
-    let maxPairs = 1;
-    for (const g of gates) {
-      const pairs = 1 + (g.alts?.length ?? 0);
-      total += pairs;
-      maxPairs = Math.max(maxPairs, pairs);
-    }
-    const matrices = new Float32Array(total * 2 * 16);
-    let n = 0;
-    for (const gate of gates) {
-      const list: [Vector3, Vector3][] = [];
+    let maxPieces = 1;
+    for (const gate of track.checkpoints) {
+      const list: Piece[] = [];
       for (const g of [gate, ...(gate.alts ?? [])]) {
-        const rx = Math.cos(g.heading);
-        const rz = -Math.sin(g.heading);
-        const off = g.halfSpan - margin + EDGE_OFFSET;
-        const pair: [Vector3, Vector3] = [new Vector3(), new Vector3()];
-        [-1, 1].forEach((side, k) => {
-          const x = g.x + rx * off * side;
-          const z = g.z + rz * off * side;
-          const y = track.heightAt(x, z, g.y);
-          pair[k]!.set(x, y, z);
-          Matrix.Translation(x, y + POST_HEIGHT / 2, z).copyToArray(matrices, n * 16);
-          n++;
-        });
-        list.push(pair);
+        const radius = Math.min(G.radiusMax, Math.max(G.radiusMin, g.halfSpan - margin + G.radiusPad));
+        const ground = track.heightAt(g.x, g.z, g.y);
+        list.push({ centre: new Vector3(g.x, ground + G.lift * radius, g.z), radius });
       }
-      this.sides.push(list);
+      maxPieces = Math.max(maxPieces, list.length);
+      this.pieces.push(list);
     }
-    if (gates.length > 0) {
-      this.posts = MeshBuilder.CreateBox(
-        "gatePosts",
-        { width: POST_WIDTH, height: POST_HEIGHT, depth: POST_WIDTH },
-        scene,
-      );
-      this.posts.material = this.postMat;
-      this.posts.isPickable = false;
-      this.posts.alwaysSelectAsActiveMesh = true; // thin-instance bounds are the base box only
-      this.posts.thinInstanceSetBuffer("matrix", matrices, 16, true);
-      this.posts.thinInstanceRefreshBoundingInfo(false);
-    } else {
-      this.posts = null;
-    }
-    for (let i = 0; i < 2 * maxPairs; i++) {
-      const m = MeshBuilder.CreateBox(
-        `gateGlow${i}`,
-        { width: GLOW_WIDTH, height: GLOW_HEIGHT, depth: GLOW_WIDTH },
-        scene,
-      );
-      m.material = this.glowMat;
-      m.isPickable = false;
-      m.setEnabled(false);
-      this.glow.push(m);
+    if (track.checkpoints.length === 0) return;
+    for (let set = 0; set < 2; set++) {
+      for (let i = 0; i < maxPieces; i++) {
+        const gm = createGlobeMaterial(scene, `gateGlobeMat${set}_${i}`);
+        const mesh = MeshBuilder.CreateSphere(`gateGlobe${set}_${i}`, { diameter: 2, segments: 24 }, scene);
+        mesh.material = gm.mat;
+        mesh.isPickable = false;
+        mesh.receiveShadows = false;
+        mesh.metadata = { noLightShaftOccluder: true };
+        mesh.setEnabled(false);
+        this.sets[set]!.push({ mesh, gm, radius: 1 });
+      }
     }
   }
 
-  /** The gate the player must pass next, and whether a gate was missed (the next one shows red). */
-  setNext(index: number, missed: boolean): void {
-    if (missed !== this.missed) {
-      this.missed = missed;
-      const c = missed ? MISSED_COLOR : NEXT_COLOR;
-      this.glowMat.diffuseColor = c;
+  /** The gate the player must pass next, whether a gate was missed (the globe turns red), and whether the globe is hidden (the
+   *  start line before the first crossing; its crossing then shows no pop either). */
+  setNext(index: number, missed: boolean, hidden = false): void {
+    this.missed = missed;
+    const wasHidden = this.hidden;
+    this.hidden = hidden;
+    if (index === this.next) {
+      if (hidden !== wasHidden) this.showFront();
+      return;
     }
-    if (index === this.next) return;
+    const old = this.next;
     this.next = index;
-    const pairs = this.sides[index];
-    for (let k = 0; k < this.glow.length; k++) {
-      const m = this.glow[k]!;
-      const pair = pairs?.[k >> 1];
-      if (!pair) {
-        m.setEnabled(false);
+    const N = this.pieces.length;
+    if (N === 0) return;
+    const advanced = !this.noPop && !wasHidden && old >= 0 && index === (old + 1) % N;
+    this.noPop = false;
+    this.popAge = Infinity;
+    const shown = this.sets[this.front]!;
+    if (advanced) {
+      this.popAge = 0;
+      this.popLine = old === 0;
+      this.front ^= 1; // the shown set stays where it is and pops; the idle set takes the new gate
+    } else {
+      for (const s of shown) s.mesh.setEnabled(false);
+    }
+    for (const s of this.sets[this.front ^ 1]!) if (!advanced) s.mesh.setEnabled(false);
+    this.showFront();
+  }
+
+  /** Puts the front set on the next gate's pieces (none while hidden). */
+  private showFront(): void {
+    const list = this.hidden ? undefined : this.pieces[this.next];
+    const set = this.sets[this.front]!;
+    for (let k = 0; k < set.length; k++) {
+      const s = set[k]!;
+      const p = list?.[k];
+      if (!p) {
+        s.mesh.setEnabled(false);
         continue;
       }
-      m.setEnabled(true);
-      m.position.set(pair[k & 1]!.x, pair[k & 1]!.y + GLOW_HEIGHT / 2, pair[k & 1]!.z);
+      s.radius = p.radius;
+      s.mesh.position.copyFrom(p.centre);
+      s.mesh.scaling.setAll(p.radius);
+      s.mesh.setEnabled(true);
     }
   }
 
-  /** Soft pulse of the highlighted pair; `t` in seconds. */
-  update(t: number): void {
-    const k = 0.7 + 0.3 * Math.sin(t * 4);
-    const c = this.missed ? MISSED_COLOR : NEXT_COLOR;
-    this.glowMat.emissiveColor.set(c.r * k, c.g * k, c.b * k);
+  /** Forget the previous gate: the next index change shows no pop (a view car change, a restart, a jump). */
+  skipPop(): void {
+    this.noPop = true;
+    this.popAge = Infinity;
+    for (const s of this.sets[this.front ^ 1]!) s.mesh.setEnabled(false);
+  }
+
+  /** `t`: session time (s); `dt`: frame time (s). */
+  update(t: number, dt: number): void {
+    const G = TUNING.race.checkpoints.globe;
+    const c = this.missed ? MISSED_COLOR : this.next === 0 ? LINE_COLOR : NEXT_COLOR;
+    const pc = this.popLine ? LINE_COLOR : NEXT_COLOR;
+    for (const s of this.sets[this.front]!) {
+      s.gm.tint.set(c[0], c[1], c[2], 1);
+      s.gm.params.x = t;
+    }
+    const popSet = this.sets[this.front ^ 1]!;
+    if (this.popAge < G.popSeconds) {
+      this.popAge += dt;
+      const k = Math.min(1, this.popAge / G.popSeconds);
+      const ease = 1 - (1 - k) * (1 - k);
+      for (const s of popSet) {
+        if (!s.mesh.isEnabled()) continue;
+        s.mesh.scaling.setAll(s.radius * (1 + (G.popScale - 1) * ease));
+        s.gm.tint.set(pc[0], pc[1], pc[2], (1 - k) * (1 - k));
+        s.gm.params.x = t;
+      }
+    } else if (this.popAge !== Infinity) {
+      this.popAge = Infinity;
+      for (const s of popSet) s.mesh.setEnabled(false);
+    }
   }
 
   dispose(): void {
-    this.posts?.dispose();
-    for (const m of this.glow) m.dispose();
-    this.postMat.dispose();
-    this.glowMat.dispose();
+    for (const set of this.sets)
+      for (const s of set) {
+        s.mesh.dispose();
+        s.gm.mat.dispose();
+      }
+    this.sets[0] = [];
+    this.sets[1] = [];
   }
 }

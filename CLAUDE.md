@@ -5,6 +5,14 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v35, `docs/PLAN-v*.md`) are done:
+- **Checkpoint globe and missed watch (v0.43):** the next gate is a big translucent globe resting in the road instead of posts (`race/CheckpointGates.ts`: one unit sphere per road the gate stands on
+  plus a spare set for the pop, one small unlit `ShaderMaterial` each, `effects/checkpointGlobeShader.ts` GLSL + WGSL: clear middle, HDR fresnel rim, glow band at the road, rising bands, fades as the camera
+  nears or is inside; cyan, yellow on the start / finish line (hidden until its first crossing), red when missed; the passed globe expands and fades; `TUNING.race.checkpoints.globe`; no depth write, built in the constructor before the warm-up). The view car is told
+  at once that it drove past the next gate: `race/missedGateWatch.ts` (pure, once per frame from `RaceSession.updateMissedWatch`: 6 m past the gate along the lap for 0.25 s, 1 s after an arc jump, never
+  for a gate the car crossed itself, `TUNING.race.checkpoints.missedWatch`) is merged into `HudState.missedCheckpoint` (banner, `missedGate` cue, globe colour; `missedGateDist` / `missedGateAngle` feed the
+  banner's arrow and "Go back 85 m", the reset hint names the device's control) and suppresses WRONG WAY while it is up. Presentation only. **Rule change (RaceManager):** the next gate (or a twin)
+  is passed in EITHER direction, so a car that ran past it can back up through it; the armed finish line counts one lap backward, the unarmed start line and any gate that is not `next` stay forward only,
+  one backward pass per tick, a later forward re-crossing does nothing. Checks: `unit:` missed gate watch, `backwardPass` scenario, netsim `backwardGateNet`.
 - **Car damage v35 (`docs/PLAN-v35-car-damage.md`):** cars crumple where they were hit, presentation only (never read by handling, HP or hits). 10 body zones
   (`vehicle/bodyDamage.ts`: 8 sectors of 45 degrees, roof, underbody; `CarHealth.body` 0..100, shown as levels 0..7, packed in 30 bits, `NetCar.bd`, additive), fed by the
   health a hit really cost (`TUNING.damage.body.gain`; level steps `BODY_LEVEL_AT`: one Seeker in the nose takes bumper and hood off). Geometry (`vehicle/carBody/`: `damageBuild.ts` cut and split meshes cached per class, `damageParts.ts` part table with
