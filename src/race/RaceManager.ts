@@ -1,11 +1,14 @@
 // RaceManager: checkpoint-gated lap counting, lap times, finish detection and race positions.
 //
 // Rules (see src/track/Checkpoints.ts for the gates):
-//  - Gates must be crossed forward in order; crossing gate `next` advances it. Crossing gate 0 when next
-//    is 0 completes a lap (only if the last gate was passed since the previous lap: `armed`).
+//  - Gates must be passed in order; crossing gate `next` (or a twin of it) advances it, in EITHER direction (a car that ran
+//    past it can back up through it). Crossing gate 0 when next is 0 completes a lap (only if the last gate was passed
+//    since the previous lap: `armed`), also backward when armed; the unarmed start line counts forward only. A backward
+//    pass advances at most one gate per tick, and not after the finish.
 //  - Crossing a gate further ahead forward marks the car as `missed`; nothing advances until `next` is
-//    crossed. Re-crossing a gate already passed this lap (respawned on it, spun round) does nothing.
-//  - Backward crossings do nothing. A teleport never counts as a crossing (resync).
+//    passed. Re-crossing a gate already passed this lap (respawned on it, spun round, the forward crossing after a
+//    backward pass) does nothing.
+//  - A backward crossing of any gate other than `next` does nothing. A teleport never counts as a crossing (resync).
 //  - Progress = laps + the gate interval the car is in + its position inside that interval, clamped:
 //    monotonic for a forward-driving car and immune to nearest() jumps when cutting or off-road.
 //  - Positions: finished cars first, in finish order (finish time, then progress for the same tick), then the cars
@@ -318,27 +321,40 @@ export class RaceManager {
     const win = TUNING.race.checkpoints.heightWindow;
     // gates in order starting at `next`, so a tick that crosses several resolves them in sequence
     const start = s.next;
+    let passedBack = false;
     for (let j = 0; j < N; j++) {
       const idx = (start + j) % N;
       const g = gates[idx]!;
-      if (!this.crossedForward(prev, cur, g, win)) continue;
-      if (idx === s.next) this.passGate(s, idx);
-      else if (this.isAhead(s, idx)) s.missed = true;
-      // else: a gate already passed this lap (respawned on it, spun round next to it): ignored
+      const dir = this.crossDir(prev, cur, g, win);
+      if (dir === 0) continue;
+      if (dir === 1) {
+        if (idx === s.next) this.passGate(s, idx);
+        else if (this.isAhead(s, idx)) s.missed = true;
+        // else: a gate already passed this lap (respawned on it, spun round next to it): ignored
+      } else if (idx === s.next && !passedBack && s.finishTime === null && (idx !== 0 || s.armed)) {
+        // backward through the gate to pass next (the unarmed start line stays forward only; one gate per tick)
+        this.passGate(s, idx);
+        passedBack = true;
+      }
     }
   }
 
-  /** Did the car cross gate `g` forward this tick, on the gate itself or on any of its twins on the route branches (v31 WP4b)? */
-  private crossedForward(
+  /** Did the car cross gate `g` this tick (+1 forward, -1 backward, 0 no), on the gate itself or on any of its twins on the route branches (v31 WP4b)? */
+  private crossDir(
     prev: { x: number; y: number; z: number },
     cur: { x: number; y: number; z: number },
     g: Checkpoint,
     win: number,
-  ): boolean {
-    if (this.crossedOne(prev, cur, g, win)) return true;
+  ): -1 | 0 | 1 {
+    const d = this.crossedOne(prev, cur, g, win);
+    if (d !== 0) return d;
     const alts = g.alts;
-    if (alts !== undefined) for (let a = 0; a < alts.length; a++) if (this.crossedOne(prev, cur, alts[a]!, win)) return true;
-    return false;
+    if (alts !== undefined)
+      for (let a = 0; a < alts.length; a++) {
+        const da = this.crossedOne(prev, cur, alts[a]!, win);
+        if (da !== 0) return da;
+      }
+    return 0;
   }
 
   private crossedOne(
@@ -346,12 +362,12 @@ export class RaceManager {
     cur: { x: number; y: number; z: number },
     g: Checkpoint,
     win: number,
-  ): boolean {
+  ): -1 | 0 | 1 {
     const near = g.halfSpan + NEAR_MARGIN;
     const dx = cur.x - g.x;
     const dz = cur.z - g.z;
-    if (dx * dx + dz * dz > near * near) return false;
-    return gateCrossing(prev, cur, g, win) === 1;
+    if (dx * dx + dz * dz > near * near) return 0;
+    return gateCrossing(prev, cur, g, win);
   }
 
   /** A gate the car has not reached yet this lap, i.e. one that skipping `next` would get it to. */

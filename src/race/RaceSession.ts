@@ -225,6 +225,7 @@ import { homingOn, incomingSide, isHoming } from "../weapons/flares";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { skyhammerSolution } from "../weapons/Skyhammer";
 import { carCovered } from "../weapons/cover";
+import { MissedGateWatch } from "./missedGateWatch";
 import { SkyReticle } from "../effects/SkyReticle";
 import type { ReticleInput } from "../effects/SkyReticle";
 import { Projectile } from "../weapons/Projectile";
@@ -921,6 +922,9 @@ export class RaceSession implements GameContext {
   }
   private hud: Hud | null = null;
   private gates: CheckpointGates | null = null;
+  /** The view car's early "missed checkpoint" detection (presentation only, see race/missedGateWatch.ts). */
+  private readonly missedWatch = new MissedGateWatch();
+  private missedWatchHint: number | undefined;
   private post: PostProcessing | null = null;
   private scenery: Scenery | null = null;
   /** The night level last given to the scenery (a night map with `NightTheme.blend`; -1 = none yet). */
@@ -2925,6 +2929,8 @@ export class RaceSession implements GameContext {
       this.chase.snap();
       this.viewSnapPending = true;
     }
+    this.missedWatch.reset();
+    this.gates?.skipPop();
     this.carProbe?.setView(car);
     this.audio?.setViewCar(car);
     this.hud?.setViewCar(this.cars.indexOf(car));
@@ -4226,8 +4232,12 @@ export class RaceSession implements GameContext {
     h.lastLap = lastLap;
     h.finishTime = finishTime;
     h.nextCheckpoint = rm.nextCheckpoint(view);
-    h.missedCheckpoint = rm.missed(view) && !quiet;
-    h.wrongWay = rm.wrongWay(view) && !quiet;
+    // the sim's flag (a later gate crossed) or the watch's (drove past the gate: within a fraction of a second)
+    h.missedCheckpoint = (rm.missed(view) || this.missedWatch.missed) && !quiet;
+    h.missedGateDist = this.missedWatch.distance;
+    h.missedGateAngle = this.missedWatch.angle;
+    // told to go back already: WRONG WAY would only contradict the banner (presentation only; rm.wrongWay is unchanged)
+    h.wrongWay = rm.wrongWay(view) && !quiet && !h.missedCheckpoint;
     h.checkpoint = rm.lastGateEvent(view);
     h.boundaryGlow = this.boundaryGlow();
     h.incoming = this.incomingThreat(view);
@@ -6710,8 +6720,14 @@ export class RaceSession implements GameContext {
     this.boostSmooth += ((view?.boosting ? 1 : 0) - this.boostSmooth) * (1 - Math.exp(-6 * dt));
     this.post?.setBoost(this.boostSmooth);
     this.post?.update(view?.speedKmh ?? 0, this.chase?.cuts ?? 0);
-    if (view) this.gates?.setNext(this.raceManager.nextCheckpoint(view), this.raceManager.missed(view));
-    this.gates?.update(this.time);
+    if (view) {
+      this.updateMissedWatch(dt, view);
+      const missed = this.raceManager.missed(view) || this.missedWatch.missed;
+      const next = this.raceManager.nextCheckpoint(view);
+      // the start line before its first crossing (progress <= 0; a replica knows that too): no globe round the car on the grid
+      this.gates?.setNext(next, missed, next === 0 && !missed && this.raceManager.progress(view) <= 0);
+    }
+    this.gates?.update(this.time, dt);
     if (view && (this.hud || this.audio)) {
       const hs = this.hudState();
       this.hud?.update(hs);
@@ -6727,6 +6743,35 @@ export class RaceSession implements GameContext {
     for (const car of this.cars) car.restorePhysicsPose();
     for (const w of this.weapons) w.restoreNode?.();
     for (const b of this.barriers) b.restorePhysicsPose();
+  }
+
+  /** Feeds the missed-gate watch with the view car's render pose (once per frame); nothing while it cannot be missing a gate. */
+  private updateMissedWatch(dt: number, view: Car): void {
+    const w = this.missedWatch;
+    const rm = this.raceManager;
+    if (this.clock.phase !== "racing" || view.wrecked || rm.finished(view) || this.spectating) {
+      w.reset();
+      return;
+    }
+    if (this.paused) return;
+    const track = this.track;
+    let n = track.nearest(view.renderPosition, this.missedWatchHint);
+    // a stale hint (respawn, another view car): search the whole lap, like RaceManager.update
+    if (this.missedWatchHint !== undefined && n.distance > 25) n = track.nearest(view.renderPosition);
+    this.missedWatchHint = n.index;
+    const next = rm.nextCheckpoint(view);
+    const p = view.renderPosition;
+    w.update(
+      dt,
+      p.x,
+      p.y,
+      p.z,
+      view.renderHeading,
+      n.progress * track.length,
+      track.length,
+      next,
+      track.checkpoints[next] ?? null,
+    );
   }
 
   /** Day maps with tunnels (browser): cars go dark inside, the headlights run only near a tunnel, the eye adapts. */
@@ -7239,6 +7284,8 @@ export class RaceSession implements GameContext {
     this.setPaused(false);
     this.lookBackHeld = false;
     this.setViewCar(null); // a restarted race watches the own car again (no-op unless spectating)
+    this.missedWatch.reset();
+    this.gates?.skipPop();
     this.resetAll({ countdown: !this.tutorialOpt });
   }
 

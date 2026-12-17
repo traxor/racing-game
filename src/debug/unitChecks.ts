@@ -128,6 +128,7 @@ import { chatSuites } from "./unitChecksChat";
 import { setupSuites } from "./unitChecksSetup";
 import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
+import { missedGateSuites } from "./unitChecksMissedGate";
 import { resetConfirmSuites } from "./unitChecksResetConfirm";
 import { hostLoadSuites } from "./unitChecksHostLoad";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
@@ -1069,6 +1070,7 @@ export function unitSuites(): UnitSuite[] {
     ...setupSuites(),
     ...activitySuites(),
     ...resetConfirmSuites(),
+    ...missedGateSuites(),
     ...branchSuites(),
     ...idleWarningSuites(),
     ...hostLoadSuites(),

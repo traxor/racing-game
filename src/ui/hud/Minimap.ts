@@ -749,12 +749,15 @@ export class Minimap extends Rectangle {
       const red = this.gateMissed;
       context.beginPath();
       context.arc(gp.x, gp.y, 4 + ph * 6, 0, Math.PI * 2);
-      context.strokeStyle = red ? `rgba(255,70,60,${1 - ph * 0.6})` : `rgba(127,212,255,${1 - ph * 0.7})`;
+      const line = this.nextGate === 0; // the start / finish line is yellow, like its globe
+      context.strokeStyle = red
+        ? `rgba(255,70,60,${1 - ph * 0.6})`
+        : `rgba(${line ? "255,200,50" : "127,212,255"},${1 - ph * 0.7})`;
       context.lineWidth = 2;
       context.stroke();
       context.beginPath();
       context.arc(gp.x, gp.y, 3, 0, Math.PI * 2);
-      context.fillStyle = red ? "#ff463c" : "#bfe8ff";
+      context.fillStyle = red ? "#ff463c" : line ? "#ffd75a" : "#bfe8ff";
       context.fill();
     }
 

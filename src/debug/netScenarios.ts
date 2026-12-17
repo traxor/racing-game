@@ -7600,7 +7600,88 @@ const tickThrow: ScenarioFn = async (env, c) => {
   );
 };
 
+/**
+ * v0.43 `backwardGateNet`: the next gate counts from either direction in an online race too. A human on a latent link reverses
+ * over the wire (the server only places the car) through a gate it had missed, then through the armed finish line: the server
+ * passes each exactly once, clears the missed flag, and a forward re-crossing adds nothing. Both clients' snapshots agree.
+ */
+const backwardGateNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { debug: true }, async (rig) => {
+    const a = await rig.connect("Alice", { ...LAN_LINK, oneWayMs: 40 });
+    const b = await rig.connect("Bob", { ...LAN_LINK, oneWayMs: 40 });
+    await until(() => a.lobby?.players.length === 2, 5000, "both in the lobby");
+    await startRace(a, [a, b], "test-oval", 3);
+    b.setHeldInput({ steer: 1 }); // stands on the grid, not idle
+    a.startHeldDriving();
+    b.startHeldDriving();
+    const session = rig.server.game.currentRace!.session;
+    const gates = session.track.checkpoints;
+    const me = a.myIndex;
+    const of = (cl: BotClient): { n: number; lap: number; missed: boolean } | null => cl.lastSnap?.racers[me] ?? null;
+    await until(() => (a.lastSnap?.clock.raceTime ?? 0) > 0.2, 20000, "the race to start");
+    /** Puts Alice `m` metres along the heading of gate `gi` (negative = before it), facing forward, with the input held. */
+    const place = (gi: number, m: number, speed: number, input: { throttle?: number; brake?: number }): void => {
+      const g = gates[gi]!;
+      a.setHeldInput(input);
+      session.debug.teleportCar(
+        me,
+        g.x + Math.sin(g.heading) * m,
+        g.z + Math.cos(g.heading) * m,
+        g.heading,
+        speed,
+        true,
+      );
+    };
+    /** Waits until both clients' snapshots show `want` for Alice; false on a timeout. */
+    const both = (want: (r: { n: number; lap: number; missed: boolean }) => boolean, ms = 8000): Promise<boolean> =>
+      waitFor(
+        () =>
+          [a, b].every((cl) => {
+            const r = of(cl);
+            return r !== null && want(r);
+          }),
+        ms,
+      );
+    const shown = (): string => JSON.stringify([a, b].map((cl) => of(cl)).map((r) => r && [r.n, r.lap, r.missed]));
+    /** Metres of the server's car past gate `gi` along its heading. */
+    const past = (gi: number): number => {
+      const g = gates[gi]!;
+      const p = session.racers[me]!.position;
+      return (p.x - g.x) * Math.sin(g.heading) + (p.z - g.z) * Math.cos(g.heading);
+    };
+    const go = { throttle: 1 };
+    const back = { brake: 1 };
+
+    place(0, -5, 12, go);
+    c.check("start line forward: next is gate 1", await both((r) => r.n === 1), shown());
+    place(2, -5, 12, go);
+    c.check("gate 2 before gate 1: missed, next stays 1", await both((r) => r.n === 1 && r.missed), shown());
+
+    place(1, 4, 0, back);
+    c.check("reversed through gate 1: next is 2, missed cleared", await both((r) => r.n === 2 && !r.missed), shown());
+    c.check("the car is behind gate 1", past(1) < 0, past(1).toFixed(1));
+    a.setHeldInput(go);
+    c.check("drove forward over gate 1 again", await waitFor(() => past(1) > 4, 8000), past(1).toFixed(1));
+    await sleep(400);
+    c.check("forward again over gate 1: nothing changes", await both((r) => r.n === 2 && !r.missed), shown());
+
+    for (let gi = 2; gi < gates.length; gi++) {
+      place(gi, -5, 12, go);
+      const want = (gi + 1) % gates.length;
+      c.check(`gate ${gi} forward: next is ${want}`, await both((r) => r.n === want), shown());
+    }
+    c.check("no lap yet", of(a)!.lap === 0 && of(b)!.lap === 0, shown());
+    place(0, 4, 0, back);
+    c.check("reversed over the finish line: one lap", await both((r) => r.n === 1 && r.lap === 1), shown());
+    a.setHeldInput(go);
+    c.check("drove forward over the line again", await waitFor(() => past(0) > 4, 8000), past(0).toFixed(1));
+    await sleep(400);
+    c.check("forward again over the line: still one lap", await both((r) => r.n === 1 && r.lap === 1), shown());
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  backwardGateNet,
   ironGorgeNet,
   meridianNet,
   worldEventsNet,
