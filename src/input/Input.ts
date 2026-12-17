@@ -4,6 +4,7 @@ import type { InputState } from "../types";
 import { KEY_BINDINGS, PAD_BINDINGS } from "./bindings";
 import type { Action, PadInput } from "./bindings";
 import { sharedInputDevice } from "./InputDevice";
+import { sharedPadGate } from "./padGate";
 import { sharedResetConfirm } from "./resetConfirm";
 import { sharedTouchControls } from "./TouchControls";
 
@@ -17,6 +18,18 @@ function padValue(pad: Gamepad, i: PadInput): number {
 function padPressed(pad: Gamepad, i: PadInput): boolean {
   if ("axis" in i) return false;
   return !!pad.buttons["button" in i ? i.button : i.trigger]?.pressed;
+}
+
+/** The largest analog value among the bindings (0 without any): no array, no closure. */
+function padAnalog(pad: Gamepad, bindings: readonly PadInput[]): number {
+  let v = 0;
+  for (let k = 0; k < bindings.length; k++) v = Math.max(v, padValue(pad, bindings[k]!));
+  return v;
+}
+
+function padHeld(pad: Gamepad, bindings: readonly PadInput[]): boolean {
+  for (let k = 0; k < bindings.length; k++) if (padPressed(pad, bindings[k]!)) return true;
+  return false;
 }
 
 export class Input {
@@ -58,25 +71,27 @@ export class Input {
 
     if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
       const tracker = sharedInputDevice();
-      for (const pad of navigator.getGamepads()) {
-        if (!pad || !pad.connected) continue;
-        tracker.notePadSample({ id: pad.id, buttons: pad.buttons.map((b) => b.value), axes: pad.axes });
-        const analog = (a: Action): number => Math.max(0, ...PAD_BINDINGS[a].map((i) => padValue(pad, i)));
-        const held = (a: Action): boolean => PAD_BINDINGS[a].some((i) => padPressed(pad, i));
-        throttle = Math.max(throttle, analog("throttle"));
-        brake = Math.max(brake, analog("brake"));
-        const x = pad.axes[0] ?? 0;
+      const gate = sharedPadGate();
+      const pads = navigator.getGamepads();
+      for (let pi = 0; pi < pads.length; pi++) {
+        const pad = pads[pi];
+        // a wheel, pedals or another HID device would be read as a standard pad and steer by itself (padGate.ts)
+        if (!pad || !gate.usable(pad)) continue;
+        tracker.notePad(pad);
+        throttle = Math.max(throttle, padAnalog(pad, PAD_BINDINGS.throttle));
+        brake = Math.max(brake, padAnalog(pad, PAD_BINDINGS.brake));
+        const x = gate.axis(pad, 0);
         const dz = TUNING.input.gamepadDeadzone;
         if (Math.abs(x) > dz) {
           const gs = (Math.sign(x) * (Math.abs(x) - dz)) / (1 - dz);
           if (Math.abs(gs) > Math.abs(steer)) steer = gs;
         }
-        drift = drift || held("drift");
-        useItem = useItem || held("primary");
-        useSecondary = useSecondary || held("secondary");
-        useFront = useFront || held("front");
-        lookBack = lookBack || held("lookBack");
-        reset = reset || held("reset");
+        drift = drift || padHeld(pad, PAD_BINDINGS.drift);
+        useItem = useItem || padHeld(pad, PAD_BINDINGS.primary);
+        useSecondary = useSecondary || padHeld(pad, PAD_BINDINGS.secondary);
+        useFront = useFront || padHeld(pad, PAD_BINDINGS.front);
+        lookBack = lookBack || padHeld(pad, PAD_BINDINGS.lookBack);
+        reset = reset || padHeld(pad, PAD_BINDINGS.reset);
       }
     }
     const touch = sharedTouchControls()?.sample();

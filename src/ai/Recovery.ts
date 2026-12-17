@@ -84,6 +84,8 @@ export interface RecoverySense {
   /** The speed (m/s) the driving layer's profile wants, before any traffic limit. */
   intentMs: number;
   wheelsOffRoad: number;
+  /** Past the road edge with no wheel on asphalt: on the verge, or in the air over it (`wheelsOffRoad` counts grounded wheels only). */
+  pastRoad: boolean;
   waterDepth: number;
   waterBog: number;
   /** The race's wrong-way warning. */
@@ -130,6 +132,7 @@ export function newSense(): RecoverySense {
     throttleCmd: 0,
     intentMs: 0,
     wheelsOffRoad: 0,
+    pastRoad: false,
     waterDepth: 0,
     waterBog: 0,
     wrongWayFlag: false,
@@ -483,7 +486,8 @@ export class RecoveryMachine {
     // facing the wrong way
     const wwRad = (C.wrongWayDeg * Math.PI) / 180;
     // on the grass the rejoin turns the car round (a U-turn toward the line, around trees); the turn-round states are for the road
-    const onRoad = s.wheelsOffRoad < C.offRoadWheels && this.wrongBlock <= 0;
+    // (a car thrown onto a slope has wheels in the air, which count as neither: `pastRoad` tells)
+    const onRoad = s.wheelsOffRoad < C.offRoadWheels && !s.pastRoad && this.wrongBlock <= 0;
     this.wrongT = onRoad && s.headingErr > wwRad && s.speedKmh < C.wrongWayKmh ? this.wrongT + dt : 0;
     // (the race's flag also rises while reversing along the track: only a car turned away from it needs to turn round)
     if ((onRoad && s.wrongWayFlag && s.headingErr > (C.wrongWayExitDeg * Math.PI) / 180) || this.wrongT >= 0.3) {
@@ -604,6 +608,8 @@ export class Recovery {
   private haveAim = false;
   /** v32 WP4 (set by the driver before `step`): stopped in a lane a crane's container has shut, the other lane is open, the way back to the fork is the way out. */
   rerouteWanted = false;
+  /** Conditional jumps taken as FREE this tick (ai/jumpState.ts): a kicker that is gone with its jump is no obstacle to a rejoin. Set by the driver. */
+  rampsOff = 0;
   /** The mapped lap distance the bot is at, and the one a reroute backs out to (just past the fork mouth). */
   lapNow = 0;
   rerouteLap = 0;
@@ -759,6 +765,9 @@ export class Recovery {
         s.missedBehind = d;
       }
     }
+    // (only read to start a turn round, which needs a car turned away from the track)
+    s.pastRoad =
+      s.headingErr > 1 && car.wheelsGrounded <= car.wheelsOffRoad && track.distanceToRoad(px, pz) > 0;
     // the turn-round geometry is only needed when the car is turned well away from the track direction
     if (s.headingErr > 1.2 || this.machine.state === "wrongWay") {
       const offRoad = nr.distance > track.halfWidthAt(idx);
@@ -821,6 +830,7 @@ export class Recovery {
     const h = car.heading;
     const fwd = car.forwardSpeed;
     const grid = hazardGrid(track);
+    grid.rampsOff = this.rampsOff;
     const ec = this.escCar;
     ec.halfL = spec.length / 2;
     ec.halfW = spec.width / 2;
@@ -1085,6 +1095,7 @@ export class Recovery {
     const C = TUNING.ai.recovery;
     const angles = C.probeAnglesDeg;
     const grid = hazardGrid(track);
+    grid.rampsOff = this.rampsOff;
     const need = car.spec.width / 2 + C.clearanceM;
     if (this.pathClear(car, track, grid, b0 + (angles[this.angleIdx]! * Math.PI) / 180, len, need) >= len)
       return this.angleIdx;

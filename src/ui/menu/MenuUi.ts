@@ -8,6 +8,9 @@ import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerU
 import { MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
+import { isConnectCancelled } from "../../net/NetClient";
+import { sharedPadGate } from "../../input/padGate";
+import { lapsForMap } from "../../app/mapSelection";
 import { DEFAULT_MAP_ID, getMap, menuMaps } from "../../maps";
 import { BUILD_INFO, formatBuildLabel } from "../../buildInfo";
 import type { MapDefinition } from "../../maps/types";
@@ -18,7 +21,7 @@ import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
-import type { Dir, PadAction } from "./menuLogic";
+import type { Dir, PadAction, PadSnapshot } from "./menuLogic";
 import { chapterMarks, newItemNames, newItemsDue } from "./menuLogic";
 import { CHAPTER_TITLES, TUTORIAL_VERSION, tutorialStepsFor } from "../../tutorial/script";
 import type { TutorialRun } from "../../tutorial/script";
@@ -91,6 +94,8 @@ export class MenuUi {
   private screenKey = "";
   private settingsTab: "graphics" | "audio" | "controls" = "graphics";
   private spLaps: number;
+  /** The map `spLaps` belongs to: the selection can change behind the screen (a race started elsewhere). */
+  private spLapsMapId: string;
   /** Host's bot difficulty choice while the lobby has no bots to read it from. */
   private lobbyBotDifficulty: BotDifficulty = "medium";
   /** Host: the bot count last asked for, until the lobby echoes it (clicks can outrun the server's reply). */
@@ -110,6 +115,8 @@ export class MenuUi {
   private sbLoading = false;
   private readonly online = loadOnlinePrefs();
   private connecting = false;
+  /** Counts Connect presses: an attempt that was cancelled or replaced settles without touching the screen. */
+  private connectAttempt = 0;
   /** The pending connect has taken longer than SLOW_CONNECT_HINT_MS (a stopped server is waking up). */
   private connectSlow = false;
   private connectSlowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -155,8 +162,8 @@ export class MenuUi {
     this.sbMap = app.selectedMapId;
     this.sbUrl = browserDefaultServerUrl();
     const lastMap = getMap(app.selectedMapId);
-    this.spLaps =
-      lastMap && lastMap.id === app.settings.lastMapId ? app.settings.lastLaps : (lastMap?.defaultLaps ?? 3);
+    this.spLaps = lapsForMap(lastMap, app.settings.lastMapId, app.settings.lastLaps);
+    this.spLapsMapId = app.selectedMapId;
     document.title = GAME_FULL_TITLE;
     window.addEventListener("keydown", this.onKeyDown, true);
     this.root.addEventListener("focusin", this.onFocusIn);
@@ -793,9 +800,11 @@ export class MenuUi {
       if (!name) return this.failConnect("Enter a name.");
       if (!/^wss?:\/\/\S+$/i.test(url)) return this.failConnect("The server address must start with ws:// or wss://.");
       saveOnlinePrefs(this.online);
+      const attempt = ++this.connectAttempt;
       this.connecting = true;
       this.connectSlow = false;
       this.connectError = "";
+      if (this.connectSlowTimer) clearTimeout(this.connectSlowTimer);
       this.connectSlowTimer = setTimeout(() => {
         this.connectSlowTimer = null;
         if (!this.connecting) return;
@@ -804,6 +813,7 @@ export class MenuUi {
       }, SLOW_CONNECT_HINT_MS);
       this.rerender();
       const settled = (): void => {
+        if (attempt !== this.connectAttempt) return; // a later attempt owns the flags
         this.connecting = false;
         this.connectSlow = false;
         if (this.connectSlowTimer) clearTimeout(this.connectSlowTimer);
@@ -814,6 +824,7 @@ export class MenuUi {
         .then(settled)
         .catch((e: unknown) => {
           settled();
+          if (isConnectCancelled(e) || attempt !== this.connectAttempt) return; // Back / a newer Connect: no message
           console.error("[menu] online connect failed", e);
           this.failConnect("Could not connect to the server. Check the address and your connection, then try again.");
         });
@@ -1090,6 +1101,10 @@ export class MenuUi {
   private singlePlayerScreen(): HTMLElement {
     const maps = this.setupMaps();
     const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
+    if (this.spLapsMapId !== selected.id) {
+      this.spLaps = lapsForMap(selected, this.app.settings.lastMapId, this.app.settings.lastLaps);
+      this.spLapsMapId = selected.id;
+    }
     const sc = this.app.sessionCar;
     const car = { classId: sc.carClass, color: sc.color };
     this.lobbyShowroom = car;
@@ -1113,6 +1128,7 @@ export class MenuUi {
         const m = getMap(id);
         if (m && id !== this.app.selectedMapId) {
           this.spLaps = m.defaultLaps;
+          this.spLapsMapId = id;
           this.app.selectMap(id);
         }
         this.rerender();
@@ -1681,12 +1697,25 @@ export class MenuUi {
 
   // ------------------------------------------------------------------ gamepad
 
+  private readonly padButtons: boolean[] = [];
+  private readonly padAxes: number[] = [];
+  private readonly padSnap: PadSnapshot = { buttons: this.padButtons, axes: this.padAxes };
+
   private readonly padLoop = (): void => {
     this.rafId = requestAnimationFrame(this.padLoop);
     if (!this.visible) return;
-    const pad =
-      typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].find((g) => g?.connected) : undefined;
-    const snap = pad ? { buttons: pad.buttons.map((b) => b.pressed), axes: [...pad.axes] } : null;
+    const pad = typeof navigator.getGamepads === "function" ? sharedPadGate().first(navigator.getGamepads()) : null;
+    let snap: PadSnapshot | null = null;
+    if (pad) {
+      // the scratch arrays are refilled in place: no allocation per poll
+      const buttons = this.padButtons;
+      const axes = this.padAxes;
+      buttons.length = pad.buttons.length;
+      for (let i = 0; i < buttons.length; i++) buttons[i] = pad.buttons[i]!.pressed;
+      axes.length = pad.axes.length;
+      for (let i = 0; i < axes.length; i++) axes[i] = sharedPadGate().axis(pad, i);
+      snap = this.padSnap;
+    }
     for (const a of this.padNav.update(snap, performance.now())) this.onPadAction(a);
   };
 

@@ -276,6 +276,13 @@ function machineChecks(r: UnitRecorder): void {
     "rejoin",
   );
   m = new RecoveryMachine();
+  run(m, base(), 0.5); // (off the line counts once the bot has been on it)
+  r.eq(
+    "facing backwards past the road edge with wheels in the air (thrown onto a slope): no turn states either",
+    run(m, { ...back, wheelsOffRoad: 1, pastRoad: true, wrongWayFlag: true, lineErr: 25 }, 2),
+    "rejoin",
+  );
+  m = new RecoveryMachine();
   r.eq(
     "a turn that never finishes gives up",
     (run(m, { ...back, uTurnFits: true, speedKmh: 12 }, C.turnMax + 1), m.state),

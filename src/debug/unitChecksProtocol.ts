@@ -25,6 +25,8 @@ import {
 } from "../server/validate";
 import { DEV_MAPS, MAPS, TUTORIAL_MAP_ID } from "../maps";
 import { lobbyMapAllowed } from "../server/GameServer";
+import { AddressCounter, clientKey, isLoopback, normaliseAddress } from "../server/clientAddress";
+import { MESSAGE_BURST, MESSAGES_PER_SECOND, MessageBucket } from "../server/messageBucket";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -945,8 +947,140 @@ function lobbyMapSuite(r: UnitRecorder): void {
   );
 }
 
+function messageBucketSuite(r: UnitRecorder): void {
+  let now = 1000;
+  const b = new MessageBucket(() => now, 10, 5);
+  const burst = Array.from({ length: 11 }, () => b.tryTake());
+  r.eq("a burst of 10 passes, the 11th is refused", burst, [...(Array(10).fill(true) as boolean[]), false]);
+  now += 200;
+  r.eq("200 ms at 5/s: one token", [b.tryTake(), b.tryTake()], [true, false]);
+  now += 10_000;
+  r.eq(
+    "a long pause refills only to the burst",
+    Array.from({ length: 12 }, () => b.tryTake()).filter(Boolean).length,
+    10,
+  );
+  now -= 5000;
+  r.eq("time going backwards adds nothing", b.tryTake(), false);
+  now += 5000 + 1000;
+  r.eq("... and the clock resumes from its latest time", [b.tryTake(), b.tryTake()], [true, true]);
+  // the real numbers: a stalled client's backlog (20 s of ~66 messages a second) passes at once, a flood does not
+  const real = new MessageBucket(() => now);
+  const honest = Array.from({ length: 1300 }, () => real.tryTake()).every(Boolean);
+  r.ok("1300 queued messages of an honest client pass at once", honest);
+  const rest = Array.from({ length: 5000 }, () => real.tryTake()).filter(Boolean).length;
+  r.ok("a flood is cut off after the burst", rest <= MESSAGE_BURST - 1300 + 1, `${rest} passed`);
+  now += 1000;
+  const sustained = Array.from({ length: 400 }, () => real.tryTake()).filter(Boolean).length;
+  r.ok(
+    "sustained, about MESSAGES_PER_SECOND pass per second",
+    Math.abs(sustained - MESSAGES_PER_SECOND) <= 1,
+    `${sustained}`,
+  );
+  r.ok("the sustained rate is well above a real client's ~66 per second", MESSAGES_PER_SECOND >= 2 * 66);
+  r.ok("the burst holds a 20 s backlog twice over", MESSAGE_BURST >= 2 * 20 * 66);
+}
+
+function clientAddressSuite(r: UnitRecorder): void {
+  r.eq(
+    "loopback: 127/8, ::1 and mapped",
+    [
+      isLoopback("127.0.0.1"),
+      isLoopback("::1"),
+      isLoopback("::ffff:127.0.0.1"),
+      isLoopback("10.0.0.1"),
+      isLoopback(undefined),
+    ],
+    [true, true, true, false, false],
+  );
+  r.eq(
+    "normalise: IPv4 and mapped IPv4 are the same key",
+    [normaliseAddress("203.0.113.7"), normaliseAddress("::ffff:203.0.113.7"), normaliseAddress(" 203.0.113.7 ")],
+    ["203.0.113.7", "203.0.113.7", "203.0.113.7"],
+  );
+  r.eq(
+    "normalise: an IPv6 address is its /64, however it is written",
+    [
+      normaliseAddress("2001:db8:1:2::1"),
+      normaliseAddress("2001:DB8:1:2:ffff:ffff:ffff:ffff"),
+      normaliseAddress("2001:0db8:0001:0002:0000:0000:0000:0003"),
+      normaliseAddress("2001:db8:1:3::1"),
+      normaliseAddress("fe80::1%eth0"),
+      normaliseAddress("::1"),
+    ],
+    [
+      "2001:db8:1:2::/64",
+      "2001:db8:1:2::/64",
+      "2001:db8:1:2::/64",
+      "2001:db8:1:3::/64",
+      "fe80:0:0:0::/64",
+      "0:0:0:0::/64",
+    ],
+  );
+  r.eq(
+    "normalise: not an address",
+    [normaliseAddress("evil"), normaliseAddress(""), normaliseAddress("1.2.3")],
+    [null, null, null],
+  );
+  // the key a connection counts under
+  r.eq(
+    "direct server: the socket address counts, the header is ignored",
+    clientKey("198.51.100.4", "203.0.113.9", false),
+    "198.51.100.4",
+  );
+  r.eq(
+    "direct server: a spoofed header cannot hide loopback either",
+    clientKey("127.0.0.1", "203.0.113.9", false),
+    null,
+  );
+  r.eq("behind Fly: the header counts", clientKey("172.16.0.5", "203.0.113.9", true), "203.0.113.9");
+  r.eq(
+    "behind Fly: a mapped / IPv6 header is normalised",
+    [clientKey("172.16.0.5", "::ffff:203.0.113.9", true), clientKey("172.16.0.5", "2001:db8::1", true)],
+    ["203.0.113.9", "2001:db8:0:0::/64"],
+  );
+  r.eq(
+    "behind Fly: a missing or bad header falls back to the socket",
+    [
+      clientKey("172.16.0.5", undefined, true),
+      clientKey("172.16.0.5", "junk", true),
+      clientKey("172.16.0.5", ["1.1.1.1", "2.2.2.2"], true),
+    ],
+    ["172.16.0.5", "172.16.0.5", "172.16.0.5"],
+  );
+  r.eq(
+    "loopback without a header is exempt, also when the header setting is on",
+    [
+      clientKey("127.0.0.1", undefined, true),
+      clientKey("::1", undefined, false),
+      clientKey(undefined, undefined, false),
+    ],
+    [null, null, null],
+  );
+  const cap = new AddressCounter(2);
+  r.eq(
+    "cap 2: two pass, the third is refused",
+    [cap.tryAdd("a"), cap.tryAdd("a"), cap.tryAdd("a")],
+    [true, true, false],
+  );
+  r.eq("... another key is separate", cap.tryAdd("b"), true);
+  cap.remove("a");
+  r.eq("... a freed slot passes again", [cap.tryAdd("a"), cap.count("a")], [true, 2]);
+  r.eq(
+    "... null (exempt) always passes and is not counted",
+    [cap.tryAdd(null), cap.tryAdd(null), cap.tryAdd(null)],
+    [true, true, true],
+  );
+  for (const k of ["a", "a", "b"]) cap.remove(k);
+  r.eq("... all removed leaves nothing counted", [cap.count("a"), cap.count("b")], [0, 0]);
+  const off = new AddressCounter(0);
+  r.eq("cap 0 is off", Array.from({ length: 50 }, () => off.tryAdd("a")).every(Boolean), true);
+}
+
 export function validateSuites(): UnitSuite[] {
   return [
+    { name: "unit: server message bucket", run: messageBucketSuite },
+    { name: "unit: server client address cap", run: clientAddressSuite },
     { name: "unit: validate sanitizeName", run: sanitizeNameSuite },
     { name: "unit: validate client messages", run: clientMessageSuite },
     { name: "unit: validate debug commands", run: debugCommandSuite },

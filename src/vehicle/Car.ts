@@ -562,6 +562,11 @@ export class Car {
     return this.hp.wrecked;
   }
 
+  /** Wrecked, or at 0 HP / a destroyed engine and wrecked on the next tick: too late to take a box or a kit. */
+  get wreckPending(): boolean {
+    return this.hp.wreckPending();
+  }
+
   /** Spawn protection (v28, after a wreck respawn): seconds left, 0 = none. Nothing removes HP or parts and no weapon effect lands while > 0. */
   get protectLeft(): number {
     return this.hp.protectLeft;

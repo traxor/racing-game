@@ -28,6 +28,12 @@ export async function runServerCli(
   const host = flag("--host") ?? (env.HOST || "0.0.0.0");
   const maxConnections = Number(env.MAX_CONNECTIONS) > 0 ? Math.floor(Number(env.MAX_CONNECTIONS)) : 32;
 
+  // 0 = no cap (a local server, netsim); Fly sets 6: friends in one household share an address, one address cannot fill 8 seats
+  const maxConnectionsPerIp =
+    Number(env.MAX_CONNECTIONS_PER_IP) > 0 ? Math.floor(Number(env.MAX_CONNECTIONS_PER_IP)) : 0;
+  // only an explicit setting makes the fly-client-ip header count (see clientAddress.ts)
+  const trustFlyClientIp = /^(1|true|yes)$/i.test(env.TRUST_FLY_CLIENT_IP ?? "");
+
   const realLog = console.log;
   console.log = (...a: unknown[]) => {
     if (typeof a[0] === "string" && a[0].startsWith("BJS - ")) return;
@@ -38,7 +44,16 @@ export async function runServerCli(
   const wasmBinary = wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength) as ArrayBuffer;
   const port = requestedPort ?? DEFAULT_PORT;
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
-  const server = await startServer({ wasmBinary, port, host, allowedOrigins, maxConnections, debug });
+  const server = await startServer({
+    wasmBinary,
+    port,
+    host,
+    allowedOrigins,
+    maxConnections,
+    maxConnectionsPerIp,
+    trustFlyClientIp,
+    debug,
+  });
   // --debug must never be used in a deployment: the debug channel trusts loopback peers, and behind a reverse proxy
   // (Fly's proxy, nginx) the peer address can be loopback or arbitrary, so the trust check cannot be relied on there.
   if (debug)
@@ -46,7 +61,7 @@ export async function runServerCli(
       "WARNING: DEBUG CHANNEL ENABLED (--debug): loopback clients can teleport/wreck cars and spawn bots. Never expose this server.",
     );
   realLog(
-    `config: host=${host} port=${server.port} allowedOrigins=${allowedOrigins ? allowedOrigins.join(",") : "any"} maxConnections=${maxConnections}`,
+    `config: host=${host} port=${server.port} allowedOrigins=${allowedOrigins ? allowedOrigins.join(",") : "any"} maxConnections=${maxConnections} maxConnectionsPerIp=${maxConnectionsPerIp || "off"} flyClientIp=${trustFlyClientIp ? "trusted" : "ignored"}`,
   );
   realLog(`racing-game server listening on ws://localhost:${server.port}`);
   let closing = false;

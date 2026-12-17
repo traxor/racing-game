@@ -17,6 +17,7 @@ import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { Concealment } from "../weapons/concealment";
+import { hasOtherPass, setSlot, veilPassAction } from "./passOrder";
 
 const NAME = "racingSmokeVeil";
 
@@ -95,8 +96,13 @@ export function veilStep(cur: number, target: number, dt: number): number {
   return cur + (target - cur) * (1 - Math.exp(-dt / Math.max(1e-3, tau)));
 }
 
+type Chain = (PostProcess | null)[];
+
 export class SmokeVeil {
   private pp: PostProcess | null = null;
+  /** The pass's slot in the camera's chain, and whether it is in it. Out of the chain while there is no smoke (see `veilPassAction`). */
+  private passIndex = -1;
+  private attached = false;
   private amount = 0;
   private readonly grey = TUNING.weapons.smoke.veilColor;
 
@@ -113,9 +119,45 @@ export class SmokeVeil {
     return this.amount;
   }
 
-  /** Re-creates the pass so it is the last stage of the camera's chain again (after PostProcessing was rebuilt). */
+  /** True while the pass is in the camera's chain (tests, debug). */
+  get inChain(): boolean {
+    return this.attached;
+  }
+
+  private get chain(): Chain {
+    return (this.camera as unknown as { _postProcesses: Chain })._postProcesses;
+  }
+
+  /**
+   * Re-creates the pass so it is the last stage of the camera's chain again (after PostProcessing or an earlier pass was
+   * rebuilt). The new pass is in the chain whatever state the old one was in; `update` takes it out again with no smoke.
+   */
   reattach(): void {
     this.build();
+  }
+
+  /**
+   * Warm-up: puts the pass in (`attach`) or out of the chain at once, so both states of the pass before it (a render target, or the
+   * canvas) are rendered once. False = nothing changed (no other pass: the veil stays, see `veilPassAction`).
+   */
+  warmSwap(attach: boolean): boolean {
+    return this.swap(attach);
+  }
+
+  /** Slot swap, not camera.attachPostProcess / detachPostProcess (SunGlare.update explains: every material is marked dirty). */
+  private swap(attach: boolean): boolean {
+    const pp = this.pp;
+    if (!pp || attach === this.attached) return false;
+    const list = this.chain;
+    if (!attach && !hasOtherPass(list, pp)) return false; // the only pass stays: canvas <-> render target would rebuild every pipeline
+    if (!setSlot(list, pp, this.passIndex, attach)) {
+      if (!attach) return false;
+      this.build(); // the slot is taken or no longer the last one: a fresh pass at the end (the slow, safe path)
+      return true;
+    }
+    (this.camera as unknown as { _cascadePostProcessesToRigCams(): void })._cascadePostProcessesToRigCams();
+    this.attached = attach;
+    return true;
   }
 
   private build(): void {
@@ -134,6 +176,8 @@ export class SmokeVeil {
       effect.setFloat4("uV", this.grey[0]!, this.grey[1]!, this.grey[2]!, this.amount);
     });
     this.pp = pp;
+    this.passIndex = this.chain.indexOf(pp);
+    this.attached = true;
   }
 
   /**
@@ -164,6 +208,11 @@ export class SmokeVeil {
     );
     this.amount = veilStep(this.amount, target, Math.min(dt, 0.1));
     if (this.amount < 0.002 && target === 0) this.amount = 0;
+    // no smoke anywhere and no veil: the full-screen copy leaves the chain; it is back before the veil can show
+    if (this.pp) {
+      const act = veilPassAction(this.amount, this.smoke.count, this.attached, hasOtherPass(this.chain, this.pp));
+      if (act !== "keep") this.swap(act === "attach");
+    }
   }
 
   private disposePass(): void {

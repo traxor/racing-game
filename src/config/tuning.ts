@@ -1669,6 +1669,14 @@ export const TUNING = {
       brakeShare: 0.5, // share of the full brake the slow-down to the take speed is planned with
       lateralRateMps: 2, // m/s: the absolute lateral target moves to the ramp's centre line this fast
     },
+    // A conditional mandatory jump (Tower Bridge): its kicker and floor speed exist only while the jump is enabled (ai/jumpState.ts). The bot
+    // drives the pinned speed profile whenever the jump is on now or is on at any moment before it has left the landing zone, else the free one.
+    jump: {
+      horizonM: 900, // m before the lip (and until the landing zone is left) within which the bot reads the jump's schedule; farther away it follows the state now
+      slackS: 2.5, // s added to the predicted time of leaving the landing zone: the bot commits to the floor speed this much before the window opens
+      minSpeedMs: 15, // m/s: the speed floor of that arrival estimate (a slow or stopped bot still looks ahead)
+      sampleS: 0.5, // s between the schedule samples over that look-ahead (the windows last tens of seconds)
+    },
     // Recovery (src/ai/Recovery.ts): rejoin, unstuck, wrong way, flipped, wrecked, missed gate, water. Times are sim s.
     recovery: {
       teleportJumpM: 8, // m moved in one tick: the car was respawned or teleported (the bot forgets its memory)

@@ -10,6 +10,7 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import { primeNonUniformScale } from "./warmScale";
 
 /** One reticle to draw: the aim point, the Skyhammer's height above it (m) and the horizontal distance to it (m). */
 export interface ReticleInput {
@@ -73,6 +74,7 @@ export class SkyReticle {
       mat.zOffset = -4;
       mat.alpha = 0.9;
       mesh.material = mat;
+      primeNonUniformScale(mesh); // sync scales it (r, 1, r): the warm-up must compile that variant
       mesh.setEnabled(false);
       this.slots.push({ mesh, mat });
     }

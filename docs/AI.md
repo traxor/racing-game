@@ -19,6 +19,8 @@ Per bot, per tick (`BotDriver.input`):
    state but racing it returns its own input and the rest is skipped. A bot that stays out of racing for
    `TUNING.ai.recovery.giveUpSeconds` (25 s) in a row, cycling rejoin / wrong way / unstuck in a spot the attempts cannot get
    it out of, presses reset (v22: harder blasts throw bots into such spots; Stockholm grid seed 4 showed it).
+   The wrongWay turn is for the road only: a car past the road edge with no wheel on asphalt (`RecoverySense.pastRoad`: also one
+   thrown onto a slope with its wheels in the air) rejoins instead (Sunset Canyon grid seed 4 shuffled on the slope for 14 s).
 2. `HumanModel.pre`: the corner plan (braking-point shift, line error, a seeded mistake) as `DriveMods`.
    Line errors stay `entryEdgeMargin` inside the road edge (a wide exit `mistakeEdgeMargin`); between bridge parapets
    (`TrackLayout.bridges`, from `wallLeadM` before them) both keep `wallEdgeMargin`, the line's own margin, from the
@@ -556,14 +558,48 @@ the end of the horizon (else every escape scored the same and the bot stood stil
   cycle) at `mistakeRate x misjudgeScale` makes it ignore the warning (easy ~12%, experts almost never). The cap feeds
   `Tactics.itemSpeedCap`. A resting boulder or a crane's container is a solid obstacle (`obstacleHalfPadM`).
 - **Mandatory jumps:** the speed profile treats the kicker's lip as a floor (`Ramps.jumpFloor` = `vDesign x aiFloorFactor`), not a
-  cap; a disabled jump (`Jumps.isEnabled`, e.g. Tower Bridge down) has no floor. Bots drop no rear deployables on a run-up, and
+  cap; a disabled jump (`Jumps.isEnabled`, e.g. Tower Bridge down) has no floor (v33: the profile now follows the jump's live state, see
+  "v33" below). Bots drop no rear deployables on a run-up, and
   recovery never rejoins into the gap. The `ramps:` "line passes beside a ramp" check skips a mandatory jump's kicker.
 - **Route branches** (`ai/routes.ts`, `TUNING.ai.route`): `decideM` (220 m) before a fork a bot picks the route with the shorter
   predicted lap plus a seeded preference (`prefJitterS`) and a repair-kit bonus when hurt (`hurtS`); it commits `commitM` before the
-  fork and stays on a branch to the merge. A branch closed by a course phase, or a crane lane that will be shut when the bot arrives
-  (`entryAheadM`, `closePadS`, `arriveSlackS`), is never chosen. Item boxes, kits and pads on the other lane of a fork are ignored, and
-  bots react only to hazards on their own route piece (the Container Port pack-race jam).
+  fork and stays on a branch to the merge (v33: `ai/forks.ts` `onOtherRoad`, see below). A branch closed by a course phase, or a crane lane that will be shut when the bot arrives
+  (`entryAheadM`, `closePadS`, `arriveSlackS`), is never chosen. Item boxes, kits, pads, hazards and cars on the other lane of a fork are ignored (the Container Port
+  pack-race jam), but only between the fork's mouths and inside its lap range: see "v33".
 - **Course phases:** a closed lane span narrows the racing line (`RacingLine`, `TUNING.phases.lineClearM`); bots read the same
   `CoursePhases.effects()` as the scene.
 - **Checks:** `events:` (expert bots lose at most 1 wreck per 20 crossings), `jump:` and the 8-bot pack races on the new maps,
   `branches:` (route choice, merges), the grand-lap sector checks (`aiLongScenarios.ts`).
+
+## v33: bot fixes (respawn awareness, fork roads, conditional jumps, route priming)
+
+- **Hazard awareness after a respawn.** `HazardAwareness.first` stamps a hazard with the tactics clock (`Tactics.tick`). `Tactics.forget()`
+  (a respawn, a teleport over `teleportJumpM`, leaving a wreck) starts that clock at 0 again; the old stamps then lay in the future for as
+  long as the race had run and `tick - first >= delay` never held: the bot drove into a slick it had seen. `forget()` now clears the
+  awareness. `Combat` and `HumanModel` hold no absolute-tick stamps (`ai: a bot that respawns behind a hazard it had seen`).
+- **Which road an object or car is on** (`ai/forks.ts`, `onOtherRoad(track, s, piece, route)`). `RouteChooser.piece` is the branch a bot
+  chose `decideM` before the fork, while a box, hazard or car on the shared trunk has piece 0, so comparing the pieces alone dropped
+  everything on the trunk ahead of the fork (a stopped car, an oil slick, a box). Now an object counts as "on another road" only when
+  its lap distance lies inside a fork's range (`from..to`, the lap wrap and consecutive forks handled per fork), outside the first and last
+  `TUNING.ai.route.mouthM` (40 m: both roads overlap there and `nearest` is a toss-up), and its piece differs from the road the bot drives
+  there (its branch when it chose that one, else the main road). `Tactics.addHazards`, the corridor / car loop of `Tactics.decide`
+  and `Combat` (boxes, kits, pads, `stoppedBesideBox`, the smoke and deploy chasers) use it. `TrafficFrame.piece` records each car's road
+  (`Perception.capture`, full track). A spot's piece is `truePiece` (nearest of every road), not the route view's `nearest`.
+  Checks: `unit: ai forks`, `ai: a bot on a branch avoids an oil slick ... takes a box`, `ai: a stopped car on the other road of a fork`.
+- **Conditional jumps** (Tower Bridge, `JumpPlan.conditional`). The ramp zone used to be pinned at the jump floor even while the bridge was
+  down, so bots crossed a flat deck at 132 km/h (and the lap time included it). Design: a `rampsOff` bitmask per bot (`LineRamp.condBit`;
+  0 = every ramp pinned, the old behaviour; a set bit = that conditional jump is taken free). The speed profile has a cached variant per
+  mask (`profileKey` / the grid key include `rampsOff`; `rampZones(line, rampsOff)`: a kicker that exists only with its jump,
+  `RampSpec.whileJump`, has no zone at all in the free variant, any other ramp keeps its zone without the floor). All variants are primed
+  at load for every route view and closure variant (`prime.ts` `primeRoute`), never computed in a race tick. Each tick `BotDriver` picks the
+  mask from `BotRaceView.jumpOn(jumpIndex, aheadS)` (`ai/jumpState.ts` `rampsOffMask`): the jump is pinned if it is on now, or the pure bascule
+  schedule (`scheduledJumpOn`, `basculeAt` of the world seed and tick, `RaceSession.jumpOnAt`) says it will be on at any time from now until
+  the bot has left the landing zone (sampled every `TUNING.ai.jump.sampleS`, plus `slackS`), within `horizonM`; else free. A pinned profile
+  never raises a speed before the zone, so a bot that is wrongly free is still at or above the floor; the lookahead exists to avoid flying
+  the half-raised bridge too fast. `Tactics.rampBand`, the corridor band and the `HazardGrid` ramp obstacle (`Recovery` escape planner)
+  skip a kicker that is gone with the jump. Server races use the same `BotRaceView`. Known gap: the racing line itself (centred over the kicker)
+  and `HumanModel`'s zone cache still use the static plan. Measured: solo lap on Thames Reach ~1.5 s faster, every class and difficulty crosses
+  the closed bridge at 175-213 km/h and the half-raised one at 130 km/h (needs 114) with no fall (`ai: bots cross Tower Bridge`).
+- **Route-time priming.** `RouteChooser.lapTimes` computed three speed profiles lazily in the first fork window (three race ticks in
+  `perf:`). `RouteChooser.prime` (called from `primeBotCaches`) fills exactly those grid points and the lap times at load; values are the
+  ones the lazy path computes, so a primed run is bit-identical (`unit: ai routes`).

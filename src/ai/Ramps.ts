@@ -35,6 +35,12 @@ export interface LineRamp {
   zoneTo: number;
   /** A mandatory jump's kicker (track.jumps): the speed (m/s) the lip must be taken at least (vDesign x aiFloorFactor), else 0. */
   jumpFloor: number;
+  /** Index into track.jumps of the jump this kicker belongs to, -1 = none. */
+  jump: number;
+  /** Bit of this ramp in a `rampsOff` mask when its jump is `conditional` (it exists only while enabled: Tower Bridge), else -1. */
+  condBit: number;
+  /** The kicker itself is gone while its jump is off (`RampSpec.whileJump`): no zone, no band, no obstacle then. Only with `condBit` >= 0. */
+  absent: boolean;
 }
 
 export interface RampPlan {
@@ -47,6 +53,8 @@ export interface RampPlan {
   owner: Int16Array;
   /** Per waypoint: 1 when some band lies within `lookM` metres ahead (the Tactics skip the scan elsewhere). */
   soon: Uint8Array;
+  /** How many ramps belong to a conditional jump (`LineRamp.condBit` 0..condCount-1): the plan has 2^condCount `rampsOff` variants. */
+  condCount: number;
 }
 
 /** A drawbridge take (a ramp with a deck gap) is given up when the bot cannot reach this x TUNING.ramps.designSpeed at
@@ -90,6 +98,7 @@ function computeRampPlan(track: TrackLayout): RampPlan {
   const airCount = specs.filter((r) => r.spec.airBox).length;
   let airK = 0;
   const ramps: LineRamp[] = [];
+  let condK = 0;
   specs.forEach((pose, index) => {
     const spec = pose.spec;
     const lip = ((spec.distance % L) + L) % L;
@@ -115,7 +124,8 @@ function computeRampPlan(track: TrackLayout): RampPlan {
     const roomR = gap?.side === 1 ? -Infinity : lim - (right + R.clearanceM);
     const side: -1 | 0 | 1 = Math.max(roomL, roomR) < 0 ? 0 : roomR >= roomL ? 1 : -1;
     const airBox = spec.airBox ? track.pickupSpots.length - airCount + airK++ : -1;
-    const jp = track.jumps?.find((j) => j.rampIndex === index);
+    const jumpIdx = track.jumps?.findIndex((j) => j.rampIndex === index) ?? -1;
+    const jp = jumpIdx >= 0 ? track.jumps![jumpIdx] : undefined;
     // a mandatory jump: the landing zone is the jump's (it covers the flight of landingMaxFactor x vDesign)
     const landTo = Math.max(lip + (land - spec.distance), jp ? lip + (jp.landingTo - jp.lip) : -Infinity);
     const zoneFrom = wpIndex(track, lip + a0 - R.approachM);
@@ -135,6 +145,9 @@ function computeRampPlan(track: TrackLayout): RampPlan {
       zoneFrom,
       zoneTo,
       jumpFloor: jp ? jp.vDesign * TUNING.world.jump.aiFloorFactor : 0,
+      jump: jumpIdx,
+      condBit: jp?.conditional ? condK++ : -1,
+      absent: jp?.conditional === true && spec.whileJump === true,
     };
     ramps.push(r);
     if (side === 0) return;
@@ -146,7 +159,19 @@ function computeRampPlan(track: TrackLayout): RampPlan {
     }
     for (let d = r.from - R.alongMarginM - RAMP_SOON_M; d <= r.to + R.alongMarginM; d += h) soon[wpIndex(track, d)] = 1;
   });
-  return { ramps, lo, hi, owner, soon };
+  return { ramps, lo, hi, owner, soon, condCount: condK };
+}
+
+/** Is ramp `r` gone now: its kicker exists only while its conditional jump is enabled, and the `rampsOff` mask says that jump is off? */
+export function rampGone(r: LineRamp, rampsOff: number): boolean {
+  return r.absent && ((rampsOff >> r.condBit) & 1) === 1;
+}
+
+/** Per `rampObstacles` entry: the `rampsOff` bit of a kicker that is gone while its jump is off, else -1 (`HazardGrid` skips it then). */
+export function rampObstacleBits(track: TrackLayout): number[] {
+  const out: number[] = [];
+  for (const r of rampPlan(track).ramps) if (r.side !== 0) out.push(r.absent ? r.condBit : -1);
+  return out;
 }
 
 /** The ramps the line passes beside, as solid boxes for the recovery's hazard grid (a ramp the line goes over is road). */

@@ -35,6 +35,7 @@ import { BLOCKED_SETS, runBlockedSet } from "./aiBlockedScenarios";
 import { runSlow, SLOW_DIFFICULTIES, SLOW_SPOTS, slowSession } from "./aiSlowScenarios";
 import { FLOOD_MAPS, runFlood } from "./aiFloodScenarios";
 import { CRANE_CASES, ESCAPE_LIMIT_S, ESCAPE_SPOTS, runCraneClosure, runEscape } from "./aiEscapeScenarios";
+import { runBridge, runForkBox, runForkOil, runOtherRoad, runRespawnHazard } from "./aiForkScenarios";
 import { LAUNCH_KMH, LAUNCH_WATCH_S, runLaunch, runLaunchReference } from "./aiLaunchScenarios";
 import { JamTracker } from "./jamTracker";
 import type { JamConfig } from "./jamTracker";
@@ -1184,6 +1185,10 @@ export const AI_SCENARIO_NAMES = [
   "ai: backs out and drives round (nose 1 m from a wall)",
   "ai: a crane shuts the lane late (takes the open lane or backs out, no reset)",
   "ai: bots slow for a flood that starts mid-race",
+  "ai: a bot that respawns behind a hazard it had seen avoids it (test-oval)",
+  "ai: a bot on a branch avoids an oil slick on the shared road before the fork and takes a box there (container-port)",
+  "ai: a stopped car on the other road of a fork does not slow a bot (container-port)",
+  "ai: bots cross Tower Bridge at free speed when it is down and clear it half raised (thames-reach, every class and difficulty)",
   "ai: launch at GO (every difficulty, 8 bots)",
   "ai: damaged cars (pinewood-ridge)",
   "ai: combat (fire with a lock, never without)",
@@ -1797,6 +1802,56 @@ export async function runAiScenarios(
       }
     }
   });
+  await guard("ai: a bot that respawns behind a hazard it had seen avoids it (test-oval)", async (rec) => {
+    for (const diff of ["expert", "hard"] as const) {
+      const r = await runRespawnHazard(ctx, diff);
+      table.push(`  respawn ${diff.padEnd(7)} touched ${r.touched ? "YES" : "no"}  clearance ${f(r.clearanceM, 1)} m`);
+      rec.ok(`${diff}: the slick is not driven through after the respawn`, !r.touched, String(r.touched), "false");
+      rec.ok(`${diff}: the car stays 3.5 m from the slick's centre`, r.clearanceM >= 3.5, f(r.clearanceM, 1), ">= 3.5");
+    }
+  });
+  await guard("ai: a bot on a branch avoids an oil slick on the shared road before the fork and takes a box there (container-port)", async (rec) => {
+    for (const diff of ["expert", "hard"] as const) {
+      const o = await runForkOil(ctx, diff);
+      table.push(`  fork oil ${diff.padEnd(7)} branch ${o.chose}  clearance ${f(o.clearanceM, 1)} m`);
+      rec.ok(`${diff}: the bot had chosen the branch`, o.chose, String(o.piece), "branch piece");
+      rec.ok(`${diff}: the car stays 3.5 m from the slick on the shared road`, o.clearanceM >= 3.5, f(o.clearanceM, 1), ">= 3.5");
+      for (const branch of [true, false]) {
+        const b = await runForkBox(ctx, diff, branch);
+        table.push(`  fork box ${diff.padEnd(7)} ${branch ? "branch" : "main  "} nearest box ${f(b.nearM, 1)} m  took ${b.took}`);
+        rec.ok(`${diff} ${branch ? "branch" : "main"}: takes a box of the row on the shared road`, b.took && b.nearM <= 1.5, f(b.nearM, 1), "<= 1.5");
+      }
+    }
+  });
+  await guard("ai: a stopped car on the other road of a fork does not slow a bot (container-port)", async (rec) => {
+    for (const diff of ["expert", "hard"] as const) {
+      const free = await runOtherRoad(ctx, diff, false);
+      const other = await runOtherRoad(ctx, diff, true);
+      const same = await runOtherRoad(ctx, diff, true, true);
+      table.push(
+        `  other road ${diff.padEnd(7)} free ${f(free.seconds, 2)} s  car on the branch ${f(other.seconds, 2)} s (min ${f(other.minKmh, 0)} km/h)  same car on the main road ${f(same.seconds, 2)} s (min ${f(same.minKmh, 0)} km/h)`,
+      );
+      rec.ok(`${diff}: the control car on the main road does slow the bot`, same.seconds > free.seconds + 0.5, f(same.seconds - free.seconds, 2), "> 0.5");
+      rec.ok(`${diff}: a car on the branch costs no time`, other.seconds <= free.seconds + 0.1, f(other.seconds - free.seconds, 2), "<= 0.1");
+      rec.ok(`${diff}: a car on the branch costs no speed`, other.minKmh >= free.minKmh - 3, f(other.minKmh, 0), `>= ${f(free.minKmh - 3, 0)}`);
+    }
+  });
+  await guard("ai: bots cross Tower Bridge at free speed when it is down and clear it half raised (thames-reach, every class and difficulty)", async (rec) => {
+    for (const cls of ["striker", "bulwark", "wasp", "lance"] as const) {
+      for (const diff of ["easy", "medium", "hard", "expert"] as const) {
+        for (const state of ["down", "half"] as const) {
+          const r = await runBridge(ctx, cls, diff, state);
+          const tag = `${cls} ${diff} ${state}`;
+          table.push(`  bridge ${tag.padEnd(22)} lip ${f(r.lipSpeed * 3.6, 0)} km/h (needs ${f(r.floorSpeed * 3.6, 0)})  falls ${r.falls}  crossed ${r.crossed}`);
+          rec.ok(`${tag}: the bridge was ${state} at the lip`, r.atLip === state, r.atLip, state);
+          rec.ok(`${tag}: no fall`, r.falls === 0, String(r.falls), "0");
+          rec.ok(`${tag}: lands beyond the gap`, r.crossed);
+          if (state === "down") rec.ok(`${tag}: over the closed bridge at free speed (>= 160 km/h, not the 132 km/h floor)`, r.lipSpeed * 3.6 >= 160, f(r.lipSpeed * 3.6, 0), ">= 160");
+          else rec.ok(`${tag}: over the half-raised bridge above the needed speed`, r.lipSpeed >= r.floorSpeed, f(r.lipSpeed * 3.6, 0), `>= ${f(r.floorSpeed * 3.6, 0)}`);
+        }
+      }
+    }
+  });
   await guard("ai: launch at GO (every difficulty, 8 bots)", async (rec) => {
     const CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
     for (const map of ["test-oval", "pinewood-ridge"] as const) {
@@ -1871,18 +1926,21 @@ export async function runAiScenarios(
       for (const diff of mode === "wrecked" || mode === "dummy" ? (["easy"] as const) : (["easy", "expert"] as const)) {
         const r = await runFire(ctx, diff, mode);
         table.push(
-          `  combat ${diff.padEnd(7)} ${mode.padEnd(7)}: ${f(r.seconds, 1)} s watched  lock seen ${r.locked}  fired ${r.lockToFireS >= 0}`,
+          `  combat ${diff.padEnd(7)} ${mode.padEnd(7)}: ${f(r.seconds, 1)} s watched  lock seen ${r.locked}  fired ${r.fired}  rear lock ${r.rearLocked}`,
         );
         rec.ok(
-          `${diff} ${mode}: no lock expected in the set-up`,
-          mode === "wrecked" || mode === "dummy" ? r.locked : !r.locked,
+          `${diff} ${mode}: ${mode === "dummy" ? "a" : "no"} lock expected in the set-up`,
+          mode === "dummy" ? r.locked : !r.locked,
           String(r.locked),
         );
+        if (mode === "wrecked") rec.ok(`${diff} ${mode}: the wreck stood in the lock cone`, r.inCone);
+        // a car behind (or beside, once passed) is a fair target for a backward Seeker: that shot needs its rear lock
+        const mayFireBack = mode === "behind" || mode === "beside";
         rec.ok(
-          `${diff} ${mode}: never fired (${f(r.seconds, 1)} s)`,
-          r.lockToFireS < 0,
-          String(r.lockToFireS >= 0),
-          "false",
+          `${diff} ${mode}: never fired${mayFireBack ? " without a rear lock" : ""} (${f(r.seconds, 1)} s)`,
+          !r.fired || (mayFireBack && r.rearLocked && r.missileTargeted),
+          `fired ${r.fired}, rear lock ${r.rearLocked}, targeted ${r.missileTargeted}`,
+          mayFireBack ? "no shot, or a shot with a rear lock and a target" : "no shot",
         );
       }
     }

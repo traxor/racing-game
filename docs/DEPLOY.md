@@ -108,8 +108,23 @@ Push to `main` (or run the workflow from the Actions tab: "Run workflow") and wa
 | Roll back the client | Pages project -> Deployments -> an older one -> "Rollback to this deployment" |
 | Costs | Fly dashboard -> Billing. A stopped machine costs almost nothing; you pay while players are connected. |
 
-Server settings live in `fly.toml` `[env]` (`ALLOWED_ORIGINS`, `MAX_CONNECTIONS`) and are read by
-`src/server/cli.ts` (bundled into `dist-server/server.mjs`). Never add `--debug` to the deployed server: the debug channel trusts loopback peers, and behind a
+Server settings live in `fly.toml` `[env]` and are read by `src/server/cli.ts` (bundled into `dist-server/server.mjs`):
+
+| Setting | Meaning |
+|---|---|
+| `ALLOWED_ORIGINS` | Origins that may open a socket (a request without an Origin header always may). |
+| `MAX_CONNECTIONS` | Open WebSockets in all (default 32); more get 503. |
+| `MAX_CONNECTIONS_PER_IP` | Open WebSockets per client address (default 0 = no cap, for local servers); more get 429. Fly sets 6: friends in one household share an address, but one address cannot fill the 8 seats alone. An IPv6 address counts as its /64. Loopback clients without the header (the server's own debug bots, netsim) are never counted. |
+| `TRUST_FLY_CLIENT_IP` | `1` = the server runs behind Fly's proxy, so every socket's peer is the proxy and the client address is the `fly-client-ip` header. Without it the header is ignored (a client of a directly exposed server could write anything into it): leave it unset anywhere but Fly. With it set but no valid header on a connection, the socket address counts. |
+
+Per connection the server also keeps a message budget (`src/server/messageBucket.ts`): a burst of 3000 messages and 150 a
+second, checked before a message is parsed. A real client sends about 66 a second (60 inputs, 2 pings, a pong) and can
+deliver a 20 s backlog (about 1300 messages) at once after a stalled network, so it never reaches the limit; a message over
+it is dropped and counted as a violation, and 50 violations kick the client. A throw while handling one client's message
+logs its stack and drops only that client; a throw in a race's tick logs and aborts only that race (everybody returns to
+the lobby). A client that sends a close frame and keeps its TCP connection open is destroyed after 1 s.
+
+Never add `--debug` to the deployed server: the debug channel trusts loopback peers, and behind a
 proxy that check means nothing.
 
 ## The Raspberry Pi route

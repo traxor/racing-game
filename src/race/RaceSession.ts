@@ -63,7 +63,7 @@ import { sharedResetConfirm } from "../input/resetConfirm";
 import type { MapDefinition } from "../maps/types";
 import { BoostPad } from "../pickups/BoostPad";
 import { routeItemInput, tickItems } from "../pickups/ItemTypes";
-import { PickupBox, PickupBoxSet } from "../pickups/PickupBox";
+import { PickupBox, PickupBoxSet, mayTakeBox } from "../pickups/PickupBox";
 import { RepairKit, RepairKitSet } from "../pickups/RepairKit";
 import type { Scenery } from "../scenery/Scenery";
 import { waterMirrorWarm } from "../scenery/Water";
@@ -72,6 +72,8 @@ import type { RainWorld } from "../effects/RainWorld";
 import { sunAt } from "../effects/timeOfDay";
 import { rainIntensity, roadWetness } from "../effects/rainMath";
 import type { SmokeVeil } from "../effects/SmokeVeil";
+import { passesAfter } from "../effects/passOrder";
+import type { TailPass } from "../effects/passOrder";
 import { Track } from "../track/Track";
 import { anchorSample, flightZonesOf, gateWindow, respawnSpot } from "../track/roadAnchor";
 import type { AnchorContext, Blockers, BlockerDisc, RoadAnchor } from "../track/roadAnchor";
@@ -114,6 +116,7 @@ import { autopilotInput } from "./Autopilot";
 import { BotDriver } from "../ai/BotDriver";
 import { botAssist } from "../ai/skill";
 import { primeBotCaches } from "../ai/prime";
+import { scheduledJumpOn } from "../ai/jumpState";
 import { PhaseRuntime } from "./PhaseRuntime";
 import {
   HOLE_HAZARD_ID,
@@ -342,6 +345,9 @@ export interface RaceSessionOptions {
   /** Optional wall clock (ms, e.g. performance.now) used only to total the time spent in the bots' brains
    *  (`botMsTotal`). The sim never reads time itself: without it nothing is measured. */
   botTimer?: () => number;
+  /** Browser: true once this load is superseded (the player cancelled it, or started another race): the build stops at its next
+   *  slice or stage boundary, disposes everything it made and `create` rejects with SliceCancelled (core/slicing.ts). */
+  cancelled?: () => boolean;
   /** Browser: records the load phases (progress bar, long tasks); also makes `create` yield to the browser between the
    *  big phases so the loading screen can paint. Never passed headless (the sim stays synchronous). */
   profiler?: LoadSink;
@@ -520,8 +526,19 @@ export class RaceSession implements GameContext {
     // sessions back to back without ever yielding, so the dead scenes piled up to an out-of-memory crash. Yield once
     // here so the previous sessions' deferred removals run first (wall clock only; the sim stays deterministic).
     if (opts.headless) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (opts.cancelled?.()) throw new SliceCancelled(); // superseded before it began: nothing is built
     const session = new RaceSession(opts);
-    await session.init(opts.wasmBinary);
+    try {
+      await session.init(opts.wasmBinary);
+    } catch (e) {
+      // a cancelled or failed build frees what it made (Havok bodies and shapes, the scene, observers, audio): nobody else holds it
+      try {
+        session.dispose();
+      } catch (err) {
+        console.warn("[RaceSession] disposing a half-built session failed", err);
+      }
+      throw e;
+    }
     return session;
   }
 
@@ -685,6 +702,22 @@ export class RaceSession implements GameContext {
     missed: false,
     wrongWay: false,
   };
+  /** The bots' question "is this conditional mandatory jump on `aheadS` seconds from now?" (BotRaceView.jumpOn): the live switch, then the bascule's pure schedule. */
+  private readonly jumpOnAt = (index: number, aheadS: number): boolean => {
+    if (this.jumps.isEnabled(index)) return true;
+    const wh = this.worldHazards;
+    if (aheadS <= 0 || !wh) return false;
+    return (
+      scheduledJumpOn(
+        wh.events,
+        wh.worldSeed,
+        this.tickCount * TUNING.sim.fixedDt + aheadS,
+        wh.forcedOf(),
+        this.jumps.plans[index]!.id,
+      ) === true
+    );
+  };
+
   /** The bots' question "will this route be blocked by a crane's container when I get there?" (BotRaceView.routeClosedAt). */
   private readonly routeClosedAt = (piece: number, aheadS: number, from: number, to: number): boolean =>
     this.worldHazards?.routeClosedAt(piece, this.tickCount, aheadS, TUNING.ai.route.closePadS, from, to) ?? false;
@@ -891,6 +924,8 @@ export class RaceSession implements GameContext {
   private trackDressing: { dispose(): void } | null = null;
   private ownedAssets: AssetLibrary | null = null;
   private readonly assetsOpt: AssetLibrary | undefined;
+  /** Only while `init` runs: the owner's token also moves on an in-place restart, which must not stop a live graphics rebuild. */
+  private cancelledOpt: (() => boolean) | undefined;
   private readonly audioApp: AppAudio | null;
   /** Only while `init` runs (a later live graphics rebuild must not touch the load phases). */
   private loadProfiler: LoadSink | null = null;
@@ -909,6 +944,7 @@ export class RaceSession implements GameContext {
     );
     this.map = opts.map;
     this.assetsOpt = opts.assets;
+    this.cancelledOpt = opts.cancelled;
     this.audioApp = opts.headless ? null : (opts.audio ?? null);
     this.loadProfiler = opts.headless ? null : (opts.profiler ?? null);
     this.replica = opts.replica ?? null;
@@ -1001,8 +1037,9 @@ export class RaceSession implements GameContext {
     });
     P?.begin("physics");
     await initPhysics(scene, wasmBinary);
+    this.checkCancelled();
     P?.end("physics");
-    await this.paintYield();
+    await this.stage();
 
     // Browser presentation that must exist before other materials render.
     P?.begin("environment");
@@ -1019,7 +1056,7 @@ export class RaceSession implements GameContext {
       if (this.replica) this.lyingViews = new LyingChainViews(scene);
     }
     P?.end("environment");
-    await this.paintYield();
+    await this.stage();
 
     // Headless skips render-only track meshes; the physics (colliders) is identical.
     P?.begin("track");
@@ -1042,6 +1079,7 @@ export class RaceSession implements GameContext {
         this.pacing("track"),
       );
     }
+    this.checkCancelled();
     const track = this.track;
     if (this.map.phases && this.map.phases.length > 0)
       this.phaseRt = new PhaseRuntime(scene, this.track, this.map, { rubble: !this.headless });
@@ -1058,7 +1096,7 @@ export class RaceSession implements GameContext {
       this.particles.setBlastHook((at, sc, carry) => this.debris?.blast(at, sc, carry));
       this.syncBlastQuality(g);
     }
-    await this.paintYield();
+    await this.stage();
     P?.begin("cars");
     if (!this.headless && this.iceHoles)
       this.iceFx = new IceHoleFx(
@@ -1111,6 +1149,7 @@ export class RaceSession implements GameContext {
     for (let i = 0; i < this.specs.length; i++) {
       const spec = this.specs[i]!;
       if (this.yieldMs > 0 && i > 0) await yieldToMain();
+      this.checkCancelled();
       if (!this.headless && i > 0) {
         await yieldToMain();
         P?.within("cars", i / this.specs.length);
@@ -1188,7 +1227,7 @@ export class RaceSession implements GameContext {
           primeBotCaches(this.track, aiBots, this.trackDataCache, this.phaseRt?.variants(this.map)),
           this.pacing("cars")!.slicer,
           {
-            isCancelled: () => this.disposed,
+            isCancelled: () => this.isCancelled(),
           },
         );
     }
@@ -1219,8 +1258,9 @@ export class RaceSession implements GameContext {
       });
 
     const boxSet = new PickupBoxSet(scene, !this.headless);
+    const racing = (): boolean => this.clock.phase === "racing";
     this.track.pickupSpots.forEach((p, i) =>
-      this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0)),
+      this.pickups.push(new PickupBox(this, p, boxSet, this.track.pickupHeights[i] ?? 0, racing)),
     );
     for (const s of this.track.boostPadSpots) this.boostPads.push(new BoostPad(this, s));
     this.cars.forEach((c, i) => {
@@ -1274,46 +1314,49 @@ export class RaceSession implements GameContext {
       if (this.eventFx) casters.push(...this.eventFx.shadowCasters);
       this.env!.addShadowCasters(casters);
       P?.end("cars");
-      await this.paintYield();
+      await this.stage();
       await this.buildScenery(scene, g);
-      if (this.disposed) return;
+      this.checkCancelled();
       this.rockFx?.useSceneryRock();
       this.phaseRt?.useSceneryRock();
-      await this.paintYield();
+      await this.stage();
       P?.begin("hud");
       this.syncCarProbe();
       if (g.post) this.post = new PostProcessing(scene, this.chase.camera, g, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
-      this.snowfall?.reattach(); // the snow pass goes last in the camera's chain
-      this.rainWorld?.reattach(this.chase.camera);
+      this.reattachPasses("post"); // snow, then rain: after the post chain (the smoke veil is built below, last)
       {
         const { SmokeVeil: SV } = await import("../effects/SmokeVeil"); // browser only: never loaded by the sim or the server
-        if (this.disposed) return;
+        this.checkCancelled();
         this.smokeVeil = new SV(scene, this.concealment, this.chase.camera);
       }
       await loadHudIcons();
+      this.checkCancelled();
       // v30: Babylon GUI does not redraw text when a web font arrives: wait (<= 1.5 s, browser only, no-op headless)
       // for the HUD faces before the first draw; if that timed out, repaint the GUI once when the fonts settle.
       const fontsReady = await loadHudFonts();
-      if (this.disposed) return;
+      this.checkCancelled();
       this.hud = new Hud(scene, this.hudOptions());
       if (!fontsReady) onHudFontsLate(() => this.hud?.refreshFonts());
       if (this.tut) this.hud.setTutorial(true);
       this.gates = new CheckpointGates(scene, this.track);
       P?.end("hud");
-      if (this.audioApp && !this.disposed) {
+      if (this.audioApp && !this.isCancelled()) {
         // loaded on demand: the sim and the server never import the audio code
         const { RaceAudio: RA } = await import("../audio/RaceAudio");
-        if (!this.disposed) {
+        if (!this.isCancelled()) {
           this.audio = new RA(this.audioApp, this.audioHost());
           P?.begin("audio");
           await this.audio.prepare((f) => P?.within("audio", f));
           P?.end("audio");
         }
       }
-      await this.paintYield();
+      await this.stage();
       await this.warmUp();
+      this.checkCancelled(); // the warm-up returns early when it is superseded
     }
+    this.checkCancelled(); // a stage that swallowed the cancellation (headless too)
+    this.cancelledOpt = undefined;
     this.loadProfiler = null;
   }
 
@@ -1327,6 +1370,22 @@ export class RaceSession implements GameContext {
     return assets;
   }
 
+  /** The build (or the session) is superseded: disposed, or the owner's `cancelled` hook says so. */
+  private isCancelled(): boolean {
+    return this.disposed || (this.cancelledOpt?.() ?? false);
+  }
+
+  /** Stops a build at a stage boundary: SliceCancelled, which `create` turns into a disposed half-built session. */
+  private checkCancelled(): void {
+    if (this.isCancelled()) throw new SliceCancelled();
+  }
+
+  /** A load stage boundary: lets the page paint, then stops a superseded build. */
+  private async stage(): Promise<void> {
+    await this.paintYield();
+    this.checkCancelled();
+  }
+
   /** Time-slicing for a browser build step: a big budget on the loading screen (a profiler is attached: progress moves
    *  the `phase` bar), a small one for a live rebuild (pause menu: frames keep running). Undefined headless. */
   private pacing(phase: string): BuildPacing | undefined {
@@ -1334,7 +1393,7 @@ export class RaceSession implements GameContext {
     const P = this.loadProfiler;
     return {
       slicer: new Slicer(this.headless ? this.yieldMs : P ? LOAD_SLICE_MS : MENU_SLICE_MS),
-      isCancelled: () => this.disposed,
+      isCancelled: () => this.isCancelled(),
       onProgress: P ? (f) => P.within(phase, f) : undefined,
     };
   }
@@ -1532,7 +1591,7 @@ export class RaceSession implements GameContext {
       for (const [id, detail] of WEAPON_PREFILL) {
         prefillWeaponModel(scene, id, detail);
         await yieldToMain();
-        if (this.disposed) return;
+        if (this.isCancelled()) return;
       }
       // the damaged bodies: two updates of every deformable car (the code is warm, both vertex buffers have been written once),
       // then back to the undamaged body. A race then does no first-time work for damage (docs/PLAN-v35-car-damage.md "Rendering")
@@ -1543,7 +1602,7 @@ export class RaceSession implements GameContext {
         car.drawBody(packLevels(WARM_LEVELS_B));
         car.restoreBody();
         await yieldToMain();
-        if (this.disposed) return;
+        if (this.isCancelled()) return;
       }
       const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
       // (1) effect templates, far below the world
@@ -1582,10 +1641,10 @@ export class RaceSession implements GameContext {
       this.worldFx?.warm(far);
       if (this.particles) {
         await yieldToMain();
-        if (this.disposed) return;
+        if (this.isCancelled()) return;
         this.particles.prefillShots(far);
         await yieldToMain();
-        if (this.disposed) return;
+        if (this.isCancelled()) return;
         this.particles.prefillTrails(far);
       }
       if (this.hazardFx) {
@@ -1598,7 +1657,7 @@ export class RaceSession implements GameContext {
         );
         temps.push({ dispose: () => fx.sync([], 0) });
       }
-      if (this.disposed) return;
+      if (this.isCancelled()) return;
       P?.within("warmup", 0.1);
 
       // every material built since NightLights must take its full light count before anything compiles
@@ -1629,11 +1688,11 @@ export class RaceSession implements GameContext {
             }),
           ),
         );
-        if (this.disposed) return;
+        if (this.isCancelled()) return;
         P?.within("warmup", 0.1 + (0.35 * Math.min(mats.length, k + PARALLEL)) / mats.length);
         await yieldToMain();
       }
-      if (this.disposed) return;
+      if (this.isCancelled()) return;
       P?.within("warmup", 0.45);
 
       // (3) per-mesh readiness (effects incl. shadow / depth variants), spread over tasks; then whatever the scene
@@ -1669,14 +1728,14 @@ export class RaceSession implements GameContext {
         }
         if (performance.now() - sliceStart > 30 || effects.pending() >= EFFECTS_PER_SLICE) {
           await effects.settle();
-          if (this.disposed) return;
+          if (this.isCancelled()) return;
           P?.within("warmup", 0.45 + (0.1 * (k + 1)) / meshes.length);
           sliceStart = performance.now();
         }
       }
       await effects.settle();
       await Promise.race([scene.whenReadyAsync(), pause(4000)]); // never hang the load on a scene that is not "ready"
-      if (this.disposed) return;
+      if (this.isCancelled()) return;
       P?.within("warmup", 0.55);
 
       // (3b) tunnel headlights off for the race start. NightLights.setActive keeps the lights enabled (intensity 0), so
@@ -1720,7 +1779,7 @@ export class RaceSession implements GameContext {
             this.nightLights?.flushMaterials();
             scene.render();
             await pause(16);
-            if (this.disposed) return;
+            if (this.isCancelled()) return;
           }
           mirrorWarm?.end();
           this.carProbe?.endWarm();
@@ -1728,8 +1787,19 @@ export class RaceSession implements GameContext {
             this.nightLights?.flushMaterials(); // the probe's stand-in materials appear at its activation (first render)
             scene.render();
             await pause(16);
-            if (this.disposed) return;
+            if (this.isCancelled()) return;
             P?.within("warmup", 0.7 + (0.28 * (li * 4 + i + 1)) / (lightStates.length * 4));
+          }
+        }
+        // (4b) the smoke veil leaves the chain while there is no smoke, and the pass before it then draws to the canvas instead
+        // of a render target (a pipeline variant of its own). The renders above ran with the veil in the chain; these run
+        // without it, and the warm-up ends in the state a race starts in. No other pass in the chain: the veil never leaves.
+        if (this.smokeVeil?.warmSwap(false)) {
+          for (let i = 0; i < 4; i++) {
+            this.nightLights?.flushMaterials();
+            scene.render();
+            await pause(16);
+            if (this.isCancelled()) return;
           }
         }
       } finally {
@@ -1816,13 +1886,16 @@ export class RaceSession implements GameContext {
     if (g.snowfall === "off") {
       this.snowfall?.dispose();
       this.snowfall = null;
-    } else if (this.snowfall) this.snowfall.setQuality(g.snowfall);
-    else {
+    } else if (this.snowfall) {
+      this.snowfall.setQuality(g.snowfall); // rebuilds its pass at the end of the chain
+      this.reattachPasses("snow");
+    } else {
       // dynamic: the headless sim and the server never load the effect
       void import("../effects/Snowfall").then(({ Snowfall: S }) => {
         if (this.disposed || this.snowfall || this.graphics.snowfall === "off" || !this.chase) return;
         // a post-process on the view camera, created after the post chain so it is the last stage (reattach() if not)
         this.snowfall = new S(this.scene, snow, this.graphics.snowfall, this.track, this.chase.camera);
+        this.reattachPasses("snow"); // it landed last: rain and the smoke veil go after it
       });
     }
   }
@@ -1846,7 +1919,8 @@ export class RaceSession implements GameContext {
     const rain = this.map.theme?.weather?.rain;
     if (!rain || this.headless || !this.chase) return;
     if (this.rainWorld) {
-      this.rainWorld.setGraphics(g);
+      this.rainWorld.setGraphics(g); // may create / rebuild its pass at the end of the chain
+      this.reattachPasses("rain");
       return;
     }
     // dynamic: the headless sim and the server never load the effect
@@ -1861,7 +1935,22 @@ export class RaceSession implements GameContext {
         this.particles,
         !!this.map.theme?.night,
       );
+      this.reattachPasses("rain"); // it landed last: the smoke veil goes after it
     });
+  }
+
+  /**
+   * Re-creates the passes that belong after `from` in the camera's chain (the order of a fresh load: post chain, snow, rain, smoke
+   * veil; effects/passOrder.ts): every pass a rebuild appends lands last, so the later ones are re-created behind it.
+   */
+  private reattachPasses(from: TailPass | "post"): void {
+    const camera = this.chase?.camera;
+    if (!camera) return;
+    for (const pass of passesAfter(from)) {
+      if (pass === "snow") this.snowfall?.reattach();
+      else if (pass === "rain") this.rainWorld?.reattach(camera);
+      else this.smokeVeil?.reattach();
+    }
   }
 
   /** Night maps: (re)creates the light pool for the graphics' `nightCarLights` (the old one is disposed first). */
@@ -1903,7 +1992,7 @@ export class RaceSession implements GameContext {
         import("../scenery/TrackMaterials"),
         import("../scenery/Scenery"),
       ]);
-      if (this.disposed) return;
+      if (this.isCancelled()) return;
       let assets = this.assetsOpt ?? this.ownedAssets;
       if (!assets) assets = this.ownedAssets = new AssetLibrary();
       const P = this.loadProfiler;
@@ -1925,7 +2014,7 @@ export class RaceSession implements GameContext {
         const dressing = await dressTrack(scene, { ...this.track.visuals, tunnelLight }, this.map, g, assets);
         P?.end("materials");
         await this.paintYield();
-        if (this.disposed) {
+        if (this.isCancelled()) {
           dressing.dispose();
           return;
         }
@@ -1946,7 +2035,7 @@ export class RaceSession implements GameContext {
           pacing,
         );
         P?.end("scenery");
-        if (this.disposed) {
+        if (this.isCancelled()) {
           scenery.dispose();
           return;
         }
@@ -2083,15 +2172,11 @@ export class RaceSession implements GameContext {
     if (next.lightShafts) postKeys.push("drawDistance"); // the sun disc sits inside the far plane
     if (chase && changed(...postKeys)) {
       applyRenderScale(this.engine, next.renderScale);
-      this.snowfall?.dispose(); // its pass must follow the new chain: rebuilt below
-      this.rainWorld?.reattach(chase.camera);
       this.post?.dispose();
       this.post = null;
       if (next.post) this.post = new PostProcessing(scene, chase.camera, next, this.map.theme);
       this.post?.setMotionMaskCars(this.cars);
-      this.snowfall = null;
-      this.syncSnowfall(next);
-      this.smokeVeil?.reattach();
+      this.reattachPasses("post"); // snow, rain, smoke veil: the order of a fresh load, after the new chain
     }
 
     if (dressing || sceneryParts) {
@@ -3713,6 +3798,7 @@ export class RaceSession implements GameContext {
           view.world = aw;
         }
         if (wh && wh.hasRouteClosures) view.routeClosedAt = this.routeClosedAt;
+        if (this.jumps.plans.length > 0) view.jumpOn = this.jumpOnAt;
         if (this.phaseRt) {
           view.closedPieces = this.phaseRt.closedPieces;
           view.closures = this.phaseRt.closures;
@@ -3842,7 +3928,8 @@ export class RaceSession implements GameContext {
       };
     });
     entries.sort((a, b) => {
-      if (a.finishTime !== null && b.finishTime !== null) return a.finishTime - b.finishTime || a.index - b.index;
+      if (a.finishTime !== null && b.finishTime !== null)
+        return a.finishTime - b.finishTime || rm.compareFinished(a.car, b.car) || a.index - b.index;
       if (a.finishTime !== null) return -1;
       if (b.finishTime !== null) return 1;
       return b.progress - a.progress || a.index - b.index;
@@ -5445,7 +5532,7 @@ export class RaceSession implements GameContext {
     const inside = this.boxInside;
     const cx = car.position.x;
     const cz = car.position.z;
-    const canTake = phase === "racing" && !car.wrecked && !car.noPickups;
+    const canTake = mayTakeBox(car, phase === "racing");
     for (let i = 0; i < this.pickups.length; i++) {
       const b = this.pickups[i]!;
       const dx = b.position.x - cx;

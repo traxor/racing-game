@@ -141,6 +141,9 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:wreckBlast",
   "weapons:wreckBlastDrowned",
   "weapons:damageCompleteness",
+  "weapons:boxHealthyTakes",
+  "weapons:boxWreckedCannotTake",
+  "weapons:boxCountdownCannotTake",
 ];
 
 /** One damage event as the session's presentation hook saw it (a copy: the hook's entries are shared). */
@@ -2087,6 +2090,53 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
     );
     const b = await once();
     r.ok("a rerun gives identical events and stats", a.sig === b.sig, a.sig === b.sig ? "same" : "different", "same");
+  });
+
+  // Item boxes (the oval's one box): a healthy racing car takes it, a wrecked car or one at 0 HP and a car in the countdown
+  // does not (the same rule as a predicting client's guess, pickups/PickupBox.ts mayTakeBox).
+  const boxActive = (d: DebugApi): boolean => d.snapshot().pickups[0]!.active;
+  const onBox = (session: RaceSession, d: DebugApi, car: number, behind: number, speed: number): void => {
+    const spot = session.track.spotAt(getMap("test-oval")!.pickups[0]!.distance - behind, 0, 0);
+    d.teleportCar(car, spot.position.x, spot.position.z, spot.heading, speed);
+  };
+  await run("weapons:boxHealthyTakes", async (r) => {
+    await withScene(ctx, 1, ({ session, d }) => {
+      r.ok("the box starts active", boxActive(d));
+      onBox(session, d, 0, 25, 20);
+      d.advance(2);
+      r.ok("a healthy car takes it", !boxActive(d));
+      r.ok(
+        "and holds an item",
+        d.snapshot().racers[0]!.loadout.roof !== null || d.snapshot().racers[0]!.loadout.rear !== null,
+      );
+    });
+  });
+  await run("weapons:boxWreckedCannotTake", async (r) => {
+    await withScene(ctx, 1, ({ session, d }) => {
+      d.setCarHealth(0, 0);
+      d.advance(0.1);
+      r.ok("the car is wrecked", d.snapshot().racers[0]!.wrecked);
+      onBox(session, d, 0, 0, 0);
+      d.advance(0.4);
+      r.ok("a wrecked car on the box leaves it", boxActive(d));
+      const l = d.snapshot().racers[0]!.loadout;
+      r.ok("and has no item", l.roof === null && l.front === null && l.rear === null);
+    });
+    await withScene(ctx, 1, ({ session, d }) => {
+      d.setCarHealth(0, 0); // 0 HP wrecks on the next tick: too late for a box
+      onBox(session, d, 0, 0, 0);
+      d.advance(0.1);
+      r.ok("a car at 0 HP leaves it too", boxActive(d));
+    });
+  });
+  await run("weapons:boxCountdownCannotTake", async (r) => {
+    await withScene(ctx, 1, ({ session, d }) => {
+      session.restartRace({ countdown: true });
+      onBox(session, d, 0, 0, 0);
+      d.advance(0.5);
+      r.equal("still counting down", d.snapshot().phase, "countdown");
+      r.ok("no box is taken in the countdown", boxActive(d));
+    });
   });
 
   return results;

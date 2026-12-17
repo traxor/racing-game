@@ -68,6 +68,7 @@ import type { Traffic, TrafficFrame, WorldView } from "./Perception";
 import { racingLine } from "./RacingLine";
 import { longitudinalModel, profileKey, speedProfile } from "./SpeedProfile";
 import type { LongitudinalModel } from "./SpeedProfile";
+import { onOtherRoad, truePiece } from "./forks";
 import { GAP_ABORT_M, GAP_MIN_LIP, rampPlan } from "./Ramps";
 import { inJumpZone } from "../track/jumps";
 import type { BotRaceView, BotSkill } from "./types";
@@ -100,6 +101,9 @@ export function boxBesideStopped(
   lat: number,
   L: number,
   halfW: number,
+  /** The layout and the box's road piece: a car standing on the other road of a fork is no obstacle to the box (ai/forks.ts). */
+  track?: TrackLayout,
+  boxPiece = 0,
 ): boolean {
   const C = TUNING.ai.combat;
   const T = TUNING.ai.tactics;
@@ -107,6 +111,7 @@ export function boxBesideStopped(
     if (j === self) continue;
     if (Math.abs(f.vAlong[j]!) >= T.pullOutStoppedMs || Math.abs(f.vLat[j]!) >= T.pullOutStoppedMs) continue;
     if (Math.abs(wrapLap(f.s[j]! - s, L)) > C.boxStoppedAlongM + f.extA[j]!) continue;
+    if (track && onOtherRoad(track, f.s[j]!, f.piece[j]!, boxPiece)) continue;
     if (Math.abs(f.d[j]! - lat) < f.extL[j]! + halfW + C.boxStoppedLatM) return true;
   }
   return false;
@@ -163,7 +168,7 @@ function spotsOf(track: TrackLayout): ItemSpots {
       detour: Math.abs(near.lateral - line.offset[i]!),
       kappa: k,
       onRoad: Math.abs(near.lateral) <= track.halfWidthAt(i) - TUNING.ai.combat.padRoadMarginM,
-      piece: near.piece ?? 0,
+      piece: truePiece(track, pos),
       half,
       index: i,
       air,
@@ -856,8 +861,8 @@ export class Combat {
   }
 
   /** `boxBesideStopped` for this bot (see there). */
-  private stoppedBesideBox(f: TrafficFrame | null, sp: Spot, L: number): boolean {
-    return f !== null && boxBesideStopped(f, this.selfIndex, sp.s, sp.lat, L, this.spec.width / 2);
+  private stoppedBesideBox(track: TrackLayout, f: TrafficFrame | null, sp: Spot, L: number): boolean {
+    return f !== null && boxBesideStopped(f, this.selfIndex, sp.s, sp.lat, L, this.spec.width / 2, track, sp.piece);
   }
 
   /**
@@ -1016,6 +1021,7 @@ export class Combat {
         const behind = -(rel - trackLen * Math.round(rel / trackLen));
         if (behind <= 0 || behind > C.smokeChaseM) continue;
         if (Math.abs(f.d[j]! - f.d[me]!) > C.deployLineM) continue;
+        if (onOtherRoad(track, f.s[j]!, f.piece[j]!, f.piece[me]!)) continue; // behind on the other road of a fork
         chaser = true;
         if (behind <= C.smokeHoldM) close = true;
       }
@@ -1205,6 +1211,7 @@ export class Combat {
       rel -= L * Math.round(rel / L);
       const behind = -rel;
       if (behind <= 0) continue;
+      if (onOtherRoad(track, f.s[j]!, f.piece[j]!, f.piece[me]!)) continue; // on the other road of a fork: nothing to catch the drop
       if (behind <= C.deployFarM) farBehind = true;
       if (behind >= C.deployMinM && behind <= range && Math.abs(f.d[j]! - f.d[me]!) <= C.deployLineM) chaser = true;
       // a barrier is a wall (1200 kg): never dropped in front of a car on this line that could not see and steer round it in
@@ -1276,8 +1283,8 @@ export class Combat {
         const sp = spots.boxes[i]!;
         // an air box hangs over a ramp: only the ramp reaches it (rampOffset), never a detour from the side
         if (world.pickupActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.air >= 0) continue;
-        if (sp.piece !== this.routePiece) continue; // on the other lane of a fork: a wall between
-        if (this.stoppedBesideBox(traffic.frameAt(0), sp, L)) continue;
+        if (onOtherRoad(track, sp.s, sp.piece, this.routePiece)) continue; // on the other lane of a fork: a wall between
+        if (this.stoppedBesideBox(track, traffic.frameAt(0), sp, L)) continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), detour);
       }
     }
@@ -1289,7 +1296,12 @@ export class Combat {
       if (traffic.frameAt(0)?.racePos[this.selfIndex] === 1) kitDetour = Math.min(kitDetour, C.kitLeaderDetourM);
       for (let i = 0; i < spots.kits.length; i++) {
         const sp = spots.kits[i]!;
-        if (world.repairActive[i] !== 1 || sp.kappa > C.boxCurvature || sp.piece !== this.routePiece) continue;
+        if (
+          world.repairActive[i] !== 1 ||
+          sp.kappa > C.boxCurvature ||
+          onOtherRoad(track, sp.s, sp.piece, this.routePiece)
+        )
+          continue;
         this.consider(sp, wrapLap(sp.s - sMe, L), kitDetour);
       }
     }
@@ -1298,7 +1310,7 @@ export class Combat {
     for (let i = 0; i < spots.pads.length; i++) {
       if (padOk[i] !== 1) continue;
       const sp = spots.pads[i]!;
-      if (sp.piece !== this.routePiece) continue;
+      if (onOtherRoad(track, sp.s, sp.piece, this.routePiece)) continue;
       this.consider(sp, wrapLap(sp.s - sMe, L), padDetour);
     }
     // The wanted offset steps (another spot becomes the nearest; the line's offset steps from waypoint to waypoint), and

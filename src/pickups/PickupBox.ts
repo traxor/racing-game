@@ -16,7 +16,18 @@ import { obbOf, obbOverlap } from "./boxOverlap";
 import type { Obb } from "./boxOverlap";
 import { TriggerVolume } from "./TriggerVolume";
 
+/** The one rule of who may take an item box, shared by the authoritative pickup (`PickupBox.tryCollect`) and a predicting
+ *  client's guess (`RaceSession.predictBoxes`): the race is on, the car is a racer that is not wrecked (or about to be: 0 HP
+ *  wrecks on the next tick, as with the repair kit) and takes pickups. */
+export function mayTakeBox(
+  car: { readonly wreckPending: boolean; readonly noPickups: boolean },
+  racing: boolean,
+): boolean {
+  return racing && !car.wreckPending && !car.noPickups;
+}
+
 const TILT = 0.4;
+const ALWAYS = (): boolean => true;
 const HIDDEN = Matrix.Scaling(0, 0, 0);
 
 /** What a session's item boxes share: one cube mesh + material (one thin instance per box), and the per-car pickup
@@ -119,6 +130,8 @@ export class PickupBox {
     basePosition: Vector3,
     private readonly boxes: PickupBoxSet,
     height = 0,
+    /** The race is on (phase "racing"): no box is taken in the countdown or after the finish. Default: always. */
+    private readonly racing: () => boolean = ALWAYS,
   ) {
     const T = TUNING.pickup;
     this.position = basePosition.clone();
@@ -162,7 +175,7 @@ export class PickupBox {
   }
 
   private tryCollect(car: Car): void {
-    if (!this._active || car.noPickups || this.boxes.locked(car, this.ctx.time)) return;
+    if (!this._active || !mayTakeBox(car, this.racing()) || this.boxes.locked(car, this.ctx.time)) return;
     // a car with every item capped drives through (the box stays up for the next car); otherwise a full loadout swaps an item
     // (the tutorial scripts the item of the local car: itemRollOverride, null = a normal roll)
     const item = this.ctx.itemRollOverride?.(car) ?? rollItem(this.ctx, car);

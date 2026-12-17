@@ -8,6 +8,7 @@ import { initPhysics, stepPhysics } from "../core/Physics";
 import { TUNING } from "../config/tuning";
 import { ALL_MAPS, DEFAULT_MAP_ID } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { SliceCancelled } from "../core/slicing";
 import { Track } from "../track/Track";
 import { ME_DIGITS, roundDeep, toNetInput } from "../net/protocol";
 import type { NetRacer, NetSnapshot } from "../net/protocol";
@@ -467,7 +468,13 @@ export async function predictedReplicaLifecycle(
       holes: w.holes,
       events: w.events,
       ...(w.tick > 0
-        ? { me: { s: roundDeep(w.states[0]!, ME_DIGITS), in: toNetInput(w.tick - 1, input), rm: roundDeep(w.raceStates[0]!, ME_DIGITS) } }
+        ? {
+            me: {
+              s: roundDeep(w.states[0]!, ME_DIGITS),
+              in: toNetInput(w.tick - 1, input),
+              rm: roundDeep(w.raceStates[0]!, ME_DIGITS),
+            },
+          }
         : {}),
     });
     while (snaps.length > 0 && snaps[0]!.tick < w.tick - 120) snaps.shift();
@@ -554,11 +561,124 @@ export async function predictedReplicaLifecycle(
   );
 }
 
+/**
+ * A load cancelled part way (Cancel, Escape, another race: `RaceSessionOptions.cancelled`) stops at its next slice or stage
+ * boundary, rejects with SliceCancelled and leaves nothing behind: the engine holds no scene and Havok no body or shape,
+ * wherever it stopped. The poll count of a full build is measured first; then the build is cancelled at the first poll,
+ * after a quarter, half and three quarters of them, and near the end. Each build must also stay valid for the next:
+ * a complete build after the cancelled ones works, and the shared asset cache is not poisoned.
+ */
+export async function cancelLifecycle(
+  engine: NullEngine,
+  wasmBinary: ArrayBuffer,
+  out: LifecycleResult,
+): Promise<void> {
+  const baseScenes = engine.scenes.length;
+  const maps = ALL_MAPS.filter((m) => m.id === DEFAULT_MAP_ID || m.city || m.tunnels?.length);
+  for (const map of maps.slice(0, 3)) {
+    const problems: string[] = [];
+    const stops: string[] = [];
+    // slices are time based (a warm run needs fewer polls than a cold one): the first build warms the caches, the
+    // second one sets the count, and the last cancellation point sits well inside it
+    let polls = 0;
+    let full!: RaceSession;
+    for (let round = 0; round < 2; round++) {
+      polls = 0;
+      if (round > 0) full.dispose();
+      full = await RaceSession.create({
+        engine,
+        map,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        yieldMs: 1,
+        wasmBinary,
+        cancelled: () => {
+          polls++;
+          return false;
+        },
+      });
+    }
+    const plugin = full.scene.getPhysicsEngine()?.getPhysicsPlugin() as unknown as HavokPluginInternals | undefined;
+    full.dispose();
+    for (const at of [
+      1,
+      Math.ceil(polls / 4),
+      Math.ceil(polls / 2),
+      Math.ceil((polls * 3) / 4),
+      Math.ceil(polls * 0.8),
+    ]) {
+      let n = 0;
+      let rejected: string;
+      try {
+        const s = await RaceSession.create({
+          engine,
+          map,
+          graphics: HEADLESS_GRAPHICS,
+          headless: true,
+          yieldMs: 1,
+          wasmBinary,
+          cancelled: () => ++n >= at,
+        });
+        s.dispose();
+        rejected = "completed";
+      } catch (e) {
+        rejected = e instanceof SliceCancelled ? "cancelled" : `error ${String(e)}`;
+      }
+      stops.push(`${at}:${rejected}`);
+      if (rejected !== "cancelled") problems.push(`poll ${at}/${polls} ended as ${rejected}`);
+      if (engine.scenes.length !== baseScenes)
+        problems.push(`poll ${at}: ${engine.scenes.length - baseScenes} scene(s) left`);
+      if ((plugin?._bodies.size ?? 0) !== 0 || (plugin?._shapes.size ?? 0) !== 0)
+        problems.push(`poll ${at}: ${plugin?._bodies.size} bodies, ${plugin?._shapes.size} shapes left`);
+    }
+    // cancelled before it began: nothing is built at all
+    try {
+      await RaceSession.create({
+        engine,
+        map,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary,
+        cancelled: () => true,
+      });
+      problems.push("a load cancelled up front still built a session");
+    } catch (e) {
+      if (!(e instanceof SliceCancelled)) problems.push(`up front: ${String(e)}`);
+    }
+    if (engine.scenes.length !== baseScenes) problems.push("up front: a scene was left");
+    // a build after the cancelled ones is complete
+    // (its owner's token moves on later, at an in-place restart: that must not read as a cancelled load any more, or a live
+    // graphics change after a restart would silently stop rebuilding the scenery)
+    let stale = false;
+    const again = await RaceSession.create({
+      engine,
+      map,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary,
+      cancelled: () => stale,
+    });
+    stale = true;
+    if ((again as unknown as { isCancelled(): boolean }).isCancelled())
+      problems.push("a finished load still reads its cancel hook");
+    again.debug.advance(0.25);
+    again.dispose();
+    if (engine.scenes.length !== baseScenes) problems.push("the build after the cancelled ones left a scene");
+    if (polls < 5) problems.push(`only ${polls} cancellation polls in a build`);
+    const ok = problems.length === 0;
+    if (!ok) out.ok = false;
+    out.lines.push(
+      `${ok ? "PASS" : "FAIL"}  lifecycle cancelled load ${map.id} (${polls} polls; ${stops.join(" ")})${ok ? "" : `: ${problems.slice(0, 5).join(" | ")}`}`,
+    );
+  }
+}
+
 export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer): Promise<LifecycleResult> {
   const out: LifecycleResult = { ok: true, lines: [] };
   await trackLifecycle(engine, wasmBinary, out);
   await sessionLifecycle(engine, wasmBinary, out);
   await barrierLifecycle(engine, wasmBinary, out);
+  await cancelLifecycle(engine, wasmBinary, out);
   await viewSwapLifecycle(engine, wasmBinary, out);
   await spectatorReplicaLifecycle(engine, wasmBinary, out);
   await predictedReplicaLifecycle(engine, wasmBinary, out);

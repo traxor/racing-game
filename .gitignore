@@ -7,3 +7,4 @@ dist-server
 .cache
 .env*
 ui-shots/
+public/assets/__*
