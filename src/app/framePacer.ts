@@ -12,8 +12,11 @@
 //
 // - Refresh estimate: a FrameClock fed every raw callback interval, also in the menu and while loading (`observe`) (skipped callbacks still arrive every refresh when
 //   locked). The estimate collapses to the frame time when every callback is a miss behind a backlog, so the pacer
-//   keeps a trusted period: it follows a lower estimate at once, a higher one only after `adoptS` at n = 1 (a slower
-//   screen), and `reset()` keeps it. Unknown, under `minPeriodS`, or with many sub-4 ms callbacks (a measuring harness with vsync off) = never lock.
+//   keeps a trusted period: it follows a lower estimate at once, a higher one (a slower screen) only after `adoptS` of menu
+//   callbacks (`observe(dt, true)`), and `reset()` keeps it. In a race, on the loading screen and under the pause menu a longer interval proves nothing: every
+//   callback may simply be slow (a race the pacer cannot lock: the setting off, a frame cap the game cannot hold, a
+//   screen under 60 Hz), and the frame clock snaps the sim's dt to this period (FrameClock.ts). A window moved to a
+//   slower screen in a race is noticed at the next menu visit. Unknown, under `minPeriodS`, or with many sub-4 ms callbacks (a measuring harness with vsync off) = never lock.
 //   A lock must leave at least `minFps` (60 Hz: n <= 2, 75: 2, 100: 3, 120 / 144: 4).
 // - Draw when the time since the last drawn frame >= (n - 0.5) periods (robust to rAF jitter, never skips a late callback).
 // - Up: a drawn frame is "late" when it came later than (n + 0.5) periods after the previous one. Over a window of
@@ -61,7 +64,7 @@ export interface FramePacerOptions {
   /** A raw callback interval under this counts as "fast"; more than `fastShareMax` of recent ones = no lock. */
   fastCallbackS: number;
   fastShareMax: number;
-  /** An estimate over 1.2 x the trusted period is believed after this many seconds at n = 1. */
+  /** An estimate over 1.2 x the trusted period is believed after this many seconds of menu callbacks. */
   adoptS: number;
 }
 
@@ -239,11 +242,15 @@ export class FramePacer {
     return this.draw();
   }
 
-  /** Feeds the refresh estimate one callback interval (`shouldDraw` does it itself): call it while nothing is paced. */
-  observe(rawDt: number): void {
+  /**
+   * Feeds the refresh estimate one callback interval (`shouldDraw` does it itself): call it while nothing is paced.
+   * `menu`: the callback belongs to a menu screen (no race is drawn, loaded or paused): only these may show that the
+   * display got slower.
+   */
+  observe(rawDt: number, menu = false): void {
     if (!(rawDt > 0)) return;
     this.clock.next(rawDt);
-    this.trust(rawDt);
+    this.trust(rawDt, menu);
   }
 
   /** The drawn frame's CPU work time (s). Call after every `shouldDraw` that returned true. */
@@ -315,7 +322,7 @@ export class FramePacer {
   }
 
   /** Updates the trusted period from the clock's estimate (see the header). */
-  private trust(dt: number): void {
+  private trust(dt: number, menu: boolean): void {
     const est = this.clock.refreshPeriod;
     if (!(est > 0)) return;
     const t = this.trusted;
@@ -323,7 +330,7 @@ export class FramePacer {
       this.trusted = est;
       this.highS = 0;
     } else if (est > t * 1.2) {
-      if (this.n === 1 && !this.holdUp) this.highS += dt;
+      if (menu) this.highS += dt; // a race's long intervals are no evidence: its own frames may be what is slow
       if (this.highS >= this.opts.adoptS) {
         this.trusted = est;
         this.highS = 0;

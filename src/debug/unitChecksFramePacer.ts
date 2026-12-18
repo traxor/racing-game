@@ -2,6 +2,7 @@
 // governor's CPU-bound rule, and the setting.
 import { DEFAULT_SETTINGS } from "../app/AppState";
 import { DynamicResolution } from "../app/dynamicResolution";
+import { FrameClock } from "../app/FrameClock";
 import { FramePacer } from "../app/framePacer";
 import { FrameStamp } from "../app/frameStamp";
 import { parseSettings } from "../app/Settings";
@@ -283,6 +284,69 @@ function stampChecks(r: UnitRecorder): void {
   r.eq("a 20 ms race locks to 1/3 of 120 Hz", p.divisor, 3);
 }
 
+/** The display's period only gets longer on the word of menu callbacks: slow frames of a race look like a slower screen. */
+function periodChecks(r: UnitRecorder): void {
+  const P = 1 / 120;
+  const menu = (p: FramePacer, dt: number, seconds: number): void => {
+    for (let t = 0; t < seconds; t += dt) p.observe(dt, true);
+  };
+  // a race the pacer does not lock (the setting off, a frame cap the game cannot hold): every callback is a slow frame
+  const slowRace = (p: FramePacer, seconds: number): void => {
+    for (let t = 0, i = 0; t < seconds; i++) {
+      const dt = (i % 4 === 3 ? 4 : 3) * P;
+      p.suspend();
+      p.observe(dt);
+      t += dt;
+    }
+  };
+  const a = new FramePacer();
+  menu(a, P, 1);
+  slowRace(a, 30);
+  r.near("unpaced race, 30 s of slow frames: the period stays", a.refreshPeriod, P, 1e-5);
+  // ...so the frame clock keeps a late frame's length (it was cut to 3 refreshes once the period had become 25 ms)
+  const clock = new FrameClock();
+  for (let i = 0; i < 200; i++) clock.next((i % 4 === 3 ? 4 : 3) * P, a.refreshPeriod);
+  r.near("...and a late frame keeps its 4 refreshes", clock.next(4 * P, a.refreshPeriod) / P, 4, 0.05);
+
+  // a screen that allows no lock (50 Hz), paced: the same slow frames, the same answer
+  const b = new FramePacer();
+  menu(b, 1 / 50, 1);
+  for (let t = 0, i = 0; t < 30; i++) {
+    const dt = (i % 4 === 3 ? 3 : 2) / 50; // 40 ms: within what the estimate samples
+    if (b.shouldDraw(dt, true)) b.frameDone(dt * 0.9);
+    t += dt;
+  }
+  r.eq("50 Hz, paced: no lock", b.divisor, 1);
+  r.near("50 Hz, paced, 30 s of slow frames: the period stays", b.refreshPeriod, 1 / 50, 1e-5);
+
+  // the loading screen's long slices and the pause menu over a slow race say nothing either
+  const c = new FramePacer();
+  menu(c, P, 1);
+  for (let t = 0; t < 20; t += 0.042) c.observe(0.042);
+  r.near("20 s of loading slices: the period stays", c.refreshPeriod, P, 1e-5);
+  for (let t = 0; t < 20; t += 3 * P) c.shouldDraw(3 * P, false);
+  r.near("20 s under the pause menu: the period stays", c.refreshPeriod, P, 1e-5);
+
+  // the menu on a slower screen: believed after adoptS, not before
+  const d = new FramePacer();
+  menu(d, P, 1);
+  menu(d, 2 * P, 8);
+  r.near("menu at 60 Hz for 8 s: still 120", d.refreshPeriod, P, 1e-5);
+  menu(d, 2 * P, 3);
+  r.near("menu at 60 Hz for 11 s: 60", d.refreshPeriod, 2 * P, 1e-5);
+  // race seconds in between do not count, menu seconds on both sides add up
+  const e = new FramePacer();
+  menu(e, P, 1);
+  menu(e, 2 * P, 6);
+  for (let t = 0; t < 30; t += 2 * P) e.observe(2 * P);
+  r.near("6 s of menu and 30 s of race at 60: still 120", e.refreshPeriod, P, 1e-5);
+  menu(e, 2 * P, 5);
+  r.near("5 more menu seconds: 60", e.refreshPeriod, 2 * P, 1e-5);
+  // a faster screen is followed at once, in a race too
+  for (let i = 0; i < 120; i++) e.observe(P);
+  r.near("a faster reading in a race is followed at once", e.refreshPeriod, P, 1e-4);
+}
+
 function dynResChecks(r: UnitRecorder): void {
   const B = 1 / 60;
   const feed = (g: DynamicResolution, frameS: number, cpuS: number, seconds: number): void => {
@@ -324,6 +388,7 @@ export function framePacerSuites(): UnitSuite[] {
     { name: "unit: frame pacer probes and back-off", run: probeChecks },
     { name: "unit: frame pacer guards", run: guardChecks },
     { name: "unit: frame stamps", run: stampChecks },
+    { name: "unit: frame pacer display period", run: periodChecks },
     { name: "unit: dynamic resolution with CPU work", run: dynResChecks },
     { name: "unit: steady frame rate setting", run: settingChecks },
   ];

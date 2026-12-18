@@ -601,12 +601,17 @@ export class App {
       elapsed = this.pacer.elapsed;
     } else {
       const carry = this.pacer.suspend();
-      this.pacer.observe(rawS); // the light frames of the menu and the loading screen show the refresh rate best
+      // The light frames of the menu and the loading screen show the refresh rate best. Only the menu's may say that the
+      // display got slower: a race or a load whose every callback is late looks the same as a slower screen.
+      const kind = this._state.kind;
+      this.pacer.observe(rawS, !session && (kind === "menu" || kind === "lobby"));
       if (!this.frameLimiter.shouldRender(rawS + carry, this._settings.frameCap)) return;
       elapsed = this.frameLimiter.elapsed;
     }
     const workStart = typeof performance !== "undefined" ? performance.now() : 0;
-    const dt = Math.min(this.frameClock.next(elapsed), 0.1);
+    // Snapped to whole refreshes of the display (the pacer's period: it sees every callback, also the skipped ones). The
+    // clock's own estimate is the lock's interval at 1/3 of the refresh rate and under, and cuts every late frame short.
+    const dt = Math.min(this.frameClock.next(elapsed, this.pacer.refreshPeriod), 0.1);
     let drew = false;
     if (netOnFrame) net.update(dt);
     if (this._session) {
