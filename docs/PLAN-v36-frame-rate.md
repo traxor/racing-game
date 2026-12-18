@@ -59,9 +59,16 @@ cut at the 30 fps lock, and with half the frames late 8 catch-up jumps of 61-67 
 display's period from the pacer, which sees every callback, drawn or not, and repays its debt per refresh instead of per frame (the pacer's period
 is about 0.4 % short, a median of timestamps rounded to 0.1 ms; per frame, that error piled up to a 16 ms step at 30 fps). After: no frame altered,
 no jump, the sim at most 2 ms behind the screen.
-Locks at 1/1 and 1/2 were never affected (a late frame there is an exact multiple or outside the tolerance). Left as it was: with Steady frame rate
-off, or on a screen that allows no lock (under 60 Hz), ten seconds of frames slower than the display make the pacer take the frame interval for the
-display's period, and the old snap returns until a faster frame is seen.
+Locks at 1/1 and 1/2 were never affected (a late frame there is an exact multiple or outside the tolerance).
+
+**The display's period only gets longer in the menu.** The pacer used to believe a longer period after ten unlocked seconds of longer callback
+intervals (a window moved to a slower screen). A race whose every frame is slow looks the same when the pacer cannot lock it (Steady frame rate
+off, a frame cap the game cannot hold, a screen under 60 Hz), and so does a loading screen (35 ms slices) or the pause menu over a slow race: the
+period became the frame interval and the frame clock cut late frames again. Now only callbacks of the menu and the lobby count toward it
+(`FramePacer.observe(dt, menu)`); a shorter period is still followed at once, anywhere. Measured with the setting off and 57 s of frames of 2 to 4
+refreshes: the period stays 8.3 ms and no frame is altered. The price: a window moved to a slower screen during a race is noticed at the next menu
+visit. By the arithmetic (not tried on two screens) 120 to 60 Hz changes nothing, the intervals being whole multiples, and 144 to 60 Hz leaves
+the frame times uneven until then. A machine whose menu backdrop never reaches the display's rate for ten seconds can still fool it.
 
 ## 4. Results
 

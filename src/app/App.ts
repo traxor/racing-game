@@ -601,7 +601,10 @@ export class App {
       elapsed = this.pacer.elapsed;
     } else {
       const carry = this.pacer.suspend();
-      this.pacer.observe(rawS); // the light frames of the menu and the loading screen show the refresh rate best
+      // The light frames of the menu and the loading screen show the refresh rate best. Only the menu's may say that the
+      // display got slower: a race or a load whose every callback is late looks the same as a slower screen.
+      const kind = this._state.kind;
+      this.pacer.observe(rawS, !session && (kind === "menu" || kind === "lobby"));
       if (!this.frameLimiter.shouldRender(rawS + carry, this._settings.frameCap)) return;
       elapsed = this.frameLimiter.elapsed;
     }

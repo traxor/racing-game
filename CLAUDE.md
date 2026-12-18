@@ -13,6 +13,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   (120 -> 60 -> 40 -> 30) when the full rate cannot be held. Frame times come from the animation frame's timestamp (`app/frameStamp.ts`): `performance.now()` intervals hide judder.
   The frame dt is snapped to whole refreshes of the display: `FrameClock.next(dt, displayPeriod)` gets the pacer's period (v0.45.1). The clock's own estimate is the lock's interval at 1/3 of the
   refresh rate and under, and cut every late frame to a normal one (camera hitch, catch-up jumps); `smoothness: FrameClock` checks late frames at a lock.
+  The pacer's period gets longer only on menu / lobby callbacks (`observe(dt, menu)`, 10 s): slow frames of a race, loading slices and the pause menu look like a slower screen (`unit:` frame pacer display period).
   Warm-up step 4c draws one mesh of every variant (`ViewCulling.warmDraw`): the GPU builds a pipeline at the first draw, a 40-250 ms stall `perfCounters()` does not count (the probe's `drive.pipelines` does).
   Light shafts are off (`TUNING.graphics.lightShafts.strength` 0: the old pass never showed any). Measure with `node scripts/perf-probe.mjs --dist <build>` (CPU / GPU ms per map at
   12 spots, `--drive`, `--shots`, `--headed --vsync --pacer` for real-display judder); debug `__game.pacer()`. Checks: `unit:` frame pacer / stamps / shadow cascade / view culling / probe / shaft suites.
