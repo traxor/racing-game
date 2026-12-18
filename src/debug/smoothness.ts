@@ -273,5 +273,60 @@ export function frameClockScenario(): ScenarioResult {
       check("100 Hz with 1-3x frame drops: shortest dt (ms)", shortest * 1000, shortest > 0.5 * period, "> 5", 2),
     );
   }
+  // Locked to every n-th refresh (frame pacer, frame cap, or just slow) with some frames one refresh late, fed the frame
+  // timestamps: the clock sees no single-refresh frame, so its own estimate is the lock's interval and would cut every
+  // late frame to a normal one (n >= 3). With the display's period passed in, each frame keeps its whole refreshes.
+  // The last case passes a period that is 1% short (the pacer's estimate is a median of rounded timestamps): the error is
+  // repaid every frame, it must not pile up into a catch-up step.
+  for (const [hz, n, lateShare, bias] of [
+    [120, 3, 0.1, 1],
+    [120, 4, 0.3, 1],
+    [144, 4, 0.1, 1],
+    [60, 3, 0.3, 1],
+    [120, 4, 0.5, 0.99],
+  ] as const) {
+    const clock = new FrameClock();
+    const r = rng(hz * 10 + n);
+    const period = 1 / hz;
+    let t = 0;
+    let tPrev = 0;
+    let rawSum = 0;
+    let outSum = 0;
+    let worst = 0;
+    let worstLate = 0;
+    let behind = 0;
+    for (let f = 1; f <= 1500; f++) {
+      const late = r() < lateShare;
+      const k = n + (late ? 1 : 0);
+      t += k * period;
+      const tNow = t + (gauss(r) * 0.4) / 1000; // timestamp noise under load
+      const raw = tNow - tPrev;
+      tPrev = tNow;
+      const out = clock.next(raw, period * bias);
+      rawSum += raw;
+      outSum += out;
+      if (f > 120) {
+        worst = Math.max(worst, Math.abs(out - k * period));
+        if (late) worstLate = Math.max(worstLate, k * period - out);
+        behind = Math.max(behind, Math.abs(rawSum - outSum));
+      }
+    }
+    const tag = `${hz} Hz locked 1/${n}, ${lateShare * 100}% late${bias === 1 ? "" : ", period 1% short"}`;
+    checks.push(
+      check(`${tag}: dt off the shown interval, worst (refreshes)`, worst / period, worst < 0.25 * period, "< 0.25", 3),
+    );
+    checks.push(
+      check(
+        `${tag}: a late frame cut short by (refreshes)`,
+        worstLate / period,
+        worstLate < 0.25 * period,
+        "< 0.25",
+        3,
+      ),
+    );
+    checks.push(
+      check(`${tag}: sim behind the screen, worst (refreshes)`, behind / period, behind <= period, "<= 1", 2),
+    );
+  }
   return { name: "smoothness: FrameClock", ok: checks.every((c) => c.ok), checks };
 }

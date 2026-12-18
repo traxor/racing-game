@@ -606,7 +606,9 @@ export class App {
       elapsed = this.frameLimiter.elapsed;
     }
     const workStart = typeof performance !== "undefined" ? performance.now() : 0;
-    const dt = Math.min(this.frameClock.next(elapsed), 0.1);
+    // Snapped to whole refreshes of the display (the pacer's period: it sees every callback, also the skipped ones). The
+    // clock's own estimate is the lock's interval at 1/3 of the refresh rate and under, and cuts every late frame short.
+    const dt = Math.min(this.frameClock.next(elapsed, this.pacer.refreshPeriod), 0.1);
     let drew = false;
     if (netOnFrame) net.update(dt);
     if (this._session) {

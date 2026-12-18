@@ -51,6 +51,18 @@ rate from the light frames of the menu and the loading screen. Debug: `__game.pa
 
 The dynamic resolution governor no longer lowers the resolution when the CPU is the limit (fewer pixels would not help).
 
+**Late frames at a lock (v0.45.1).** `FrameClock` snaps the frame dt to whole multiples of a period it estimates from the frames it is fed. Locked to
+every 3rd or 4th refresh it sees no single-refresh frame, so that period became the lock's interval (25 ms at 40 fps on 120 Hz), and a frame one refresh
+late (33.3 ms) was inside its snap tolerance: fed to the sim and the camera as 25 ms. The camera moved 20-25 % too little on every late frame and the
+missing time came back slowly or in a jump of two "periods" (about 50 ms). Measured in Chrome at 120 Hz with a forced CPU load: 40 of 40 late frames
+cut at the 30 fps lock, and with half the frames late 8 catch-up jumps of 61-67 ms in 12 s. `FrameClock.next(dt, displayPeriod)` now takes the
+display's period from the pacer, which sees every callback, drawn or not, and repays its debt per refresh instead of per frame (the pacer's period
+is about 0.4 % short, a median of timestamps rounded to 0.1 ms; per frame, that error piled up to a 16 ms step at 30 fps). After: no frame altered,
+no jump, the sim at most 2 ms behind the screen.
+Locks at 1/1 and 1/2 were never affected (a late frame there is an exact multiple or outside the tolerance). Left as it was: with Steady frame rate
+off, or on a screen that allows no lock (under 60 Hz), ten seconds of frames slower than the display make the pacer take the frame interval for the
+display's period, and the old snap returns until a faster frame is seen.
+
 ## 4. Results
 
 M4 Pro, 120 Hz screen, Chrome, WebGPU, preset high at 3024x1890 (screen columns: 3024x1720), v0.43 → v0.44. Judder includes the seconds before the pacer
