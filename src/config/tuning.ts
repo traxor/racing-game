@@ -2143,6 +2143,13 @@ export const TUNING = {
       refreshHz: 5, // rows are rebuilt at most this often while the board is open
       overviewPx: 320, // grand maps: the full-map overview canvas (square, px)
     },
+    /** Kill feed (race/killFeed.ts, ui/hud/KillFeed.ts): "KILLER [icon] VICTIM" lines, top right under the lap / position. */
+    killFeed: {
+      maxLines: 5, // the oldest line drops off past this
+      lifeS: 6, // seconds a line stays
+      mineLifeS: 9, // a line with the local player (killer or victim) stays longer
+      fadeS: 0.6, // fade at the end of a line's life
+    },
   },
 
   // Car health / damage (src/vehicle/Damage.ts). Sim time, deterministic.

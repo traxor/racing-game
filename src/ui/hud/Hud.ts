@@ -2292,6 +2292,16 @@ export class Hud {
     } else if (part === "damage") controls = [this.damagePanel];
     else if (part === "minimap") controls = [this.minimap];
     else return null;
+    return this.rectOf(controls);
+  }
+
+  /** The lap / position block (top right) on screen, CSS pixels: the kill feed sits under it. null before the first layout. */
+  topRightRect(): { x: number; y: number; w: number; h: number } | null {
+    const c = this.poseCtl.topRight;
+    return c ? this.rectOf([c]) : null;
+  }
+
+  private rectOf(controls: readonly Control[]): { x: number; y: number; w: number; h: number } | null {
     const canvas = this.adt.getScene()?.getEngine().getRenderingCanvas();
     const size = this.adt.getSize();
     if (!canvas || size.width <= 0 || size.height <= 0) return null;

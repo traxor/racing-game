@@ -149,6 +149,16 @@ import { crossingState, debugRow, deriveWorldSeed, newCrossingState } from "./wo
 import type { WorldEventDebug } from "../types";
 import { pickWarning, warningText } from "./hazardWarnings";
 import { HazardWarning } from "../ui/hud/HazardWarning";
+import { KillFeed } from "../ui/hud/KillFeed";
+import {
+  ENV_KILL_CAUSES,
+  KillFeedModel,
+  killCauseCode,
+  killCauseFromCode,
+  resolveKill,
+  worldHitCause,
+} from "./killFeed";
+import type { EnvKillCause, KillEvent } from "./killFeed";
 import { ViewCulling } from "../effects/viewCulling";
 import { WorldEventFx } from "../effects/WorldEventFx";
 import { RockfallFx } from "../effects/RockfallFx";
@@ -615,6 +625,16 @@ export class RaceSession implements GameContext {
   worldSeed: number;
   private readonly worldOut: WorldOutEvent[] = [];
   private hazardWarning: HazardWarning | null = null;
+  /** Kill feed (race/killFeed.ts): the lines (browser only shows them) and the DOM view, built on the first wreck. */
+  private readonly killModel = new KillFeedModel(TUNING.hud.killFeed);
+  private killFeedView: KillFeed | null = null;
+  /** Every wreck of this race as the authoritative session (or the server's `kill` events) decided it: tests, debug. */
+  readonly kills: KillEvent[] = [];
+  /** Per car: the world event that hit it this tick (cleared by the damage drain): which hazard a world wreck was. */
+  private worldKillCause: (EnvKillCause | null)[] = [];
+  /** Per car: the damage event that took it to a wreck, held until the car counts as wrecked (`wreckingHeld`). */
+  private readonly wreckingEv: (DamageEvent | undefined)[] = [];
+  private readonly wreckingHeld: boolean[] = [];
   private eventFx: WorldEventFx | null = null;
   private rockFx: RockfallFx | null = null;
   private lastBellTick = -1000;
@@ -2415,6 +2435,8 @@ export class RaceSession implements GameContext {
     this.worldOut.length = 0;
   }
   private readonly onWorldHit = (car: Car, ev: WorldOutEvent): void => {
+    const ci = this.cars.indexOf(car);
+    if (ci >= 0 && !car.isProtected) this.worldKillCause[ci] = worldHitCause(this.map, ev.src, ev.index);
     car.applyHit({
       hp: TUNING.world.killHp,
       fromAngleDeg: 0,
@@ -2766,6 +2788,10 @@ export class RaceSession implements GameContext {
         if (e.wrecked) {
           koSource = e.source === i ? -1 : e.source; // the world and a car's own doing credit nobody
           koItem = e.item;
+          // the event can come a tick before the car counts as wrecked (CarHealth.checkWreck): kept until the wreck
+          const w = (this.wreckingEv[i] ??= { ...e });
+          Object.assign(w, e);
+          this.wreckingHeld[i] = true;
         }
         this.ledger.record(i, e);
         this.onDamageEvent?.(i, e);
@@ -2795,11 +2821,62 @@ export class RaceSession implements GameContext {
         if (!this.replica && !this.predictingNow && car.wreckCause === null) {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
+        // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all)
+        if (!this.replica && !this.predictingNow)
+          this.emitKill(
+            resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
+              wreckCause: car.wreckCause,
+              sunkBy: car.sunkBy,
+              worldCause: this.worldKillCause[i] ?? null,
+            }),
+          );
+        this.wreckingHeld[i] = false;
+        this.worldKillCause[i] = null;
+      } else if (!wrecked && this.wreckSeen[i]) {
+        this.wreckingHeld[i] = false; // respawned
+        this.worldKillCause[i] = null;
       }
       this.wreckSeen[i] = wrecked;
     }
   }
   private wreckBlasts: { car: Car; source: number; item: ItemId | undefined }[] = [];
+  /** One wreck for the kill feed: the `kill` net event on the server, a feed line in the browser. */
+  private emitKill(k: KillEvent): void {
+    this.kills.push(k);
+    if (this.headless) {
+      this.netEvents.push({
+        type: "kill",
+        tick: this.tickCount,
+        car: k.victim,
+        by: k.killer,
+        c: killCauseCode(k.cause),
+      });
+      return;
+    }
+    if (this.tut) return; // the tutorial wrecks parked targets on purpose: no feed
+    this.killModel.push(k, this.localRacer());
+  }
+  /** Per frame (browser): ages the feed and draws it under the lap / position block. */
+  private killFeedFrame(dt: number): void {
+    const m = this.killModel;
+    if (m.lines.length === 0 && !this.killFeedView) return;
+    if (!this.paused) m.update(dt);
+    this.killFeedView ??= new KillFeed();
+    if (this.cssColors.length !== this.carColors.length)
+      this.cssColors = this.carColors.map((c) => c.toGammaSpace().toHexString());
+    this.killFeedView.render(
+      m.lines,
+      (l) => m.alpha(l),
+      this.killNames,
+      this.hud?.topRightRect() ?? null,
+      !!this.hud && !this.tut,
+    );
+  }
+  private readonly killNames = {
+    name: (car: number): string =>
+      car < 0 ? "" : car < this.specs.length ? this.specs[car]!.name : driverName(car - this.specs.length),
+    color: (car: number): string => this.cssColors[car] ?? "#eef3fb",
+  };
   private readonly wreckAt = new Vector3();
   private readonly wreckDir = new Vector3();
   /** The wreck blast of a car that just wrecked (TUNING.damage.wreckBlast): a shove and splash HP on the cars around it, credited to the KO's source. */
@@ -6660,6 +6737,15 @@ export class RaceSession implements GameContext {
         }
         continue;
       }
+      if (e.type === "kill") {
+        const cause = killCauseFromCode(e.c);
+        if (cause && this.cars[e.car]) {
+          const k: KillEvent = { victim: e.car, killer: e.by >= 0 && this.cars[e.by] ? e.by : -1, cause };
+          this.kills.push(k);
+          this.killModel.push(k, this.localRacer());
+        }
+        continue;
+      }
       if (e.type === "worldHit" || e.type === "rockfall") continue; // the wreck is in the car state; the fall's presentation comes from the scan
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1, e.car !== null ? (this.cars[e.car]?.velocity ?? null) : null);
@@ -6797,6 +6883,7 @@ export class RaceSession implements GameContext {
       const hs = this.hudState();
       this.hud?.update(hs);
       this.syncTouchHud(hs);
+      this.killFeedFrame(dt);
       this.audio?.tetherTension(this.paused ? 0 : this.tethers.tensionOf(this.cars.indexOf(view)), dt);
       if (this.audio && (this.map.theme?.weather?.rain || this.rainOverride !== null)) {
         const ri = this.rainNow(this.iceTickNow());
@@ -7402,6 +7489,8 @@ export class RaceSession implements GameContext {
     this.iceFx = null;
     this.hazardWarning?.dispose();
     this.hazardWarning = null;
+    this.killFeedView?.dispose();
+    this.killFeedView = null;
     this.eventFx?.dispose();
     this.eventFx = null;
     this.rockFx?.dispose();
@@ -7506,6 +7595,10 @@ export class RaceSession implements GameContext {
     this.raceManager.reset();
     this.ledger.reset();
     this.wreckSeen.fill(false);
+    this.killModel.clear();
+    this.kills.length = 0;
+    this.worldKillCause.fill(null);
+    this.wreckingHeld.fill(false);
     this.clock.reset(opts.countdown && !this.tutorialOpt ? TUNING.race.countdownSeconds : 0);
     this.result = null;
     this.stopSpectating(); // a restarted race watches the own car again
@@ -7564,6 +7657,16 @@ export class RaceSession implements GameContext {
       smokeAt: (x, z, r) => s.smokeAtPoint(x, z, r),
       get tethers() {
         return s.tethers;
+      },
+      killFeed: () => ({ kills: s.kills.map((k) => ({ ...k })), lines: s.killFeedView?.text ?? [] }),
+      killFeedTest: (victim, killer, cause) => {
+        const c = killCauseFromCode(
+          (ITEM_IDS as readonly string[]).includes(cause)
+            ? (ITEM_IDS as readonly string[]).indexOf(cause)
+            : ITEM_IDS.length + (ENV_KILL_CAUSES as readonly string[]).indexOf(cause),
+        );
+        if (!c) throw new Error(`No kill cause ${cause}`);
+        s.killModel.push({ victim, killer, cause: c }, s.localRacer());
       },
       damageNumberTest: (spec) => {
         const target = spec.side === "taken" ? s.ownCar : s.cars[spec.car ?? 1];
