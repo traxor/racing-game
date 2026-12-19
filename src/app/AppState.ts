@@ -160,6 +160,10 @@ export interface UserSettings {
   steadyFrames: boolean;
   /** Minimap style: auto = rotating radar on touch, the full north-up map on desktop. Missing / invalid values fall back (no version bump). */
   minimap: MinimapSetting;
+  /** The race setup's track sort (ui/menu/raceSetupModel.ts). Missing / invalid values fall back to "default" (no version bump). */
+  trackSort: TrackSort;
+  /** The track sort runs descending. Missing / invalid values fall back to false. */
+  trackSortDesc: boolean;
   /** Show the FPS readout in the race HUD (debug mode always shows it). Missing / invalid values fall back to false. */
   showFps: boolean;
   /** Reset (R / pad Y / touch RESET) needs a second press within 3 s. Missing / invalid values fall back to true. */
@@ -185,6 +189,9 @@ export interface UserSettings {
 }
 
 export type MinimapSetting = "auto" | "rotating" | "fixed";
+
+/** How the race setup's track rail orders the maps: the menu order, by difficulty or by lap length. */
+export type TrackSort = "default" | "difficulty" | "length";
 export type DamageNumbersSetting = "all" | "dealt" | "off";
 
 export interface TouchSettings {
@@ -236,6 +243,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   frameCap: 0,
   steadyFrames: true,
   minimap: "auto",
+  trackSort: "default",
+  trackSortDesc: false,
   showFps: false,
   nametags: true,
   avatar: DEFAULT_AVATAR,

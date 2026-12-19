@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
 import { isAvatarId, sanitizeAvatar } from "../race/avatars";
 import { classDefaultLook, lookForClass, migrateCarColor, sameLook, sanitizeCarLook } from "../vehicle/carLook";
 import type { CarLook } from "../vehicle/carLook";
-import type { DamageNumbersSetting, MinimapSetting, TouchSettings, UserSettings } from "./AppState";
+import type { DamageNumbersSetting, MinimapSetting, TouchSettings, TrackSort, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
@@ -104,6 +104,10 @@ export function sanitizeMinimap(v: unknown): MinimapSetting {
   return v === "rotating" || v === "fixed" ? v : "auto";
 }
 
+export function sanitizeTrackSort(v: unknown): TrackSort {
+  return v === "difficulty" || v === "length" ? v : "default";
+}
+
 export function sanitizeDamageNumbers(v: unknown): DamageNumbersSetting {
   return v === "dealt" || v === "off" ? v : "all";
 }
@@ -180,6 +184,8 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
     frameCap: sanitizeFrameCap(data.frameCap),
     steadyFrames: data.steadyFrames !== false,
     minimap: sanitizeMinimap(data.minimap),
+    trackSort: sanitizeTrackSort(data.trackSort),
+    trackSortDesc: data.trackSortDesc === true,
     showFps: data.showFps === true,
     nametags: data.nametags !== false,
     avatar: sanitizeAvatar(data.avatar, rnd),

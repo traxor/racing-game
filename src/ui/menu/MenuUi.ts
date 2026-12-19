@@ -1148,8 +1148,12 @@ export class MenuUi {
     return handle.el;
   }
 
-  private setupBaseActions(): Pick<SetupActions, "drag" | "prefetch" | "customize" | "setAvatar"> {
+  private setupBaseActions(): Pick<SetupActions, "drag" | "prefetch" | "customize" | "setAvatar" | "setSort"> {
     return {
+      setSort: (sort, desc) => {
+        this.app.updateSettings({ trackSort: sort, trackSortDesc: desc });
+        this.rerender();
+      },
       setAvatar: (av) => {
         this.app.setAvatar(av);
         this.rerender();
@@ -1201,6 +1205,8 @@ export class MenuUi {
       hostId: lobby.hostId,
       car: { ...car, isDefault: this.isDefaultCar(car) },
       avatar: this.app.settings.avatar,
+      sort: this.app.settings.trackSort,
+      sortDesc: this.app.settings.trackSortDesc,
       bestTimes: this.bestTimes(maps, lobby.laps),
       muted: feed.syncMuted(lobby.players),
     });
@@ -1322,6 +1328,8 @@ export class MenuUi {
       hostId: 0,
       car: { ...car, isDefault: this.isDefaultCar(car) },
       avatar: this.app.settings.avatar,
+      sort: this.app.settings.trackSort,
+      sortDesc: this.app.settings.trackSortDesc,
       bestTimes: this.bestTimes(maps, this.spLaps),
     });
     const actions: SetupActions = {
