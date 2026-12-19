@@ -6,7 +6,8 @@
 // constant downhill grade (default 0 = flat). Heights are world-vertical, distances along the road from the lip.
 import { TUNING } from "../config/tuning";
 import type { RampSpec, TrackPlacement } from "../maps/types";
-import { CAR_CLASSES, resolveCarSpec, suspensionFullLength } from "../vehicle/CarClass";
+import { resolveCarSpec, suspensionFullLength } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import type { CarSpec } from "../vehicle/CarClass";
 
 /** Gravity magnitude used by every flight here (TUNING.sim.gravity is negative). */
@@ -100,11 +101,15 @@ export function carCentreHeight(spec: CarSpec): number {
   return carRestHeight(spec) + spec.chassisCenterY;
 }
 
-/** Mean chassis centre height over all classes: the air box aims at it. */
+/** The classes the air boxes were placed for. Pinned (v37): new classes must not move every map's air boxes, flight
+ *  zones and the gates shifted out of them. */
+const AIR_BOX_CLASSES: readonly CarClassId[] = ["striker", "bulwark", "wasp", "lance"];
+
+/** Mean chassis centre height over the reference classes: the air box aims at it. */
 export function meanCarCentreHeight(): number {
   let s = 0;
-  for (const id of CAR_CLASSES) s += carCentreHeight(resolveCarSpec(id));
-  return s / CAR_CLASSES.length;
+  for (const id of AIR_BOX_CLASSES) s += carCentreHeight(resolveCarSpec(id));
+  return s / AIR_BOX_CLASSES.length;
 }
 
 // ------------------------------------------------------------------ air boxes

@@ -377,7 +377,7 @@ export async function runJumpScenarios(ctx: Ctx, filter?: string, verbose = fals
   // ---- 8 bots ----------------------------------------------------------------------------------------------
   const botName = "jump: 8 bots, 3 laps, fewer than 2% failed jumps";
   if (want(botName)) {
-    const classes: CarClassId[] = ["striker", "bulwark", "wasp", "lance", "striker", "bulwark", "wasp", "lance"];
+    const classes: CarClassId[] = [...CAR_CLASSES]; // v37: all eight classes, one bot each
     const session = await create(
       classes.map((cls) => ({ cls, control: "ai" as const })),
       3,

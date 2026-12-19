@@ -28,6 +28,10 @@ export interface VehicleState {
   prevThrottle: number;
   /** Exiting: the drift button was released during the exit (a fresh press re-enters). Absent = false. */
   exitReleased?: boolean;
+  /** Torque perk (CarPerk.driftExitPush): seconds in the current slide, the exit armed for the push, and the push time left. Absent = 0 / false. */
+  driftHeldTime?: number;
+  driftPushArmed?: boolean;
+  pushLeft?: number;
   boostTimeLeft: number;
   flippedTime: number;
   drifting: boolean;

@@ -214,11 +214,152 @@ const LANCE: EngineProfile = {
   idleDb: -12,
 };
 
+/** Hauler: big turbo straight six for a pickup. Gruff and low, heavy mechanical noise, a slow-spooling turbo, long pipes. */
+const HAULER: EngineProfile = {
+  id: "hauler",
+  cylinders: 6,
+  fire: even(6, [0]),
+  idleRpm: 700,
+  redlineRpm: 6000,
+  limiterRpm: 6200,
+  pipeLen: [2.0, 2.0],
+  pipeReflect: -0.6,
+  pipeDamp: 2000,
+  bankSpread: 0,
+  body: {
+    peaks: [
+      { f: 70, q: 1.4, db: 8 },
+      { f: 140, q: 1.5, db: 5.5 },
+      { f: 300, q: 1.6, db: 4 },
+      { f: 720, q: 1.8, db: 2.5 },
+      { f: 1500, q: 1.6, db: 1.5 },
+    ],
+    lowpass: 2200,
+    lowpassQ: 0.8,
+  },
+  pulse: { lowHz: 340, highHz: 1100, noise: 0.62, spread: 0.1, cylSpread: 0.06, jitter: 0.0016 },
+  intake: { gain: 0.3, lowHz: 300, highHz: 1100, q: 1.0, am: 0.4 },
+  mech: { tick: 0.03, whine: 0.01, whineRatio: 9.8 },
+  turbo: { whistleLowHz: 1900, whistleHighHz: 5200, whistleGain: 0.035, spoolUp: 0.55, spoolDown: 0.8, blow: 0.6 },
+  crackle: 0.3,
+  limiterSpit: 0.2,
+  idleWobble: 0.008,
+  clunk: { gain: 0.65, pitch: 55 },
+  idleDb: -10,
+};
+
+/** Torque: crossplane V8 with a long-duration cam. Loping idle, side pipes (shorter and brighter than the Bulwark's), lots
+ *  of crackle on lift-off. */
+const TORQUE: EngineProfile = {
+  id: "torque",
+  cylinders: 8,
+  fire: slots([0, 1, 0, 0, 1, 1, 1, 0]),
+  idleRpm: 750,
+  redlineRpm: 6800,
+  limiterRpm: 7000,
+  pipeLen: [1.35, 1.5],
+  pipeReflect: -0.66,
+  pipeDamp: 2900,
+  bankSpread: 0.9,
+  body: {
+    peaks: [
+      { f: 75, q: 1.4, db: 8.5 },
+      { f: 150, q: 1.4, db: 6 },
+      { f: 310, q: 1.6, db: 4 },
+      { f: 760, q: 1.7, db: 3 },
+      { f: 1600, q: 1.6, db: 2 },
+    ],
+    lowpass: 2800,
+    lowpassQ: 0.85,
+  },
+  pulse: { lowHz: 360, highHz: 1250, noise: 0.6, spread: 0.13, cylSpread: 0.09, jitter: 0.0022 },
+  intake: { gain: 0.28, lowHz: 280, highHz: 1100, q: 1.0, am: 0.55 },
+  mech: { tick: 0.015, whine: 0.008, whineRatio: 9.1 },
+  turbo: null,
+  crackle: 0.95,
+  limiterSpit: 0.75,
+  idleWobble: 0.016,
+  clunk: { gain: 0.6, pitch: 62 },
+  idleDb: -10.5,
+};
+
+/** Interceptor: twin-turbo V6. Even fire, a smooth bank-split hum, two whistles' worth of turbo, a firm blow-off. */
+const INTERCEPTOR: EngineProfile = {
+  id: "interceptor",
+  cylinders: 6,
+  fire: even(6, [0, 1]),
+  idleRpm: 800,
+  redlineRpm: 7400,
+  limiterRpm: 7600,
+  pipeLen: [1.4, 1.45],
+  pipeReflect: -0.56,
+  pipeDamp: 3200,
+  bankSpread: 0.6,
+  body: {
+    peaks: [
+      { f: 110, q: 1.3, db: 6 },
+      { f: 230, q: 1.5, db: 4 },
+      { f: 520, q: 1.7, db: 3.5 },
+      { f: 1150, q: 1.8, db: 3.5 },
+      { f: 2400, q: 1.6, db: 2 },
+    ],
+    lowpass: 3800,
+    lowpassQ: 0.8,
+  },
+  pulse: { lowHz: 450, highHz: 1800, noise: 0.5, spread: 0.07, cylSpread: 0.045, jitter: 0.0011 },
+  intake: { gain: 0.3, lowHz: 450, highHz: 1900, q: 1.2, am: 0.4 },
+  mech: { tick: 0.018, whine: 0.013, whineRatio: 11.8 },
+  turbo: { whistleLowHz: 2300, whistleHighHz: 6800, whistleGain: 0.04, spoolUp: 0.3, spoolDown: 0.5, blow: 1.0 },
+  crackle: 0.4,
+  limiterSpit: 0.3,
+  idleWobble: 0.005,
+  clunk: { gain: 0.45, pitch: 80 },
+  idleDb: -12,
+};
+
+/** Courier: turbo five for a van. The odd cylinder count gives a warble, a rattly idle, a coarse, muffled bark. */
+const COURIER: EngineProfile = {
+  id: "courier",
+  cylinders: 5,
+  fire: even(5, [0]),
+  idleRpm: 750,
+  redlineRpm: 6000,
+  limiterRpm: 6200,
+  pipeLen: [1.8, 1.8],
+  pipeReflect: -0.55,
+  pipeDamp: 2400,
+  bankSpread: 0,
+  body: {
+    peaks: [
+      { f: 85, q: 1.4, db: 6.5 },
+      { f: 180, q: 1.5, db: 5 },
+      { f: 400, q: 1.6, db: 4 },
+      { f: 900, q: 1.9, db: 3 },
+      { f: 1900, q: 1.6, db: 1.5 },
+    ],
+    lowpass: 2500,
+    lowpassQ: 0.8,
+  },
+  pulse: { lowHz: 380, highHz: 1300, noise: 0.75, spread: 0.12, cylSpread: 0.08, jitter: 0.002 },
+  intake: { gain: 0.26, lowHz: 350, highHz: 1300, q: 1.0, am: 0.4 },
+  mech: { tick: 0.04, whine: 0.011, whineRatio: 10.2 },
+  turbo: { whistleLowHz: 2000, whistleHighHz: 5600, whistleGain: 0.03, spoolUp: 0.45, spoolDown: 0.7, blow: 0.5 },
+  crackle: 0.2,
+  limiterSpit: 0.15,
+  idleWobble: 0.011,
+  clunk: { gain: 0.6, pitch: 60 },
+  idleDb: -11,
+};
+
 export const ENGINE_PROFILES: Readonly<Record<CarClassId, EngineProfile>> = {
   striker: STRIKER,
   bulwark: BULWARK,
   wasp: WASP,
   lance: LANCE,
+  hauler: HAULER,
+  torque: TORQUE,
+  interceptor: INTERCEPTOR,
+  courier: COURIER,
 };
 
 export function engineProfileFor(id: string): EngineProfile {

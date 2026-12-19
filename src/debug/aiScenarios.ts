@@ -137,6 +137,58 @@ const REFERENCE_LAP: Record<CarClassId, Record<MapId, number>> = {
     "thames-reach": 186,
     "meridian-international": 129.1,
   },
+  hauler: {
+    "test-oval": 28.49,
+    "pinewood-ridge": 71.67,
+    "sunset-canyon": 73.23,
+    "canal-quarter": 64.8,
+    "skyline-loop": 82.5,
+    "frostline-pass": 67.35,
+    stockholm: 80.85,
+    "container-port": 44.48,
+    "iron-gorge": 119.65,
+    "thames-reach": 183.1,
+    "meridian-international": 132.45,
+  },
+  torque: {
+    "test-oval": 28.1,
+    "pinewood-ridge": 70.54,
+    "sunset-canyon": 71.84,
+    "canal-quarter": 64.1,
+    "skyline-loop": 81.2,
+    "frostline-pass": 67.67,
+    stockholm: 80.45,
+    "container-port": 43.56,
+    "iron-gorge": 119.15,
+    "thames-reach": 183.1,
+    "meridian-international": 130.35,
+  },
+  interceptor: {
+    "test-oval": 28.39,
+    "pinewood-ridge": 69.9,
+    "sunset-canyon": 70.41,
+    "canal-quarter": 64.65,
+    "skyline-loop": 82,
+    "frostline-pass": 66.99,
+    stockholm: 81,
+    "container-port": 44.4,
+    "iron-gorge": 117.65,
+    "thames-reach": 182.1,
+    "meridian-international": 129,
+  },
+  courier: {
+    "test-oval": 28.84,
+    "pinewood-ridge": 71.67,
+    "sunset-canyon": 72.89,
+    "canal-quarter": 65.65,
+    "skyline-loop": 83.4,
+    "frostline-pass": 68.55,
+    stockholm: 81.95,
+    "container-port": 45.28,
+    "iron-gorge": 120.4,
+    "thames-reach": 185.66,
+    "meridian-international": 132.5,
+  },
 };
 
 // frostline-pass: the reference is the expert bot's own measured lap (not the limit autopilot's, 82-85 s: the autopilot
@@ -471,11 +523,14 @@ const PACK_DIFFICULTIES: BotDifficulty[] = ["hard", "hard", "medium", "medium", 
 const PACK_SEED = 4242;
 const PACK_LAPS = 3;
 
-export function packSpecs(difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES): RacerSpec[] {
+export function packSpecs(
+  difficulties: readonly BotDifficulty[] = PACK_DIFFICULTIES,
+  classes: readonly CarClassId[] = CAR_CLASSES,
+): RacerSpec[] {
   return difficulties.map((difficulty, i) => ({
-    name: `${CAR_CLASSES[i % CAR_CLASSES.length]}-${difficulty}-${i}`,
+    name: `${classes[i % classes.length]}-${difficulty}-${i}`,
     control: "ai" as const,
-    carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+    carClass: classes[i % classes.length]!,
     ai: { difficulty },
   }));
 }
@@ -828,7 +883,9 @@ export async function runPack(
     for (let i = 0; i < N; i++) {
       const by = session.botOf(i)?.combat.counts.byItem ?? {};
       for (const n of Object.values(by)) botUses += n;
-      botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * TUNING.weapons.hornet.count;
+      // a Courier's swarm is one micro-missile bigger (its perk)
+      const swarmSize = session.racers[i]?.spec.perk.hornetCount ?? TUNING.weapons.hornet.count;
+      botFired += (by.missile ?? 0) + (by.tailgunner ?? 0) + (by.hornet ?? 0) * swarmSize;
     }
     // a swarm whose owner was wrecked mid-salvo stops firing, and one still mid-salvo when the run ends has not fired the
     // rest: those rockets were never launched
@@ -1826,7 +1883,7 @@ export async function runAiScenarios(
     }
   });
   await guard("ai: bots cross Tower Bridge at free speed when it is down and clear it half raised (thames-reach, every class and difficulty)", async (rec) => {
-    for (const cls of ["striker", "bulwark", "wasp", "lance"] as const) {
+    for (const cls of CAR_CLASSES) {
       for (const diff of ["easy", "medium", "hard", "expert"] as const) {
         for (const state of ["down", "half"] as const) {
           const r = await runBridge(ctx, cls, diff, state);
@@ -1842,7 +1899,7 @@ export async function runAiScenarios(
     }
   });
   await guard("ai: launch at GO (every difficulty, 8 bots)", async (rec) => {
-    const CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
+    const CLASSES = CAR_CLASSES;
     for (const map of ["test-oval", "pinewood-ridge"] as const) {
       const ref = {} as Record<(typeof CLASSES)[number], number>;
       for (const c of CLASSES) ref[c] = await runLaunchReference(ctx, map, c);
@@ -1880,8 +1937,9 @@ export async function runAiScenarios(
           LAUNCH_CLEAR_DEV_S,
           3,
         );
-        const refMean = (ref.striker + ref.bulwark + ref.wasp + ref.lance) / 4;
-        const refMax = Math.max(ref.striker, ref.bulwark, ref.wasp, ref.lance);
+        const refVals = CLASSES.map((c) => ref[c]);
+        const refMean = refVals.reduce((a, b) => a + b, 0) / refVals.length;
+        const refMax = Math.max(...refVals);
         rec.range(
           `${tag}: every bot's GO to ${LAUNCH_KMH} km/h, mean minus the scripted mean (s)`,
           kmhSum / n - refMean,

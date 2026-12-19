@@ -9,11 +9,15 @@ import { Scene } from "@babylonjs/core/scene";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { buildCarModel } from "../vehicle/CarModel";
+import { carProfile, weaponPlacement } from "../vehicle/carBody/profiles";
+import { bodySection, makeCtx, surfaceY } from "../vehicle/carBody/body";
 import type { CarModel } from "../vehicle/CarModel";
 import { MESH_KEYS } from "../vehicle/carBody/damageBuild";
 import type { DamageMeshData, DamageMode } from "../vehicle/carBody/damageBuild";
-import { DENSE_EDGE_M, PARTS, RANGE_IDS, isInner, partsOfClass } from "../vehicle/carBody/damageParts";
-import type { Bounds, RangeId } from "../vehicle/carBody/damageParts";
+import { DENSE_EDGE_M, PARTS, RANGE_IDS, hangLevel, isInner, partsOfClass } from "../vehicle/carBody/damageParts";
+import type { Bounds, PartId, RangeId } from "../vehicle/carBody/damageParts";
+import { partsComingOff } from "../effects/partDebrisMath";
+import { packLevels } from "../vehicle/bodyDamage";
 import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -151,7 +155,9 @@ function partChecks(r: UnitRecorder, ctx: UnitContext, mode: DamageMode): void {
       .map((p) => p.id as RangeId)
       .filter((id) => !seen.has(id));
     r.eq(tag(cls, "every table part has vertices"), missing, []);
-    const foreign = PARTS.filter((p) => p.classes && !p.classes.includes(cls) && seen.has(p.id)).map((p) => p.id);
+    const foreign = PARTS.filter((p) => p.classes && !p.classes.includes(carProfile(cls).id) && seen.has(p.id)).map(
+      (p) => p.id,
+    );
     r.eq(tag(cls, "no part the class lacks"), foreign, []);
     const unlisted = RANGE_IDS.filter(
       (id) =>
@@ -270,7 +276,9 @@ function partChecks(r: UnitRecorder, ctx: UnitContext, mode: DamageMode): void {
       }
       r.eq(tag(cls, "no paint edge over its part's limit (hot parts 0.16 m)"), long.slice(0, 5), []);
       const covered = Object.keys(DENSE_EDGE_M).filter(
-        (id) => !seen.has(id as RangeId) && PARTS.some((p) => p.id === id && (!p.classes || p.classes.includes(cls))),
+        (id) =>
+          !seen.has(id as RangeId) &&
+          PARTS.some((p) => p.id === id && (!p.classes || p.classes.includes(carProfile(cls).id))),
       );
       r.eq(tag(cls, "every limited part exists"), covered, []);
     }
@@ -376,8 +384,188 @@ function timeChecks(r: UnitRecorder, ctx: UnitContext): void {
   }
 }
 
+/** The muscle car and the sedan (v37): their own bodies, the boot lid part (the sedan's hangs open first), the extra panel details. */
+function sedanChecks(r: UnitRecorder, ctx: UnitContext): void {
+  r.ok(
+    "torque and interceptor have their own profiles",
+    carProfile("torque").id === "torque" && carProfile("interceptor").id === "interceptor",
+  );
+  const lid = PARTS.find((d) => d.id === "bootLid")!;
+  r.ok(
+    "both have a boot lid",
+    ["torque", "interceptor"].every((k) => partsOfClass(k).some((d) => d.id === "bootLid")),
+  );
+  r.eq(
+    "only the sedan's and the muscle car's boot lids hang open",
+    CAR_CLASSES.filter((k) => hangLevel(lid, k) !== null && partsOfClass(k).includes(lid)),
+    ["torque", "interceptor"],
+  );
+  r.eq(
+    "their lids hang at 4 and go at 6",
+    [hangLevel(lid, "interceptor"), hangLevel(lid, "torque"), lid.gone],
+    [4, 4, 6],
+  );
+  r.eq(
+    "the old classes' lids never hang",
+    ["striker", "bulwark", "lance"].map((k) => hangLevel(lid, k)),
+    [null, null, null],
+  );
+  for (const cls of ["torque", "interceptor"] as const) {
+    const b = build(ctx, cls, "base");
+    const ranges = new Set(b.model.damageGeometry!.meshes.flatMap((d) => d.ranges.map((q) => q.id)));
+    r.ok(
+      `${cls}: the boot lid, hood and both doors have vertices`,
+      ["bootLid", "hood", "doorL", "doorR"].every((k) => ranges.has(k as RangeId)),
+    );
+    b.scene.dispose();
+  }
+  r.ok(
+    "only the muscle car has a hood scoop",
+    CAR_CLASSES.filter((k) => carProfile(k).accents.hoodScoop).join() === "torque",
+  );
+  r.ok(
+    "only the sedan has a rear door",
+    CAR_CLASSES.filter((k) => carProfile(k).accents.doors).join() === "interceptor",
+  );
+}
+
+/** The panel van (v37): twin rear doors that hang on their outer edges, a solid cargo box, weapons on the roof. */
+function vanChecks(r: UnitRecorder, ctx: UnitContext): void {
+  const doors = (cls: CarClassId): string[] =>
+    partsOfClass(cls)
+      .filter((d) => d.id === "rearDoorL" || d.id === "rearDoorR")
+      .map((d) => d.id);
+  r.eq(
+    "the rear doors are the courier's alone",
+    CAR_CLASSES.filter((k) => doors(k).length > 0),
+    ["courier"],
+  );
+  r.eq("the courier has both rear doors", doors("courier"), ["rearDoorL", "rearDoorR"]);
+  for (const id of ["rearDoorL", "rearDoorR"] as const) {
+    const d = PARTS.find((q) => q.id === id)!;
+    r.eq(
+      `${id}: hangs at 4 and goes at 6 on a vertical outer hinge`,
+      [d.hang, d.gone, d.hinge?.edge, d.hinge?.axis.join()],
+      [4, 6, "outer", "0,1,0"],
+    );
+  }
+  r.ok(
+    "the courier has no wing and no boot lid",
+    !partsOfClass("courier").some((d) => d.id === "wing" || d.id === "bootLid"),
+  );
+  const p = carProfile("courier");
+  r.eq("the courier's side glass is the cab's only (one window a side)", p.glass.side.length, 1);
+  const out: PartId[] = [];
+  const n = partsComingOff(
+    "courier",
+    packLevels([0, 0, 0, 0, 5, 0, 0, 0, 0, 0]),
+    packLevels([0, 0, 0, 0, 6, 0, 0, 0, 0, 0]),
+    out,
+  );
+  r.ok(
+    "both rear doors are thrown at rear 6",
+    n >= 2 && out.includes("rearDoorL") && out.includes("rearDoorR"),
+    out.join(),
+  );
+  const b = build(ctx, "courier", "base");
+  const ranges = new Set(b.model.damageGeometry!.meshes.flatMap((d) => d.ranges.map((q) => q.id)));
+  r.ok(
+    "courier: both rear doors, the cab doors, the hood and the cargo bay have vertices",
+    ["rearDoorL", "rearDoorR", "doorL", "doorR", "hood", "bootBay"].every((k) => ranges.has(k as RangeId)),
+  );
+  b.scene.dispose();
+  // the roof and rear weapons stand on the roof
+  const spec = resolveCarSpec("courier");
+  const wp = weaponPlacement(spec);
+  const roofTop = Math.max(...p.cabin.map((row) => row[4]!));
+  r.ok(
+    "courier: the roof weapon stands on the roof",
+    Math.abs(wp.roof.y - roofTop) < 0.06,
+    `${wp.roof.y} vs ${roofTop}`,
+  );
+  r.ok(
+    "courier: the rear weapon stands on the roof, behind the cab",
+    Math.abs(wp.rear.y - roofTop) < 0.06 && wp.rear.z < -1,
+    `${wp.rear.y} ${wp.rear.z}`,
+  );
+}
+
+/** The open bed of the pickup (v37): the section's trough, the floor over the arches, the tailgate part, the weapon on the floor. */
+function bedChecks(r: UnitRecorder, ctx: UnitContext): void {
+  const withBed = CAR_CLASSES.filter((cls) => carProfile(cls).bed);
+  r.eq("only the hauler has a load bed", withBed, ["hauler"]);
+  const spec = resolveCarSpec("hauler");
+  const p = carProfile("hauler");
+  const bed = p.bed!;
+  const c = makeCtx(spec, p);
+  const inBed = (bed.z0 + bed.z1) / 2;
+  const before = bodySection(c, bed.z0 + 0.1);
+  const mid = bodySection(c, inBed);
+  const after = bodySection(c, bed.z1 - 0.1);
+  r.eq("hauler: 8 shell points in the bed", mid.shell.length, 8);
+  r.eq("hauler: 8 shell points ahead of the bed", before.shell.length, 8);
+  r.eq("hauler: 8 shell points in the tailgate", after.shell.length, 8);
+  r.near("hauler: the bed floor centre is at floorY", mid.shell[7]![1], bed.floorY, 1e-9);
+  r.near("hauler: the bed floor centre is on the centre line", mid.shell[7]![0], 0, 1e-9);
+  r.near("hauler: the foot of the inner wall is at floorY", mid.shell[6]![1], bed.floorY, 1e-9);
+  r.near("hauler: the inner wall stands wall m inside the side", mid.shell[5]![0], mid.w - bed.wall, 1e-9);
+  r.ok("hauler: the wall top is above the floor", mid.shell[5]![1] > bed.floorY + 0.2, `${mid.shell[5]![1]}`);
+  r.near("hauler: the wall top keeps the outer edge's height", mid.shell[5]![1], mid.shell[4]![1], 1e-9);
+  r.ok("hauler: ahead of the bed the deck is closed", before.shell[7]![1] > bed.floorY + 0.2, `${before.shell[7]![1]}`);
+  r.ok("hauler: the tailgate slab is closed", after.shell[7]![1] > bed.floorY + 0.2, `${after.shell[7]![1]}`);
+  r.near("hauler: surfaceY on the bed floor", surfaceY(c, inBed, 0.3), bed.floorY, 1e-9);
+  r.ok("hauler: surfaceY on the wall top is above the floor", surfaceY(c, inBed, mid.shell[4]![0]) > bed.floorY + 0.2);
+  r.near("hauler: surfaceY ahead of the bed is the deck", surfaceY(c, bed.z0 + 0.1, 0.3), before.shell[7]![1], 0.05);
+  // the floor clears the rear arch's ceiling, with room for the tyre to move up (arch clearance) and a margin
+  for (const az of c.axles) {
+    const ceiling = c.axleY + c.archR;
+    r.ok(
+      `hauler: the bed floor clears the arch ceiling at z ${az.toFixed(2)} by 4 cm`,
+      bed.floorY >= ceiling + 0.04 - 1e-9,
+      `${bed.floorY} vs ${ceiling}`,
+    );
+  }
+  r.ok(
+    "hauler: the whole bed floor is above the rear tyre's top",
+    bed.floorY > spec.wheelRadius * 2,
+    `${bed.floorY} vs ${spec.wheelRadius * 2}`,
+  );
+  r.ok(
+    "hauler: the bed lies behind the cab and ahead of the tail",
+    bed.z0 < p.cabin[0]![0]! && bed.z1 > p.body[p.body.length - 1]![0]!,
+  );
+  // the tailgate part
+  const gate = (cls: CarClassId): boolean => partsOfClass(cls).some((d) => d.id === "tailgate");
+  r.eq("the tailgate part is the hauler's alone", CAR_CLASSES.filter(gate), ["hauler"]);
+  const b = build(ctx, "hauler", "base");
+  const ranges = new Set(b.model.damageGeometry!.meshes.flatMap((d) => d.ranges.map((q) => q.id)));
+  r.ok("hauler: the tailgate has vertices", ranges.has("tailgate"));
+  r.ok("hauler: no boot lid", !ranges.has("bootLid"));
+  r.ok("hauler: the roll bar is the wing part", ranges.has("wing"));
+  b.scene.dispose();
+  // the rear weapon stands on the bed floor, in the middle of the bed
+  const wp = weaponPlacement(spec);
+  r.near("hauler: the rear weapon stands on the bed floor", wp.rear.y, bed.floorY + 0.02, 1e-9);
+  r.ok(
+    "hauler: the rear weapon is in the middle of the bed",
+    Math.abs(wp.rear.z - inBed * (spec.length / p.nomLength)) < 1e-9 && wp.rear.pitch === 0,
+  );
+  r.ok(
+    "hauler: the roof weapon is on the cab roof",
+    wp.roof.y > 1.6 && wp.roof.z > bed.z0 && wp.roof.z < p.cabin[0]![0]!,
+    `${wp.roof.y} ${wp.roof.z}`,
+  );
+  for (const cls of CAR_CLASSES.filter((k) => k !== "hauler")) {
+    const q = carProfile(cls);
+    r.ok(`${cls}: no bed`, !q.bed && q.aero.rear.kind !== "rollBar");
+  }
+}
+
 export function damagePartsSuites(): UnitSuite[] {
   return [
+    { name: "unit: pickup bed", run: bedChecks },
+    { name: "unit: sedan and muscle car bodies", run: sedanChecks },
+    { name: "unit: panel van body", run: vanChecks },
     { name: "unit: damage parts off", run: offChecks },
     { name: "unit: damage parts base", run: (r, ctx) => partChecks(r, ctx, "base") },
     { name: "unit: damage parts dense", run: (r, ctx) => partChecks(r, ctx, "dense") },

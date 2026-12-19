@@ -5,7 +5,32 @@
 // and keep the game's behaviour consistent with its value.
 // Per-class overrides are loosely typed here (tuning.ts cannot name its own `car` type); vehicle/CarClass.ts resolves
 // them and src/debug/unitChecksCars.ts checks every key against TUNING.car.
-type ClassOverride = { damage?: { maxHealth?: number; armor?: number; partResist?: number } } & Record<string, unknown>;
+import type { ItemId } from "../types";
+
+/**
+ * A class's one perk (docs/PLAN-v37-cars-and-customization.md). Everything optional; read through `car.spec.perk`
+ * (never TUNING directly): item charges by weapons/loadout.ts `itemMetaFor`, the rest where the text says.
+ */
+export interface CarPerk {
+  /** Multiplies an item's pickup charges and charge cap (rounded). */
+  chargeScale?: Partial<Record<ItemId, number>>;
+  /** Adds to an item's pickup charges and charge cap. */
+  extraCharges?: Partial<Record<ItemId, number>>;
+  /** Replaces a shield item's hit points. */
+  shieldHp?: Partial<Record<ItemId, number>>;
+  /** Spawn protection after a wreck respawn, s (default TUNING.respawn.protectS). */
+  protectS?: number;
+  /** Micro-missiles per Hornet salvo (default TUNING.weapons.hornet.count). */
+  hornetCount?: number;
+  /** HP repaired by every wreck the car is credited with (capped at the class max). */
+  takedownHp?: number;
+  /** A powerslide held for `minHoldS` that ends in a clean exit pushes the car: `force` x boostForce for `durationS`. */
+  driftExitPush?: { minHoldS: number; force: number; durationS: number };
+}
+type ClassOverride = {
+  damage?: { maxHealth?: number; armor?: number; partResist?: number };
+  perk?: CarPerk;
+} & Record<string, unknown>;
 
 export const TUNING = {
   sim: {
@@ -320,25 +345,36 @@ export const TUNING = {
   // primitives replace). Empty = the base `car` values. `damage` is per class: maxHealth (default damage.maxHealth),
   // armor (default 1, multiplies all incoming HP loss) and partResist (default 1, multiplies part-damage gains).
   carClasses: {
-    // Final balance (npm run sim -- balance -v, limit autopilot, measured in src/debug/carScenarios.ts):
-    //                              striker  bulwark   wasp   lance
-    //   0-100 km/h (s)                2.62     3.03    2.24    2.79
-    //   flat top speed (km/h)          190      182     180     205
-    //   skidpad lateral (m/s^2)       22.9     21.9    23.1    20.1   (best of a 40..100 km/h sweep, steer held)
-    //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8
-    //   boosted peak (km/h)            250      236     238     266
-    //   off-road top speed (km/h)      110      118     135      95   (v29: wasp 135 was 125, bulwark 118 was 115)
-    //   missile knock-up (m)          1.59     1.03    2.48    1.89   (v22: 16500 N*s / 0.48 up, a rear hit; was 0.76 0.49 1.20 0.90)
-    //   missile roll, side hit (deg)    90       92     180      97   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
-    //   wall 80 km/h HP lost           14       28      29      34   (measured v29; the older 40 / 58 / 59 / 71 predate crash tuning)
-    //   effective HP (hp / armor)     100      127      95      95   (v29: bulwark 114, lance 100 with part damage x1.15; v28: bulwark 118; v22: lance 104)
-    //   missiles to wreck                3        3       3       3   (v22: the Seeker is 45 HP; was 4 for the Bulwark)
-    //   clean lap oval (s)           28.15    29.15   27.90   29.15
-    //   clean lap pinewood (s)       70.65    73.20   71.95   71.15
-    //   clean lap canyon (s)         71.80    74.60   74.20   71.10
-    //   clean lap canal quarter (s)  63.05    65.25   62.60   65.30   (city: spread 4.3%, the agile Wasp's map)
-    //   under fire, model (s), v29: oval 34.8 / 34.2 / 35.1 / 36.3, Pinewood 76.2 / 77.4 / 78.0 / 77.2,
-    //   Canyon 79.2 / 80.3 / 82.2 / 79.1 (striker / bulwark / wasp / lance; spreads 6.0%, 2.3%, 4.0% vs the 6% limit: the oval is the tight one)
+    // Final balance (npm run sim -- balance -v, limit autopilot, measured in src/debug/carScenarios.ts); v37 added the last four:
+    //                              striker  bulwark   wasp   lance  hauler  torque  interc.  courier
+    //   0-100 km/h (s)                2.62     3.03    2.24    2.79    3.04    2.16    2.89    3.06
+    //   flat top speed (km/h)          190      182     180     205     184     192     199     187
+    //   skidpad lateral (m/s^2)       22.9     21.9    23.1    20.1    22.6    20.3    21.3    21.6   (best of a 40..100 km/h sweep, steer held)
+    //   powerslide peak angle (deg)   49.4     42.6    53.8    46.1    47.3    54.1    46.5    40.0   (full lock + drift button from 100 km/h, 2.5 s)
+    //   100-0 km/h braking (m)        19.6     19.3    18.4    18.8    19.2    23.2    22.1    18.9
+    //   boosted peak (km/h)            250      236     238     266     238     248     257     241
+    //   off-road top speed (km/h)      110      118     135      95     128     100     105     112   (v29: wasp 135 was 125, bulwark 118 was 115)
+    //   missile knock-up (m)          1.59     1.03    2.48    1.89    0.91    1.26    1.18    0.97   (v22: 16500 N*s / 0.48 up, a rear hit)
+    //   missile roll, side hit (deg)    91       90     180      97      91      66      65     103   (v22 `missile.roll`; 90 = on its side, 180 = on its roof)
+    //   wall 80 km/h HP lost           14       28      29      34      29      32      30      29   (measured v29; the older 40 / 58 / 59 / 71 predate crash tuning)
+    //   effective HP (hp / armor)     100      127      95      95     122     100     106     136   (courier 125 / 0.92: the biggest pool of the eight; hauler 110 / 0.9)
+    //   missiles to wreck                3        3       3       3       3       3       3       4
+    //   clean lap oval (s)           28.15    29.15   27.90   29.15   28.85   28.50   28.80   29.25
+    //   clean lap pinewood (s)       70.70    73.25   72.05   71.30   72.60   71.50   70.85   72.95
+    //   clean lap canyon (s)         71.75    74.60   74.20   71.10   73.85   72.50   71.05   74.05
+    //   clean lap canal quarter (s)  63.05    65.25   62.60   65.30   64.70   64.10   64.65   65.65   (city: the agile Wasp's map)
+    //   clean lap skyline (s)        80.20    83.10   79.60   82.50   82.35   81.15   81.95   83.45
+    //   clean lap frostline (s)      81.80    84.85   81.70   84.65   83.50   84.00   83.15   85.30
+    //   clean lap stockholm (s)      79.00    81.30   78.00   81.80   80.65   80.35   80.90   81.85
+    //   clean lap container port (s) 54.45    55.70   54.90   55.75   55.25   54.15   55.20   56.25
+    //   clean lap iron gorge (s)    116.85   120.75  118.40  118.95  119.50  119.15  117.65  120.70
+    //   clean lap thames reach (s)  178.95   184.80  177.15  185.90  182.70  182.90  181.90  185.65
+    //   clean lap meridian (s)      129.10   133.60  131.20  129.10  132.30  130.35  129.00  133.00
+    //   clean lap five boroughs (s) 390.70   404.75  399.45  389.35  400.85  390.80  395.85  401.30
+    //   Clean-lap spreads (max / min - 1) stay within 5% on all twelve maps; the canyon is the tight one (bulwark 74.60 and courier 74.05 vs interceptor 71.05).
+    //   v37 roles: hauler = off-road between bulwark and wasp, effective HP above striker, 0-100 about 3.0 s; torque = the fastest 0-100,
+    //   a skidpad among the two lowest, the largest powerslide angle (cap `driftSlipCap` 55); interceptor = second-highest top speed, never the
+    //   worst of a stat; courier = the biggest effective HP, the slowest 0-100 and the slowest clean lap on average (it pays that back in HP), and it rolls further than the bulwark (rollInertiaScale 1.1, mass 1550).
     // Grip retune (cornering scrub + load sensitivity + steer return) made laps ~1.5% slower than the old baseline; Bulwark
     // got mu 1.50/1.60 + 14100 N + corneringDrag 0.25, Wasp maxSpeed 180, Lance mu 1.27/1.37 to keep the spreads.
     // Under fire is an expected-cost model, not a simulated lap (simulated laps after hits are chaotic): clean lap +
@@ -353,11 +389,14 @@ export const TUNING = {
     // speed and grip, so on a limit-autopilot lap it cannot be better than third. It must still stay inside the 5%
     // clean-lap spread and not be last on all three maps.
     // Striker: the all-rounder, today's base `car` values (no overrides).
-    striker: {} as ClassOverride,
+    striker: {
+      perk: { chargeScale: { boost: 1.2 } }, // Boost fuel +20%: 36 a pickup, 54 at most
+    } as ClassOverride,
     // Bulwark: heavy brawler. Biggest health pool (most effective HP), resists part damage, strong brakes, barely
     // moves when hit; the worst cornering of the heavies, slowest launch (3.1 s) and
     // slowest clean lap on average; it pays back in durability (armor 0.9, 120 hp, most effective HP, least HP lost in a crash).
     bulwark: {
+      perk: { shieldHp: { rearguard: 80 } }, // Rear guard 60 -> 80 HP
       width: 2.0,
       height: 1.0,
       length: 4.8,
@@ -422,6 +461,7 @@ export const TUNING = {
     // Wasp: light and agile. Best grip, steering, launch and off-road pace; low top speed and weak boost, soft on
     // crashes (small pool, parts break a bit easier).
     wasp: {
+      perk: { extraCharges: { flares: 1, smoke: 15 } }, // Flares +1 charge; Smoke +1 burst of fuel (burstFuel 15)
       width: 1.78,
       height: 1.0,
       length: 3.9,
@@ -487,6 +527,7 @@ export const TUNING = {
     // Lance: fast and fragile. Highest top speed and boost speed, strong downforce, poor off-road; low health,
     // takes extra missile/crash damage and parts break easily.
     lance: {
+      perk: { protectS: 3 }, // 3 s of spawn protection after a wreck respawn
       width: 1.98,
       height: 0.8,
       length: 4.6,
@@ -546,6 +587,250 @@ export const TUNING = {
         launchRpm: 4800,
       },
       damage: { maxHealth: 100, armor: 1.05, partResist: 1.15 }, // v29: 100 / 1.15 (was 104 / 1.0): too safe in expert hands; 3 Seekers still wreck it (2 x 45 x 1.05 = 94.5 < 100)
+    },
+    // ---- v37 classes (docs/PLAN-v37-cars-and-customization.md). First-pass numbers, tuned by `npm run sim -- balance`.
+    // Hauler: pickup truck, utility brawler. Long soft travel and big wheels: the best off-road of the heavy cars
+    // (between Bulwark and Wasp), a high centre of mass and a loose rear (rear mu close to the front).
+    hauler: {
+      perk: { extraCharges: { oil: 1, spikes: 1, mine: 1, barrier: 1 } }, // +1 charge on deployables
+      width: 2.0,
+      height: 1.0,
+      length: 5.0,
+      wheelBaseHalf: 1.6,
+      trackHalf: 0.88,
+      wheelRadius: 0.4,
+      mass: 1600,
+      frontalArea: 2.4,
+      centerOfMassY: -0.36,
+      springStiffness: 64000,
+      springDamping: 5600,
+      suspensionTravel: 0.28,
+      maxSpeedKmh: 184,
+      engineForce: 15000,
+      brakeForce: 30000,
+      reverseForce: 9300, // x mass / 1200
+      engineBraking: 4800, // x mass / 1200
+      frontMu: 1.58,
+      rearMu: 1.62,
+      corneringDrag: 0.25,
+      downforce: 1.6,
+      maxSteerAngle: 0.5,
+      steerAngleAtTopSpeed: 0.085,
+      steerSpeed: 3.8,
+      yawInertiaScale: 1.05,
+      // powerslide: a loose tail, medium angles, lazy entry
+      driftSlipCounter: 6,
+      driftSlipNeutral: 28,
+      driftSlipFull: 46,
+      driftSlipRate: 0.65,
+      driftYawK: 4.5,
+      driftYawMaxAccel: 10,
+      driftEnterBoost: 1.6,
+      driftSlideFriction: 0.55,
+      driftEngineCut: 0.25,
+      offRoad: { gripFactor: 0.85, maxSpeedKmh: 128, wobble: 0.04 },
+      ice: { gripFactor: 0.45, tractionFactor: 0.48, driftAngleScale: 1.15 },
+      wet: { gripFactor: 0.86, tractionFactor: 0.9, aquaplaneKmh: 120, aquaplaneGrip: 0.36 },
+      boostForce: 20500,
+      boostMaxSpeedKmh: 238,
+      gearbox: {
+        ratios: [3.04, 2.08, 1.51, 1.13, 0.86],
+        finalDrive: 4.76,
+        reverseRatio: 3.4,
+        idleRpm: 700,
+        redlineRpm: 6000,
+        limiterRpm: 6200,
+        upshiftRpm: [4000, 5500] as [number, number],
+        downshiftRpm: 1900,
+        kickdownRpm: 2800,
+        shiftTime: 0.28,
+        downshiftTime: 0.15,
+        minGearTime: 0.5,
+        launchRpm: 2900,
+      },
+      damage: { maxHealth: 110, armor: 0.9, partResist: 0.7 },
+    },
+    // Torque: muscle car, drift specialist. The strongest launch, weak and even grip front to rear, the largest and
+    // easiest powerslide with the least scrub.
+    torque: {
+      perk: { driftExitPush: { minHoldS: 0.6, force: 0.3, durationS: 0.4 } }, // push on a clean drift exit
+      width: 1.95,
+      height: 0.9,
+      length: 4.7,
+      wheelBaseHalf: 1.42,
+      trackHalf: 0.84,
+      wheelRadius: 0.35,
+      mass: 1350,
+      frontalArea: 2.0,
+      centerOfMassY: -0.35,
+      springStiffness: 56000,
+      springDamping: 5000,
+      suspensionTravel: 0.2,
+      maxSpeedKmh: 192,
+      engineForce: 17700,
+      brakeForce: 21000,
+      reverseForce: 7900, // x mass / 1200
+      engineBraking: 3800, // x mass / 1200
+      frontMu: 1.32,
+      rearMu: 1.34,
+      corneringDrag: 0.5, // hard on the gas it still scrubs speed at full lock (handling: H14)
+      downforce: 1.4,
+      maxSteerAngle: 0.52,
+      steerAngleAtTopSpeed: 0.085,
+      steerSpeed: 4.4,
+      yawInertiaScale: 0.95,
+      // powerslide: the biggest angles, quick entry, the least scrub and engine cut
+      driftSlipCounter: 7,
+      driftSlipNeutral: 38,
+      driftSlipFull: 54,
+      driftSlipRate: 1.0,
+      driftYawK: 10,
+      driftYawMaxAccel: 20,
+      driftEnterBoost: 1.7,
+      driftSlideFriction: 0.5,
+      driftEngineCut: 0.2,
+      offRoad: { gripFactor: 0.65, maxSpeedKmh: 100 },
+      ice: { gripFactor: 0.4, tractionFactor: 0.42, driftAngleScale: 1.1 },
+      wet: { gripFactor: 0.84, tractionFactor: 0.84, aquaplaneKmh: 108, aquaplaneSpanKmh: 45, aquaplaneGrip: 0.3 },
+      boostForce: 17000,
+      boostMaxSpeedKmh: 248,
+      gearbox: {
+        ratios: [3.55, 2.43, 1.74, 1.285, 0.97, 0.74],
+        finalDrive: 5.235,
+        reverseRatio: 3.3,
+        idleRpm: 750,
+        redlineRpm: 6800,
+        limiterRpm: 7000,
+        upshiftRpm: [5000, 6300] as [number, number],
+        downshiftRpm: 2100,
+        kickdownRpm: 3100,
+        shiftTime: 0.26,
+        downshiftTime: 0.15,
+        minGearTime: 0.45,
+        launchRpm: 3400,
+      },
+      damage: { maxHealth: 100, armor: 1.0, partResist: 1.0 },
+    },
+    // Interceptor: sedan, the hunter. Stable and quick at speed, average everywhere else.
+    interceptor: {
+      perk: { takedownHp: 25 }, // Takedown: +25 HP per credited wreck
+      width: 1.92,
+      height: 0.92,
+      length: 4.8,
+      wheelBaseHalf: 1.45,
+      trackHalf: 0.83,
+      wheelRadius: 0.35,
+      mass: 1400,
+      frontalArea: 2.1,
+      centerOfMassY: -0.37,
+      springStiffness: 64000,
+      springDamping: 5500,
+      suspensionTravel: 0.19,
+      maxSpeedKmh: 199,
+      engineForce: 13800,
+      brakeForce: 23000,
+      reverseForce: 7600, // x mass / 1200
+      engineBraking: 3500, // x mass / 1200
+      frontMu: 1.42,
+      rearMu: 1.52,
+      downforce: 1.9,
+      maxSteerAngle: 0.5,
+      steerAngleAtTopSpeed: 0.08,
+      steerSpeed: 4.3,
+      yawInertiaScale: 1.0,
+      // powerslide: moderate and stable
+      driftSlipCounter: 5,
+      driftSlipNeutral: 26,
+      driftSlipFull: 45,
+      driftSlipRate: 0.65,
+      driftYawK: 5,
+      driftYawMaxAccel: 11,
+      driftSlideFriction: 0.7,
+      driftEngineCut: 0.3,
+      offRoad: { gripFactor: 0.7, maxSpeedKmh: 105 },
+      ice: { gripFactor: 0.41, tractionFactor: 0.48 },
+      wet: { gripFactor: 0.85, tractionFactor: 0.89, aquaplaneKmh: 110, aquaplaneSpanKmh: 45, aquaplaneGrip: 0.3 },
+      boostForce: 15500,
+      boostMaxSpeedKmh: 258,
+      gearbox: {
+        ratios: [4.46, 3.12, 2.26, 1.69, 1.29, 1.0],
+        finalDrive: 4.043,
+        reverseRatio: 3.5,
+        idleRpm: 800,
+        redlineRpm: 7400,
+        limiterRpm: 7600,
+        upshiftRpm: [5000, 6900] as [number, number],
+        downshiftRpm: 2400,
+        kickdownRpm: 3500,
+        shiftTime: 0.2,
+        downshiftTime: 0.13,
+        minGearTime: 0.4,
+        launchRpm: 3700,
+      },
+      damage: { maxHealth: 104, armor: 0.98, partResist: 0.95 },
+    },
+    // Courier: panel van, the mobile fortress. The biggest HP pool, slow and tall: a higher centre of mass, so it
+    // rolls more easily when thrown.
+    courier: {
+      perk: { chargeScale: { gatling: 1.3 }, hornetCount: 7 }, // Gatling +30% rounds (104 / 156), Hornet 7 micro-missiles
+      width: 2.0,
+      height: 1.0,
+      length: 5.0,
+      wheelBaseHalf: 1.6,
+      trackHalf: 0.86,
+      wheelRadius: 0.36,
+      mass: 1550,
+      frontalArea: 2.6,
+      centerOfMassY: -0.3,
+      rollInertiaScale: 1.1, // tall box: lower roll inertia, so a side hit rolls it further than the Bulwark
+      pitchInertiaScale: 2.2, // long body: an end hit pitches it less
+      springStiffness: 78000,
+      springDamping: 6800,
+      suspensionTravel: 0.22,
+      maxSpeedKmh: 187,
+      engineForce: 14430,
+      brakeForce: 29500,
+      reverseForce: 9900, // x mass / 1200
+      engineBraking: 5100, // x mass / 1200
+      frontMu: 1.51,
+      rearMu: 1.6,
+      corneringDrag: 0.25,
+      downforce: 1.8,
+      maxSteerAngle: 0.47,
+      steerAngleAtTopSpeed: 0.06,
+      steerSpeed: 3.6,
+      yawInertiaScale: 1.1,
+      // powerslide: the smallest angles, lazy entry
+      driftSlipCounter: 5,
+      driftSlipNeutral: 22,
+      driftSlipFull: 40,
+      driftSlipRate: 0.5,
+      driftYawK: 3.2,
+      driftYawMaxAccel: 8,
+      driftEnterBoost: 1.6,
+      driftSlideFriction: 0.65,
+      driftEngineCut: 0.25,
+      offRoad: { gripFactor: 0.75, maxSpeedKmh: 112 },
+      ice: { gripFactor: 0.43, tractionFactor: 0.42, driftAngleScale: 1.25 },
+      wet: { gripFactor: 0.86, tractionFactor: 0.88, aquaplaneKmh: 116, aquaplaneGrip: 0.34 },
+      boostForce: 21000,
+      boostMaxSpeedKmh: 241.5,
+      gearbox: {
+        ratios: [3.04, 2.08, 1.51, 1.13, 0.86],
+        finalDrive: 4.21,
+        reverseRatio: 3.4,
+        idleRpm: 750,
+        redlineRpm: 6000,
+        limiterRpm: 6200,
+        upshiftRpm: [3900, 5400] as [number, number],
+        downshiftRpm: 1900,
+        kickdownRpm: 2700,
+        shiftTime: 0.3,
+        downshiftTime: 0.16,
+        minGearTime: 0.5,
+        launchRpm: 2800,
+      },
+      damage: { maxHealth: 125, armor: 0.92, partResist: 0.8 },
     },
   },
 
@@ -1244,7 +1529,27 @@ export const TUNING = {
   ai: {
     // Skidpad lateral acceleration per class (m/s^2), from the measurement table in `carClasses` below. A `cars:`
     // check will verify these against a fresh measurement (step 2).
-    classGrip: { striker: 22.7, bulwark: 21.8, wasp: 22.9, lance: 19.9 },
+    classGrip: {
+      striker: 22.7,
+      bulwark: 21.8,
+      wasp: 22.9,
+      lance: 19.9,
+      hauler: 22.3,
+      torque: 20.1,
+      interceptor: 21.2,
+      courier: 21.5,
+    }, // v37 classes measured the same way (`cars:` skidpad, v37 WP1)
+    // Measured 0-100 km/h time per class (s), from the `carClasses` table below; the garage shows these, not a formula.
+    classZeroTo100S: {
+      striker: 2.62,
+      bulwark: 3.03,
+      wasp: 2.24,
+      lance: 2.79,
+      hauler: 3.04,
+      torque: 2.16,
+      interceptor: 2.89,
+      courier: 3.06,
+    },
     // Route choice at a fork (src/ai/routes.ts, v31 WP4b): the bot weighs the estimated time of each route.
     route: {
       decideM: 220, // m before a fork at which a bot picks its route
@@ -1787,7 +2092,7 @@ export const TUNING = {
       escapeFwdDoneRad: 0.3, // rad: ... and, with a standing car beside it, points this near the aim
       escapeFwdKmh: 25, // the forward leg's speed once it points near the aim
       escapeTurnKmh: 20, // ... and while it is still turning toward it (the plan's arcs are for a car at a crawl: a faster one runs wider)
-      escapeReverseMaxKmh: 18, // the brake pedal is released above this reverse speed on a planned reverse (the car came that way)
+      escapeReverseMaxKmh: 24, // the brake pedal is released above this reverse speed on a planned reverse (the car came that way)
       escapeReplanTicks: 12, // the plan is made again from where the car is every this many ticks
       escapeBlockedKmh: 2, // a leg that has moved and then stands below this for escapeBlockedS ...
       escapeBlockedS: 0.5, // ... has met something: the leg ends

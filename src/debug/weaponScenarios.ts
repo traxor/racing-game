@@ -8,6 +8,7 @@ import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, ItemId, RacerSpec } from "../types";
 import { CAR_CLASSES } from "../vehicle/CarClass";
+import { itemMetaFor } from "../weapons/loadout";
 import type { DamageEvent } from "../vehicle/Damage";
 import type { Check, ScenarioResult } from "./scenarios";
 
@@ -724,10 +725,12 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       place(0, 0, 0, "fwd", maxKmh / 3.6);
       d.giveItemTo(0, "boost");
       const fuel = (): number => session.racers[0]!.loadout.rear?.charges ?? 0;
-      r.equal("a pickup is 3 s of fuel", fuel(), D.items.boost.charges);
+      // the class perk may change the pickup (Striker +20%): read it from the car, not the base meta
+      const full = itemMetaFor("boost", session.racers[0]!.spec.perk).charges;
+      r.equal("a pickup is the class's fuel (3 s, a Striker 3.6 s)", fuel(), full);
       d.setRacerInput(0, { throttle: 1, useSecondary: true });
       d.advance(1);
-      r.range("holding 1 s leaves about 2 s of fuel (units of 0.1 s)", fuel(), 19, 21);
+      r.range("holding 1 s burns 1 s of fuel (units of 0.1 s)", fuel(), full - 11, full - 9);
       r.ok(
         "the speed passes the class top speed",
         d.snapshot().racers[0]!.speedKmh > maxKmh + 5,
@@ -740,7 +743,7 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
       r.equal("released: the fuel is kept", fuel(), kept);
       r.equal("the item is still mounted", d.snapshot().racers[0]!.loadout.rear?.id, "boost");
       d.setRacerInput(0, { throttle: 1, useSecondary: true });
-      d.advance(2.5);
+      d.advance(full / 10 - 0.5);
       r.equal("burned out: the slot clears", d.snapshot().racers[0]!.loadout.rear, null);
     });
   });

@@ -25,7 +25,7 @@ import { buildFoldModel, recallFoldModel } from "./foldModel";
 import { BODY_LEVEL_MAX, BODY_ZONE_COUNT } from "../bodyDamage";
 import type { CarSpec } from "../CarClass";
 import type { DamageGeometry, DamageMeshData } from "./damageBuild";
-import { PARTS, RANGE_IDS, hingePoint, isInner } from "./damageParts";
+import { PARTS, RANGE_IDS, hangLevel, hingePoint, isInner } from "./damageParts";
 import type { Bounds, PartDef, RangeId } from "./damageParts";
 import { carProfile } from "./profiles";
 
@@ -344,9 +344,12 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     mirrorR: [0, -0.2, -1],
     exhaustL: [0, -1, 0],
     exhaustR: [0, -1, 0],
+    bootLid: [0, 1, 0], // a sedan's lid pops up on its front hinge
+    rearDoorL: [0, 0, -1], // a van's rear doors swing out and back
+    rearDoorR: [0, 0, -1],
   };
   for (const def of PARTS) {
-    if (def.hang === null || !def.hinge) continue;
+    if (hangLevel(def, dims.classId) === null || !def.hinge) continue;
     const b = boundsOf(def.id);
     if (!b) continue;
     let pivot = hingePoint(b, def.hinge, def.side);
@@ -372,8 +375,21 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     }
     poses.push({ def, pivot, axis, sign, roll, width, index: poses.length });
   }
+  // the hang level of every range on this class (null = never hangs)
+  const hangs: (number | null)[] = RANGE_IDS.map((id) => {
+    const d = PARTS.find((q) => q.id === id);
+    return d ? hangLevel(d, dims.classId) : null;
+  });
   const hangAngle = (id: string): number =>
-    id.startsWith("bumper") ? T.hang.bumperPitchRad : id.startsWith("mirror") ? T.hang.mirrorRad : T.hang.exhaustRad;
+    id === "bootLid"
+      ? 0.55
+      : id.startsWith("rearDoor")
+        ? 0.9
+        : id.startsWith("bumper")
+          ? T.hang.bumperPitchRad
+          : id.startsWith("mirror")
+            ? T.hang.mirrorRad
+            : T.hang.exhaustRad;
 
   // ---- lights move as rigid pieces: one translation and one small turn per light, from the field at its centre
   const LIGHTS: RangeId[] = ["headL", "headR", "tailL", "tailR"];
@@ -649,6 +665,7 @@ function buildPrep(geo: DamageGeometry, dims: DeformDims) {
     zones,
     st,
     poses,
+    hangs,
     hangAngle,
     insideTyres,
     LIGHTS,
@@ -687,6 +704,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
     zones,
     st,
     poses,
+    hangs,
     hangAngle,
     insideTyres,
     LIGHTS,
@@ -841,7 +859,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       const l = partLevel(def);
       const idx = RANGE_INDEX.get(def.id)!;
       if (def.gone !== null && l >= def.gone) state[idx] = 2;
-      else if (def.hang !== null && l >= def.hang) state[idx] = 1;
+      else if (hangs[idx] !== null && l >= hangs[idx]!) state[idx] = 1;
       if (state[idx]! > 0)
         for (const inner of def.uncovers) {
           const ii = RANGE_INDEX.get(inner);
@@ -860,7 +878,7 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
       pivotLive[pi + 1] = p[1] + F[1]!;
       pivotLive[pi + 2] = p[2] + F[2]!;
       const l = partLevel(pz.def);
-      const ang = pz.sign * hangAngle(pz.def.id) * (1 + 0.15 * (l - (pz.def.hang ?? l)));
+      const ang = pz.sign * hangAngle(pz.def.id) * (1 + 0.15 * (l - (hangs[idx] ?? l)));
       buildRot(rot, pz.index * 9, pz.axis, ang, pz.roll !== 0 ? Z_AXIS : pz.axis, pz.roll);
       hasRot[idx] = 1;
       rotOf[idx] = pz.index;
@@ -1232,7 +1250,9 @@ export function prepareDeform(geo: DamageGeometry, dims: DeformDims, outputs?: D
                 const py = ppos[v + 1]! - spos[a + 1]!;
                 const pz = ppos[v + 2]! - spos[a + 2]!;
                 const dd = px * nx + py * ny + pz * nz;
-                if (dd < -0.012 || dd > 0.12) continue;
+                // up to 0.2 m in front: the pillars lean in, so the paint vertices that bound a window sit up to ~0.15 m off its plane
+                // (a wider or longer spec than the nominal body: 0.12 left a triangle spanning from such a vertex to a sunk one in front)
+                if (dd < -0.012 || dd > 0.2) continue;
                 const qx = px - dd * nx;
                 const qy = py - dd * ny;
                 const qz = pz - dd * nz;

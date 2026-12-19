@@ -19,6 +19,9 @@ import { newProxyPose, remotePoseAt } from "../net/predictionWorld";
 import type { NetCar, NetSnapshot } from "../net/protocol";
 import { CAR_FLAG_WRECKED, TICK_RATE } from "../net/protocol";
 import { packSpecs } from "./aiScenarios";
+
+/** The near-car launch fixture keeps the original four classes (the v37 classes are not what it measures). */
+const FIXTURE_CLASSES: readonly CarClassId[] = ["striker", "bulwark", "wasp", "lance"];
 import type { Check, ScenarioResult } from "./scenarios";
 
 interface Ctx {
@@ -153,7 +156,7 @@ async function twoCarCase(
  * input is no longer biased low (no reaction-time pause, no ramp): the error of a changed-input window is symmetric.
  */
 async function packLaunch(ctx: Ctx): Promise<Record<string, { dv: number[]; dp: number[]; constDv: number[]; changedDv: number[] }>> {
-  const specs = packSpecs();
+  const specs = packSpecs(undefined, FIXTURE_CLASSES);
   const mk = (ai: boolean): Promise<RaceSession> =>
     RaceSession.create({
       engine: ctx.engine,
@@ -312,7 +315,7 @@ export async function proxyGapScenario(ctx: Ctx): Promise<ScenarioResult> {
       graphics: HEADLESS_GRAPHICS,
       headless: true,
       wasmBinary: ctx.wasmBinary,
-      racers: packSpecs(),
+      racers: packSpecs(undefined, FIXTURE_CLASSES),
       gridSeed: 4242,
       dummies: false,
     });

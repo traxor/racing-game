@@ -9,7 +9,7 @@ import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
 import type { LinearColor } from "../../vehicle/paintSwatches";
 import { h } from "./dom";
 import { TURNTABLE_DRAG_RAD_PER_PX } from "./turntable";
-import { CAR_CLASS_INFO, STAT_KEYS, carClassStats } from "./menuLogic";
+import { CAR_CLASS_INFO, STAT_KEYS, carClassStats, listScrollHints } from "./menuLogic";
 import type { CarStats, StatKey } from "./menuLogic";
 
 export interface GarageOpts {
@@ -38,9 +38,9 @@ function statDetail(k: StatKey, s: CarStats): string {
     case "topSpeed":
       return `${Math.round(r.topSpeedKmh)} km/h`;
     case "acceleration":
-      return `0–100 km/h in ${r.zeroTo100.toFixed(1)} s`;
+      return `0–100 km/h in ${r.zeroTo100.toFixed(2)} s`;
     case "handling":
-      return `grip ${r.gripMu.toFixed(2)} µ`;
+      return `cornering ${(r.lateralMs2 / 9.81).toFixed(2)} g`;
     case "offRoad":
       return `${Math.round(r.offRoadKmh)} km/h on grass`;
     case "durability":
@@ -57,6 +57,51 @@ export function linearToCss(c: LinearColor): string {
       .padStart(2, "0");
   };
   return `#${hex(c[0])}${hex(c[1])}${hex(c[2])}`;
+}
+
+/**
+ * Wraps the car list with its scroll cues: the edge that has more cars fades out and shows a "▲ / ▼ N more" pill that
+ * scrolls a page on click. Updated on scroll and on resize; the observer lets go once the list leaves the page.
+ */
+function scrollingCarList(list: HTMLElement): HTMLElement {
+  const up = h("button", {
+    class: "garage-more garage-more--up",
+    type: "button",
+    tabindex: "-1",
+    "aria-hidden": "true",
+  });
+  const down = h("button", {
+    class: "garage-more garage-more--down",
+    type: "button",
+    tabindex: "-1",
+    "aria-hidden": "true",
+  });
+  const wrap = h("div", { class: "garage-cars-wrap" }, list, up, down);
+  const page = (dir: number): void => list.scrollBy({ top: dir * list.clientHeight * 0.8, behavior: "smooth" });
+  up.addEventListener("click", () => page(-1));
+  down.addEventListener("click", () => page(1));
+  const update = (): void => {
+    const listTop = list.getBoundingClientRect().top - list.scrollTop;
+    const cards = [...list.children].map((c) => {
+      const r = c.getBoundingClientRect();
+      return { top: r.top - listTop, bottom: r.bottom - listTop };
+    });
+    const { above, below } = listScrollHints(list.scrollTop, list.clientHeight, cards);
+    wrap.classList.toggle("garage-cars-wrap--above", above > 0);
+    wrap.classList.toggle("garage-cars-wrap--below", below > 0);
+    up.textContent = `▲ ${above} more`;
+    down.textContent = `▼ ${below} more`;
+  };
+  list.addEventListener("scroll", update, { passive: true });
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => {
+      if (!list.isConnected) ro.disconnect();
+      else update();
+    });
+    ro.observe(list);
+  }
+  requestAnimationFrame(update);
+  return wrap;
 }
 
 /** The class list and the paint swatches (the garage's left panel content). */
@@ -98,7 +143,7 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
   });
   return [
     h("div", { class: "section-label" }, "Car"),
-    h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items),
+    scrollingCarList(h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items)),
     h("div", { class: "section-label garage-paint-label" }, "Paint"),
     h("div", { class: "garage-swatches", role: "radiogroup", "aria-label": "Paint colour" }, ...swatches),
   ];
@@ -127,7 +172,12 @@ export function garageStatRows(classId: CarClassId): HTMLElement {
       h("span", { class: "garage-stat-raw" }, statDetail(k, stats)),
     ),
   );
-  return h("ul", { class: "garage-stats" }, ...rows);
+  return h(
+    "ul",
+    { class: "garage-stats" },
+    ...rows,
+    h("li", { class: "garage-perk" }, h("span", { class: "garage-perk-tag" }, "Perk"), CAR_CLASS_INFO[classId].perk),
+  );
 }
 
 /** The class's name, tagline and stat bars (the garage's right panel content); the numbers come from carClassStats. */

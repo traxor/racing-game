@@ -10,6 +10,10 @@ const WIDE_K = 0.6;
 const NARROW_K = 0.3;
 /** Slack when comparing a triangle's centre with a column (the centre of a triangle between two columns is far from both). */
 const COLUMN_SLACK = 0.01;
+/** The bed's end wall is a loft step of `BED_STEP` (body.ts): the tailgate starts a hair before the bed ends, so its triangles are inside. */
+const TAILGATE_SLACK = 0.0005;
+/** The tailgate ends this far inside the tail lights. */
+const TAILGATE_LIGHT_GAP = 0.02;
 
 /** A hood-like outline over the shell's top: wide over the bay, narrow between the headlights / tail lights. */
 export interface Outline {
@@ -32,6 +36,13 @@ export interface PanelLines {
   bootLid: Outline | null;
   /** door: rear and front edge; it spans the flank between the shell's columns S1 and S3 */
   door: { z0: number; z1: number };
+  /**
+   * an open bed's tailgate: the shell behind z (the bed's end wall and what lies behind it), above the tail bumper's line and
+   * between the tail lights (|x| <= x), so the lights stay on the body when it is gone
+   */
+  tailgate: { z: number; x: number } | null;
+  /** a van's twin rear doors: the shell behind z, above the tail bumper's line, |x| <= x, split at x = 0 */
+  rearDoors: { z: number; x: number } | null;
 }
 
 export function panelLines(c: BodyCtx): PanelLines {
@@ -51,6 +62,8 @@ export function panelLines(c: BodyCtx): PanelLines {
       ? { zWideEnd: p.cabin[p.cabin.length - 1]![0]!, zNotch: tailZ + 0.12, zNarrowEnd: tailZ - 0.01 }
       : null,
     door: pn.door,
+    rearDoors: pn.rearDoors ? { z: pn.rearDoors.z, x: p.taillight.xInner - TAILGATE_LIGHT_GAP } : null,
+    tailgate: p.bed ? { z: p.bed.z1 - TAILGATE_SLACK, x: p.taillight.xInner - TAILGATE_LIGHT_GAP } : null,
   };
 }
 
@@ -95,6 +108,9 @@ export function shellPart(c: BodyCtx, pl: PanelLines, x: number, y: number, z: n
   if (z <= pl.bumperR.z && y <= pl.bumperR.y) return "bumperR";
   const sec = bodySection(c, z);
   const ax = Math.abs(x);
+  if (pl.rearDoors && z <= pl.rearDoors.z && ax <= pl.rearDoors.x && y > pl.bumperR.y)
+    return x < 0 ? "rearDoorL" : "rearDoorR";
+  if (pl.tailgate && z <= pl.tailgate.z && ax <= pl.tailgate.x) return "tailgate";
   const d = pl.door;
   if (z >= d.z0 && z <= d.z1 && ax > 0.8 * sec.w && y > sec.shell[1]![1] && y < sec.shell[3]![1])
     return x < 0 ? "doorL" : "doorR";

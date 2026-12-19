@@ -91,11 +91,11 @@ export function launchSpec(kind: ShotKind, grappleMode: "harpoon" | "anchor" | "
 }
 
 /** The ticks after the press at which the server launches the projectiles of one press of `item` (the Hornet ripples out). */
-export function launchDelays(kind: ShotKind): number[] {
+export function launchDelays(kind: ShotKind, hornetCount?: number): number[] {
   if (kind !== "hornet") return [0];
   const H = TUNING.weapons.hornet;
   const out: number[] = [];
-  for (let i = 0; i < H.count; i++) out.push(Math.ceil(i * H.intervalS * TICK_RATE - 1e-9));
+  for (let i = 0; i < (hornetCount ?? H.count); i++) out.push(Math.ceil(i * H.intervalS * TICK_RATE - 1e-9));
   return out;
 }
 

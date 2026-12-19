@@ -1206,6 +1206,7 @@ export class RaceSession implements GameContext {
         carClass: spec.carClass,
         // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
         ...(assist ? { assist } : {}),
+        ...(this.tutorialOpt ? { noPerk: true } : {}), // the tutorial teaches the base item numbers
         damage: this.carDamageMode(),
       });
       if (spec.noPickups) car.noPickups = true;
@@ -2822,14 +2823,15 @@ export class RaceSession implements GameContext {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
         // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all)
-        if (!this.replica && !this.predictingNow)
-          this.emitKill(
-            resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
-              wreckCause: car.wreckCause,
-              sunkBy: car.sunkBy,
-              worldCause: this.worldKillCause[i] ?? null,
-            }),
-          );
+        if (!this.replica && !this.predictingNow) {
+          const kill = resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
+            wreckCause: car.wreckCause,
+            sunkBy: car.sunkBy,
+            worldCause: this.worldKillCause[i] ?? null,
+          });
+          this.emitKill(kill);
+          this.applyTakedown(kill);
+        }
         this.wreckingHeld[i] = false;
         this.worldKillCause[i] = null;
       } else if (!wrecked && this.wreckSeen[i]) {
@@ -2838,6 +2840,17 @@ export class RaceSession implements GameContext {
       }
       this.wreckSeen[i] = wrecked;
     }
+  }
+  /**
+   * Takedown (CarPerk.takedownHp): the car credited with a wreck repairs that many HP (the kill feed's credit rule, once per
+   * wreck, where the sim is authoritative: the health replicates). A wrecked killer gets nothing.
+   */
+  private applyTakedown(k: KillEvent): void {
+    const killer = k.killer >= 0 ? this.cars[k.killer] : undefined;
+    const hp = killer?.spec.perk.takedownHp ?? 0;
+    if (!killer || hp <= 0 || killer === this.cars[k.victim] || killer.wrecked) return;
+    killer.healBy(hp);
+    if (killer === this.ownCar) this.hud?.takedownFlash(hp);
   }
   private wreckBlasts: { car: Car; source: number; item: ItemId | undefined }[] = [];
   /** One wreck for the kill feed: the `kill` net event on the server, a feed line in the browser. */
@@ -4350,7 +4363,8 @@ export class RaceSession implements GameContext {
     const armLeft = resetCancel ? 0 : rc.armedLeft(performance.now() / 1000);
     h.resetArmLeft = armLeft;
     h.protectLeft = view.protectLeft;
-    h.protectTotal = TUNING.respawn.protectS;
+    h.protectTotal = view.spec.perk.protectS ?? TUNING.respawn.protectS;
+    h.perk = view.spec.perk;
     sharedTouchControls()?.setResetArmed(armLeft > 0 ? armLeft / TUNING.input.resetConfirmS : null);
     h.waterDepth = view.waterDepth;
     h.loadout = view.loadout;
@@ -4534,7 +4548,7 @@ export class RaceSession implements GameContext {
     if (car.role === "racer") this.respawnOnRoad(car);
     else car.teleport(car.spot, 0);
     car.restore();
-    if (car.role === "racer") car.startProtect(TUNING.respawn.protectS);
+    if (car.role === "racer") car.startProtect(car.spec.perk.protectS ?? TUNING.respawn.protectS);
     this.hazards.clearOily(this.cars.indexOf(car));
     if (this.tut && car === this.racers[0]) this.tut.onPlayerRespawn();
   }
@@ -5379,7 +5393,7 @@ export class RaceSession implements GameContext {
       case "darts": {
         const kind: ShotKind = item === "darts" ? "dart" : item;
         const back = item === "tailgunner" ? true : aim === "back";
-        const delays = launchDelays(kind);
+        const delays = launchDelays(kind, car.spec.perk.hornetCount);
         const t0 = this.pred ? this.pred.nextKey - 1 + this.predictAlpha() : key;
         delays.forEach((d, i) => {
           const shot = this.shots.add(kind, key + d, back ? "back" : "front", i, delays.length);
@@ -5717,7 +5731,7 @@ export class RaceSession implements GameContext {
       if (inside.has(i)) continue;
       inside.add(i);
       if (!canTake || !b.active || key < this.predPickLockKey) continue;
-      if (!ITEM_IDS.some((id) => pickupFactor(car.loadout, id) > 0)) continue; // every item capped: the server lets the car drive through
+      if (!ITEM_IDS.some((id) => pickupFactor(car.loadout, id, car.spec.perk) > 0)) continue; // every item capped: the server lets the car drive through
       this.predPickLockKey = key + Math.ceil(TUNING.pickup.rowLockout * TICK_RATE);
       b.predictHide();
       this.rolls.push({ box: i, key, atMs: performance.now() });
@@ -6743,6 +6757,10 @@ export class RaceSession implements GameContext {
           const k: KillEvent = { victim: e.car, killer: e.by >= 0 && this.cars[e.by] ? e.by : -1, cause };
           this.kills.push(k);
           this.killModel.push(k, this.localRacer());
+          // Takedown: the server healed the car (the health replicates); only the HUD line is the client's
+          const tk = this.cars[k.killer];
+          if (tk && tk === this.ownCar && !tk.wrecked && (tk.spec.perk.takedownHp ?? 0) > 0)
+            this.hud?.takedownFlash(tk.spec.perk.takedownHp!);
         }
         continue;
       }
@@ -7057,7 +7075,7 @@ export class RaceSession implements GameContext {
       car.loadout = emptyLoadout();
       return;
     }
-    car.loadout[itemMeta(item).slot] = mountItem(item);
+    car.loadout[itemMeta(item).slot] = mountItem(item, car.spec.perk);
     this.particles?.pickupBurst(car.position.clone());
   }
 

@@ -211,7 +211,7 @@ export function rollItem(ctx: GameContext, car: Car): ItemId | null {
   const defs = Object.values(ITEMS);
   const penalty = TUNING.weapons.repeatPenalty;
   const weights = defs.map((d) => {
-    const f = pickupFactor(car.loadout, d.id);
+    const f = pickupFactor(car.loadout, d.id, car.spec.perk);
     if (f <= 0) return 0;
     if (d.id === "skyhammer" && (ctx.skyhammerLockS ?? 0) > 0) return 0; // supply cooldown after a launch (anyone's)
     const recent = car.recentRolls.indexOf(d.id);
@@ -234,12 +234,12 @@ export function rollItem(ctx: GameContext, car: Car): ItemId | null {
  * false = rejected (the same item at its cap).
  */
 export function pickUpItem(car: Car, id: ItemId): boolean {
-  const mode = pickupMode(car.loadout, id);
+  const mode = pickupMode(car.loadout, id, car.spec.perk);
   if (mode === "none") return false;
-  if (mode === "add") addItem(car.loadout, id);
+  if (mode === "add") addItem(car.loadout, id, car.spec.perk);
   else {
     const slot = itemMeta(id).slot;
-    const old = replaceItem(car.loadout, id);
+    const old = replaceItem(car.loadout, id, car.spec.perk);
     if (old !== null) {
       if (old.id === "gatling") resetGun(car.gun);
       if (slot !== "roof" && isShield(old)) car.expireShield(slot);

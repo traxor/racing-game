@@ -507,11 +507,11 @@ export class Combat {
     this.fire(car, track, mem, traffic, held);
     // a box is still wanted with a full loadout (it swaps an item), but worth less of a detour; ramps for an air box only while a mount can be filled
     const share = emptySlotShare(car.loadout);
-    const boxValue = canAcceptAny(car.loadout)
+    const boxValue = canAcceptAny(car.loadout, car.spec.perk)
       ? TUNING.ai.combat.fullLoadoutBoxValue +
-        (1 - TUNING.ai.combat.fullLoadoutBoxValue) * Math.max(share, canFillAny(car.loadout) ? 0.5 : 0)
+        (1 - TUNING.ai.combat.fullLoadoutBoxValue) * Math.max(share, canFillAny(car.loadout, car.spec.perk) ? 0.5 : 0)
       : 0;
-    this.offsets(car, track, mem, traffic, canFillAny(car.loadout), boxValue, aLatBase, dt);
+    this.offsets(car, track, mem, traffic, canFillAny(car.loadout, car.spec.perk), boxValue, aLatBase, dt);
     if (this.weave !== 0 && this.press === 0 && (this.intent as CombatIntent) !== "aim") this.intent = "dodge";
   }
 

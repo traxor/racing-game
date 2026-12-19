@@ -282,12 +282,12 @@ export interface CarStats {
   raw: {
     /** km/h: spec.maxSpeedKmh */
     topSpeedKmh: number;
-    /** s: 28 / (engineForce / mass), the 0-100 km/h time documented in tuning.ts */
+    /** s: the measured 0-100 km/h time (`TUNING.ai.classZeroTo100S`); 28 / (engineForce / mass) for a spec of no class */
     zeroTo100: number;
     /** km/h off the asphalt: offRoad.maxSpeedKmh */
     offRoadKmh: number;
-    /** mean of front and rear tyre mu */
-    gripMu: number;
+    /** m/s^2: the measured skidpad lateral acceleration (`TUNING.ai.classGrip`); the tyre mu mean for a spec of no class */
+    lateralMs2: number;
     /** km/h on grass/dirt: offRoad.maxSpeedKmh x offRoad.gripFactor */
     offRoadScore: number;
     /** hp: damage.maxHealth / damage.armor */
@@ -299,20 +299,23 @@ export interface CarStats {
   rating: Record<StatKey, number>;
 }
 
-/** Reference steering response (rad at top speed) of the base car; handling = grip x sqrt(response / reference). */
-const STEER_REF = 0.09;
+/** Standard gravity: the cornering figure is shown in g. */
+const G = 9.81;
 /** The worst class of a stat still gets a visible bar. */
 const RATING_FLOOR = 0.2;
 
 /** The value each bar ranks (higher = better) and its raw numbers. */
 function rawStats(spec: CarSpec): { raw: CarStats["raw"]; score: Record<StatKey, number> } {
   const effectiveHp = spec.damage.maxHealth / spec.damage.armor;
-  const gripMu = (spec.frontMu + spec.rearMu) / 2;
+  const measuredLat = (TUNING.ai.classGrip as Partial<Record<string, number>>)[spec.classId];
+  const lateralMs2 = measuredLat ?? ((spec.frontMu + spec.rearMu) / 2) * G;
+  const measuredZero = (TUNING.ai.classZeroTo100S as Partial<Record<string, number>>)[spec.classId];
+  const zeroTo100 = measuredZero ?? 28 / (spec.engineForce / spec.mass);
   const raw: CarStats["raw"] = {
     topSpeedKmh: spec.maxSpeedKmh,
-    zeroTo100: 28 / (spec.engineForce / spec.mass),
+    zeroTo100,
     offRoadKmh: spec.offRoad.maxSpeedKmh,
-    gripMu,
+    lateralMs2,
     offRoadScore: spec.offRoad.maxSpeedKmh * spec.offRoad.gripFactor,
     effectiveHp,
     missilesToWreck: Math.ceil(effectiveHp / TUNING.damage.missileDamage),
@@ -321,8 +324,8 @@ function rawStats(spec: CarSpec): { raw: CarStats["raw"]; score: Record<StatKey,
     raw,
     score: {
       topSpeed: spec.maxSpeedKmh,
-      acceleration: spec.engineForce / spec.mass,
-      handling: gripMu * Math.sqrt(spec.steerAngleAtTopSpeed / STEER_REF),
+      acceleration: 1 / zeroTo100,
+      handling: lateralMs2,
       offRoad: raw.offRoadScore,
       durability: effectiveHp,
     },
@@ -345,11 +348,15 @@ export function carStats(spec: CarSpec): CarStats {
 export const carClassStats = (id: CarClassId): CarStats => carStats(resolveCarSpec(id));
 
 /** Display data of the garage list. */
-export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string }> = {
-  striker: { name: "Striker", tagline: "All-rounder" },
-  bulwark: { name: "Bulwark", tagline: "Heavy brawler" },
-  wasp: { name: "Wasp", tagline: "Light & agile" },
-  lance: { name: "Lance", tagline: "Fast & fragile" },
+export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string; perk: string }> = {
+  striker: { name: "Striker", tagline: "All-rounder", perk: "+20% Boost fuel" },
+  bulwark: { name: "Bulwark", tagline: "Heavy brawler", perk: "Rear guard shield 80 HP" },
+  wasp: { name: "Wasp", tagline: "Light & agile", perk: "+1 Flares, +1 Smoke burst" },
+  lance: { name: "Lance", tagline: "Fast & fragile", perk: "3 s spawn protection" },
+  hauler: { name: "Hauler", tagline: "Pickup brawler", perk: "+1 charge on Oil, Spikes, Mine, Barrier" },
+  torque: { name: "Torque", tagline: "Muscle & drift", perk: "Speed push on a clean drift exit" },
+  interceptor: { name: "Interceptor", tagline: "The hunter", perk: "Takedown: +25 HP per wreck" },
+  courier: { name: "Courier", tagline: "Armoured van", perk: "+30% Gatling rounds, 7 Hornets" },
 };
 
 // ---------------------------------------------------------------- tutorial completion screen
@@ -397,4 +404,21 @@ export function newItemNames(seenVersion: number, currentVersion = TUTORIAL_VERS
 /** The tutorial version the Settings "New items" button replays from: the seen one, or (up to date) all of them. */
 export function newItemsSince(seenVersion: number, currentVersion = TUTORIAL_VERSION): number {
   return seenVersion < currentVersion ? seenVersion : 1;
+}
+
+/** What the scroll hints of a list show: cards wholly or partly out of view above / below (pure; `unit:` garage). */
+export function listScrollHints(
+  scrollTop: number,
+  viewHeight: number,
+  cards: readonly { top: number; bottom: number }[],
+): { above: number; below: number } {
+  const SLACK = 4; // px: a card cut by less than this counts as shown
+  const viewBottom = scrollTop + viewHeight;
+  let above = 0;
+  let below = 0;
+  for (const c of cards) {
+    if (c.top < scrollTop - SLACK) above++;
+    else if (c.bottom > viewBottom + SLACK) below++;
+  }
+  return { above, below };
 }

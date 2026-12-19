@@ -385,6 +385,7 @@ export async function tuneZone(
       [3, 1],
     ];
     const cache = new Map<string, number>();
+    const notes = new Map<string, string>(); // why each invalid candidate was invalid (the failure message names the least invalid one's)
     let evals = 0;
     const cost = (p: DriftParams): number => {
       const k = key(p);
@@ -398,6 +399,7 @@ export async function tuneZone(
         const rr = runSegment(exp, zi, zonesWith(exp, p), seed, sc, b);
         if (!rr.valid) {
           worst = 1000 + rr.severity;
+          notes.set(k, rr.note);
           sum = worst * searchRuns.length;
           break;
         }
@@ -474,7 +476,7 @@ export async function tuneZone(
     );
     outcome.evals = evals;
     if (finals.length === 0 || finals[0]!.c >= 1000) {
-      outcome.why = `no valid parameter set in ${evals} tries (least invalid: ${finals[0] ? finals[0].c.toFixed(2) : "-"})`;
+      outcome.why = `no valid parameter set in ${evals} tries (least invalid: ${finals[0] ? finals[0].c.toFixed(2) : "-"}${finals[0] ? `: ${notes.get(key(finals[0].p)) ?? ""}` : ""})`;
       outcome.seconds = (Date.now() - t00) / 1000;
       return outcome;
     }

@@ -99,6 +99,14 @@ function comingOff(r: UnitRecorder): void {
   r.ok("a hanging bumper goes at 5", out.includes("bumperF"), out.join(","));
   partsComingOff("wasp", bits({ rear: 5 }), bits({ rear: 6 }), out);
   r.ok("a class without a boot lid throws none", !out.includes("bootLid") && out.includes("wing"), out.join(","));
+  partsComingOff("hauler", bits({ rear: 5 }), bits({ rear: 6 }), out);
+  r.ok(
+    "a pickup throws its tailgate and roll bar, no boot lid",
+    out.includes("tailgate") && out.includes("wing") && !out.includes("bootLid"),
+    out.join(","),
+  );
+  partsComingOff("striker", bits({ rear: 5 }), bits({ rear: 6 }), out);
+  r.ok("other classes have no tailgate", !out.includes("tailgate"), out.join(","));
   r.ok(
     "glass parts are shards, not meshes",
     isGlassPart("windscreen") && isGlassPart("glassL") && !isGlassPart("hood"),

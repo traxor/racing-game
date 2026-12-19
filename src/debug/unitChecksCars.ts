@@ -35,7 +35,7 @@ function carClasses(r: UnitRecorder): void {
     r.ok(`not a class id: ${JSON.stringify(bad) ?? "undefined"}`, !isCarClassId(bad));
 
   for (const id of CAR_CLASSES) {
-    const { damage, ...over } = TUNING.carClasses[id];
+    const { damage, perk: _perk, ...over } = TUNING.carClasses[id];
     r.eq(`${id}: every override key exists in TUNING.car with the same kind`, overrideProblems(TUNING.car, over), []);
     const dmgKeys = Object.keys(damage ?? {}).filter((k) => !["maxHealth", "armor", "partResist"].includes(k));
     r.eq(`${id}: damage override keys known`, dmgKeys, []);

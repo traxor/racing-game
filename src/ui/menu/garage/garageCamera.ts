@@ -38,13 +38,21 @@ const CAM = {
   swayY: 0.06,
 } as const;
 
+/** Turning-circle radius (m) the framing is tuned for: half the diagonal of the Striker (4.4 x 1.9 m). */
+export const REF_CAR_RADIUS = 2.4;
+
+/** Radius of the circle a car of this size sweeps on the turntable, m (half the footprint diagonal). */
+export const carTurnRadius = (lengthM: number, widthM: number): number => Math.hypot(lengthM, widthM) / 2;
+
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
-export function garageCamera(frame: CarFrame | null, aspect: number, t: number, floorY: number): CameraShot {
+export function garageCamera(frame: CarFrame | null, aspect: number, t: number, floorY: number, carRadius = REF_CAR_RADIUS): CameraShot {
   const a = Math.max(0.5, aspect);
   const narrow = CAM.refAspect / a;
+  // a bigger car sweeps a bigger circle: back off in proportion (smaller cars keep the reference framing)
+  const size = Math.max(1, carRadius / REF_CAR_RADIUS);
   const want = frame
-    ? clamp((narrow * CAM.stageShare) / Math.max(0.05, frame.width), 1, CAM.maxStagePullBack)
+    ? clamp((narrow * CAM.stageShare * size) / Math.max(0.05, frame.width), 1, CAM.maxStagePullBack * size)
     : clamp(narrow, 1, CAM.maxPullBack);
   // as far back as the room allows; what is missing comes from a wider view
   const k = Math.min(want, CAMERA_BOX.maxZ / CAM.z, CAMERA_BOX.maxX / CAM.x);

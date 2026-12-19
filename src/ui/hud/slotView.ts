@@ -2,7 +2,8 @@
 // both read it, so they always agree on the icon, name, charges, bar and dim state.
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { ItemId } from "../../types";
-import { isShield, itemMeta } from "../../weapons/loadout";
+import type { CarPerk } from "../../config/tuning";
+import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { MountedItem } from "../../weapons/loadout";
 import type { GrappleMode } from "../../weapons/grappleMath";
 import { promptFor } from "./itemPrompt";
@@ -82,8 +83,8 @@ export function chargesText(m: MountedItem | null): string {
 }
 
 /** A mounted shield's hit points as a fraction of full, or null (nothing / not a shield). */
-export function shieldFrac(m: MountedItem | null): number | null {
-  return m !== null && isShield(m) ? m.hp / itemMeta(m.id).shield!.hp : null;
+export function shieldFrac(m: MountedItem | null, perk?: CarPerk | null): number | null {
+  return m !== null && isShield(m) ? m.hp / itemMetaFor(m.id, perk).shield!.hp : null;
 }
 
 /** Gatling heat bar colour: blinking red while locked, orange when hot (`pct` is 0..100). */
@@ -110,6 +111,8 @@ export interface SlotViewCtx {
   gunLocked: boolean;
   /** Blink phase of the locked gatling's heat bar (only matters while locked). */
   flashOn: boolean;
+  /** The viewed car's perk: a shield's full hit points and the Boost's fuel cap follow it. */
+  perk?: CarPerk | null;
 }
 
 export interface SlotViewData {
@@ -174,10 +177,10 @@ export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCt
     const heat = Math.min(1, Math.max(0, item.heat));
     bar = { kind: "heat", fraction: heat, color: heatColor(Math.round(heat * 100), ctx.gunLocked, ctx.flashOn) };
   } else if (shield) {
-    const f = Math.max(0, Math.min(1, item.hp / itemMeta(item.id).shield!.hp));
+    const f = Math.max(0, Math.min(1, item.hp / itemMetaFor(item.id, ctx.perk).shield!.hp));
     bar = { kind: "shield", fraction: f, color: shieldCss(f) };
   } else if (fuel) {
-    const f = Math.max(0, Math.min(1, item.charges / itemMeta("boost").maxCharges));
+    const f = Math.max(0, Math.min(1, item.charges / itemMetaFor("boost", ctx.perk).maxCharges));
     bar = { kind: "fuel", fraction: f, color: ITEM_COLOR.boost };
   }
   return {

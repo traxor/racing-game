@@ -183,7 +183,7 @@ function pickupChecks(r: UnitRecorder): void {
 
 /** Protocol v11 (v26): the Skyhammer as an item id in a loadout, as a projectile with lock / owner / aim point, and as a predicted shot. */
 function skyhammerWireChecks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 13);
+  r.eq("protocol version", PROTOCOL_VERSION, 14);
   const l = emptyLoadout();
   l.roof = mountItem("skyhammer");
   const wire = encodeLoadout(l);

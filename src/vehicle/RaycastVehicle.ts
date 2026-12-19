@@ -74,6 +74,8 @@ function clamp(x: number, lo: number, hi: number): number {
 export class RaycastVehicle {
   readonly wheels: WheelState[] = [];
   boostTimeLeft = 0;
+  /** Seconds left of the Torque perk push after a clean drift exit (CarPerk.driftExitPush). */
+  private pushLeft = 0;
   wheelsGrounded = 0;
   /** Grounded wheels on the terrain (not the road). */
   wheelsOffRoad = 0;
@@ -238,6 +240,7 @@ export class RaycastVehicle {
 
   resetState(): void {
     this.boostTimeLeft = 0;
+    this.pushLeft = 0;
     this.flippedTime = 0;
     this.steer = 0;
     this.driftBlend = 0;
@@ -275,6 +278,9 @@ export class RaycastVehicle {
       driftAirTime: this.dp.airTime,
       prevThrottle: this.dp.prevThrottle,
       exitReleased: this.dp.exitReleased,
+      driftHeldTime: this.dp.heldTime,
+      driftPushArmed: this.dp.pushArmed,
+      pushLeft: this.pushLeft,
       boostTimeLeft: this.boostTimeLeft,
       flippedTime: this.flippedTime,
       drifting: this.drifting,
@@ -294,6 +300,9 @@ export class RaycastVehicle {
     this.dp.airTime = s.driftAirTime;
     this.dp.prevThrottle = s.prevThrottle;
     this.dp.exitReleased = s.exitReleased ?? false;
+    this.dp.heldTime = s.driftHeldTime ?? 0;
+    this.dp.pushArmed = s.driftPushArmed ?? false;
+    this.pushLeft = s.pushLeft ?? 0;
     this.boostTimeLeft = s.boostTimeLeft;
     this.flippedTime = s.flippedTime;
     this.drifting = s.drifting;
@@ -613,6 +622,7 @@ export class RaycastVehicle {
     const gripYawW = gripYawRate(this.steer, vGround, 2 * c.wheelBaseHalf, aLatMax);
     stepIn.yawErr = Math.abs(yawW - gripYawW);
     stepDriftPhase(dp, stepIn, c);
+    if (dp.cleanExit && c.perk.driftExitPush) this.pushLeft = c.perk.driftExitPush.durationS;
     this.drifting = isDriftActive(dp.phase);
     // exit: the tyres' grip comes back with the slip closing (|beta| / driftExitRegripDeg), never faster than driftExitBlendRate
     const exitingNow = dp.phase === DRIFT_EXITING;
@@ -656,6 +666,11 @@ export class RaycastVehicle {
       const fade = clamp(this.boostTimeLeft / c.boostFadeTime, 0, 1);
       const room = clamp((boostMax - fwdSpeed) / 6, 0, 1);
       drive += c.boostForce * mods.boostForce * fade * room;
+    }
+    if (this.pushLeft > 0 && c.perk.driftExitPush) {
+      // the Torque push: a fraction of the boost force, never past the speed limit in force
+      const room = clamp((limit - fwdSpeed) / 6, 0, 1);
+      drive += c.boostForce * mods.boostForce * c.perk.driftExitPush.force * room;
     }
     if (limSpeed > limit) {
       // above the limit (boost ended, or running onto the grass): bleed the excess off
@@ -892,6 +907,7 @@ export class RaycastVehicle {
     }
 
     this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
+    this.pushLeft = Math.max(0, this.pushLeft - dt);
   }
 
   /** Refills the reused drift phase input (targetBeta and yawErr reset to 0; the caller sets them when it has them). */

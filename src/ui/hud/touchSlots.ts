@@ -2,6 +2,7 @@
 // A button is only touched when its small key changes: no per-frame DOM writes while nothing changes.
 import type { SlotName, SlotView } from "../../input/TouchControls";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
+import type { CarPerk } from "../../config/tuning";
 import type { RacePhase } from "../../types";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import { itemMeta } from "../../weapons/loadout";
@@ -17,6 +18,7 @@ export interface SlotSink {
 /** The slice of the HUD state the feeder reads. */
 export interface TouchSlotState {
   loadout: Loadout;
+  perk?: CarPerk | null;
   gunLocked: boolean;
   /** What a Front press would do (the Grapple's FRONT button glyph); absent: unknown. */
   grappleMode?: GrappleMode | null;
@@ -129,6 +131,7 @@ export class TouchSlotFeeder {
       ctx.padStyle = s.padStyle;
       ctx.inactive = inactive;
       ctx.gunLocked = s.gunLocked;
+      ctx.perk = s.perk ?? null;
       ctx.grappleMode = k === 2 ? (s.grappleMode ?? null) : null;
       ctx.flashOn = flashOn;
       sink.setSlot(mount, touchSlotView(slotView(mount, m, ctx), k === 0 ? frontChip(front) : null, mount, swapped));

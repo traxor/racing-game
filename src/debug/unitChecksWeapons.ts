@@ -592,7 +592,14 @@ function fakeCtx(cars: Car[], spawned: unknown[] = []): GameContext {
   } as unknown as GameContext;
 }
 const fakeCar = (loadout: Loadout): Car =>
-  ({ role: "racer", loadout, gun: newGunState(), recentRolls: [], expireShield: () => undefined }) as unknown as Car;
+  ({
+    role: "racer",
+    loadout,
+    gun: newGunState(),
+    recentRolls: [],
+    spec: resolveCarSpec(),
+    expireShield: () => undefined,
+  }) as unknown as Car;
 
 function rollChecks(r: UnitRecorder): void {
   const roster = (n: number): Car[] => Array.from({ length: n }, () => fakeCar(emptyLoadout()));
@@ -1136,7 +1143,7 @@ function frontRoutingChecks(r: UnitRecorder, input: (o: Partial<InputState>) => 
 }
 
 function protocolV5Checks(r: UnitRecorder): void {
-  r.eq("protocol version", PROTOCOL_VERSION, 13);
+  r.eq("protocol version", PROTOCOL_VERSION, 14);
   const l = emptyLoadout();
   r.eq("encode: empty", encodeLoadout(l), [null, 0, null, 0, null, 0]);
   addItem(l, "missile");

@@ -27,6 +27,14 @@ import type { ItemId } from "../types";
 import type { Check, ScenarioResult } from "./scenarios";
 
 const T = TUNING;
+/** The classes before v37: some role statements are about them (the new classes may beat them). */
+// v37 eight-class restatement of the balance checks: by role instead of by name. PACE classes must win a lap somewhere,
+// HEAVY classes trade pace for toughness (their top-half-under-fire and chip-damage rules below), and the Courier is the
+// slowest class on purpose (it pays that back in HP).
+export const PACE: readonly CarClassId[] = ["striker", "wasp", "lance", "torque", "interceptor"];
+export const HEAVY: readonly CarClassId[] = ["bulwark", "hauler", "courier"];
+
+const ORIGINAL_CLASSES: readonly CarClassId[] = ["striker", "bulwark", "wasp", "lance"];
 const DT = T.sim.fixedDt;
 const G = Math.abs(T.sim.gravity);
 const R = T.track.turnRadius;
@@ -104,6 +112,50 @@ const EXPECT: Record<CarClassId, Expect> = {
     rollDeg: [60, 130], // 97
     topSpeed: [204, 208],
   },
+  hauler: {
+    accel0100: [2.92, 3.16],
+    skidpad: [21.5, 23.4],
+    braking: [18.1, 20.3],
+    boosted: [231, 244],
+    offRoad: [123, 133],
+    wall80: [25.5, 33.5],
+    knockUp: [0.6, 1.25],
+    rollDeg: [60, 125],
+    topSpeed: [182, 186],
+  },
+  torque: {
+    accel0100: [2.05, 2.28],
+    skidpad: [19.3, 21.3],
+    braking: [22.1, 24.3],
+    boosted: [241, 254],
+    offRoad: [95, 105],
+    wall80: [28.5, 36.5],
+    knockUp: [0.9, 1.65],
+    rollDeg: [30, 100],
+    topSpeed: [190, 194],
+  },
+  interceptor: {
+    accel0100: [2.78, 3.01],
+    skidpad: [20.3, 22.3],
+    braking: [21.0, 23.2],
+    boosted: [251, 263],
+    offRoad: [100, 110],
+    wall80: [26, 34],
+    knockUp: [0.8, 1.55],
+    rollDeg: [30, 100],
+    topSpeed: [197, 201],
+  },
+  courier: {
+    accel0100: [2.98, 3.21],
+    skidpad: [20.5, 22.5],
+    braking: [16.9, 19.1],
+    boosted: [233, 246],
+    offRoad: [107, 117],
+    wall80: [26, 34],
+    knockUp: [0.62, 1.3],
+    rollDeg: [70, 150],
+    topSpeed: [184, 190],
+  },
 };
 
 // ------------------------------------------------------------------ session + driving helpers
@@ -171,6 +223,7 @@ export interface ClassStats {
   topSpeed: number; // km/h, mean over the last second of a flat run
   skidpad: number; // m/s^2, best steady-state lateral acceleration over a speed sweep
   skidpadKmh: number; // speed at which the best was reached
+  driftAngle: number; // deg, peak body slip angle of a full-lock powerslide held 2.5 s from 100 km/h
   braking: number; // m
   boosted: number; // km/h
   offRoad: number; // km/h
@@ -253,6 +306,19 @@ function skidpad(d: DebugApi): { accel: number; kmh: number } {
     if (accel > best.accel) best = { accel, kmh };
   }
   return best;
+}
+
+/** Peak |slip angle| (deg) of a powerslide: full throttle, full steer and the drift button from 100 km/h on the open infield. */
+function driftAngle(d: DebugApi): number {
+  d.reset();
+  d.teleport(-30, -20, 0, 100 / 3.6);
+  d.setInput({ throttle: 1, steer: 1, drift: true });
+  let peak = 0;
+  ticks(d, 2.5, (s) => {
+    peak = Math.max(peak, Math.abs((s.player.slipAngle * 180) / Math.PI));
+  });
+  d.setInput(null);
+  return peak;
 }
 
 function braking(d: DebugApi): number {
@@ -370,6 +436,7 @@ async function measureClass(ctx: Ctx, cls: CarClassId): Promise<ClassStats> {
       topSpeed: topSpeed(d, spec.maxSpeedKmh),
       skidpad: sk.accel,
       skidpadKmh: sk.kmh,
+      driftAngle: driftAngle(d),
       braking: braking(d),
       boosted: boosted(d, spec.maxSpeedKmh),
       offRoad: offRoad(d),
@@ -646,6 +713,7 @@ function formatTable(
   row("skidpad lateral (m/s^2)", (c) => f(stats[c].skidpad));
   row("skidpad lateral (g @ 14)", (c) => f(stats[c].skidpad / G));
   row("skidpad best speed (km/h)", (c) => String(stats[c].skidpadKmh));
+  row("powerslide peak angle (deg)", (c) => f(stats[c].driftAngle, 1));
   row("100-0 braking (m)", (c) => f(stats[c].braking, 1));
   row("boosted peak (km/h)", (c) => f(stats[c].boosted, 1));
   row("off-road top speed (km/h)", (c) => f(stats[c].offRoad, 1));
@@ -669,7 +737,10 @@ function formatTable(
       for (const m of BALANCE_MAPS) row(`under fire (model) ${m}`, (c) => f(model[c].expected[m]));
     }
     for (const m of BALANCE_MAPS)
-      row(`simulated fire, a hit every ${f(FIRE_EVERY_S, 0)} s, ${m} (info)`, (c) => `${f(laps[c].fire[m].time)}${laps[c].fire[m].wrecks ? "*" : ""}`);
+      row(
+        `simulated fire, a hit every ${f(FIRE_EVERY_S, 0)} s, ${m} (info)`,
+        (c) => `${f(laps[c].fire[m].time)}${laps[c].fire[m].wrecks ? "*" : ""}`,
+      );
     lines.push("    (simulated laps are informational and chaotic: * = wrecked at least once; no assertions)");
   }
   return lines;
@@ -727,6 +798,7 @@ export const CAR_SCENARIO_NAMES = [
   "cars: missile hit across classes",
   "cars: bulwark T-bone wasp",
   "cars: class roles",
+  "cars: v37 class roles",
   "balance: clean laps",
   "balance: rain lap",
   "balance: under fire (expected cost)",
@@ -860,7 +932,13 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     r.ok("lance: highest flat top speed", first(top, true) === "lance", first(top, true), "lance");
     r.ok("lance: highest boosted speed", first(boost, true) === "lance", first(boost, true), "lance");
     r.ok("wasp: best skidpad grip", first(grip, true) === "wasp", first(grip, true), "wasp");
-    r.ok("wasp: best 0-100", first(acc, false) === "wasp", first(acc, false), "wasp");
+    r.ok("torque: best 0-100 of all eight", first(acc, false) === "torque", first(acc, false), "torque");
+    r.ok(
+      "wasp: best 0-100 of the four original classes",
+      ORIGINAL_CLASSES.every((c) => acc.wasp! <= acc[c]!),
+      ORIGINAL_CLASSES.map((c) => `${c} ${acc[c]!.toFixed(2)}`).join(", "),
+      "wasp lowest",
+    );
     r.ok("wasp: best off-road top speed", first(off, true) === "wasp", first(off, true), "wasp");
     const wall = by((s) => s.wall80.hpLoss);
     r.ok(
@@ -876,10 +954,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       "<= 0.97 x striker",
     );
     r.ok(
-      "bulwark: most effective HP",
-      CAR_CLASSES.every((c) => effectiveHp("bulwark") >= effectiveHp(c)),
+      "bulwark: most effective HP of the four original classes",
+      ORIGINAL_CLASSES.every((c) => effectiveHp("bulwark") >= effectiveHp(c)),
       "",
-      "bulwark max",
+      "bulwark max of the originals",
     );
     r.ok("lance: least off-road speed", first(off, false) === "lance", first(off, false), "lance");
     r.ok(
@@ -890,6 +968,81 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
         effectiveHp("wasp") < effectiveHp("bulwark"),
       `${effectiveHp("lance").toFixed(1)} / ${effectiveHp("wasp").toFixed(1)}`,
       "below striker and bulwark",
+    );
+  });
+
+  // v37 roles (docs/PLAN-v37-cars-and-customization.md)
+  await guard("cars: v37 class roles", (r) => {
+    const all = CAR_CLASSES;
+    const rank = (k: (c: CarClassId) => number, hi: boolean): CarClassId[] =>
+      [...all].sort((a, b) => (hi ? k(b) - k(a) : k(a) - k(b)));
+    const str = (k: (c: CarClassId) => number): string => all.map((c) => `${c} ${k(c).toFixed(2)}`).join(", ");
+    const st = (c: CarClassId): ClassStats => stats[c];
+    // hauler: the best off-road of the heavy cars, tougher than the Striker, 0-100 about 3.0 s
+    r.range("hauler: off-road top speed above bulwark's (km/h)", st("hauler").offRoad - st("bulwark").offRoad, 1, 99);
+    r.range("hauler: off-road top speed below wasp's (km/h)", st("wasp").offRoad - st("hauler").offRoad, 1, 99);
+    r.range("hauler: effective HP above striker's", effectiveHp("hauler") - effectiveHp("striker"), 1, 999);
+    r.range("hauler: 0-100 km/h about 3.0 s", st("hauler").accel0100, 2.85, 3.15);
+    // torque: the strongest launch, weak grip, the biggest powerslide
+    r.ok(
+      "torque: fastest 0-100 of all eight",
+      rank((c) => st(c).accel0100, false)[0] === "torque",
+      str((c) => st(c).accel0100),
+      "torque lowest",
+    );
+    r.ok(
+      "torque: skidpad among the two lowest",
+      rank((c) => st(c).skidpad, false)
+        .slice(0, 2)
+        .includes("torque"),
+      str((c) => st(c).skidpad),
+      "torque in the two lowest",
+    );
+    r.ok(
+      "torque: the largest powerslide angle",
+      rank((c) => st(c).driftAngle, true)[0] === "torque",
+      str((c) => st(c).driftAngle),
+      "torque highest",
+    );
+    // interceptor: second-highest top speed, never the worst of a stat
+    r.ok(
+      "interceptor: second-highest flat top speed",
+      rank((c) => st(c).topSpeed, true)[1] === "interceptor",
+      str((c) => st(c).topSpeed),
+      "interceptor second",
+    );
+    const worstOf: Array<[string, (c: CarClassId) => number, boolean]> = [
+      ["0-100", (c) => st(c).accel0100, true],
+      ["flat top speed", (c) => st(c).topSpeed, false],
+      ["skidpad", (c) => st(c).skidpad, false],
+      ["braking distance", (c) => st(c).braking, true],
+      ["boosted peak", (c) => st(c).boosted, false],
+      ["off-road top speed", (c) => st(c).offRoad, false],
+      ["wall hit HP loss", (c) => st(c).wall80.hpLoss, true],
+      ["effective HP", effectiveHp, false],
+    ];
+    for (const [name, k, higherIsWorse] of worstOf)
+      r.ok(`interceptor: not the worst ${name}`, rank(k, higherIsWorse)[0] !== "interceptor", str(k), "not the worst");
+    // courier: the biggest pool, slow, tall (rolls)
+    r.ok(
+      "courier: highest effective HP of all eight",
+      rank(effectiveHp, true)[0] === "courier",
+      str(effectiveHp),
+      "courier highest",
+    );
+    r.ok(
+      "courier: slowest or second-slowest 0-100",
+      rank((c) => st(c).accel0100, true)
+        .slice(0, 2)
+        .includes("courier"),
+      str((c) => st(c).accel0100),
+      "courier in the two slowest",
+    );
+    r.range(
+      "courier: rolls further than bulwark after a side hit (deg)",
+      st("courier").missile.rollDeg - st("bulwark").missile.rollDeg,
+      5,
+      999,
     );
   });
 
@@ -923,7 +1076,12 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
   // attacks per lap on each map: the same rate per minute everywhere (modelHits), so a long lap takes more fire
   const attacksOn = {} as Record<BalanceMap, number>;
   for (const m of BALANCE_MAPS)
-    attacksOn[m] = attacksPerLap(sources, seekerSource.hp + seekerSource.partPoints * PART_HP, modelHits(REFERENCE_LAP[m]), PART_HP);
+    attacksOn[m] = attacksPerLap(
+      sources,
+      seekerSource.hp + seekerSource.partPoints * PART_HP,
+      modelHits(REFERENCE_LAP[m]),
+      PART_HP,
+    );
   for (const c of CAR_CLASSES) {
     const losses = survival[c].map((h) => h.loss);
     const meanHit = losses.reduce((a, b) => a + b, 0) / losses.length;
@@ -951,7 +1109,8 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     }
     return out;
   };
-  const cleanOrder = rankLowToHigh(meanRelative(cleanOf));
+  const cleanMean = meanRelative(cleanOf);
+  const cleanOrder = rankLowToHigh(cleanMean);
   const fireOrder = rankLowToHigh(meanRelative(fireOf));
 
   // v31 WP5: a lap of rain-test (steady rain, two puddles) per class with the limit autopilot: finished, upright, no wreck,
@@ -997,38 +1156,37 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     }
     for (const m of BALANCE_MAPS) {
       const clean = cleanOf(m);
-      r.range(
-        `clean-lap spread on ${m} (fraction, <= 5%)`,
-        relativeSpread(Object.values(clean)),
-        0,
-        0.05,
-      );
+      r.range(`clean-lap spread on ${m} (fraction, <= 5%)`, relativeSpread(Object.values(clean)), 0, 0.05);
       rankLowToHigh(clean).forEach((c, i) => ranks[c]!.push(i));
     }
     for (const c of CAR_CLASSES) {
       const shown = ranks[c]!.map((i) => i + 1).join(",");
-      // Bulwark is exempt from the "fastest or second somewhere" rule: Striker beats it on 0-100, top speed and grip, so
-      // it cannot be better than third on a limit-autopilot lap. It must still stay inside the spread and not be last
-      // everywhere.
-      if (c !== "bulwark")
+      // The HEAVY classes are exempt from the "fastest or second somewhere" rule: Striker beats Bulwark on 0-100, top
+      // speed and grip, so a heavy class cannot be better than third on a limit-autopilot lap. They must still stay
+      // inside the spread. The Courier is slowest on purpose, so it is the one class allowed to be last everywhere.
+      if (PACE.includes(c))
         r.ok(
           `${c}: fastest or second on at least one map`,
           ranks[c]!.some((i) => i <= 1),
           shown,
           "a 1 or 2",
         );
-      r.ok(
-        `${c}: not last on all three maps`,
-        !ranks[c]!.every((i) => i === CAR_CLASSES.length - 1),
-        shown,
-        "not 4,4,4",
-      );
+      if (c !== "courier")
+        r.ok(
+          `${c}: not last on all maps`,
+          !ranks[c]!.every((i) => i === CAR_CLASSES.length - 1),
+          shown,
+          "not last everywhere",
+        );
     }
+    // Courier and Bulwark sit within ~0.1% of each other on the mean relative lap, which flips between runs; the role is
+    // "the Courier is (one of) the slowest": one of the last two, and no more than 0.25% quicker than the slowest class.
+    const slowestMean = cleanMean[cleanOrder[cleanOrder.length - 1]!]!;
     r.ok(
-      "bulwark: slowest clean on average (mean relative lap)",
-      cleanOrder[cleanOrder.length - 1] === "bulwark",
-      cleanOrder.join(" < "),
-      "bulwark last",
+      "courier: slowest clean on average (mean relative lap; last two, within 0.25% of the slowest)",
+      cleanOrder.indexOf("courier") >= cleanOrder.length - 2 && cleanMean.courier! >= slowestMean - 0.0025,
+      `${cleanOrder.join(" < ")} (courier ${f(cleanMean.courier!, 4)}, slowest ${f(slowestMean, 4)})`,
+      "courier last or within 0.0025",
     );
     if (verbose) {
       console.log("  class stats and balance table:");
@@ -1053,19 +1211,21 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       }
     }
     for (const m of BALANCE_MAPS)
-      r.range(
-        `under-fire spread on ${m} (model, fraction, <= 6%)`,
-        relativeSpread(Object.values(fireOf(m))),
-        0,
-        0.06,
-      );
+      r.range(`under-fire spread on ${m} (model, fraction, <= 6%)`, relativeSpread(Object.values(fireOf(m))), 0, 0.06);
+    // The heavy classes as a group sit in the top half under fire, and none falls to the light end (wasp, lance).
+    const heavyRanks = HEAVY.map((c) => fireOrder.indexOf(c));
     r.ok(
-      "bulwark in the top two (model, mean relative time)",
-      fireOrder.indexOf("bulwark") <= 1,
+      "heavy classes in the top half under fire (model, mean relative time: mean rank <= 3, each in the first five)",
+      heavyRanks.every((i) => i <= 4) && heavyRanks.reduce((a, b) => a + b, 0) / heavyRanks.length <= 3,
       fireOrder.join(" < "),
-      "bulwark first or second",
+      "bulwark, hauler, courier: mean rank in the first four of eight, each in the first five",
     );
-    r.ok("lance in the bottom two", fireOrder.indexOf("lance") >= 2, fireOrder.join(" < "), "lance third or fourth");
+    r.ok(
+      "lance in the bottom two of eight",
+      fireOrder.indexOf("lance") >= CAR_CLASSES.length - 2,
+      fireOrder.join(" < "),
+      "lance seventh or eighth",
+    );
 
     // weapons v3: the damage mix by roll share. One attack of each source costs a class HP-equivalents (armour on the HP,
     // partResist on the part damage), as a fraction of its pool.
@@ -1083,10 +1243,10 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
     const chip = ["darts", "hornet", "gatling", "spikes"];
     const chipOf = (c: CarClassId): number => chip.reduce((a, id) => a + frac(id, c), 0);
     r.ok(
-      "bulwark shrugs off chip damage (darts, hornet, gatling, spikes: its share of the pool at least 20% below striker's)",
-      chipOf("bulwark") <= chipOf("striker") * 0.8 && CAR_CLASSES.every((c) => chipOf("bulwark") <= chipOf(c)),
+      "heavy classes shrug off chip damage (darts, hornet, gatling, spikes: their share of the pool at least 20% below striker's and below every pace class)",
+      HEAVY.every((h) => chipOf(h) <= chipOf("striker") * 0.8 && PACE.every((c) => chipOf(h) < chipOf(c))),
       CAR_CLASSES.map((c) => `${c} ${f(chipOf(c) * 100, 1)}%`).join(", "),
-      "bulwark lowest, <= 0.8 x striker",
+      "each heavy class <= 0.8 x striker, below every pace class",
     );
     r.ok(
       "lance fears the gatling: a burst costs it more of its pool than striker or bulwark (parts count)",
@@ -1103,16 +1263,18 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       "gatling < missile",
     );
     r.ok(
-      "bulwark takes the smallest share of its pool per attack of the mix",
-      CAR_CLASSES.every(
-        (c) =>
-          model.bulwark.attackCost / resolveCarSpec("bulwark").damage.maxHealth <=
-          model[c].attackCost / resolveCarSpec(c).damage.maxHealth,
+      "heavy classes take a smaller share of their pool per attack of the mix than every pace class",
+      HEAVY.every((h) =>
+        PACE.every(
+          (c) =>
+            model[h].attackCost / resolveCarSpec(h).damage.maxHealth <
+            model[c].attackCost / resolveCarSpec(c).damage.maxHealth,
+        ),
       ),
       CAR_CLASSES.map((c) => `${c} ${f((model[c].attackCost / resolveCarSpec(c).damage.maxHealth) * 100, 1)}%`).join(
         ", ",
       ),
-      "bulwark lowest",
+      "every heavy class below every pace class",
     );
     if (verbose) {
       console.log(

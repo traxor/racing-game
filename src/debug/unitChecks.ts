@@ -23,6 +23,7 @@ import { solidPlacement } from "../scenery/Placement";
 import { Track } from "../track/Track";
 import { gridOrder } from "../race/grid";
 import { TUNING } from "../config/tuning";
+import { carTurnRadius, garageCamera } from "../ui/menu/garage/garageCamera";
 import {
   PadNav,
   bestLapIndex,
@@ -39,6 +40,7 @@ import {
   withOverride,
 } from "../ui/menu/menuLogic";
 import type { Box } from "../ui/menu/menuLogic";
+import { listScrollHints } from "../ui/menu/menuLogic";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { ScenarioResult } from "./scenarios";
 import { aiSuite } from "./unitChecksAi";
@@ -51,6 +53,7 @@ import { aiForkSuites } from "./unitChecksAiForks";
 import { escapeSuites } from "./unitChecksEscape";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
+import { perkSuites } from "./unitChecksPerks";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { budgetSuites } from "./budgetChecks";
@@ -994,6 +997,18 @@ function gridOrderSuite(r: UnitRecorder): void {
 // ------------------------------------------------------------------ garage
 
 function garageSuite(r: UnitRecorder): void {
+  {
+    // the car list's scroll cues: 8 cards of 80 px with 8 px gaps (88 px a step) in a 400 px view
+    const cards = Array.from({ length: 8 }, (_, i) => ({ top: i * 88, bottom: i * 88 + 80 }));
+    const at = (top: number): string => {
+      const x = listScrollHints(top, 400, cards);
+      return `${x.above}/${x.below}`;
+    };
+    r.eq("scroll hints at the top: none above, 4 below (the 5th card is cut)", at(0), "0/4");
+    r.eq("scroll hints at the end: 4 above (the 4th is cut), none below", at(8 * 88 - 8 - 400), "4/0");
+    r.eq("scroll hints: a card cut by under 4 px counts as shown", at(2), "0/4");
+    r.eq("scroll hints: everything fits", listScrollHints(0, 800, cards).below, 0);
+  }
   const st = Object.fromEntries(CAR_CLASSES.map((id) => [id, carClassStats(id)])) as Record<
     CarClassId,
     ReturnType<typeof carClassStats>
@@ -1001,9 +1016,9 @@ function garageSuite(r: UnitRecorder): void {
   const best = (k: (typeof STAT_KEYS)[number]): CarClassId =>
     CAR_CLASSES.reduce((a, b) => (st[b].rating[k] > st[a].rating[k] ? b : a));
   r.eq("lance has the top speed", best("topSpeed"), "lance");
-  r.eq("wasp accelerates best", best("acceleration"), "wasp");
+  r.eq("torque accelerates best (v37: the muscle car launches harder than the Wasp)", best("acceleration"), "torque");
   r.eq("wasp is best off-road", best("offRoad"), "wasp");
-  r.eq("bulwark is the most durable", best("durability"), "bulwark");
+  r.eq("courier is the most durable (v37: the van's pool is bigger than the Bulwark's)", best("durability"), "courier");
   r.ok(
     "ratings are within 0..1 and the best class of each stat is 1",
     CAR_CLASSES.every((id) => STAT_KEYS.every((k) => st[id].rating[k] >= 0 && st[id].rating[k] <= 1)) &&
@@ -1012,9 +1027,33 @@ function garageSuite(r: UnitRecorder): void {
   r.eq(
     "missiles to wreck",
     CAR_CLASSES.map((id) => st[id].raw.missilesToWreck),
-    [3, 3, 3, 3], // v22: the Seeker is 45 HP (the Bulwark took 4 at 30)
+    [3, 3, 3, 3, 3, 3, 3, 4], // v22: the Seeker is 45 HP (the Bulwark took 4 at 30); v37: the Courier's 125 HP takes 4
   );
-  r.eq("striker 0-100 is about 2.6 s", Math.round(st.striker.raw.zeroTo100 * 10) / 10, 2.6);
+  r.eq("striker 0-100 is the measured 2.62 s", st.striker.raw.zeroTo100, 2.62);
+  r.ok(
+    "every class has a measured 0-100 and skidpad number",
+    CAR_CLASSES.every((id) => TUNING.ai.classZeroTo100S[id] > 0 && TUNING.ai.classGrip[id] > 0),
+  );
+  r.eq(
+    "courier shows the slowest 0-100",
+    CAR_CLASSES.reduce((a, b) => (st[b].raw.zeroTo100 > st[a].raw.zeroTo100 ? b : a)),
+    "courier",
+  );
+  r.eq(
+    "handling bar order matches the cornering numbers",
+    [...CAR_CLASSES].sort((a, b) => st[a].rating.handling - st[b].rating.handling),
+    [...CAR_CLASSES].sort((a, b) => st[a].raw.lateralMs2 - st[b].raw.lateralMs2),
+  );
+  r.eq(
+    "acceleration bar order matches 0-100 (fastest = fullest)",
+    [...CAR_CLASSES].sort((a, b) => st[a].rating.acceleration - st[b].rating.acceleration),
+    [...CAR_CLASSES].sort((a, b) => st[b].raw.zeroTo100 - st[a].raw.zeroTo100),
+  );
+  r.ok(
+    "a bigger car backs the garage camera off",
+    garageCamera({ centerX: 0.5, width: 0.4 }, 16 / 9, 0, 0, carTurnRadius(5, 2)).position[2] >
+      garageCamera({ centerX: 0.5, width: 0.4 }, 16 / 9, 0, 0).position[2],
+  );
   r.eq("carStats of a spec equals carClassStats", carStats(resolveCarSpec("wasp")), st.wasp);
   // settings: car fields fall back one by one
   const D = DEFAULT_SETTINGS;
@@ -1112,6 +1151,7 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: start grid geometry", run: startGridGeometry },
     { name: "unit: start grid order", run: gridOrderSuite },
     carClassSuite(),
+    ...perkSuites(),
     handlingSuite(),
     aiSuite(),
     ...assistSuites(),
