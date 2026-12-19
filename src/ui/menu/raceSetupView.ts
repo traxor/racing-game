@@ -108,6 +108,32 @@ export interface SetupParams {
   touch: boolean;
   /** The layout changed (resize, compact switch, chat moved): the menu re-frames the turntable. */
   onLayout?(): void;
+  /** v0.48 online lobby: the server starts the next race by itself at `at` (performance.now() ms; `NetClient.nextRaceAt`).
+   *  The host also gets a Cancel button (`cancel` = `NetClient.cancelNextRace`). Absent: no countdown. */
+  nextRace?: { at: number; host: boolean; cancel(): void } | null;
+}
+
+/** "Next race starts in N s" (+ Cancel for the host), ticking until it leaves the document; null element when none. */
+function buildNextRaceCountdown(nr: SetupParams["nextRace"] | null): HTMLElement | null {
+  if (!nr) return null;
+  const label = h("span", { class: "rs-next-race-text", role: "timer", "aria-live": "off" });
+  const wrap = h("span", { class: "rs-next-race" }, label);
+  if (nr.host) {
+    const cancel = h(
+      "button",
+      { class: "btn rs-next-race-cancel", type: "button", "data-fid": "cancel-next" },
+      "Cancel",
+    );
+    cancel.addEventListener("click", () => nr.cancel());
+    wrap.append(cancel);
+  }
+  const tick = (): void => {
+    const left = Math.max(0, Math.ceil((nr.at - performance.now()) / 1000));
+    label.textContent = left > 0 ? `Next race starts in ${left} s` : "Starting the next race...";
+    if (left > 0 && (wrap.isConnected || !wrap.parentNode)) setTimeout(tick, 250);
+  };
+  tick();
+  return wrap;
 }
 
 export interface SetupHandle {
@@ -923,7 +949,8 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       setTab(pr.to);
     }
   });
-  const footer = h("footer", { class: "screen-foot rs-foot" }, footLeft, summary, nextBtn, startEl);
+  const nextRaceEl = buildNextRaceCountdown(p.nextRace ?? null);
+  const footer = h("footer", { class: "screen-foot rs-foot" }, footLeft, summary, nextRaceEl, nextBtn, startEl);
   function updateFooter(): void {
     const pr = stepPrimary(state.tab, state.furthest, gated, model.online);
     const showNext = compact && pr.kind !== "final";

@@ -30,7 +30,9 @@ import { linkOptsFrom } from "../net/testing/LatentSocket";
 import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sandbox/scenario";
 import type { IdleRetireLimits } from "../race/activity";
 import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
-import { MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
+import { FINISH_LINGER_MS, MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
+import { NextRacePlan, nextRaceDelayMs } from "./nextRace";
+import { TUNING } from "../config/tuning";
 import type { ServerRacePlayer } from "./ServerRace";
 import { ChatHistory, ChatRateLimiter, cleanChatText } from "./chat";
 import { isLoopback } from "./clientAddress";
@@ -153,6 +155,14 @@ export interface GameServerOptions {
   /** The activity rule's limits for the races (an idle or stalled human is retired, DNF): default TUNING.race.idle via
    *  ServerRace, null = off. Also settable on the instance (`idleRetire`) for tests. */
   idleRetire?: IdleRetireLimits | null;
+  /** v0.48: seconds of lobby countdown before the next race starts by itself after a race. Absent = TUNING.race.nextRaceSeconds,
+   *  0 = off (the host starts every race). */
+  nextRaceS?: number;
+  /** v0.48: how long the clients show the results before they are back in the lobby (the countdown starts after it).
+   *  Absent = TUNING.race.resultsToLobbySeconds. */
+  resultsToLobbySeconds?: number;
+  /** v0.48: a race with bots lasts until the bots are done too (default true; tests may turn it off). */
+  waitForBots?: boolean;
 }
 
 export { isLoopback };
@@ -172,6 +182,9 @@ export class GameServer {
   private race: ServerRace | null = null;
   private starting = false;
   private closedDown = false;
+  /** v0.48: the automatic start of the next race (lobby countdown) and its timer. */
+  private readonly nextRace = new NextRacePlan();
+  private nextRaceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Totals for tests/monitoring. */
   kickedCount = 0;
   /** Every violation counted so far, all clients (tests). */
@@ -318,6 +331,7 @@ export class GameServer {
   /** Disconnects everybody and stops the race. */
   close(): void {
     this.closedDown = true;
+    this.clearNextRace();
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
     for (const b of this.bots.values()) b.dispose();
@@ -437,6 +451,16 @@ export class GameServer {
         return this.onChat(c, msg.t);
       case "vote":
         return this.onVote(c, msg.mapId);
+      case "endRace":
+      case "cancelNextRace":
+        if (c.id !== this.hostId) {
+          this.error(c, "notHost", "only the host can do that");
+          return this.violation(c, `non-host ${msg.type}`);
+        }
+        if (msg.type === "cancelNextRace") return this.cancelNextRace();
+        if (this.phase !== "race" || !this.race) return this.error(c, "badMessage", "no race is running");
+        if (this.race.endRace()) this.log(`#${c.id} ${c.name} ended the race`);
+        return;
       case "lobby":
       case "start":
         if (c.id !== this.hostId) {
@@ -455,6 +479,7 @@ export class GameServer {
           }
           this.mapId = msg.mapId;
           this.laps = msg.laps;
+          this.nextRace.hostPick(); // during the countdown this is the host's choice: votes no longer move the map
           return this.broadcastLobby();
         }
         return this.startRace();
@@ -517,6 +542,7 @@ export class GameServer {
       return this.error(c, "badVote", "that map cannot be voted for");
     if (c.vote === mapId) return;
     c.vote = mapId;
+    this.applyVotesToNextRace();
     this.broadcastLobby();
   }
 
@@ -897,7 +923,68 @@ export class GameServer {
       mapId: this.mapId,
       laps: this.laps,
       phase: this.phase,
+      ...(this.phase === "lobby" && this.nextRace.armed
+        ? { nextRace: { inMs: this.nextRace.inMs(performance.now()) ?? 0 } }
+        : {}),
     };
+  }
+
+  // ------------------------------------------------------------------ automatic next race (v0.48)
+
+  /** The maps a race can follow on: the menu maps (dev maps are only ever picked by hand). */
+  private nextMapOrder(): string[] {
+    return MAPS.map((m) => m.id);
+  }
+
+  private clearNextRace(): void {
+    this.nextRace.clear();
+    if (this.nextRaceTimer) clearTimeout(this.nextRaceTimer);
+    this.nextRaceTimer = null;
+  }
+
+  /** After a normal race end: pick the next map and arm the start. Nothing without a human in the lobby, or when off. */
+  private armNextRace(race: ServerRace): void {
+    const seconds = this.opts.nextRaceS ?? TUNING.race.nextRaceSeconds;
+    if (seconds <= 0 || this.closedDown || race.aborted) return;
+    if (!this.clients.some((c) => c.id !== null && !c.closed && !c.dropping && !c.isBot)) return;
+    const resultsS = this.opts.resultsToLobbySeconds ?? TUNING.race.resultsToLobbySeconds;
+    const delay = nextRaceDelayMs(resultsS, seconds, FINISH_LINGER_MS);
+    this.nextRace.arm(performance.now(), delay, race.mapId);
+    const next = this.nextRace.initial(this.nextMapOrder(), (id) => getMap(id)?.defaultLaps ?? this.laps);
+    this.mapId = next.mapId;
+    this.laps = next.laps;
+    this.nextRaceTimer = setTimeout(() => this.nextRaceFire(), delay);
+    this.nextRaceTimer.unref();
+    this.log(`next race: ${this.mapId}, ${this.laps} laps in ${Math.round(delay / 100) / 10} s`);
+  }
+
+  /** While the host has not picked: the map and laps follow the votes. */
+  private applyVotesToNextRace(): void {
+    if (!this.nextRace.armed || this.nextRace.hostPicked) return;
+    const votes = this.clients.filter((x) => x.id !== null && !x.isBot).map((x) => x.vote);
+    const sel = this.nextRace.select(this.nextMapOrder(), votes, (id) => getMap(id)?.defaultLaps ?? this.laps);
+    this.mapId = sel.mapId;
+    this.laps = sel.laps;
+  }
+
+  private nextRaceFire(): void {
+    this.nextRaceTimer = null;
+    try {
+      if (!this.nextRace.armed || this.closedDown || this.phase === "race") return this.clearNextRace();
+      this.applyVotesToNextRace();
+      this.clearNextRace();
+      this.log(`next race starts by itself: ${this.mapId}, ${this.laps} laps`);
+      this.startRace();
+    } catch (e) {
+      this.clearNextRace();
+      this.log(`next race start threw: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    }
+  }
+
+  private cancelNextRace(): void {
+    if (!this.nextRace.armed) return;
+    this.clearNextRace();
+    this.broadcastLobby();
   }
 
   private broadcastLobby(): void {
@@ -910,6 +997,7 @@ export class GameServer {
   private startRace(): void {
     const members = this.clients.filter((c) => c.id !== null && c.inRace);
     if (members.length < MIN_PLAYERS_TO_START) return;
+    this.clearNextRace();
     this.starting = true;
     for (const x of this.clients) x.vote = null; // votes are for the next race only
     const players: ServerRacePlayer[] = members.map((c) => ({
@@ -952,6 +1040,7 @@ export class GameServer {
       onTick: this.opts.onTick,
       latency: (id) => this.latencyOf(id),
       ...(this.idleRetire !== undefined ? { idleRetire: this.idleRetire } : {}),
+      waitForBots: this.opts.waitForBots !== false,
       log: (m) => this.log(m),
       onEnd: (r) => this.onRaceEnd(r),
     }).then(
@@ -1000,6 +1089,11 @@ export class GameServer {
       c.spectating = false;
     }
     this.opts.onRaceEnd?.(race);
+    try {
+      this.armNextRace(race);
+    } catch (e) {
+      this.log(`arming the next race threw: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    }
     if (!this.closedDown) this.broadcastLobby();
   }
 }

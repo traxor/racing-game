@@ -294,6 +294,10 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     }
     case "start":
       return { type: "start" };
+    case "endRace":
+      return { type: "endRace" };
+    case "cancelNextRace":
+      return { type: "cancelNextRace" };
     case "giveHost":
       // a positive integer id; whether it names a connected human is the server's call (GameServer.onGiveHost)
       return intIn(m.playerId, 1, Number.MAX_SAFE_INTEGER) ? { type: "giveHost", playerId: m.playerId } : null;

@@ -39,7 +39,7 @@ const MAX_CATCHUP_TICKS = 15;
 /** Every this many snapshots carry the full race state of every racer (late-join / loss recovery). */
 const FULL_RACE_EVERY = 30;
 /** After the result is sent the race keeps running this long (cool-down laps on screen), then ends. */
-const FINISH_LINGER_MS = 1500;
+export const FINISH_LINGER_MS = 1500;
 /** Ticks of pose history kept in debug mode (10 s). */
 const POSE_HISTORY_TICKS = 600;
 /** A tick that starts this much later than the previous one counts as a gap (ms): 4 ticks. */
@@ -99,6 +99,8 @@ export interface ServerRaceOptions {
   /** The activity rule's limits (RaceSessionOptions.idleRetire): an idle or stalled human is retired (DNF). Default
    *  TUNING.race.idle; tests pass short ones; null turns the rule off (sandbox scenarios with parked clients). */
   idleRetire?: IdleRetireLimits | null;
+  /** v0.48: the race waits for the bots after the last human is done (RaceSessionOptions.waitForBots). Default true. */
+  waitForBots?: boolean;
 }
 
 export interface InputStats {
@@ -159,6 +161,7 @@ export class ServerRace {
       gridSeed: opts.gridSeed,
       rngSeed: opts.rngSeed,
       botTimer: () => performance.now(),
+      waitForBots: opts.waitForBots !== false,
       // an idle or stalled human cannot hold the race (and the lobby) open for everybody; one who drives can
       ...(opts.idleRetire === null ? {} : { idleRetire: opts.idleRetire ?? idleLimits(TUNING.race.idle) }),
     });
@@ -433,6 +436,12 @@ export class ServerRace {
     if (!this.stopped) this.session.retireRacer(slot.index);
     if (this.playerCount === 0) this.stop(true);
     else this.maybeBegin();
+  }
+
+  /** v0.48: ends the race now when only bots are still racing (RaceSession.endRace); false: humans still race. */
+  endRace(): boolean {
+    if (this.stopped || this.finished) return false;
+    return this.session.endRace();
   }
 
   /** Stops the loop, captures the final car states and disposes the session. Idempotent. */

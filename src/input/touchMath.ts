@@ -196,7 +196,8 @@ export type TouchControl =
   | "pause"
   | "scoreboard"
   | "specNext"
-  | "specPrev";
+  | "specPrev"
+  | "endRace";
 /** What a pointer can land on: a control (the stick = its grab circle) or nothing. */
 export type TouchTarget = TouchControl | null;
 

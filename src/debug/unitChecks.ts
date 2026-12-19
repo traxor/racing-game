@@ -146,6 +146,7 @@ import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
 import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
+import { raceEndSuites } from "./unitChecksRaceEnd";
 import { spectateSuites } from "./unitChecksSpectate";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
 import { partDebrisSuites } from "./unitChecksPartDebris";
@@ -1158,6 +1159,7 @@ export function unitSuites(): UnitSuite[] {
     ...hostLoadSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
+    ...raceEndSuites(),
     ...bodyDamageSuites(),
     ...partDebrisSuites(),
     ...predictSuites(),

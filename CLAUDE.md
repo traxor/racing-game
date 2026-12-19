@@ -4,7 +4,19 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed and v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open):
+**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed, v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open) and the v0.48 race end:
+- **Race end and the next race (v0.48):** a race with bots ends when every racer, bots included, is done (`RaceSessionOptions.waitForBots`: offline
+  single player and every online race; off by default, so sim scenarios keep the old "last human" rule), with a cap of `TUNING.race.botWaitS` (150 s) after
+  every human was done. Pure rules in `race/raceEnd.ts` (`onlyBotsLeft`, `humansDone`, `raceDone`, `nextMapId`, `votedNextMap`). The finished player spectates
+  (spectate "auto" with waitForBots); once only bots are left the player (offline, `setEndRaceRole("self")`) or the host (online, `"host"`; guests see
+  WAITING FOR BOTS) ends it with Enter / pad A (`UI_ACTIONS` `endRace`), the touch END RACE button or the pause menu's End race (`App.endRace`,
+  `RaceSession.endRace` / `endRacePrompt`; online the `endRace` message, host only, `ServerRace.endRace`); the bots are placed by progress. Then the next race
+  starts by itself on the next map in `MAPS` order with its default laps: offline the results count `TUNING.race.nextRaceSeconds` (Next race / Stay / Restart /
+  Back to Menu; `App.nextRaceAt`, `startNextRace`, `cancelNextRace`); online the server arms it at the race end (`server/nextRace.ts` pure plan, `GameServerOptions.nextRaceS`
+  (0 = off, netsim rigs default off), `resultsToLobbySeconds`, `waitForBots`), lobby votes move the map until the host picks one, `LobbyInfo.nextRace {inMs}` shows
+  "Next race starts in N s" with a host Cancel (`cancelNextRace`); additive protocol, no version bump. Checks: `unit:` race end / next race countdown, `race end:`
+  scenarios, netsim `botWaitNet`, `endRaceNet`, `nextRaceNet` (`allIdle` runs with `waitForBots: false`). Online, until the server's loop runs (players still
+  loading, `ReplicaSource.waitingForStart` = `NetClient.awaitingStart`) the HUD shows WAITING FOR PLAYERS… instead of a frozen "3" (`HudState.waitingForPlayers`).
 - **Car looks and avatars (v37 WP5, v0.47):** `vehicle/carLook.ts` (pure, shared by menu, settings, server and shader): `CarLook` = paint, finish
   (`CAR_FINISHES` gloss / metallic / pearl / matte / satin, `FINISH_PARAMS`), secondary colour, procedural livery drawn in `CarPaintPlugin` from the car's local
   position (`CAR_LIVERIES`: roof, lower, twin, side, checker, camo, hex, roundel with a race number), rim colour, window tint. Cosmetic only. A look per class
@@ -354,8 +366,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
 - **Active racers and spectating (v19, `docs/PLAN-v19-spectate.md`):** an online race stays open while an unfinished human
   keeps driving; a slow player is never cut off. The server retires (DNF) a human who is idle (no fresh non-neutral input
   for 20 s; a repeated last input does not count) or stalled (no new gate for 90 s); the clocks pause while wrecked
-  (`race/activity.ts`, `TUNING.race.idle`, `RaceSessionOptions.idleRetire`, server only; bots are never retired and
-  never hold a race open). The client mirrors the rule and warns 10 s ahead (`race/idleWarning.ts`: HUD banner, and a DOM
+  (`race/activity.ts`, `TUNING.race.idle`, `RaceSessionOptions.idleRetire`, server only; bots are never retired; since
+  v0.48 they hold the race open until they finish, up to `TUNING.race.botWaitS` after the humans, or the host ends it). The client mirrors the rule and warns 10 s ahead (`race/idleWarning.ts`: HUD banner, and a DOM
   line over the pause / settings menu, because an online race cannot pause). A player who finished or was retired
   spectates the cars still racing (`race/spectate.ts`, `RaceSession.setSpectate` / `updateSpectate`): the camera, audio
   and HUD readouts follow `viewCar`, results and stats stay with `ownCar` (`RaceSession.setViewCar`, nothing is built or

@@ -116,6 +116,8 @@ export interface HudState {
   phase: RacePhase;
   /** Seconds left in the countdown, sim time (3 -> 0). Drives "3", "2", "1". */
   countdown: number;
+  /** Online: the server has not started the race yet (players still loading): WAITING FOR PLAYERS instead of the number. */
+  waitingForPlayers?: boolean;
   /** Seconds since GO (sim time); shows "GO!" while < TUNING.race.goBannerSeconds and phase is racing. */
   raceTime: number;
   /** Time on the lap being driven, seconds. */
@@ -173,6 +175,9 @@ export interface SpectateBanner {
   stillRacing: number;
   /** Why the own racer is spectating when the server retired it ("RETIRED: NO INPUT"); null / absent: no note. */
   note?: string | null;
+  /** v0.48: the own racer is done and only bots race: "end" = this client may end the race (keycap / pad glyph + END
+   *  RACE, the touch button), "wait" = "WAITING FOR BOTS · THE HOST CAN END THE RACE"; null / absent: no prompt. */
+  endRace?: "end" | "wait" | null;
 }
 
 /** Static data for the minimap, given once at construction. Markers are read live every update. */
@@ -437,6 +442,9 @@ export class Hud {
     nextPrompt: ButtonPrompt;
     nextText: TextBlock;
   };
+  /** The END RACE strip under the spectate banner (v0.48). */
+  private readonly endStrip: { box: Rectangle; prompt: ButtonPrompt; text: TextBlock };
+  private lastEndKey = "";
   private spectatingShown = false;
   /** The idle warning banner (online) and the text it shows ("" = hidden / re-lay). */
   private readonly idleBox: Rectangle;
@@ -465,6 +473,8 @@ export class Hud {
   private readonly lamps: Ellipse[] = [];
   private readonly lampRow: Rectangle;
   private readonly countText: TextBlock;
+  /** "WAITING FOR PLAYERS…" in the countdown's place while an online race waits for everybody to load. */
+  private readonly waitText: TextBlock;
   private readonly goText: TextBlock;
   private readonly timerCells: TimeCells;
   private readonly lapCells: TimeCells;
@@ -1041,6 +1051,17 @@ export class Hud {
     });
     this.countText.isVisible = false;
     adt.addControl(this.countText);
+    this.waitText = text("WAITING FOR PLAYERS\u2026", 64, {
+      h: C,
+      v: MID,
+      display: true,
+      width: "94%",
+      height: "200px",
+      top: -50,
+    });
+    this.waitText.textWrapping = true; // a narrow (portrait-ish) window: two lines instead of cut-off edges
+    this.waitText.isVisible = false;
+    adt.addControl(this.waitText);
     this.goText = text("GO!", 260, {
       h: C,
       v: MID,
@@ -1263,6 +1284,18 @@ export class Hud {
     specBox.addControl(specNextPrompt);
     const specNextText = text("NEXT", 24, { top: 64, weight: "800", width: "80px", height: "30px" });
     specBox.addControl(specNextText);
+    const endBox = panel(SPEC_W, 44);
+    endBox.horizontalAlignment = C;
+    endBox.verticalAlignment = TOP;
+    endBox.top = `${SPEC_TOP + 112}px`;
+    endBox.isVisible = false;
+    adt.addControl(endBox);
+    const endPrompt = new ButtonPrompt("endRacePrompt", 30);
+    endPrompt.top = "6px";
+    endBox.addControl(endPrompt);
+    const endText = text("", 26, { top: 6, weight: "800", width: `${SPEC_W}px`, height: "32px", h: C });
+    endBox.addControl(endText);
+    this.endStrip = { box: endBox, prompt: endPrompt, text: endText };
     this.spec = {
       box: specBox,
       title: specTitle,
@@ -1438,6 +1471,10 @@ export class Hud {
     this.spec.box.width = `${this.specW}px`;
     this.spec.title.width = `${this.specW}px`;
     this.spec.box.top = `${touch ? SPEC_TOP_TOUCH + this.safe.top : SPEC_TOP}px`;
+    this.endStrip.box.width = `${this.specW}px`;
+    this.endStrip.text.width = `${this.specW}px`;
+    this.endStrip.box.top = `${(touch ? SPEC_TOP_TOUCH + this.safe.top : SPEC_TOP) + 112}px`;
+    this.lastEndKey = "";
     this.lastSpecTitle = "";
     this.lastSpecSub = "";
     this.lastSpecCtx = "";
@@ -1510,6 +1547,7 @@ export class Hud {
     const b = s.spectate ?? null;
     const sp = this.spec;
     if ((b !== null) !== sp.box.isVisible) sp.box.isVisible = b !== null;
+    this.updateEndStrip(s, b?.endRace ?? null);
     if (!b) return;
     const title = `SPECTATING  ${b.name.toUpperCase()}  ·  P${b.position}  ·  LAP ${b.lap}/${b.totalLaps}`;
     if (title !== this.lastSpecTitle) {
@@ -1555,6 +1593,40 @@ export class Hud {
     sp.nextPrompt.left = `${nextPromptLeft}px`;
     sp.nextText.width = `${nw}px`;
     sp.nextText.left = `${nextPromptLeft - gap - nw}px`;
+  }
+
+  /** The END RACE strip: keycap / pad glyph + END RACE (none on touch: its own button), or the waiting line. */
+  private updateEndStrip(s: HudState, mode: "end" | "wait" | null): void {
+    const e = this.endStrip;
+    const touchEnd = mode === "end" && (this.layoutMode !== "desktop" || s.inputDevice === "touch");
+    const show = mode !== null && !touchEnd;
+    if (show !== e.box.isVisible) e.box.isVisible = show;
+    if (!show) {
+      this.lastEndKey = "";
+      return;
+    }
+    const key = `${mode}|${s.inputDevice}|${s.padStyle}|${this.layoutMode}`;
+    if (key === this.lastEndKey) return;
+    this.lastEndKey = key;
+    const prompt = mode === "end" ? uiActionPrompt("endRace", s.inputDevice, s.padStyle) : null;
+    e.prompt.isVisible = prompt !== null;
+    const label = mode === "end" ? "END RACE" : "WAITING FOR BOTS  ·  THE HOST CAN END THE RACE";
+    const font = `800 26px ${FONT}`;
+    const room = this.specW - 40;
+    const w = measureText(label, font);
+    e.text.text = label;
+    e.text.fontSize = Math.max(16, Math.min(26, Math.floor((26 * room) / Math.max(1, w + 60))));
+    if (!prompt) {
+      e.text.left = "0px";
+      return;
+    }
+    e.prompt.set(prompt, false);
+    const gap = 10;
+    const tw = Math.ceil(w) + 4;
+    const start = (this.specW - (e.prompt.contentWidth + gap + tw)) / 2;
+    e.prompt.left = `${start}px`;
+    // the text is centred in the box: shift it to sit right of the glyph
+    e.text.left = `${start + e.prompt.contentWidth + gap + tw / 2 - this.specW / 2}px`;
   }
 
   private readonly onResize = (): void => {
@@ -2176,7 +2248,11 @@ export class Hud {
   }
 
   private updateRaceFlow(s: HudState): void {
-    const countdown = s.phase === "countdown";
+    // online, before the server's loop runs: no frozen "3", a pulsing WAITING FOR PLAYERS instead (no lamps)
+    const waiting = s.phase === "countdown" && !!s.waitingForPlayers;
+    if (waiting !== this.waitText.isVisible) this.waitText.isVisible = waiting;
+    if (waiting) this.waitText.alpha = 0.65 + 0.35 * Math.cos(performance.now() / 320);
+    const countdown = s.phase === "countdown" && !waiting;
     // the tutorial has no start: no GO banner / lamps
     const go = !this.tutorial && s.phase === "racing" && s.raceTime < TUNING.race.goBannerSeconds;
 

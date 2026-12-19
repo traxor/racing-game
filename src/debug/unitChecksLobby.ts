@@ -4,6 +4,8 @@ import { LOBBY_DEFAULT_COLOR, sanitizeLobby, sanitizeRaceResult, sanitizeRaceSta
 import type { RaceStartInfo } from "../net/lobbyInfo";
 import type { LobbyInfo } from "../net/protocol";
 import { CAR_CLASS_INFO } from "../ui/menu/menuLogic";
+import { NextRacePlan, clampLaps, nextRaceDelayMs } from "../server/nextRace";
+import { parseClientMessage } from "../server/validate";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -297,10 +299,65 @@ function raceStartChecks(r: UnitRecorder): void {
   );
 }
 
+function nextRaceChecks(r: UnitRecorder): void {
+  const order = ["a", "b", "c"];
+  const laps = (id: string): number => ({ a: 3, b: 1, c: 9 })[id] ?? 3;
+  const p = new NextRacePlan();
+  r.eq("not armed at first", [p.armed, p.inMs(0), p.due(1e9)], [false, null, false]);
+  p.hostPick();
+  r.eq("a host pick while not armed does nothing", p.hostPicked, false);
+  p.arm(1000, 5000, "a");
+  r.eq(
+    "armed: ms left and due",
+    [p.inMs(1000), p.inMs(3500), p.inMs(9000), p.due(5999), p.due(6000)],
+    [5000, 2500, 0, false, true],
+  );
+  r.eq("the first selection is the map after the last one", p.initial(order, laps), { mapId: "b", laps: 1 });
+  r.eq("votes move it (laps from the map, clamped)", p.select(order, ["c", "c", "b", null], laps), {
+    mapId: "c",
+    laps: 6,
+  });
+  r.eq("no votes: the map after the last one", p.select(order, [null], laps), { mapId: "b", laps: 1 });
+  p.hostPick();
+  r.eq("a host pick is remembered, the countdown stays", [p.hostPicked, p.armed], [true, true]);
+  p.clear();
+  r.eq("clear disarms and forgets the pick", [p.armed, p.hostPicked], [false, false]);
+  p.arm(0, 10, "c");
+  r.eq(
+    "re-arming starts without a host pick, ranks from the last map",
+    [p.hostPicked, p.initial(order, laps).mapId],
+    [false, "a"],
+  );
+  r.eq(
+    "delay = rest of the results display plus the countdown",
+    [nextRaceDelayMs(8, 10, 1500), nextRaceDelayMs(1, 3, 1500), nextRaceDelayMs(0, 0, 1500)],
+    [16500, 3000, 0],
+  );
+  r.eq("clampLaps", [clampLaps(0), clampLaps(3.4), clampLaps(99)], [1, 3, 6]);
+  r.eq(
+    "endRace / cancelNextRace parse (extra fields dropped)",
+    [parseClientMessage('{"type":"endRace","x":1}'), parseClientMessage('{"type":"cancelNextRace"}')],
+    [{ type: "endRace" }, { type: "cancelNextRace" }],
+  );
+  const lobby = { ...goodLobby(), phase: "lobby" as const };
+  r.eq("the lobby's countdown is kept", sanitizeLobby({ ...lobby, nextRace: { inMs: 4000 } })?.nextRace, {
+    inMs: 4000,
+  });
+  r.eq(
+    "a bad countdown is dropped",
+    [
+      sanitizeLobby({ ...lobby, nextRace: { inMs: -1 } })?.nextRace,
+      sanitizeLobby({ ...lobby, nextRace: "x" })?.nextRace,
+    ],
+    [undefined, undefined],
+  );
+}
+
 export function lobbySuites(): UnitSuite[] {
   return [
     { name: "unit: lobby sanitiser", run: lobbyChecks },
     { name: "unit: race result sanitiser", run: resultChecks },
     { name: "unit: race start sanitiser (racers, spectate)", run: raceStartChecks },
+    { name: "unit: next race countdown (server plan, messages, lobby field)", run: nextRaceChecks },
   ];
 }

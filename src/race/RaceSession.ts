@@ -184,6 +184,8 @@ import { InputQueue } from "./InputQueue";
 import { ActivityTracker, isNeutral } from "./activity";
 import type { Activity, IdleRetireLimits } from "./activity";
 import { IdleEstimate, retiredNote } from "./idleWarning";
+import { humansDone, onlyBotsLeft, raceDone } from "./raceEnd";
+import type { EndRacer } from "./raceEnd";
 import type { IdleWarnLimits, IdleWarning } from "./idleWarning";
 import { RaceClock } from "./RaceClock";
 import { RaceManager } from "./RaceManager";
@@ -383,6 +385,10 @@ export interface RaceSessionOptions {
    *  `noProgressS`), never before `graceAfterGoS`. Bots are never retired. Sim time only (deterministic). Absent
    *  (offline, sim, tutorial, replica): the race waits for every human. */
   idleRetire?: IdleRetireLimits;
+  /** v0.48 (src/race/raceEnd.ts): the race ends when every racer, bots included, is done (the finished humans spectate),
+   *  or `TUNING.race.botWaitS` after the last human was done; `endRace()` ends it once only bots are left. Default
+   *  false: the old rule (the race ends with the last human), kept by the sim scenarios. Spectating then defaults to "auto". */
+  waitForBots?: boolean;
   /** Online client only (with `replica`; the App passes TUNING.race.idle for a multiplayer race, never for the online
    *  sandbox, whose server runs without the rule): the idle warning, the client's own estimate of the server's activity
    *  clocks for the own racer (src/race/idleWarning.ts). Feed it with `noteNetInput`. Absent: no warning. */
@@ -728,6 +734,15 @@ export class RaceSession implements GameContext {
   private readonly botTimer: (() => number) | null;
   /** RaceSessionOptions.idleRetire (null = off: wait for every human). */
   private readonly idleRetire: IdleRetireLimits | null;
+  /** v0.48: wait for the bots (RaceSessionOptions.waitForBots). */
+  private readonly waitForBots: boolean;
+  /** Race time at which every human was first done while bots raced (the botWaitS cap's start), or null. */
+  private humansDoneAt: number | null = null;
+  /** Who may end the race once only bots are left (set by the App: offline "self"; online "host" / "guest"). */
+  private endRaceRole: "self" | "host" | "guest" | null = null;
+  private readonly endRows: EndRacer[] = [];
+  /** Replica: which racers are server-side bot seats (NetRacer.bot). */
+  private readonly replicaBots: boolean[] = [];
   /** What the bots see of the other cars (null without bots): one frame per tick, shared. */
   private traffic: Traffic | null = null;
   /** Scratch race view handed to a bot each tick (the bot only reads it). */
@@ -989,7 +1004,8 @@ export class RaceSession implements GameContext {
     this.replica = opts.replica ?? null;
     this.predictOpt = !!opts.replica && (opts.predict ?? opts.replica.predict === true) && opts.replica.myIndex >= 0;
     this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
-    this.spectateMode = opts.replica ? "auto" : "off";
+    this.waitForBots = !!opts.waitForBots && !opts.tutorial;
+    this.spectateMode = opts.replica || this.waitForBots ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
     this.tutorialRun = opts.tutorialRun;
     this.tutorialSince = opts.tutorialSince ?? 0;
@@ -998,18 +1014,18 @@ export class RaceSession implements GameContext {
     this.iceHoles = opts.map.terrain.frozen ? new IceHoles(() => this.rngFn()) : null;
     this.worldSeed = opts.worldSeed ?? opts.replica?.worldSeed ?? deriveWorldSeed(this.rngSeed);
     if (opts.replica) {
-      this.specs = [...opts.replica.racers]
-        .sort((a, b) => a.index - b.index)
-        .map((r) => ({
-          name: r.name,
-          control: "external" as const,
-          color: r.color,
-          look: lookFromWire(r.color, r.look),
-          ...(r.av ? { avatar: r.av } : {}),
-          carClass: r.carClass,
-          // a server-side bot's seat: its difficulty gives the car the same performance bonus as on the server
-          ...(r.bot ? { assist: botAssist(r.bot) } : {}),
-        }));
+      const seats = [...opts.replica.racers].sort((a, b) => a.index - b.index);
+      for (const r of seats) this.replicaBots.push(!!r.bot);
+      this.specs = seats.map((r) => ({
+        name: r.name,
+        control: "external" as const,
+        color: r.color,
+        look: lookFromWire(r.color, r.look),
+        ...(r.av ? { avatar: r.av } : {}),
+        carClass: r.carClass,
+        // a server-side bot's seat: its difficulty gives the car the same performance bonus as on the server
+        ...(r.bot ? { assist: botAssist(r.bot) } : {}),
+      }));
     } else {
       this.specs = opts.racers && opts.racers.length > 0 ? opts.racers : DEFAULT_RACERS;
     }
@@ -4016,41 +4032,99 @@ export class RaceSession implements GameContext {
     return this.track.branches?.find((b) => b.id === route)?.piece;
   }
 
-  /** The race ends when every human racer (local/external) has finished; with no humans, when every racer has. */
+  /**
+   * The EndRacer rows (a reused buffer): finished = has a finish time, retired = left / retired, bot = an AI /
+   * autopilot racer (the tutorial's Rookie too; on a replica a server-side bot seat). Returns the same array each call.
+   */
+  private endRacers(): readonly EndRacer[] {
+    const rows = this.endRows;
+    const n = this.racers.length;
+    for (let i = 0; i < n; i++) {
+      const r = (rows[i] ??= { finished: false, retired: false, bot: false });
+      r.finished = this.raceManager.finishTime(this.racers[i]!) !== null;
+      r.retired = this.racerRetired(i);
+      const c = this.controls[i];
+      r.bot = this.replica
+        ? !!this.replicaBots[i]
+        : !!c && (c.spec.control === "autopilot" || c.spec.control === "ai" || (!!this.tut && i === TUTORIAL_ROOKIE));
+    }
+    rows.length = n;
+    return rows;
+  }
+
+  /** The race ends when every human racer (local/external) has finished; with no humans, when every racer has. With
+   *  `waitForBots`: when every racer has, or `TUNING.race.botWaitS` after the last human was done. */
   private checkFinish(): void {
     const clock = this.clock;
     if (clock.phase === "racing") {
-      // humans = the local / external racers that have not left; with none at all, every racer
-      const controls = this.controls;
       let nonBots = 0;
-      for (let i = 0; i < controls.length; i++) {
-        const c = controls[i]!;
+      for (let i = 0; i < this.controls.length; i++) {
+        const c = this.controls[i]!;
         if (c.spec.control !== "autopilot" && c.spec.control !== "ai" && !(this.tut && i === TUTORIAL_ROOKIE))
           nonBots++;
       }
       if (this.idleRetire && nonBots > 0) this.retireIdleHumans(this.idleRetire);
-      let last = 0;
-      let all = true;
-      for (let i = 0; i < controls.length; i++) {
-        const c = controls[i]!;
-        if (
-          nonBots > 0 &&
-          (c.spec.control === "autopilot" ||
-            c.spec.control === "ai" ||
-            c.retired ||
-            (this.tut && i === TUTORIAL_ROOKIE))
-        )
-          continue;
-        const t = this.raceManager.finishTime(this.racers[i]!);
-        if (t === null) all = false;
-        else last = Math.max(last, t);
+      const rows = this.endRacers();
+      let over = raceDone(rows, this.waitForBots);
+      if (!over && this.waitForBots && nonBots > 0 && humansDone(rows)) {
+        this.humansDoneAt ??= clock.raceTime;
+        over = clock.raceTime - this.humansDoneAt >= TUNING.race.botWaitS;
       }
-      // every human retired before finishing: no finish time to take, keep the race time (0 would zero the clock)
-      if (all) clock.finish(last > 0 ? last : clock.raceTime);
+      if (over) this.finishRace(rows, nonBots > 0);
     }
     if (clock.phase !== "finished" || this.result || !clock.finishDelayElapsed(TUNING.race.finishDelaySeconds)) return;
     this.result = this.buildResult(this.ownCar ?? this.racers[0]!);
     this.onFinished.notifyObservers(this.result);
+  }
+
+  /** Finishes the race clock: at the last finish time (the humans' without waitForBots), or now when somebody is
+   *  still racing (cap / endRace). Every human retired before finishing: no finish time, keep the race time. */
+  private finishRace(rows: readonly EndRacer[], anyHuman: boolean): void {
+    let last = 0;
+    let unfinished = false;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]!;
+      if (!r.finished) {
+        if (!r.retired && (this.waitForBots || !r.bot || !anyHuman)) unfinished = true;
+        continue;
+      }
+      if (this.waitForBots || (anyHuman ? !r.bot && !r.retired : true))
+        last = Math.max(last, this.raceManager.finishTime(this.racers[i]!)!);
+    }
+    this.clock.finish(unfinished || last <= 0 ? this.clock.raceTime : last);
+  }
+
+  /**
+   * Ends the race now (v0.48): only while the clock races and every human is done with bots still racing (the player
+   * offline, the host online through ServerRace). The bots are placed by their progress. False otherwise (a replica
+   * never ends a race itself).
+   */
+  endRace(): boolean {
+    if (this.disposed || this.replica || this.clock.phase !== "racing") return false;
+    const rows = this.endRacers();
+    if (!onlyBotsLeft(rows)) return false;
+    this.finishRace(rows, true);
+    return true;
+  }
+
+  /** Who may end the race once only bots are left: "self" (offline), "host" (online host), "guest" (online guest). */
+  setEndRaceRole(role: "self" | "host" | "guest" | null): void {
+    this.endRaceRole = role;
+  }
+
+  /**
+   * The END RACE prompt: null unless the own racer is done (finished / retired) and only bots are still racing;
+   * then "end" when this client may end the race (role "self" / "host"), else "wait". Works on a replica.
+   */
+  get endRacePrompt(): "end" | "wait" | null {
+    if (this.disposed || this.pureSpectator || this.clock.phase !== "racing" || this.result) return null;
+    const role = this.endRaceRole;
+    if (role === null) return null;
+    const rows = this.endRacers();
+    if (!onlyBotsLeft(rows)) return null;
+    const own = rows[this.spectateOwn()];
+    if (!own || !(own.finished || own.retired)) return null;
+    return role === "guest" ? "wait" : "end";
   }
 
   /**
@@ -4190,6 +4264,7 @@ export class RaceSession implements GameContext {
     const tc = sharedTouchControls();
     if (!tc || !this.hud) return;
     tc.setSpectating(!!hs.spectating); // the two arrow buttons replace ROOF / REAR / BACK
+    tc.setEndRace(hs.spectate?.endRace === "end");
     tc.setWatchOnly(this.pureSpectator); // no car of its own: no stick, pedal or DRIFT either
     const want = hs.inputDevice === "pad" ? "desktop" : "touch";
     if (this.hud.layout !== want) this.hud.setLayout(want);
@@ -4389,6 +4464,7 @@ export class RaceSession implements GameContext {
     h.fps = this.engine.getFps();
     h.phase = clock.phase;
     h.countdown = clock.countdownLeft;
+    h.waitingForPlayers = !!this.replica?.waitingForStart;
     h.raceTime = clock.raceTime;
     h.lapTime = lapTime;
     h.bestLap = n > 0 ? best : null;
@@ -4425,6 +4501,7 @@ export class RaceSession implements GameContext {
         b.totalLaps = this.totalLaps;
         b.stillRacing = this.spectator.candidates.length;
         b.note = this.ownRetiredNote;
+        b.endRace = this.endRacePrompt;
         h.spectate = b;
       }
     }
@@ -4437,6 +4514,7 @@ export class RaceSession implements GameContext {
     totalLaps: 0,
     stillRacing: 0,
     note: null,
+    endRace: null,
   };
 
   /**
@@ -7617,6 +7695,7 @@ export class RaceSession implements GameContext {
       ctl.bot?.setRaceSeed(this.rngSeed); // the route preference varies per race
       ctl.bot?.reset();
     }
+    this.humansDoneAt = null;
     this.sim.reset();
     this.totalLaps = opts.laps ?? this.laps;
     this.raceManager.setTotalLaps(this.totalLaps);

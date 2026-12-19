@@ -88,6 +88,11 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-pedals .tc-specNext { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
 .tc-pd-button .tc-specPrev { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-pd-button .tc-specNext { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+/* END RACE (v0.48): a pill at the top centre while only bots are left racing */
+.tc-endRace { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t)); width: auto; min-width: calc(var(--tc-s) * 2.4);
+  height: calc(var(--tc-s) * 0.95); padding: 0 1.6em; border-radius: 999px; border: 3px solid #8fd3ff; background: rgba(10, 40, 70, 0.78); opacity: 1; transform: translateX(-50%); }
+.tc-endRace .tc-icon { display: none; }
+.tc-endRace .tc-label { font-size: 1.1em; letter-spacing: 0.12em; white-space: nowrap; text-transform: uppercase; }
 .tc-specNext .tc-icon, .tc-specPrev .tc-icon { display: none; }
 .tc-specNext::before { content: "\\25B6"; font-size: calc(var(--tc-i) * 0.36); line-height: 1; }
 .tc-specPrev::before { content: "\\25C0"; font-size: calc(var(--tc-i) * 0.36); line-height: 1; }

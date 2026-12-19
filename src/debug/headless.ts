@@ -26,6 +26,7 @@ import { runThamesScenarios } from "./thamesScenarios";
 import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
+import { runRaceEndScenarios } from "./raceEndScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -148,6 +149,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["gorge", runGorgeScenarios],
     // Spectator mode: a finished player cycles the cars still racing ("spectate:").
     ["spectate", runSpectateScenarios],
+    // Race end with bots: wait for them, End race, the botWaitS cap ("race end:").
+    ["race end", runRaceEndScenarios],
   ];
   for (const [name, fn] of suites) out.push({ name, run: (ctx, flt, verbose) => fn(ctx, flt, verbose) });
   // The tutorial on the Training Grounds, played by scripted students ("tutorial:"): every run is a whole lap of the map, so a

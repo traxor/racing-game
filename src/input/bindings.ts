@@ -57,19 +57,22 @@ export const PAD_BINDINGS: Record<Action, readonly PadInput[]> = {
  * `spectateNext` / `spectatePrev`: watch the next / previous car still racing (spectator mode, race/spectate.ts; touch:
  * two arrow buttons in place of the item buttons). They share keys with the fire and steer actions on purpose: they act
  * only while spectating, when the own car is done and the input sent is neutral.
+ * `endRace` (v0.48): end the race once only bots are left (Enter, pad A; touch: the END RACE button).
  */
-export type UiAction = "scoreboard" | "spectateNext" | "spectatePrev";
-export const UI_ACTIONS: readonly UiAction[] = ["scoreboard", "spectateNext", "spectatePrev"];
+export type UiAction = "scoreboard" | "spectateNext" | "spectatePrev" | "endRace";
+export const UI_ACTIONS: readonly UiAction[] = ["scoreboard", "spectateNext", "spectatePrev", "endRace"];
 export const UI_KEY_BINDINGS: Record<UiAction, readonly string[]> = {
   scoreboard: ["Tab"],
   spectateNext: ["KeyE", "ArrowRight"],
   spectatePrev: ["KeyQ", "ArrowLeft"],
+  endRace: ["Enter", "NumpadEnter"],
 };
 /** View / Back (standard mapping button 8); RB / LB (5 / 4) cycle the spectated car. */
 export const UI_PAD_BINDINGS: Record<UiAction, readonly PadInput[]> = {
   scoreboard: [{ button: 8 }],
   spectateNext: [{ button: 5 }],
   spectatePrev: [{ button: 4 }],
+  endRace: [{ button: 0 }],
 };
 
 const KEY_NAMES: Record<string, string> = {

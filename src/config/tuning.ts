@@ -2790,6 +2790,12 @@ export const TUNING = {
     goBannerSeconds: 0.8, // "GO!" stays up this long after the start
     finishDelaySeconds: 4, // player finished -> onFinished (scoreboard) after this
     resultsToLobbySeconds: 8, // online: the results (scoreboard) stay up this long, then everyone is back in the lobby
+    // v0.48 (src/race/raceEnd.ts): a race with bots ends when every racer is done; the finished humans spectate. A bot
+    // that never gets there is not waited for longer than this after the last human was done (race seconds, sim time).
+    botWaitS: 150,
+    // v0.48: after the results the next race starts by itself on the next map. Offline: the results screen counts this
+    // long, then loads it; online: the lobby counts this long after the results returned everyone there, then the server starts it.
+    nextRaceSeconds: 10,
     // Online only (ServerRace -> RaceSessionOptions.idleRetire, src/race/activity.ts): a human racer who has not
     // finished is retired (DNF) when idle or stalled, so an idle player cannot hold the race and the lobby open while a
     // slow one who keeps driving is never cut off. Race seconds, sim time. Offline races always wait for the player.

@@ -71,6 +71,11 @@ export const CONTROLS: readonly ControlRow[] = [
       .map((i) => PAD_NAMES[padLabel(i, "xbox")] ?? padLabel(i, "xbox"))
       .join(" / "),
   },
+  {
+    action: "End the race (when only bots are left)",
+    keyboard: UI_KEY_BINDINGS.endRace.slice(0, 1).map(keyLabel).join(" / "),
+    gamepad: UI_PAD_BINDINGS.endRace.map((i) => PAD_NAMES[padLabel(i, "xbox")] ?? padLabel(i, "xbox")).join(" / "),
+  },
   { action: "Pause", keyboard: "Esc", gamepad: "Start" },
 ];
 
