@@ -250,10 +250,17 @@ function build(overrides: KeyBindingOverrides): Active {
 }
 
 let active: Active = build({});
+let revision = 0;
 
 /** Applies the player's saved keys (main.ts at boot, Settings > Controls on every change). */
 export function setKeyBindings(overrides: KeyBindingOverrides): void {
   active = build(sanitizeKeyBindings(overrides));
+  revision++;
+}
+
+/** Goes up on every change of the keys: views that cache key labels (tutorial cards) add it to their cache key. */
+export function keyMapRevision(): number {
+  return revision;
 }
 
 /** The active map (Settings > Controls). */

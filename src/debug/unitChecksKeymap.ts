@@ -10,6 +10,7 @@ import {
   defaultKeys,
   isBindableKey,
   isGameKey,
+  keyMapRevision,
   keysFor,
   matchCodes,
   promptKey,
@@ -103,8 +104,10 @@ function loading(r: UnitRecorder): void {
 }
 
 function active(r: UnitRecorder): void {
+  const rev = keyMapRevision();
   try {
     setKeyBindings({ throttle: ["KeyI"], primary: ["ShiftLeft"] });
+    r.ok("active: a change moves the revision (tutorial cards redraw)", keyMapRevision() > rev);
     r.eq("active: throttle", keysFor("throttle"), ["KeyI"]);
     r.eq("active: drift lost SHIFT", activeKeyMap().drift, ["Space"]);
     r.eq("active: SHIFT matches both sides", keysFor("primary"), ["ShiftLeft", "ShiftRight"]);

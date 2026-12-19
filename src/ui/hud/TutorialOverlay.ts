@@ -4,6 +4,7 @@
 // Cheap per frame: update() compares a few cached keys and numbers and writes to the DOM only when one changed. The
 // spotlight rectangles are polled at ~10 Hz while a spotlight is up. The root takes no pointer events (the touch buttons
 // under the dim layer must stay usable: the freeze waits for their press); a card that is accepting takes taps (Continue).
+import { keyMapRevision } from "../../input/keymap";
 import type { TouchSettings } from "../../app/AppState";
 import type { InputDevice, PadStyle } from "../../input/InputDevice";
 import type { TouchControls } from "../../input/TouchControls";
@@ -229,7 +230,7 @@ export class TutorialOverlay {
       (view.phase === "easingOut" || view.phase === "frozen" || view.phase === "easingIn");
     let spotCard: TutorialCard | null = null;
     if (live && step) {
-      const key = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}`;
+      const key = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}|${keyMapRevision()}`;
       if (key !== this.cardKey) {
         this.cardKey = key;
         this.buildCard(step, ctx);
@@ -505,7 +506,7 @@ export class TutorialOverlay {
       tone = view.objective.tone;
       on = text !== "";
       if (on) {
-        pkey = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}|${view.reminder ? 1 : 0}`;
+        pkey = `${step.id}|${ctx.device}|${ctx.padStyle}|${ctx.touch.scheme}|${ctx.touch.pedalDrift}|${view.reminder ? 1 : 0}|${keyMapRevision()}`;
         if (pkey !== this.objPromptKey) parts = stripPrompt(step, ctx.device, ctx.padStyle, ctx.touch, view.reminder);
       }
     } else if (view.notice?.kind === "done" && view.notice.age < 1.2) {
