@@ -1,4 +1,4 @@
-// unit: release notes (ui/menu/releaseNotes.ts): one entry per day in order, the shape, and notes for the current minor version.
+// unit: release notes (ui/menu/releaseNotes.ts): one entry per day in order, the shape, and an update in every PR (the version).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RELEASE_NOTES, compareVersions, formatNoteDate } from "../ui/menu/releaseNotes";
@@ -32,17 +32,12 @@ function releaseNoteChecks(r: UnitRecorder): void {
     lines.every((l) => l.trim().length > 0),
   );
 
-  // the newest entry belongs to the version being built: a minor bump (a player-visible change) adds its note
+  // every PR updates the notes: the newest entry names the version being built (CLAUDE.md, Working rules)
   const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as { version: string };
   const newest = RELEASE_NOTES[0]!.version;
-  const minor = (v: string): string => v.split(".").slice(0, 2).join(".");
   r.ok(
-    `release notes: the newest (${newest}) is not newer than package.json (${pkg.version})`,
-    compareVersions(newest, pkg.version) <= 0,
-  );
-  r.ok(
-    `release notes: package.json ${pkg.version} has an entry for its minor version (newest ${newest})`,
-    minor(newest) === minor(pkg.version),
+    `release notes: the newest entry's version (${newest}) is package.json's (${pkg.version}): every PR updates the release notes`,
+    newest === pkg.version,
   );
 
   r.ok("release notes: compareVersions orders by number", compareVersions("0.10.0", "0.9.9") > 0);

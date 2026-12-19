@@ -1,9 +1,13 @@
 // Release notes: the main menu's "What's new" dialog (MenuUi.releaseNotesScreen). Pure data, one entry per day, newest first.
 //
+// NOTE FOR AGENTS: every PR updates this file (CLAUDE.md, Working rules). Add what a player would notice to the entry of the
+// day the PR is made (a new entry at the top on a new day) and set that entry's `version` to the PR's package.json version. A PR
+// with nothing a player would notice adds no line and only sets the newest entry's `version`. `unit: release notes` fails while
+// the newest entry's `version` is not package.json's.
+//
 // `gameplay` = what changes how a race plays (rules, cars, items, bots); `other` = what is new to see or use (menus, HUD,
-// looks, settings); `fixes` = something that was broken and now works. Write for players: no version numbers in the text, no
-// file names, no internals, no small fixes. A PR that bumps the minor version adds its lines to the entry of its day (a new
-// entry on a new day) and sets that entry's `version` (`unit: release notes` checks the order and the shape).
+// looks, settings, performance); `fixes` = something that was broken and now works. Write for players: no version numbers in
+// the text, no file names, no internals, no CI / tooling, no small details.
 
 export interface ReleaseNote {
   /** The day, YYYY-MM-DD: one entry per day. */

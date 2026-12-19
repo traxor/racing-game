@@ -662,10 +662,14 @@ Done (`docs/PLAN.md`).
 - Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
   tuning, **minor** for a feature or any player-visible change (map, mechanic, mode, setting, menu entry); major stays
   0 until the game is declared released (1.0.0 is a deliberate decision).
-  A minor bump adds release notes (`src/ui/menu/releaseNotes.ts`, one entry per day, newest first, its `version` = the newest version
-  it covers; the main menu's **What's new** dialog under the logo):
-  player words only, gameplay changes and bug fixes apart from the rest, no internals or small fixes (`unit: release notes` fails while the
-  package's minor version has no entry).
+- **Agents: every PR updates the release notes** (`src/ui/menu/releaseNotes.ts`, the main menu's **What's new** dialog under the
+  logo), in the same PR, before opening it:
+  - Add what a player would notice to the entry of the day the PR is made (YYYY-MM-DD; a new entry at the top on a new day):
+    `gameplay` (rules, cars, items, bots), `other` (menus, HUD, looks, settings, performance) or `fixes` (was broken, now works).
+  - Set that entry's `version` to the PR's new `package.json` version (it is not shown; it ties the notes to the build).
+  - Player words only: no version numbers, file names, internals, CI / tooling or small details. A line can be merged with a
+    similar line of the same day. A PR with nothing a player would notice adds no line and only sets the newest entry's `version`.
+  - `unit: release notes` fails while the newest entry's `version` is not `package.json`'s version.
 - **CI does not run the full suites:** run `npm run sim` and `npm run netsim` (both whole, not filtered) locally before merging
   any PR, and say in the PR that they passed.
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
