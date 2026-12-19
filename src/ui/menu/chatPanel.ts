@@ -43,7 +43,13 @@ export class ChatPanel {
 
   constructor(private readonly o: ChatPanelOpts) {
     const { feed, source } = o;
-    this.list = h("div", { class: "rs-chat-list", role: "log", "aria-live": "polite", "aria-label": "Chat" });
+    this.list = h("div", {
+      class: "rs-chat-list",
+      role: "log",
+      "aria-live": "polite",
+      "aria-label": "Chat",
+      "data-own-scroll": "", // follows the newest line itself (syncScroll); MenuUi leaves it alone
+    });
     this.pill = h(
       "button",
       { class: "rs-chat-pill", type: "button", hidden: true, "data-fid": "chat-new" },

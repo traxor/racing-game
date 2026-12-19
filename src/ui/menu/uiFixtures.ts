@@ -2,6 +2,8 @@
 // state can be looked at without networking. A fixture is a small mutable state (lobby or offline field, chat lines)
 // that feeds the same model + view as the real screens; it never touches the real settings.
 import type { BotDifficulty } from "../../ai/types";
+import { classDefaultLook, defaultCarLook } from "../../vehicle/carLook";
+import type { CarLook } from "../../vehicle/carLook";
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
 import type { MapDefinition } from "../../maps/types";
 import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
@@ -33,7 +35,7 @@ export function isFixtureName(v: unknown): v is FixtureName {
 }
 
 const ME = 1;
-const DEFAULT_CAR = { classId: "striker" as CarClassId, color: PAINT_SWATCHES[0]!.color };
+const DEFAULT_CAR = { classId: "striker" as CarClassId, look: defaultCarLook(PAINT_SWATCHES[0]!.color) };
 const colorOf = (i: number): [number, number, number] => [...PAINT_SWATCHES[i % PAINT_SWATCHES.length]!.color];
 
 function human(
@@ -57,7 +59,7 @@ export class UiFixture {
   laps = 3;
   bots: { count: number; difficulty: BotDifficulty } = { count: 5, difficulty: "medium" };
   lobby: LobbyInfo | null = null;
-  car: { classId: CarClassId; color: readonly [number, number, number] } = { ...DEFAULT_CAR };
+  car: { classId: CarClassId; look: CarLook } = { ...DEFAULT_CAR };
   banner = false;
   notice: string | null = null;
   chat: ChatBinding | null = null;
@@ -152,7 +154,10 @@ export class UiFixture {
   }
 
   /** Actions that change the fake state and ask for a redraw. */
-  actions(rerender: () => void, base: Pick<SetupActions, "drag" | "prefetch">): SetupActions {
+  actions(
+    rerender: () => void,
+    base: Pick<SetupActions, "drag" | "prefetch" | "customize" | "setAvatar">,
+  ): SetupActions {
     const me = (): LobbyPlayer | undefined => this.lobby?.players.find((p) => p.id === this.myId);
     return {
       ...base,
@@ -198,17 +203,18 @@ export class UiFixture {
         else this.bots = { ...this.bots, count: Math.min(MAX_BOTS, this.bots.count + 1) };
         rerender();
       },
-      carChange: (classId, color) => {
-        this.car = { classId, color };
+      carChange: (classId) => {
+        const look = classDefaultLook(classId); // each class has its own style
+        this.car = { classId, look };
         const m = me();
         if (m) {
           m.carClass = classId;
-          m.color = [...color];
+          m.color = [...look.paint];
         }
         rerender();
       },
       setDefault: () => {
-        Object.assign(DEFAULT_CAR, { classId: this.car.classId, color: this.car.color });
+        Object.assign(DEFAULT_CAR, { classId: this.car.classId, look: this.car.look });
         rerender();
       },
       start: () => {

@@ -5,6 +5,7 @@
 // LEAD_SECONDS early and sent with their race time: the server applies them exactly then. probe() is the latest server
 // probe (polled at 20 Hz) with the viewer's own NetProbe merged in; checks go by the probe's own race time. DOM-free.
 import type { NetClient } from "../net/NetClient";
+import { lookFromWire } from "../vehicle/carLook";
 import type { LagTransport } from "../net/Transport";
 import { emptyLoadout } from "../weapons/loadout";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
@@ -104,7 +105,7 @@ export class BrowserOnlineTarget implements ScenarioTarget {
     const own = this.def.racers[this.viewer]?.carClass;
     if (own) {
       const me = net.lobby?.players.find((p) => p.id === net.playerId);
-      net.setCar(own, me?.color ?? DEFAULT_CAR_COLOR);
+      net.setCar(own, lookFromWire(me?.color ?? DEFAULT_CAR_COLOR, me?.look));
     }
     for (let i = 1; i < this.def.racers.length; i++) {
       const r = this.def.racers[i]!;

@@ -10,6 +10,7 @@
 // pair keeps rendering until the new one is ready. hide() disposes everything synchronously (a build in flight too), so
 // the race scene and the backdrop are never alive together.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import type { CarLook } from "../../vehicle/carLook";
 import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
@@ -284,7 +285,7 @@ async function prepareShaders(scene: Scene, slicer: Slicer, gone: () => boolean)
 type View = "map" | "garage";
 interface CarChoice {
   classId: CarClassId;
-  color: readonly [number, number, number];
+  look: CarLook;
 }
 
 /** The two scenes of a menu visit, built, shown and disposed together. */
@@ -404,9 +405,9 @@ export class Backdrop3D implements MenuBackdrop {
     this.startBuild();
   }
 
-  showCar(classId: CarClassId, color: readonly [number, number, number]): void {
-    this.carReq = { classId, color };
-    this.current?.garage.setCar(classId, color);
+  showCar(classId: CarClassId, look: CarLook): void {
+    this.carReq = { classId, look };
+    this.current?.garage.setCar(classId, look);
     void this.followView();
   }
 
@@ -572,7 +573,7 @@ export class Backdrop3D implements MenuBackdrop {
     this.current = pair;
     this.pending = null;
     const car = this.carReq ?? this.getCar();
-    pair.garage.setCar(car.classId, car.color);
+    pair.garage.setCar(car.classId, car.look);
     if (!swap) return this.settle(pair);
     await this.waitFrames(VIEW_WARM_FRAMES, WARM_TIMEOUT_MS);
     void this.fadeCanvas(1, this.active ? FADE_IN_MS : 0);

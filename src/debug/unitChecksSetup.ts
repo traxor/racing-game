@@ -1,6 +1,7 @@
 // Unit suites: the race setup model (single player + online lobby), the chat model (system lines, merge, mute, cap,
 // unread, placement) and the fixtures' data (v30, ui/menu/raceSetupModel.ts, chatModel.ts). Pure logic, no DOM.
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../net/protocol";
+import { defaultCarLook } from "../vehicle/carLook";
 import {
   ChatFeed,
   CHAT_ROW_CAP,
@@ -30,6 +31,7 @@ import { lapsForMap, selectionAfterStart } from "../app/mapSelection";
 import { DEV_MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { SetupViewState } from "../ui/menu/raceSetupView";
 import { layoutTier } from "../ui/menu/layoutTier";
+import { sameSetupVisit, screenKeyFor } from "../ui/menu/screenKey";
 import { Scene } from "@babylonjs/core/scene";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
@@ -59,7 +61,7 @@ const map = (id: string, extra: Partial<SetupMap> = {}): SetupMap => ({
   ...extra,
 });
 const MAPS: SetupMap[] = [map("a"), map("b"), map("c"), map("dev", { dev: true })];
-const CAR = { classId: "striker" as const, color: [0.1, 0.2, 0.3] as [number, number, number], isDefault: true };
+const CAR = { classId: "striker" as const, look: defaultCarLook([0.1, 0.2, 0.3]), isDefault: true };
 
 const pl = (id: number, extra: Partial<SetupPlayer> = {}): SetupPlayer => ({
   id,
@@ -84,6 +86,16 @@ function input(extra: Partial<SetupInput> = {}): SetupInput {
     car: CAR,
     ...extra,
   };
+}
+
+function screenKeys(r: UnitRecorder): void {
+  const sp = screenKeyFor("menu:singlePlayer", false);
+  const spC = screenKeyFor("menu:singlePlayer", true);
+  r.eq("customize key extends the base", spC, "menu:singlePlayer:customize");
+  r.ok("single player -> customize keeps the setup state", sameSetupVisit(spC, sp));
+  r.ok("customize -> back keeps the setup state", sameSetupVisit(sp, spC));
+  r.ok("lobby -> customize keeps the setup state", sameSetupVisit(screenKeyFor("lobby", true), "lobby"));
+  r.ok("another screen resets it", !sameSetupVisit(spC, "lobby") && !sameSetupVisit("lobby:customize", sp));
 }
 
 function offline(r: UnitRecorder): void {
@@ -1011,6 +1023,7 @@ export function setupSuites(): UnitSuite[] {
     { name: "unit: warm-up scale of ground rings", run: warmScale },
     { name: "unit: connect cancelled by leave", run: connectCancel },
     { name: "unit: map selection survives the tutorial", run: selection },
+    { name: "unit: menu screen keys keep the setup visit through Customize", run: screenKeys },
     { name: "unit: race setup model (offline field, slots, Add bot)", run: offline },
     { name: "unit: race setup model (remove bot)", run: removable },
     { name: "unit: race setup model (rail rows)", run: rail },

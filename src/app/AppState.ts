@@ -1,6 +1,8 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
 import type { BotDifficulty } from "../ai/types";
+import { defaultCarLook } from "../vehicle/carLook";
+import type { CarLook } from "../vehicle/carLook";
 import type { LobbyInfo, PlayerId } from "../net/protocol";
 import type { ScenarioDef } from "../sandbox/scenario";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
@@ -10,6 +12,7 @@ import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
+import { DEFAULT_AVATAR } from "../race/avatars";
 
 /** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
 export interface SandboxSetup {
@@ -28,8 +31,14 @@ export interface RaceSetup {
   /** Single player: the player's car class and linear paint colour (default striker / the default swatch). */
   carClass?: CarClassId;
   color?: [number, number, number];
+  /** v37: the player's cosmetic look (its `paint` equals `color`). */
+  look?: CarLook;
   /** Single player: the AI opponents (the `?racers=N` debug flag wins over it). */
-  bots?: { count: number; difficulty: BotDifficulty };
+  bots?: {
+    count: number;
+    difficulty: BotDifficulty;
+    /** the bots' names (the App's order); absent = the race picks seeded ones */ names?: readonly string[];
+  };
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
   tutorialRun?: TutorialRun;
   /** "newItems" run: the tutorial version the player has seen; only steps added since are played (script.ts `newItemSteps`). */
@@ -57,6 +66,8 @@ export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | 
 export interface Standing {
   /** Display name (src/race/drivers.ts); the player is "You". */
   name: string;
+  /** Avatar id (race/avatars.ts); absent in old stored results (the view derives it from the name). */
+  avatar?: string;
   isPlayer: boolean;
   /** 1-based. Finished cars by finish time, then the rest by race progress. */
   position: number;
@@ -132,6 +143,10 @@ export interface UserSettings {
   carClass: CarClassId;
   /** Linear paint albedo of the player's car. */
   carColor: [number, number, number];
+  /** v37 WP5: the whole look (finish, second colour, livery, rim, tint); its `paint` is `carColor` (kept for older readers). Missing: the plain colour, metallic, no livery. */
+  carLook: CarLook;
+  /** Each class's saved look (edited in the garage, saved at once). A class with no entry has `classDefaultLook`. `carColor` / `carLook` mirror the default class's. */
+  carLooks: Partial<Record<CarClassId, CarLook>>;
   /** Single player: AI opponents (0..7) and their difficulty. Missing / invalid values fall back individually. */
   botCount: number;
   botDifficulty: BotDifficulty;
@@ -150,6 +165,8 @@ export interface UserSettings {
   resetConfirm: boolean;
   /** Nametags above other cars in the race HUD (position + name). Missing / invalid values fall back to true. */
   nametags: boolean;
+  /** Driver avatar id (race/avatars.ts; sanitised on load). */
+  avatar: string;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
   damageNumbers: DamageNumbersSetting;
   /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
@@ -207,6 +224,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   lastLaps: 3,
   carClass: DEFAULT_CAR_CLASS,
   carColor: [...DEFAULT_CAR_COLOR],
+  carLook: defaultCarLook(),
+  carLooks: {},
   botCount: 5,
   botDifficulty: "medium",
   touch: { ...DEFAULT_TOUCH_SETTINGS },
@@ -215,6 +234,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   minimap: "auto",
   showFps: false,
   nametags: true,
+  avatar: DEFAULT_AVATAR,
   resetConfirm: true,
   damageNumbers: "all",
   tutorialDone: false,

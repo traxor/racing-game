@@ -23,7 +23,8 @@ import { solidPlacement } from "../scenery/Placement";
 import { Track } from "../track/Track";
 import { gridOrder } from "../race/grid";
 import { TUNING } from "../config/tuning";
-import { carTurnRadius, garageCamera } from "../ui/menu/garage/garageCamera";
+import { carTurnRadius, followShot, garageCamera, SHOT_SETTLE_S, stepShot } from "../ui/menu/garage/garageCamera";
+import type { CameraShot } from "../ui/menu/garage/garageCamera";
 import {
   PadNav,
   bestLapIndex,
@@ -73,6 +74,8 @@ import { worldSuites } from "./unitChecksWorld";
 import { worldEventSuites } from "./unitChecksWorldEvents";
 import { ironGorgeSuites } from "./unitChecksIronGorge";
 import { mapCardSuites } from "./unitChecksMapCard";
+import { carLookSuites } from "./unitChecksCarLook";
+import { avatarSuites } from "./unitChecksAvatars";
 import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
@@ -998,6 +1001,40 @@ function gridOrderSuite(r: UnitRecorder): void {
 
 function garageSuite(r: UnitRecorder): void {
   {
+    // the turntable camera follows a new shot (another car size, the Customize layout) on a critically damped spring: no jump in
+    // the first frame, one motion that settles within SHOT_SETTLE_S without overshoot, the same at 30 and 60 fps
+    const a: CameraShot = { position: [4, 2, 10], look: [0, 0.6, 0], fov: 0.85 };
+    const b: CameraShot = { position: [5.5, 2.4, 13], look: [0.8, 0.5, 0], fov: 0.8 };
+    const run = (fps: number, seconds: number): { shot: CameraShot; maxOver: number; first: number } => {
+      const f = followShot(a);
+      let maxOver = 0;
+      let first = -1;
+      for (let i = 0; i < Math.round(seconds * fps); i++) {
+        const s = stepShot(f, b, 1 / fps);
+        if (first < 0) first = (s.position[2] - 10) / 3;
+        maxOver = Math.max(maxOver, s.position[2] - 13, 0.8 - s.fov);
+      }
+      return { shot: f.shot, maxOver, first };
+    };
+    const r60 = run(60, SHOT_SETTLE_S);
+    const r30 = run(30, SHOT_SETTLE_S);
+    r.ok(
+      "garage camera: the first 60 fps frame moves under 2% of the way",
+      r60.first > 0 && r60.first < 0.02,
+      r60.first.toFixed(4),
+    );
+    r.ok(
+      "garage camera: settled to 5% after SHOT_SETTLE_S, no overshoot",
+      Math.abs(r60.shot.position[2] - 13) < 0.165 && Math.abs(r60.shot.look[0] - 0.8) < 0.044 && r60.maxOver < 1e-9,
+      `z ${r60.shot.position[2].toFixed(3)} look ${r60.shot.look[0].toFixed(3)} over ${r60.maxOver}`,
+    );
+    r.ok(
+      "garage camera: 30 fps follows the same curve",
+      Math.abs(r30.shot.position[2] - r60.shot.position[2]) < 1e-6,
+      `${r30.shot.position[2].toFixed(5)} vs ${r60.shot.position[2].toFixed(5)}`,
+    );
+  }
+  {
     // the car list's scroll cues: 8 cards of 80 px with 8 px gaps (88 px a step) in a 400 px view
     const cards = Array.from({ length: 8 }, (_, i) => ({ top: i * 88, bottom: i * 88 + 80 }));
     const at = (top: number): string => {
@@ -1198,6 +1235,8 @@ export function unitSuites(): UnitSuite[] {
     ...worldEventSuites(),
     ...ironGorgeSuites(),
     ...mapCardSuites(),
+    ...carLookSuites(),
+    ...avatarSuites(),
     ...sceneryBuildSuites(),
     ...garageSuites(),
     ...weaponModelSuites(),

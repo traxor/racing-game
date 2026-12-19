@@ -85,9 +85,20 @@
   padding: 0.05em 0.7em;
   font-size: 0.72em;
 }
+/* the track rail's scroll cues (garageView scrollingList): fade + "▼ N more" pill at the edge that has more tracks */
+.garage-cars-wrap.rs-rail-wrap {
+  flex: 1 1 0;
+}
 .rs-rail-list {
   flex: 1 1 0;
   min-height: 0;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--fade-top),
+    #000 calc(100% - var(--fade-bottom)),
+    transparent 100%
+  );
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
@@ -493,6 +504,8 @@
 .rs-stage {
   flex: 1 1 auto;
   min-height: 5em;
+  cursor: grab;
+  user-select: none;
 }
 .rs-car {
   flex: none;
@@ -510,10 +523,11 @@
   backdrop-filter: blur(6px);
 }
 .rs-car-nav {
+  /* the arrows sit at the panel's edges and never move: the name centres in the space between them */
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 1em;
+  justify-content: space-between;
+  gap: 0.6em;
   width: 100%;
 }
 .rs-arrow {
@@ -543,10 +557,14 @@
   }
 }
 .rs-car-title {
+  flex: 1 1 0;
+  min-width: 0;
   text-align: center;
-  min-width: 8em;
 }
 .rs-car-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--tf-font-display);
   font-size: 1.6em;
   letter-spacing: 0.05em;
@@ -594,6 +612,19 @@
   height: 2.1em;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.8em;
+  width: 100%;
+}
+/* Customize pinned to the left edge, Set as default / Default car to the right edge: neither moves with the car or its state */
+.rs-default > * {
+  flex: none;
+}
+.rs-default > .rs-customize {
+  margin-right: auto;
+}
+.rs-default > :last-child:not(:first-child) {
+  margin-left: auto;
 }
 /* tag, button and note share one box (same font, line height and height): the panel never changes height with the car */
 .rs-default > * {
@@ -618,6 +649,13 @@
   color: var(--tf-ink-dim);
   font-weight: 500;
   padding-inline: 0;
+}
+.rs-customize {
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-color: var(--tf-cyan);
+  color: var(--tf-cyan);
 }
 .rs-setdefault {
   font-weight: 800;
@@ -709,8 +747,93 @@
   border-color: rgba(255, 90, 43, 0.6);
   background: var(--tf-accent-soft);
 }
-.rs-prow .player-dot {
+.rs-av {
   flex: none;
+  display: block;
+  box-sizing: border-box;
+  height: 1.6em; /* inside the row's content height with a little room: the row must not grow */
+  width: 1.6em;
+  aspect-ratio: 1;
+  padding: 0;
+  margin-left: -0.35em;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  background: #1a2233;
+  line-height: 0;
+}
+.rs-av img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+button.rs-av {
+  cursor: pointer;
+  font: inherit; /* a button's own font-size made the em-sized circle smaller than the other rows' */
+  color: inherit;
+}
+button.rs-av:hover,
+button.rs-av:focus-visible {
+  box-shadow: 0 0 0 2px var(--tf-accent);
+  outline: none;
+}
+.rs-menu.rs-avmenu {
+  display: grid;
+  background: rgba(12, 18, 30, 0.97);
+  --avsize: 52px;
+  grid-template-columns: repeat(5, var(--avsize));
+  gap: 0.4em;
+  min-width: 0;
+  padding: 0.5em;
+  /* never taller than the window (a landscape phone is ~360 px): the grid scrolls, the placement keeps it on screen */
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-form-factor="phone"] .rs-menu.rs-avmenu {
+  --avsize: 44px;
+}
+.rs-avgroup {
+  grid-column: 1 / -1;
+  padding: 0.1em 0.2em 0;
+  color: var(--ink-dim);
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.rs-avopt {
+  box-sizing: border-box;
+  width: var(--avsize);
+  height: var(--avsize);
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: #1a2233;
+  line-height: 0;
+  cursor: pointer;
+}
+.rs-avopt img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.rs-avopt:hover {
+  border-color: rgba(255, 255, 255, 0.7);
+}
+.rs-avopt:focus-visible {
+  border-color: var(--tf-accent);
+  outline: none;
+}
+.rs-avopt--on {
+  border-color: var(--tf-accent);
+  box-shadow: 0 0 0 2px var(--tf-accent);
+}
+.rs-menu.rs-avmenu[hidden] {
+  display: none;
 }
 .rs-pname {
   flex: 1 1 auto;
@@ -1545,4 +1668,15 @@ html[data-touch="1"] .rs-chips {
 }
 html[data-touch="1"] .rs[data-compact="1"] .rs-chat-pane .rs-chips {
   max-height: calc(36px + 2px);
+}
+/* short windows: the row is one line tall, keep the avatar a little inside it */
+[data-tier="short"] .rs-av,
+[data-tier="compact"] .rs-av {
+  width: 1.4em;
+  height: 1.4em;
+}
+/* phones: the rows are 26 px for a touch target, which leaves room for a bigger face; the row does not grow */
+html[data-form-factor="phone"] .rs-av {
+  width: 22px;
+  height: 22px;
 }

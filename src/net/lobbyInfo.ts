@@ -3,10 +3,12 @@
 // standings rows), so a malformed message must never throw inside a state listener. Pure and DOM-free; a well-formed
 // message comes out structurally identical (same keys, same order, same values).
 import { isBotDifficulty } from "../ai/types";
+import { isAvatarId } from "../race/avatars";
 import type { RaceResult, RecordInfo, Standing, StandingStats } from "../app/AppState";
 import type { RacerDamageStats } from "../race/DamageLedger";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import { getMap } from "../maps";
+import { parseLookWire } from "../vehicle/carLook";
 import { cleanChatText } from "../server/chat";
 import { CHAT_HISTORY_LINES, MAX_PLAYERS } from "./protocol";
 import type { ChatLine, LobbyInfo, LobbyPlayer, NetRacer } from "./protocol";
@@ -49,6 +51,9 @@ function lobbyPlayer(x: unknown): LobbyPlayer | null {
     carClass: isCarClassId(x.carClass) ? x.carClass : DEFAULT_CAR_CLASS,
     color: color(x.color),
   };
+  const look = x.look === undefined ? null : parseLookWire(x.look);
+  if (look) p.look = look;
+  if (isAvatarId(x.av)) p.av = x.av;
   if (isBotDifficulty(x.bot)) p.bot = x.bot;
   if (isNum(x.rttMs) && x.rttMs >= 0) p.rttMs = x.rttMs;
   if (x.spectating === true) p.spectating = true;
@@ -129,6 +134,9 @@ function netRacer(x: unknown): NetRacer | null {
     color: color(x.color),
     carClass: isCarClassId(x.carClass) ? x.carClass : DEFAULT_CAR_CLASS,
   };
+  const look = x.look === undefined ? null : parseLookWire(x.look);
+  if (look) r.look = look;
+  if (isAvatarId(x.av)) r.av = x.av;
   if (isBotDifficulty(x.bot)) r.bot = x.bot;
   return r;
 }
@@ -180,6 +188,7 @@ function standing(x: Obj, index: number): Standing {
     lapsCompleted: num(x.lapsCompleted, 0),
     gap: text(x.gap, RESULT_NAME_MAX, ""),
   };
+  if (!isAvatarId(x.avatar)) delete s.avatar;
   if ("stats" in x) {
     const st = standingStats(x.stats);
     if (st) s.stats = st;

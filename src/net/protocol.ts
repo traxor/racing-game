@@ -3,6 +3,7 @@
 // (RaceSession) and broadcasts snapshots. Everything is plain JSON for now; encode()/decode() are the only places
 // that know the encoding, so a binary format can replace them later. DOM-free and Node-safe.
 import type { BotDifficulty } from "../ai/types";
+import type { CarLookWire } from "../vehicle/carLook";
 import type { RaceResult } from "../app/AppState";
 import type { RaceCarState } from "../race/RaceManager";
 import type { CarState } from "../vehicle/CarState";
@@ -62,10 +63,22 @@ export interface NetInput {
 
 export type ClientMessage =
   /** carClass/color optional (test bots, older clients): the server then uses the default class and colour. */
-  | { type: "hello"; version: number; name: string; carClass?: CarClassId; color?: [number, number, number] }
+  | {
+      type: "hello";
+      version: number;
+      name: string;
+      carClass?: CarClassId;
+      color?: [number, number, number];
+      /** v37 WP5, additive (no version bump): the rest of the car's look (finish, second colour, livery, rim, tint); the paint is `color`. */
+      look?: CarLookWire;
+      /** Additive: the player's avatar id (`race/avatars.ts`); unknown / absent = the avatar of the name. */
+      av?: string;
+    }
+  /** Additive: change this player's avatar (any phase; unknown ids are ignored, rate limited like `car`). */
+  | { type: "setAvatar"; av: string }
   /** Lobby phase only (during a race: error raceRunning): change this player's car. Colour: linear albedo, the
    *  server clamps each channel to [CAR_COLOR_MIN, CAR_COLOR_MAX] = [0.01, 0.9] (server/validate.ts). */
-  | { type: "car"; carClass: CarClassId; color: [number, number, number] }
+  | { type: "car"; carClass: CarClassId; color: [number, number, number]; look?: CarLookWire }
   /** Host only, in the lobby. */
   | { type: "lobby"; mapId: string; laps: number }
   /** Host only, in the lobby (during a race: error raceRunning). The server keeps `count` AI bots in the lobby, clamped
@@ -120,6 +133,10 @@ export interface LobbyPlayer {
   carClass: CarClassId;
   /** Linear paint albedo (validated/clamped by the server). */
   color: [number, number, number];
+  /** v37: the rest of the look (absent from an older server: plain paint). Validated and clamped by the server. */
+  look?: CarLookWire;
+  /** Additive: the avatar id (absent from an older server: the client derives it from the name). */
+  av?: string;
   /** Set for a server-side AI bot seat (no socket); its difficulty. */
   bot?: BotDifficulty;
   /** The server-measured round trip in ms (about 1 s old); absent for bots and before the first measurement. Protocol v8. */
@@ -163,6 +180,10 @@ export interface NetRacer {
   name: string;
   /** Linear paint albedo. */
   color: [number, number, number];
+  /** v37: the rest of the look (absent: plain paint). */
+  look?: CarLookWire;
+  /** Additive: the avatar id (absent: derived from the name). */
+  av?: string;
   /** Fixed for the whole race (NetCar snapshots do not repeat it). */
   carClass: CarClassId;
   /** Set for a server-side AI bot (its playerId belongs to no connection); its difficulty. */

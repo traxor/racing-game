@@ -46,7 +46,59 @@ export const carTurnRadius = (lengthM: number, widthM: number): number => Math.h
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
-export function garageCamera(frame: CarFrame | null, aspect: number, t: number, floorY: number, carRadius = REF_CAR_RADIUS): CameraShot {
+/**
+ * Seconds the camera takes to settle (to ~5%) on a new shot: another car size, or a new menu layout (Customize <-> setup). The
+ * camera follows the shot on a critically damped spring per component (position, look point, fov), so it starts gently, moves as
+ * ONE motion and stops without overshoot. (Easing the inputs instead, the frame and the car size, moved in two phases: the room
+ * clamps the pull-back, so first the position and then the fov changed.)
+ */
+export const SHOT_SETTLE_S = 0.8;
+/** Critically damped spring rate: x(t) is within ~5% of a step after 4.74 / omega seconds. */
+const SHOT_OMEGA = 4.74 / SHOT_SETTLE_S;
+
+/** A camera shot on its way to the wanted one: the shot drawn now and the rate of change of its 7 numbers. */
+export interface ShotFollow {
+  shot: CameraShot;
+  /** d/dt of position x, y, z, look x, y, z, fov. */
+  vel: number[];
+}
+
+export function followShot(target: CameraShot): ShotFollow {
+  return { shot: cloneShot(target), vel: [0, 0, 0, 0, 0, 0, 0] };
+}
+
+const cloneShot = (s: CameraShot): CameraShot => ({ position: [...s.position], look: [...s.look], fov: s.fov });
+
+/** One frame of the spring (exact solution of x'' = -2w x' - w^2 (x - target) over dt: frame-rate independent, stable). */
+function springStep(x: number, v: number, target: number, dt: number): [number, number] {
+  const w = SHOT_OMEGA;
+  const e = Math.exp(-w * dt);
+  const d = x - target;
+  const j = v + w * d;
+  return [target + (d + j * dt) * e, (v - j * w * dt) * e];
+}
+
+/** Moves `f` one frame (dt seconds) towards `target`, in place, and returns its shot. */
+export function stepShot(f: ShotFollow, target: CameraShot, dt: number): CameraShot {
+  const h = Math.max(0, dt);
+  const cur = [...f.shot.position, ...f.shot.look, f.shot.fov];
+  const want = [...target.position, ...target.look, target.fov];
+  for (let i = 0; i < 7; i++) {
+    const [x, v] = springStep(cur[i]!, f.vel[i]!, want[i]!, h);
+    cur[i] = x;
+    f.vel[i] = v;
+  }
+  f.shot = { position: [cur[0]!, cur[1]!, cur[2]!], look: [cur[3]!, cur[4]!, cur[5]!], fov: cur[6]! };
+  return f.shot;
+}
+
+export function garageCamera(
+  frame: CarFrame | null,
+  aspect: number,
+  t: number,
+  floorY: number,
+  carRadius = REF_CAR_RADIUS,
+): CameraShot {
   const a = Math.max(0.5, aspect);
   const narrow = CAM.refAspect / a;
   // a bigger car sweeps a bigger circle: back off in proportion (smaller cars keep the reference framing)

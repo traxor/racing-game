@@ -8,11 +8,11 @@ import type { BotDifficulty } from "../../ai/types";
 import { MAX_LAPS } from "../../net/protocol";
 import { CAR_CLASSES } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
-import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
+import { AVATAR_GROUPS, avatarLabel, avatarImg } from "../../race/avatars";
 import { pingTier } from "../hud/scoreboardModel";
 import { h } from "./dom";
 import { CAR_CLASS_INFO } from "./menuLogic";
-import { garageStatRows, garageStage, linearToCss } from "./garageView";
+import { garageStatRows, garageStage, linearToCss, scrollingList } from "./garageView";
 import { ChatPanel } from "./chatPanel";
 import type { ChatSource } from "./chatPanel";
 import { ChatFeed, chatPanelHeight, chatPlacement, unreadCount, unreadLabel } from "./chatModel";
@@ -57,6 +57,8 @@ export class SetupViewState {
   role: "offline" | "host" | "guest" | null = null;
   /** The field row whose "more" menu (Mute, Make host) is open: survives a re-render. */
   menuFor: number | null = null;
+  /** The avatar picker is open. */
+  avatarOpen = false;
 }
 
 export interface SetupActions {
@@ -66,10 +68,16 @@ export interface SetupActions {
   pickMostVoted(): void;
   setLaps(n: number): void;
   setBots(n: number): void;
+  /** Offline: removes the bot at this position among the bots (the others keep their names). Absent: setBots(count - 1). */
+  removeBot?(pos: number): void;
   setDifficulty(d: BotDifficulty): void;
   addBot(): void;
-  carChange(classId: CarClassId, color: [number, number, number]): void;
+  carChange(classId: CarClassId): void;
   setDefault(): void;
+  /** Opens the garage's Style tab for this car (paint, finish, livery, rims, tint); looks are saved there. */
+  customize(): void;
+  /** Picks the local player's avatar (saved at once; online sent to the server). */
+  setAvatar(av: string): void;
   start(): void;
   spectate(): void;
   prefetch(id: string): void;
@@ -220,7 +228,12 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
   for (const r of model.field) if (r.kind === "player" && !r.bot) colorOfId.set(r.id, readableCss(r.color));
 
   // ---- left column: the rail
-  const railList = h("div", { class: "rs-rail-list", role: "radiogroup", "aria-label": "Track" });
+  const railList = h("div", {
+    class: "rs-rail-list",
+    role: "radiogroup",
+    "aria-label": "Track",
+    "data-own-scroll": "", // SetupViewState.railScrollTop + scrollRail keep its place (MenuUi leaves it alone)
+  });
   const selectedRow = model.rail.find((r) => r.selected);
   let selectTimer: ReturnType<typeof setTimeout> | null = null;
   for (const r of model.rail) {
@@ -343,7 +356,8 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       model.railHint ? h("span", { class: "rs-rail-hint" }, model.railHint) : null,
       pickMost,
     ),
-    railList,
+    // the scroll cues of the garage lists: the edge with more tracks fades and shows a "▼ 5 more" pill
+    scrollingList(railList, true, "rs-rail-wrap"),
   );
   const chatSlot = h("div", { class: "rs-chat-slot" });
   const left = h("section", { class: "rs-left" }, railPanel, chatSlot);
@@ -371,24 +385,8 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
   const stepCar = (delta: -1 | 1): void => {
     if (!model.carEditable) return;
     const next = CAR_CLASSES[(classIdx + delta + CAR_CLASSES.length) % CAR_CLASSES.length]!;
-    actions.carChange(next, [...p.car.color]);
+    actions.carChange(next);
   };
-  const swatches = PAINT_SWATCHES.map((sw) => {
-    const on = sameColor(sw.color, p.car.color);
-    const b = h("button", {
-      class: `garage-swatch${on ? " garage-swatch--on" : ""}`,
-      type: "button",
-      role: "radio",
-      "aria-checked": String(on),
-      "aria-label": sw.name,
-      title: sw.name,
-      "data-fid": `paint:${sw.id}`,
-      disabled: !model.carEditable,
-    });
-    b.style.background = linearToCss(sw.color);
-    b.addEventListener("click", () => actions.carChange(p.car.classId, [...sw.color]));
-    return b;
-  });
   const defaultBox = !model.carEditable
     ? h("span", { class: "rs-default-note" }, "The car cannot change during a race")
     : p.car.isDefault
@@ -402,6 +400,18 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           b.addEventListener("click", () => actions.setDefault());
           return b;
         })();
+  // the paint and the whole style are edited in the garage (the Style tab), not here
+  const customizeBtn = h(
+    "button",
+    {
+      class: "btn btn--ghost rs-customize",
+      type: "button",
+      "data-fid": "car:customize",
+      title: "Paint, finish, livery and rims of this car",
+    },
+    "Customize",
+  );
+  customizeBtn.addEventListener("click", () => actions.customize());
   const carBox = h(
     "div",
     { class: "rs-car" },
@@ -417,9 +427,8 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       ),
       arrow(1),
     ),
-    h("div", { class: "garage-swatches rs-swatches", role: "radiogroup", "aria-label": "Paint colour" }, ...swatches),
     garageStatRows(p.car.classId),
-    h("div", { class: "rs-default" }, defaultBox),
+    h("div", { class: "rs-default" }, model.carEditable ? customizeBtn : null, defaultBox),
   );
   const center = h("section", { class: "rs-center" }, stage, carBox);
 
@@ -502,8 +511,23 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       continue;
     }
     playerRows.set(row.id, row);
-    const dot = h("span", { class: "player-dot", "aria-hidden": "true" });
-    dot.style.background = linearToCss(row.color);
+    const dot = h(
+      row.you ? "button" : "span",
+      row.you
+        ? {
+            class: "rs-av rs-av--btn",
+            type: "button",
+            "aria-haspopup": "dialog",
+            "aria-expanded": String(state.avatarOpen),
+            "aria-label": "Choose your avatar",
+            title: "Choose your avatar",
+            "data-fid": "avatar",
+          }
+        : { class: "rs-av", "aria-hidden": "true" },
+    );
+    dot.innerHTML = avatarImg(row.avatar, 28);
+    dot.style.borderColor = linearToCss(row.color);
+    if (row.you) dot.addEventListener("click", () => (state.avatarOpen ? closeAvatars(true) : openAvatars(true)));
     const canMute = row.canMute && p.model.online;
     const canGive = row.canGiveHost && !!p.giveHostControls;
     const more =
@@ -544,18 +568,18 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
             b.addEventListener("click", () => {
               // focus goes to the next bot's remove button (it takes this one's place), else the previous one, else "+ Add bot"
               if (pos >= botTotal - 1) b.dataset.fid = botTotal > 1 ? `bot-remove:${pos - 1}` : "add-bot";
-              actions.setBots(Math.max(0, s.botCount - 1));
+              if (actions.removeBot) actions.removeBot(pos);
+              else actions.setBots(Math.max(0, s.botCount - 1));
             });
             return b;
           })()
         : null;
     if (row.bot) botPos++;
     const botBadge = row.bot
-      ? h(
-          "span",
-          { class: `badge badge--bot badge--${row.bot}`, title: `Bot (${row.bot})` },
-          model.online ? `BOT \u00b7 ${row.bot}` : row.bot,
-        )
+      ? [
+          h("span", { class: "badge badge--botTag", title: "Computer driver" }, "BOT"),
+          h("span", { class: `badge badge--bot badge--${row.bot}`, title: `Bot (${row.bot})` }, row.bot),
+        ]
       : null;
     fieldList.append(
       h(
@@ -565,7 +589,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
         h("span", { class: "rs-pname", title: row.name }, row.name),
         row.host ? h("span", { class: "badge badge--host" }, "Host") : null,
         row.you && model.online ? h("span", { class: "badge badge--you" }, "You") : null,
-        botBadge,
+        ...(botBadge ?? []),
         row.status
           ? h("span", { class: "badge badge--soon" }, row.status === "watching" ? "Watching" : "Next race")
           : null,
@@ -596,6 +620,13 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           h("span", { class: "rs-addfull-reason" }, model.addBot.reason ?? ""),
         )
       : null;
+  // the avatar picker popover (filled by openAvatars)
+  const avatarMenu = h("div", {
+    class: "rs-menu rs-avmenu",
+    role: "dialog",
+    "aria-label": "Choose your avatar",
+    hidden: true,
+  });
   const fieldPanel = h(
     "section",
     { class: "panel rs-field" },
@@ -603,8 +634,65 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
     fieldList,
     addFull,
     fieldMenu,
+    avatarMenu,
   );
   const right = h("section", { class: "rs-right" }, racePanel, fieldPanel);
+
+  // ---- the avatar picker: a grid popover under the player's own avatar
+  const avatarBtn = (): HTMLElement | null => fieldList.querySelector<HTMLElement>('[data-fid="avatar"]');
+  function closeAvatars(refocus: boolean): void {
+    state.avatarOpen = false;
+    avatarMenu.hidden = true;
+    avatarMenu.replaceChildren();
+    const b = avatarBtn();
+    b?.setAttribute("aria-expanded", "false");
+    if (refocus) b?.focus();
+  }
+  function openAvatars(focus: boolean): void {
+    const btn = avatarBtn();
+    if (!btn) {
+      state.avatarOpen = false;
+      return;
+    }
+    state.avatarOpen = true;
+    const mine = model.field.find((r) => r.kind === "player" && r.you);
+    const current = mine && mine.kind === "player" ? mine.avatar : "";
+    const items: HTMLElement[] = [];
+    const nodes: HTMLElement[] = [];
+    for (const g of AVATAR_GROUPS) {
+      nodes.push(h("div", { class: "rs-avgroup", role: "presentation" }, g.title));
+      for (const { id } of g.entries) {
+        const b = h("button", {
+          class: `rs-avopt${id === current ? " rs-avopt--on" : ""}`,
+          type: "button",
+          "aria-label": avatarLabel(id),
+          "aria-pressed": String(id === current),
+          title: avatarLabel(id),
+          "data-fid": `avatar-opt:${id}`,
+        });
+        b.innerHTML = avatarImg(id, 56);
+        b.addEventListener("click", () => {
+          state.avatarOpen = false;
+          actions.setAvatar(id);
+        });
+        items.push(b);
+        nodes.push(b);
+      }
+    }
+    avatarMenu.replaceChildren(...nodes);
+    avatarMenu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    const pr = fieldPanel.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    avatarMenu.style.left = `${Math.max(0, Math.min(br.left - pr.left, pr.width - avatarMenu.offsetWidth - 4))}px`;
+    let top = br.bottom - pr.top + 4;
+    if (top + avatarMenu.offsetHeight > pr.height) top = br.top - pr.top - avatarMenu.offsetHeight - 4;
+    // keep the whole picker inside the window (it may reach above or below the field panel)
+    top = Math.min(top, window.innerHeight - 8 - pr.top - avatarMenu.offsetHeight);
+    top = Math.max(top, 8 - pr.top);
+    avatarMenu.style.top = `${top}px`;
+    if (focus) (items.find((e) => e.classList.contains("rs-avopt--on")) ?? items[0])?.focus();
+  }
 
   // ---- the field row's menu (Mute, Make host with its confirm): one popover, its row kept in the view state
   function menuButtonOf(id: number): HTMLElement | null {
@@ -663,8 +751,9 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
     true,
   );
   const onDocPointer = (e: PointerEvent): void => {
-    if (state.menuFor === null) return;
     const t = e.target as HTMLElement | null;
+    if (state.avatarOpen && !(t && (avatarMenu.contains(t) || t.closest?.(".rs-av--btn")))) closeAvatars(false);
+    if (state.menuFor === null) return;
     if (t && (fieldMenu.contains(t) || t.closest?.(".rs-more"))) return;
     closeMenu(false);
   };
@@ -984,6 +1073,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       else selEl.removeAttribute("title");
     }
     if (state.menuFor !== null && !fieldMenu.hidden) openMenu(state.menuFor, false);
+    if (state.avatarOpen && !avatarMenu.hidden) openAvatars(false);
     p.onLayout?.();
   }
 
@@ -1013,6 +1103,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       chatPanel?.syncScroll();
       if (document.activeElement === chatPanel?.input) chatPanel?.restoreCaret();
       if (state.menuFor !== null) openMenu(state.menuFor, false);
+      if (state.avatarOpen) openAvatars(false);
       document.addEventListener("pointerdown", onDocPointer, true);
       window.visualViewport?.addEventListener("resize", onWinResize);
       root.addEventListener("focusin", onFocusIn);
@@ -1105,6 +1196,10 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       chatPanel?.restoreCaret();
     },
     closeDrawer(): boolean {
+      if (state.avatarOpen) {
+        closeAvatars(true);
+        return true;
+      }
       if (state.menuFor !== null) {
         closeMenu(true);
         return true;

@@ -1,6 +1,7 @@
 // unit: map cards (v31 WP14, src/ui/menu/mapCard.ts): every menu map gets the expected size class, a lap estimate in range
 // and the hazard icons its data implies; the rail sorts Sprint, Circuit, Grand.
 import { DEV_MAPS, MAPS } from "../maps";
+import { defaultCarLook } from "../vehicle/carLook";
 import { buildSetupModel, setupMapOf } from "../ui/menu/raceSetupModel";
 import type { SetupInput } from "../ui/menu/raceSetupModel";
 import { HAZARD_ICON_INNER } from "../ui/menu/hazardIcons";
@@ -55,7 +56,7 @@ function sorting(r: UnitRecorder): void {
     players: [],
     myId: 0,
     hostId: 0,
-    car: { classId: "striker", color: [0.1, 0.2, 0.3], isDefault: true },
+    car: { classId: "striker", look: defaultCarLook([0.1, 0.2, 0.3]), isDefault: true },
   };
   const rail = buildSetupModel(input).rail;
   r.eq(

@@ -4,11 +4,11 @@
 //
 // Space: the turntable centre is the origin, floor at y = 0, the camera looks from +z (and a little +x) toward -z.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import type { CarLook } from "../../../vehicle/carLook";
 import { Scene } from "@babylonjs/core/scene";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
-import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { GraphicsConfig } from "../../../app/GraphicsConfig";
 import type { AssetLibrary } from "../../../assets/AssetLibrary";
 import type { BuildPacing } from "../../../core/slicing";
@@ -17,8 +17,9 @@ import type { CarClassId } from "../../../vehicle/CarClass";
 import { buildShowroomCar } from "../../../vehicle/Showroom";
 import type { ShowroomCar } from "../../../vehicle/Showroom";
 import type { TurntableSpin } from "../turntable";
-import { carTurnRadius, garageCamera, REF_CAR_RADIUS } from "./garageCamera";
-import type { CarFrame } from "./garageCamera";
+import { carTurnRadius, followShot, garageCamera, REF_CAR_RADIUS, stepShot } from "./garageCamera";
+import type { ShotFollow } from "./garageCamera";
+import type { CameraShot, CarFrame } from "./garageCamera";
 import { buildGarageRoom } from "./garageRoom";
 import type { GarageRoom } from "./garageRoom";
 
@@ -38,6 +39,10 @@ export class GarageScene {
   private room: GarageRoom | null = null;
   private car: ShowroomCar | null = null;
   private t = 0;
+  /** The shot the camera shows, following the wanted one on a spring (null = none yet: the next frame snaps). */
+  private follow: ShotFollow | null = null;
+  /** performance.now() of the last frame: after a gap (the other view was shown) the framing snaps instead of gliding. */
+  private lastFrameAt = 0;
   private readonly look = new Vector3();
 
   constructor(
@@ -73,16 +78,15 @@ export class GarageScene {
   }
 
   /** Puts this car on the turntable; a paint change only repaints it, the same car again does nothing. */
-  setCar(classId: CarClassId, color: readonly [number, number, number]): void {
+  setCar(classId: CarClassId, look: CarLook): void {
     if (this.disposed || !this.room) return;
-    const c = new Color3(color[0], color[1], color[2]);
     if (this.car?.spec.classId === classId) {
-      (this.car.model.materials[0] as PBRMaterial).albedoColor = c; // materials[0] is the paint (CarModel)
+      this.car.model.setLook(look); // paint, finish, livery, rims, tint: uniforms and material values, no rebuild
       return;
     }
     if (this.car) this.room.removeCar(this.car);
     this.car?.dispose();
-    this.car = buildShowroomCar(this.scene, classId, c);
+    this.car = buildShowroomCar(this.scene, classId, new Color3(look.paint[0], look.paint[1], look.paint[2]), look);
     this.room.addCar(this.car);
   }
 
@@ -98,19 +102,35 @@ export class GarageScene {
       this.car.root.rotation.y = yaw;
       this.car.update();
     }
-    this.placeCamera(this.t);
+    // the first shot snaps (nothing was framed yet, or this view was hidden: the canvas fades it in); a swap to another car or
+    // a new menu layout (Customize) glides
+    const now = performance.now();
+    if (now - this.lastFrameAt > 250) this.follow = null;
+    this.lastFrameAt = now;
+    this.placeCamera(this.t, step);
     this.room.update(step, this.t, yaw);
     this.scene.render();
   }
 
-  private placeCamera(t: number): void {
-    const shot = garageCamera(
+  private placeCamera(t: number, dt = 0): void {
+    const wanted = garageCamera(
       this.turntable.frame,
       this.engine.getAspectRatio(this.camera),
       t,
       this.room?.carFloorY ?? 0,
       this.car ? carTurnRadius(this.car.spec.length, this.car.spec.width) : REF_CAR_RADIUS,
     );
+    const finite = (s: CameraShot): boolean => [...s.position, ...s.look, s.fov].every(Number.isFinite);
+    if (!finite(wanted)) return; // never let a NaN reach the camera or the spring
+    let shot = wanted;
+    if (!this.follow || dt <= 0) this.follow = followShot(wanted);
+    else {
+      shot = stepShot(this.follow, wanted, dt);
+      if (!finite(shot) || !this.follow.vel.every(Number.isFinite)) {
+        this.follow = followShot(wanted);
+        shot = wanted;
+      }
+    }
     this.camera.fov = shot.fov;
     this.camera.position.set(...shot.position);
     this.look.set(...shot.look);

@@ -1,5 +1,7 @@
 // Strict validation of client messages: nothing the client sends is trusted beyond what is checked here.
 import { getMap } from "../maps";
+import { parseLookWire } from "../vehicle/carLook";
+import { isAvatarId } from "../race/avatars";
 import { isBotDifficulty } from "../ai/types";
 import { isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -265,13 +267,20 @@ export function parseClientMessage(raw: string): ClientMessage | null {
         if (!color) return null;
         out.color = color;
       }
+      const look = m.look === undefined ? null : parseLookWire(m.look);
+      if (isAvatarId(m.av)) out.av = m.av; // additive: an unknown avatar is dropped
+      if (look) out.look = look; // v37: a malformed look is dropped, not a violation (the paint colour above still counts)
       return out;
     }
     case "car": {
       const color = parseCarColor(m.color);
       if (!isCarClassId(m.carClass) || !color) return null;
-      return { type: "car", carClass: m.carClass, color };
+      const look = m.look === undefined ? null : parseLookWire(m.look);
+      return { type: "car", carClass: m.carClass, color, ...(look ? { look } : {}) };
     }
+    case "setAvatar":
+      // unknown ids are not a violation (a newer client may know more avatars): the server ignores them
+      return typeof m.av === "string" && m.av.length <= 16 ? { type: "setAvatar", av: m.av } : null;
     case "lobby": {
       if (typeof m.mapId !== "string" || !getMap(m.mapId)) return null;
       if (!isFiniteNumber(m.laps) || !Number.isInteger(m.laps) || m.laps < 1 || m.laps > MAX_LAPS) return null;

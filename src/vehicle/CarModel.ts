@@ -14,6 +14,8 @@ import type { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/ren
 import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "./CarClass";
 import { CarPaintPlugin } from "./CarPaintPlugin";
+import { FINISH_PARAMS, LIVERY_SHADER_ID, defaultCarLook } from "./carLook";
+import type { CarLook } from "./carLook";
 import { CarLensPlugin } from "./CarLensPlugin";
 import {
   GLASS_IDS,
@@ -128,6 +130,11 @@ export interface CarModel {
   setTunnelDark(k: number): void;
   /** Spawn-protection shimmer on the paint, 0 = off .. 1 = full (a uniform: never recompiles). */
   setShield(k: number): void;
+  /**
+   * v37 WP5: the player's look (carLook.ts): paint colour, finish, second colour, livery, rim colour, window tint. Colours, finish
+   * numbers and the livery are uniforms and material values: no mesh and no shader recompile. Cosmetic only.
+   */
+  setLook(look: CarLook): void;
   /** Reflection source of the paint, glass and rims: a dynamic cube (CarReflectionProbe), or null for the
    *  environment texture below. */
   setReflectionTexture(tex: BaseTexture | null): void;
@@ -144,6 +151,26 @@ export interface CarModel {
    * removes the overrides and disposes the stand-ins.
    */
   setProbeOverride(rt: RenderTargetTexture | null, standIn: BaseTexture | null): void;
+}
+
+/** Local bounds [minX, maxX, minY, maxY, minZ, maxZ] of the paint meshes' vertices (null when there are none). Read once at build. */
+function paintBounds(ms: readonly Mesh[]): [number, number, number, number, number, number] | null {
+  const o: [number, number, number, number, number, number] = [1e9, -1e9, 1e9, -1e9, 1e9, -1e9];
+  let any = false;
+  for (const m of ms) {
+    const p = m.getVerticesData("position");
+    if (!p) continue;
+    for (let i = 0; i + 2 < p.length; i += 3) {
+      any = true;
+      o[0] = Math.min(o[0], p[i]!);
+      o[1] = Math.max(o[1], p[i]!);
+      o[2] = Math.min(o[2], p[i + 1]!);
+      o[3] = Math.max(o[3], p[i + 1]!);
+      o[4] = Math.min(o[4], p[i + 2]!);
+      o[5] = Math.max(o[5], p[i + 2]!);
+    }
+  }
+  return any ? o : null;
 }
 
 /** Assigns only when the value changed (material properties mark sub-meshes dirty and re-prepare the effect). */
@@ -168,6 +195,8 @@ export interface CarModelOptions {
    * splits the paint triangles.
    */
   damage?: "off" | DamageMode;
+  /** The car's look (default: the plain `color` given to buildCarModel, metallic, no livery). */
+  look?: CarLook;
 }
 
 export function buildCarModel(
@@ -190,7 +219,7 @@ export function buildCarModel(
 
   // ---------------------------------------------------------------- materials
   const paint = new PBRMaterial(`${n}_paint`, scene);
-  paint.albedoColor = color;
+  paint.albedoColor = color.clone();
   paint.metallic = v.paintMetallic;
   paint.roughness = v.paintRoughness;
   paint.environmentIntensity = v.paintEnvIntensity;
@@ -238,6 +267,8 @@ export function buildCarModel(
     metal.anisotropy.isEnabled = true;
     metal.anisotropy.intensity = v.rimAnisotropy;
   }
+  // the wheel rims get their own copy (v37: the player's rim colour recolours only the rims, not the bright-metal trim)
+  const rimMat = metal.clone(`${n}_rimWheel`);
   // light lenses: emissive HDR colour (bloom picks up what is above the threshold)
   const tail = new PBRMaterial(`${n}_tail`, scene);
   tail.albedoColor = new Color3(0.1, 0.004, 0.004);
@@ -256,7 +287,7 @@ export function buildCarModel(
   caliperMat.albedoColor = new Color3(...profile.wheel.caliperColor);
   caliperMat.metallic = 0.25;
   caliperMat.roughness = 0.38;
-  const materials = [paint, glass, trim, rubber, metal, tail, head, tailLens, caliperMat];
+  const materials = [paint, glass, trim, rubber, metal, rimMat, tail, head, tailLens, caliperMat];
   // v35 WP4: cracked glass and lights (plugins compiled in for every car with damage geometry; their numbers are uniforms)
   let lensPlugins: { glass: CarLensPlugin; head: CarLensPlugin; tail: CarLensPlugin; lens: CarLensPlugin } | null =
     null;
@@ -353,7 +384,7 @@ export function buildCarModel(
     const wg = wheelGeometry(scene, `${n}_w${i}`, side, c.wheelRadius, profile);
     for (const [m, mat, node] of [
       [wg.tyre, rubber, spin],
-      [wg.rim, metal, spin],
+      [wg.rim, rimMat, spin],
       [wg.disc, trim, pivot],
       [wg.caliper, caliperMat, pivot],
     ] as const) {
@@ -412,12 +443,22 @@ export function buildCarModel(
   const syncAlts = (): void => {
     for (const { src, alt } of alts) syncAlt(src, alt);
   };
+  let finish = FINISH_PARAMS.metallic;
   const applyEnv = (): void => {
     const lit = 1 - TUNNEL_CAR.env * dark;
     put(paint, "environmentIntensity", v.paintEnvIntensity * envScale * lit * (probe ? v.probePaintEnv : 1));
-    put(paint.clearCoat, "intensity", v.clearCoatIntensity * envScale * lit * (probe ? v.probeClearCoat : 1));
+    put(
+      paint.clearCoat,
+      "intensity",
+      v.clearCoatIntensity * finish.coat * envScale * lit * (probe ? v.probeClearCoat : 1),
+    );
     put(paint.clearCoat, "indexOfRefraction", probe ? v.probeClearCoatIor : v.clearCoatIor);
-    put(paint, "roughness", probe ? v.probePaintRoughness : v.paintRoughness);
+    put(
+      paint,
+      "roughness",
+      Math.max(finish.roughMin, (probe ? v.probePaintRoughness : v.paintRoughness) * finish.rough),
+    );
+    put(paint, "metallic", v.paintMetallic * finish.metallic);
     put(glass, "environmentIntensity", v.glassEnvIntensity * lit * (probe ? v.probeGlassEnv : 1));
     syncAlts();
   };
@@ -436,7 +477,7 @@ export function buildCarModel(
     envScale = scale;
     applyEnv();
   };
-  const probeMats: PBRMaterial[] = [paint, glass, metal];
+  const probeMats: PBRMaterial[] = [paint, glass, metal, rimMat];
   const applyReflections = (): void => {
     const back: PBRMaterial[] = [];
     for (const m of materials) {
@@ -486,6 +527,25 @@ export function buildCarModel(
       altOverridden.push(m);
     }
   };
+  // v37 WP5: the look. The paint's local bounds frame the livery (browser only: the sim and the server never draw one).
+  if (paintPlugin && scene.getEngine().getRenderingCanvas()) {
+    const b = paintBounds(meshes.filter((m) => m.material === paint));
+    if (b) paintPlugin.setBounds(b[0], b[1], b[2], b[3], b[4], b[5]);
+  }
+  const rimStock = profile.wheel.rim.albedo;
+  const glassStock = v.glassTint;
+  const setLook = (look: CarLook): void => {
+    paint.albedoColor.copyFromFloats(look.paint[0], look.paint[1], look.paint[2]);
+    finish = FINISH_PARAMS[look.finish];
+    paintPlugin?.setLook(LIVERY_SHADER_ID[look.livery], look.number, look.secondary, finish.flake, finish.pearl);
+    const rim = look.rim ?? rimStock;
+    rimMat.albedoColor.copyFromFloats(rim[0], rim[1], rim[2]);
+    // tint 0.5 = the stock glass; 0 = clear glass (about 7x lighter), 1 = near black
+    const k = Math.pow(7, 1 - 2 * look.tint);
+    glass.albedoColor.copyFromFloats(glassStock[0] * k, glassStock[1] * k, glassStock[2] * k);
+    applyEnv();
+  };
+  setLook(options.look ?? { ...defaultCarLook(), paint: [color.r, color.g, color.b] });
   const surface = damageGeometry
     ? makeSurface(damageGeometry, c.classId, paintPlugin, lensPlugins, c.width / profile.nomWidth)
     : null;
@@ -517,6 +577,7 @@ export function buildCarModel(
     setShield: (k) => {
       if (paintPlugin) paintPlugin.shield = k;
     },
+    setLook,
     setReflectionTexture,
     setEnvironmentTexture,
     setProbeOverride,

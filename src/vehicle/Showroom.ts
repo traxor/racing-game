@@ -2,6 +2,7 @@
 // `root` sits on the ground (y = 0, +z front); wheels are at their rest height and can be steered / spun through
 // `model.wheels` (pivot.rotation.y = steer, spin.rotation.x = roll angle).
 import type { Color3 } from "@babylonjs/core/Maths/math.color";
+import type { CarLook } from "./carLook";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
@@ -27,7 +28,7 @@ export interface ShowroomCar {
 
 let showroomCount = 0;
 
-export function buildShowroomCar(scene: Scene, classId: CarClassId, color: Color3): ShowroomCar {
+export function buildShowroomCar(scene: Scene, classId: CarClassId, color: Color3, look?: CarLook): ShowroomCar {
   const spec = resolveCarSpec(classId);
   const name = `showroom${showroomCount++}`;
   const rest = restHeightOf(spec);
@@ -37,7 +38,10 @@ export function buildShowroomCar(scene: Scene, classId: CarClassId, color: Color
   chassis.parent = root;
   chassis.position.y = rest;
   const anchors = [0, 1, 2, 3].map((i) => wheelAnchorOf(spec, i));
-  const model = buildCarModel(scene, chassis, name, spec, color, -rest, anchors, { weapons: false });
+  const model = buildCarModel(scene, chassis, name, spec, color, -rest, anchors, {
+    weapons: false,
+    ...(look ? { look } : {}),
+  });
   model.wheels.forEach((w, i) => w.pivot.position.copyFrom(wheelRestPivotOf(spec, i)));
   // Settle world matrices and bounds now so the car is correct before its first frame. Normal frustum culling applies
   // (checked on WebGPU: a moved/rotated showroom car is selected; the probe checks it headless too).

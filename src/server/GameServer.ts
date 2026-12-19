@@ -2,6 +2,9 @@
 // GameServer: transport-agnostic room logic (one room per process). Connections arrive as WsConnection; the lobby,
 // host rules, violations and race start/end live here, the race itself in ServerRace.
 import { isBotDifficulty } from "../ai/types";
+import { avatarForName, isAvatarId } from "../race/avatars";
+import { defaultCarLook, defaultLookWire, lookToWire } from "../vehicle/carLook";
+import type { CarLookWire } from "../vehicle/carLook";
 import type { BotDifficulty } from "../ai/types";
 import { mulberry32 } from "../core/rng";
 import { buildBotRacers } from "../race/botField";
@@ -69,6 +72,10 @@ interface BotSeat {
   name: string;
   carClass: CarClassId;
   color: [number, number, number];
+  /** v37: the rest of the bot's look (finish, second colour, livery ...). */
+  look: CarLookWire;
+  /** The bot's avatar (`avatarForName`). */
+  av: string;
   difficulty: BotDifficulty;
 }
 
@@ -79,6 +86,10 @@ interface Client {
   name: string;
   carClass: CarClassId;
   color: [number, number, number];
+  /** v37: the rest of the look (clamped on the way in). */
+  look: CarLookWire;
+  /** The chosen avatar id (null: the avatar of the name). */
+  av: string | null;
   /** performance.now() of recent accepted car changes (spam guard). */
   carChangeTimes: number[];
   /** performance.now() of recent setBots messages (spam guard). */
@@ -255,6 +266,8 @@ export class GameServer {
       name: "",
       carClass: DEFAULT_CAR_CLASS,
       color: [...DEFAULT_CAR_COLOR],
+      look: defaultLookWire(),
+      av: null,
       carChangeTimes: [],
       botChangeTimes: [],
       hostGiveTimes: [],
@@ -411,7 +424,9 @@ export class GameServer {
       case "debug":
         return this.onDebug(c, msg.id, msg.cmd, msg.at);
       case "car":
-        return this.onCar(c, msg.carClass, msg.color);
+        return this.onCar(c, msg.carClass, msg.color, msg.look);
+      case "setAvatar":
+        return this.onSetAvatar(c, msg.av);
       case "setBots":
         return this.onSetBots(c, msg.count, msg.difficulty);
       case "giveHost":
@@ -447,15 +462,33 @@ export class GameServer {
   }
 
   /** A player's car choice: lobby only; broadcast only when something changed and rate-limited per player. */
-  private onCar(c: Client, carClass: CarClassId, color: [number, number, number]): void {
+  private onCar(c: Client, carClass: CarClassId, color: [number, number, number], look?: CarLookWire): void {
     if (this.phase === "race") return this.error(c, "raceRunning", "the car cannot be changed during a race");
-    if (carClass === c.carClass && color.every((x, i) => x === c.color[i])) return;
+    const newLook = look ?? defaultLookWire();
+    if (
+      carClass === c.carClass &&
+      color.every((x, i) => x === c.color[i]) &&
+      JSON.stringify(newLook) === JSON.stringify(c.look)
+    )
+      return;
     const now = performance.now();
     c.carChangeTimes = c.carChangeTimes.filter((t) => now - t < 1000);
     if (c.carChangeTimes.length >= MAX_CAR_CHANGES_PER_SECOND) return this.violation(c, "car change rate limit");
     c.carChangeTimes.push(now);
     c.carClass = carClass;
     c.color = color;
+    c.look = newLook;
+    this.broadcastLobby();
+  }
+
+  /** A player's avatar: any phase, unknown ids ignored, broadcast only when it changed, rate limited like the car. */
+  private onSetAvatar(c: Client, av: string): void {
+    if (!isAvatarId(av) || av === c.av) return;
+    const now = performance.now();
+    c.carChangeTimes = c.carChangeTimes.filter((t) => now - t < 1000);
+    if (c.carChangeTimes.length >= MAX_CAR_CHANGES_PER_SECOND) return this.violation(c, "avatar change rate limit");
+    c.carChangeTimes.push(now);
+    c.av = av;
     this.broadcastLobby();
   }
 
@@ -598,6 +631,8 @@ export class GameServer {
       name,
       carClass: spec.carClass!,
       color: [...spec.color!],
+      look: lookToWire(spec.look ?? defaultCarLook(spec.color!)),
+      av: avatarForName(name),
       difficulty,
     };
   }
@@ -624,6 +659,8 @@ export class GameServer {
     c.carClass = hello.carClass ?? DEFAULT_CAR_CLASS;
     // no colour sent (bots, tools): a swatch by player id, so a field of bots is not all one colour
     c.color = hello.color ? [...hello.color] : [...PAINT_SWATCHES[(c.id - 1) % PAINT_SWATCHES.length]!.color];
+    c.look = hello.look ?? defaultLookWire();
+    c.av = hello.av ?? null;
     c.isBot = this.pendingBots.delete(name);
     c.inRace = this.phase === "lobby";
     if (this.hostId === 0 && !c.isBot) this.hostId = c.id;
@@ -838,6 +875,8 @@ export class GameServer {
               inRace: x.inRace,
               carClass: x.carClass,
               color: x.color,
+              look: x.look,
+              av: x.av ?? avatarForName(x.name),
               ...(rtt !== null ? { rttMs: Math.round(rtt) } : {}),
               ...(x.spectating ? { spectating: true } : {}),
               ...(x.vote !== null ? { vote: x.vote } : {}),
@@ -849,6 +888,8 @@ export class GameServer {
           inRace: true,
           carClass: b.carClass,
           color: b.color,
+          look: b.look,
+          av: b.av,
           bot: b.difficulty,
         })),
       ],
@@ -876,11 +917,21 @@ export class GameServer {
       name: c.name,
       carClass: c.carClass,
       color: c.color,
+      look: c.look,
+      av: c.av ?? avatarForName(c.name),
       send: (m) => this.send(c, m),
     }));
     // bots race after the humans (racer order); the start grid is shuffled by gridSeed
     for (const b of this.botSeats)
-      players.push({ id: b.id, name: b.name, carClass: b.carClass, color: b.color, bot: b.difficulty });
+      players.push({
+        id: b.id,
+        name: b.name,
+        carClass: b.carClass,
+        color: b.color,
+        look: b.look,
+        av: b.av,
+        bot: b.difficulty,
+      });
     const seeded =
       this.opts.seed !== undefined ? mulberry32((this.opts.seed + 0x9e3779b9 * ++this.racesStarted) >>> 0) : null;
     const draw = (): number => Math.floor((seeded ?? Math.random)() * 0x100000000);

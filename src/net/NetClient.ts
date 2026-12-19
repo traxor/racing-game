@@ -2,6 +2,8 @@
 // and a smoothed server-tick estimate (ReplicaSource), and sends this player's inputs at a fixed per-tick cadence.
 // DOM-free: the Transport and the input source are handed in.
 import type { BotDifficulty } from "../ai/types";
+import { lookToWire } from "../vehicle/carLook";
+import type { CarLook } from "../vehicle/carLook";
 import type { RaceResult } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { clockError, clockMode, clockRate, smoothClockError } from "./inputClock";
@@ -345,7 +347,8 @@ export class NetClient implements ReplicaSource {
   connect(
     url: string,
     name: string,
-    car?: { carClass: CarClassId; color: readonly [number, number, number] },
+    car?: { carClass: CarClassId; color: readonly [number, number, number]; look?: CarLook },
+    av?: string,
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let transport: Transport;
@@ -363,8 +366,16 @@ export class NetClient implements ReplicaSource {
         this.lastRecv = this.now();
         this.rawSend(
           car
-            ? { type: "hello", version: PROTOCOL_VERSION, name, carClass: car.carClass, color: [...car.color] }
-            : { type: "hello", version: PROTOCOL_VERSION, name },
+            ? {
+                type: "hello",
+                version: PROTOCOL_VERSION,
+                name,
+                carClass: car.carClass,
+                color: [...(car.look?.paint ?? car.color)],
+                ...(car.look ? { look: lookToWire(car.look) } : {}),
+                ...(av ? { av } : {}),
+              }
+            : { type: "hello", version: PROTOCOL_VERSION, name, ...(av ? { av } : {}) },
         );
         this.startPings();
       });
@@ -393,8 +404,12 @@ export class NetClient implements ReplicaSource {
     this.rawSend({ type: "lobby", mapId, laps });
   }
   /** Lobby only: change this player's class and paint (the server answers with the updated lobby, or `raceRunning`). */
-  setCar(carClass: CarClassId, color: readonly [number, number, number]): void {
-    this.rawSend({ type: "car", carClass, color: [...color] });
+  setCar(carClass: CarClassId, look: CarLook): void {
+    this.rawSend({ type: "car", carClass, color: [...look.paint], look: lookToWire(look) });
+  }
+  /** Changes this player's avatar (any phase; the server answers with the updated lobby). */
+  setAvatar(av: string): void {
+    this.rawSend({ type: "setAvatar", av });
   }
   /** Host, lobby only: keep `count` AI bots at `difficulty` (the server clamps the count to the free seats). */
   setBots(count: number, difficulty: BotDifficulty): void {

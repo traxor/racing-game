@@ -1,4 +1,4 @@
-// Garage picker: a view over a (class, colour) pair. A class list and paint swatches on the left, the stat panel on the
+// Garage picker: a view over a (class, look) pair. A class list (Car tab) or the look (Style tab) on the left, the stat panel on the
 // right and an empty middle where the 3D turntable shows. The pieces (garagePicker, garageStats, garageStage) are shared
 // by the single player garage (buildGarage) and the online lobby, which puts its own panel on the left and the picker
 // plus the stats on the right. The caller owns the selection, re-renders and tells the 3D backdrop
@@ -7,16 +7,33 @@ import { CAR_CLASSES } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../../vehicle/paintSwatches";
 import type { LinearColor } from "../../vehicle/paintSwatches";
+import {
+  CAR_FINISHES,
+  CAR_LIVERIES,
+  FINISH_NAMES,
+  LIVERY_NAMES,
+  MAX_CAR_NUMBER,
+  RIM_SWATCHES,
+  SECONDARY_SWATCHES,
+  cloneLook,
+  parseLookColor,
+} from "../../vehicle/carLook";
+import type { CarLook } from "../../vehicle/carLook";
 import { h } from "./dom";
+import { slider, stepper } from "./widgets";
 import { TURNTABLE_DRAG_RAD_PER_PX } from "./turntable";
 import { CAR_CLASS_INFO, STAT_KEYS, carClassStats, listScrollHints } from "./menuLogic";
 import type { CarStats, StatKey } from "./menuLogic";
 
 export interface GarageOpts {
   classId: CarClassId;
-  color: LinearColor;
-  /** Fires on every pick (the new selection); the caller stores it and re-renders. */
-  onChange(classId: CarClassId, color: [number, number, number]): void;
+  /** The car's whole look (paint, finish, second colour, livery, number, rims, tint). */
+  look: CarLook;
+  /**
+   * Fires on every pick (the new selection); the caller stores it and re-renders. `live` is a value still being dragged (the
+   * slider, the colour well): the caller updates the 3D car and its draft but must NOT re-render, or the control is lost.
+   */
+  onChange(classId: CarClassId, look: CarLook, live?: boolean): void;
   /** Prefix of the data-fid of the buttons (a second picker on the same screen). */
   fidPrefix?: string;
   /** Drag on the stage (the empty middle where the 3D turntable shows): car yaw delta in radians (0 on pointer down). */
@@ -60,10 +77,10 @@ export function linearToCss(c: LinearColor): string {
 }
 
 /**
- * Wraps the car list with its scroll cues: the edge that has more cars fades out and shows a "▲ / ▼ N more" pill that
+ * Wraps a scrolling list (the car list, the Style tab, the race setup's track rail) with its scroll cues: the edge that has more cars fades out and shows a "▲ / ▼ (N) more" pill that
  * scrolls a page on click. Updated on scroll and on resize; the observer lets go once the list leaves the page.
  */
-function scrollingCarList(list: HTMLElement): HTMLElement {
+export function scrollingList(list: HTMLElement, counted = true, wrapClass = ""): HTMLElement {
   const up = h("button", {
     class: "garage-more garage-more--up",
     type: "button",
@@ -76,7 +93,13 @@ function scrollingCarList(list: HTMLElement): HTMLElement {
     tabindex: "-1",
     "aria-hidden": "true",
   });
-  const wrap = h("div", { class: "garage-cars-wrap" }, list, up, down);
+  const wrap = h(
+    "div",
+    { class: `garage-cars-wrap${counted ? "" : " garage-cars-wrap--fill"}${wrapClass ? ` ${wrapClass}` : ""}` },
+    list,
+    up,
+    down,
+  );
   const page = (dir: number): void => list.scrollBy({ top: dir * list.clientHeight * 0.8, behavior: "smooth" });
   up.addEventListener("click", () => page(-1));
   down.addEventListener("click", () => page(1));
@@ -89,8 +112,9 @@ function scrollingCarList(list: HTMLElement): HTMLElement {
     const { above, below } = listScrollHints(list.scrollTop, list.clientHeight, cards);
     wrap.classList.toggle("garage-cars-wrap--above", above > 0);
     wrap.classList.toggle("garage-cars-wrap--below", below > 0);
-    up.textContent = `▲ ${above} more`;
-    down.textContent = `▼ ${below} more`;
+    // a pill that hides fades out: it keeps its last count ("▲ 1 more"), never shows "0 more" while it fades
+    if (above > 0 || !up.textContent) up.textContent = counted ? `▲ ${Math.max(1, above)} more` : "▲ more";
+    if (below > 0 || !down.textContent) down.textContent = counted ? `▼ ${Math.max(1, below)} more` : "▼ more";
   };
   list.addEventListener("scroll", update, { passive: true });
   if (typeof ResizeObserver !== "undefined") {
@@ -100,11 +124,17 @@ function scrollingCarList(list: HTMLElement): HTMLElement {
     });
     ro.observe(list);
   }
-  requestAnimationFrame(update);
+  // a re-render (another car picked, a lobby message) builds a new list: its first state shows at once, without the pills' fade,
+  // so a pill that was showing does not blink out and back in; later changes (scrolling) fade as usual
+  wrap.classList.add("garage-cars-wrap--instant");
+  requestAnimationFrame(() => {
+    update();
+    requestAnimationFrame(() => wrap.classList.remove("garage-cars-wrap--instant"));
+  });
   return wrap;
 }
 
-/** The class list and the paint swatches (the garage's left panel content). */
+/** The garage's left panel: the Car tab (the class list) or the Style tab (paint, finish, livery, rims, tint). */
 export function garagePicker(o: GarageOpts): HTMLElement[] {
   const fid = o.fidPrefix ?? "";
   const items = CAR_CLASSES.map((id) => {
@@ -123,30 +153,214 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
       h("span", { class: "garage-car-name" }, info.name),
       h("span", { class: "garage-car-role" }, info.tagline),
     );
-    b.addEventListener("click", () => o.onChange(id, [...o.color]));
+    b.addEventListener("click", () => o.onChange(id, cloneLook(o.look)));
     return b;
   });
-  const swatches = PAINT_SWATCHES.map((sw) => {
-    const on = sameColor(sw.color, o.color);
+  const tab = (id: GarageTab, label: string): HTMLElement => {
+    const on = garageTab === id;
+    const b = h(
+      "button",
+      {
+        class: `seg-btn${on ? " seg-btn--on" : ""}`,
+        type: "button",
+        role: "tab",
+        "aria-selected": String(on),
+        "data-fid": `${fid}tab:${id}`,
+      },
+      label,
+    );
+    b.addEventListener("click", () => {
+      garageTab = id;
+      o.onChange(o.classId, cloneLook(o.look)); // a re-render shows the other tab
+    });
+    return b;
+  };
+  const tabs = h("div", { class: "seg garage-tabs", role: "tablist" }, tab("car", "Car"), tab("style", "Style"));
+  if (garageTab === "style") return [tabs, garageStyle(o)];
+  return [
+    tabs,
+    // the paint is on the Style tab with the rest of the look
+    scrollingList(h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items)),
+  ];
+}
+
+type GarageTab = "car" | "style";
+/** Opens the garage's left panel on a tab (the customize link from the setup screens opens it on Style). */
+export function setGarageTab(tab: GarageTab): void {
+  garageTab = tab;
+}
+/** The left panel's tab outlives the re-render a pick causes (the screen is rebuilt on every change). */
+let garageTab: GarageTab = "car";
+
+/** "#rrggbb" (sRGB) -> linear 0..1, clamped to the look's colour limits. */
+export function cssToLinear(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return null;
+  const v = parseInt(m[1]!, 16);
+  const lin = (c: number): number => {
+    const x = c / 255;
+    return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  };
+  return parseLookColor([lin((v >> 16) & 255), lin((v >> 8) & 255), lin(v & 255)]);
+}
+
+/** A row of round colour swatches, optionally followed by a free colour well (an <input type=color>). */
+function colorRow(o: {
+  label: string;
+  fid: string;
+  swatches: readonly { id: string; name: string; color: LinearColor | null }[];
+  value: LinearColor | null;
+  onPick(color: [number, number, number] | null, live: boolean): void;
+  custom?: boolean;
+}): HTMLElement {
+  const row = h("div", { class: "garage-swatches garage-swatches--small", role: "radiogroup", "aria-label": o.label });
+  let matched = false;
+  for (const sw of o.swatches) {
+    const on = sw.color === null ? o.value === null : o.value !== null && sameColor(sw.color, o.value);
+    matched ||= on;
     const b = h("button", {
-      class: `garage-swatch${on ? " garage-swatch--on" : ""}`,
+      class: `garage-swatch${on ? " garage-swatch--on" : ""}${sw.color === null ? " garage-swatch--stock" : ""}`,
       type: "button",
       role: "radio",
       "aria-checked": String(on),
       "aria-label": sw.name,
       title: sw.name,
-      "data-fid": `${fid}paint:${sw.id}`,
+      "data-fid": `${o.fid}:${sw.id}`,
     });
-    b.style.background = linearToCss(sw.color);
-    b.addEventListener("click", () => o.onChange(o.classId, [...sw.color]));
-    return b;
-  });
-  return [
-    h("div", { class: "section-label" }, "Car"),
-    scrollingCarList(h("div", { class: "garage-cars", role: "radiogroup", "aria-label": "Car class" }, ...items)),
-    h("div", { class: "section-label garage-paint-label" }, "Paint"),
-    h("div", { class: "garage-swatches", role: "radiogroup", "aria-label": "Paint colour" }, ...swatches),
+    if (sw.color) b.style.background = linearToCss(sw.color);
+    b.addEventListener("click", () => o.onPick(sw.color ? [...sw.color] : null, false));
+    row.append(b);
+  }
+  if (o.custom) {
+    const input = h("input", {
+      class: `garage-swatch garage-swatch--custom${!matched && o.value ? " garage-swatch--on" : ""}`,
+      type: "color",
+      "aria-label": `${o.label}: custom colour`,
+      title: "Custom colour",
+      "data-fid": `${o.fid}:custom`,
+    });
+    input.value = o.value ? linearToCss(o.value) : "#808080";
+    if (!matched && o.value) input.style.background = linearToCss(o.value);
+    input.addEventListener("input", () => {
+      const c = cssToLinear(input.value);
+      if (c) o.onPick(c, true);
+    });
+    input.addEventListener("change", () => {
+      const c = cssToLinear(input.value);
+      if (c) o.onPick(c, false);
+    });
+    row.append(input);
+  }
+  return row;
+}
+
+function chips<T extends string>(
+  label: string,
+  fid: string,
+  ids: readonly T[],
+  names: Record<T, string>,
+  value: T,
+  onPick: (v: T) => void,
+): HTMLElement {
+  const row = h("div", { class: "garage-chips", role: "radiogroup", "aria-label": label });
+  for (const id of ids) {
+    const on = id === value;
+    const b = h(
+      "button",
+      {
+        class: `garage-chip${on ? " garage-chip--on" : ""}`,
+        type: "button",
+        role: "radio",
+        "aria-checked": String(on),
+        "data-fid": `${fid}:${id}`,
+      },
+      names[id],
+    );
+    b.addEventListener("click", () => onPick(id));
+    row.append(b);
+  }
+  return row;
+}
+
+/** The Style tab: everything about the car's looks (carLook.ts), scrolling in the narrow column. */
+function garageStyle(o: GarageOpts): HTMLElement {
+  const fid = o.fidPrefix ?? "";
+  const look = o.look;
+  // the look as last picked in this render: a live drag (slider, colour well) does not re-render, so a later pick builds on it
+  let cur = cloneLook(look);
+  const set = (patch: Partial<CarLook>, live = false): void => {
+    cur = { ...cur, ...patch };
+    o.onChange(o.classId, cloneLook(cur), live);
+  };
+  const label = (t: string): HTMLElement => h("div", { class: "section-label garage-style-label" }, t);
+  const parts: HTMLElement[] = [
+    label("Paint"),
+    colorRow({
+      label: "Paint colour",
+      fid: `${fid}paint`,
+      swatches: PAINT_SWATCHES,
+      value: look.paint,
+      custom: true,
+      onPick: (c, live) => c && set({ paint: c }, live),
+    }),
+    label("Finish"),
+    chips("Paint finish", `${fid}finish`, CAR_FINISHES, FINISH_NAMES, look.finish, (finish) => set({ finish })),
+    label("Livery"),
+    chips("Livery", `${fid}livery`, CAR_LIVERIES, LIVERY_NAMES, look.livery, (livery) => set({ livery })),
   ];
+  if (look.livery === "roundel")
+    parts.push(
+      h(
+        "div",
+        { class: "garage-number" },
+        h("span", { class: "garage-number-label" }, "Number"),
+        stepper({
+          fid: `${fid}number`,
+          label: "race number",
+          min: 0,
+          max: MAX_CAR_NUMBER,
+          value: look.number,
+          onChange: (number) => set({ number }),
+        }),
+      ),
+    );
+  if (look.livery !== "none") {
+    parts.push(
+      label("Second colour"),
+      colorRow({
+        label: "Second colour",
+        fid: `${fid}second`,
+        swatches: SECONDARY_SWATCHES,
+        value: look.secondary,
+        custom: true,
+        onPick: (c, live) => c && set({ secondary: c }, live),
+      }),
+    );
+  }
+  parts.push(
+    label("Rims"),
+    colorRow({
+      label: "Rim colour",
+      fid: `${fid}rim`,
+      swatches: RIM_SWATCHES,
+      value: look.rim,
+      custom: true,
+      onPick: (c, live) => set({ rim: c }, live),
+    }),
+    label("Window tint"),
+    slider({
+      fid: `${fid}tint`,
+      label: "Window tint",
+      min: 0,
+      max: 1,
+      step: 0.05,
+      value: look.tint,
+      format: (v) => `${Math.round(v * 100)}%`,
+      onInput: (tint) => set({ tint }, true),
+      onCommit: () => set({}),
+    }),
+  );
+  return scrollingList(h("div", { class: "garage-style" }, ...parts), false);
 }
 
 /** The stat bars alone (label, bar, raw number as the title); the setup screen's car column and the garage use it. */
