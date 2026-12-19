@@ -27,8 +27,9 @@ import {
   stepRole,
   stepTabAfter,
   stepTabEnabled,
+  TRACK_SORTS,
 } from "./raceSetupModel";
-import type { FieldPlayerRow, SetupCar, SetupModel } from "./raceSetupModel";
+import type { FieldPlayerRow, SetupCar, SetupModel, TrackSort } from "./raceSetupModel";
 import { segmented, stepper } from "./widgets";
 import { HAZARD_ICON_INNER } from "./hazardIcons";
 import { MAP_HAZARD_LABEL, type MapHazard } from "./mapCard";
@@ -65,6 +66,8 @@ export interface SetupActions {
   back(): void;
   pickTrack(id: string): void;
   vote(id: string): void;
+  /** Orders the track rail (a local view choice, saved in the settings). Absent: no sort switch. */
+  setSort?(sort: TrackSort, desc: boolean): void;
   pickMostVoted(): void;
   setLaps(n: number): void;
   setBots(n: number): void;
@@ -185,6 +188,50 @@ function outlineSvg(o: { d: string; start: [number, number] } | null, cls: strin
     svg("circle", { cx: String(o.start[0]), cy: String(o.start[1]), r: "4.5", class: "rs-outline-start" }),
   );
   return s;
+}
+
+/** The track sort switch: Default and the three sorts. A sort's button shows an arrow for its direction (▲ ascending:
+ *  easiest / shortest first; ▼ descending); a click on a sort starts it ascending, a click on the active sort flips
+ *  it. Default has no direction. */
+function buildSortBar(sort: TrackSort, desc: boolean, pick: (sort: TrackSort, desc: boolean) => void): HTMLElement {
+  const group = h("div", { class: "seg rs-sort-seg", role: "radiogroup", "aria-label": "Sort tracks" });
+  for (const opt of TRACK_SORTS) {
+    const on = opt.value === sort;
+    const directed = opt.value !== "default";
+    const arrow = on && directed ? (desc ? "\u25bc" : "\u25b2") : null;
+    const dirWord = desc ? "descending" : "ascending";
+    const b = h(
+      "button",
+      {
+        class: `seg-btn${on ? " seg-btn--on" : ""}`,
+        type: "button",
+        role: "radio",
+        "aria-checked": String(on),
+        "data-fid": `track-sort:${opt.value}`,
+        ...(arrow
+          ? {
+              "aria-label": `${opt.label}, ${dirWord}`,
+              title: `${opt.label}, ${dirWord} \u00b7 click for ${desc ? "ascending" : "descending"}`,
+            }
+          : directed
+            ? { title: `Sort by ${opt.label.toLowerCase()}` }
+            : {}),
+      },
+      opt.label,
+      arrow ? h("span", { class: "rs-sort-arrow", "aria-hidden": "true" }, arrow) : null,
+    );
+    b.addEventListener("click", () => {
+      if (on && !directed) return;
+      pick(opt.value, on ? !desc : false);
+    });
+    group.append(b);
+  }
+  return h(
+    "div",
+    { class: "rs-rail-sort" },
+    h("span", { class: "rs-sort-label", "aria-hidden": "true" }, "Sort"),
+    group,
+  );
 }
 
 /** The hazard icons of a map card (v31 WP14): one small svg per hazard, the label as its title. With `max`, a longer list
@@ -372,6 +419,14 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
         )
       : null;
   pickMost?.addEventListener("click", () => actions.pickMostVoted());
+  const sortBar = actions.setSort
+    ? buildSortBar(model.sort, model.sortDesc, (sort, desc) => {
+        // the new order scrolls the selected track to the top
+        state.lastSelectedId = null;
+        state.railScrollTop = 0;
+        actions.setSort?.(sort, desc);
+      })
+    : null;
   const railPanel = h(
     "section",
     { class: "panel rs-rail" },
@@ -382,6 +437,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
       model.railHint ? h("span", { class: "rs-rail-hint" }, model.railHint) : null,
       pickMost,
     ),
+    sortBar,
     // the scroll cues of the garage lists: the edge with more tracks fades and shows a "▼ 5 more" pill
     scrollingList(railList, true, "rs-rail-wrap"),
   );

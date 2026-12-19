@@ -85,6 +85,40 @@
   padding: 0.05em 0.7em;
   font-size: 0.72em;
 }
+/* the track sort switch under the rail header (the active sort shows its direction arrow) */
+.rs-rail-sort {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  margin: -0.15em 0 0.5em;
+  flex: none;
+  min-width: 0;
+}
+.rs-sort-label {
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tf-ink-dim);
+}
+.rs-rail-sort .seg {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.rs-rail-sort .seg-btn {
+  font-size: 0.72em;
+  padding: 0.3em 0.7em;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rs-sort-arrow {
+  margin-left: 0.35em;
+  font-size: 0.8em;
+}
+html[data-touch="1"] .rs-rail-sort .seg-btn {
+  min-height: 34px;
+  padding-inline: 0.8em;
+}
 /* the track rail's scroll cues (garageView scrollingList): fade + "▼ N more" pill at the edge that has more tracks */
 .garage-cars-wrap.rs-rail-wrap {
   flex: 1 1 0;

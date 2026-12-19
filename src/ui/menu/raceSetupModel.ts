@@ -14,6 +14,7 @@ import { isDevMap } from "../../maps";
 import { CAR_CLASS_INFO, formatLength, formatTime, trackLength } from "./menuLogic";
 import { MAP_SIZE_LABEL, mapCardFacts, type MapHazard } from "./mapCard";
 import type { MapScale } from "../../maps/types";
+import type { TrackSort } from "../../app/AppState";
 
 /** offline = single player; host / guest = an online lobby waiting to race; racing = a race runs (late joiner, host waiting). */
 export type SetupMode = "offline" | "host" | "guest" | "racing";
@@ -32,6 +33,36 @@ export interface SetupMap {
   size: MapScale;
   lapText: string;
   hazards: readonly MapHazard[];
+}
+
+export type { TrackSort };
+
+export const TRACK_SORTS: readonly { value: TrackSort; label: string }[] = [
+  { value: "default", label: "Default" },
+  { value: "difficulty", label: "Difficulty" },
+  { value: "length", label: "Length" },
+];
+
+export function isTrackSort(v: unknown): v is TrackSort {
+  return TRACK_SORTS.some((s) => s.value === v);
+}
+
+const DIFFICULTY_ORDER: readonly SetupMap["difficulty"][] = ["easy", "medium", "hard"];
+
+/** The maps in rail order: dev maps last (in their own order), the rest by the sort: difficulty (easy, medium, hard;
+ *  the shorter lap first among equals) or lap length; ties keep the menu order. `desc` reverses it (hardest / longest
+ *  first); the default order has no direction, and dev maps stay last either way. */
+export function sortSetupMaps(maps: readonly SetupMap[], sort: TrackSort, desc = false): SetupMap[] {
+  const dir = desc ? -1 : 1;
+  const key = (m: SetupMap): number => (sort === "difficulty" ? DIFFICULTY_ORDER.indexOf(m.difficulty) : 0);
+  return maps
+    .map((m, i) => ({ m, i }))
+    .sort((a, b) => {
+      const dev = (a.m.dev ? 1 : 0) - (b.m.dev ? 1 : 0);
+      if (dev !== 0 || a.m.dev || sort === "default") return dev || a.i - b.i;
+      return dir * (key(a.m) - key(b.m) || a.m.lengthM - b.m.lengthM) || a.i - b.i;
+    })
+    .map((e) => e.m);
 }
 
 /** A map as the rail needs it. */
@@ -100,6 +131,10 @@ export interface SetupInput {
   bestTimes?: Readonly<Record<string, number>>;
   /** Player ids muted locally (their field row shows the toggle on). */
   muted?: ReadonlySet<number>;
+  /** The rail's order (a local view choice: votes and the most voted tie-break keep the menu order). Default "default". */
+  sort?: TrackSort;
+  /** The sort runs descending (hardest / longest first). Ignored by the default order. */
+  sortDesc?: boolean;
 }
 
 export interface VoteDot {
@@ -171,6 +206,10 @@ export interface SetupModel {
   isHost: boolean;
   title: string;
   rail: RailRow[];
+  /** The rail's order. */
+  sort: TrackSort;
+  /** The sort runs descending (always false for the default order, which has no direction). */
+  sortDesc: boolean;
   /** What a click on a rail row does for this player. */
   railClick: "select" | "vote" | "none";
   railHint: string | null;
@@ -221,12 +260,12 @@ export function buildSetupModel(input: SetupInput): SetupModel {
   const online = mode !== "offline";
   const racing = mode === "racing";
   const isHost = mode === "offline" || input.hostId === input.myId;
-  // the rail lists the maps in menu order (maps/index.ts MAPS: a mixed order of sizes and settings), dev maps last
-  const sortedMaps = input.maps
-    .map((m, i) => ({ m, i }))
-    .sort((a, b) => (a.m.dev ? 1 : 0) - (b.m.dev ? 1 : 0) || a.i - b.i)
-    .map((e) => e.m);
-  const railIds = sortedMaps.map((m) => m.id);
+  // the default rail order is the menu order (maps/index.ts MAPS: a mixed order of sizes and settings), dev maps last;
+  // votes and their tie-break go by it whatever this player's sort, so every player sees the same most voted track
+  const sort = input.sort ?? "default";
+  const railIds = sortSetupMaps(input.maps, "default").map((m) => m.id);
+  const sortDesc = sort !== "default" && input.sortDesc === true;
+  const sortedMaps = sortSetupMaps(input.maps, sort, sortDesc);
   const humans = online ? input.players.filter((p) => !p.bot) : [];
   const me = input.players.find((p) => p.id === input.myId);
 
@@ -392,6 +431,8 @@ export function buildSetupModel(input: SetupInput): SetupModel {
     isHost,
     title: online ? "Online Lobby" : "Single Player",
     rail,
+    sort,
+    sortDesc,
     railClick,
     railHint,
     mostVotedId,

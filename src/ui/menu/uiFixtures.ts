@@ -14,7 +14,7 @@ import type { LobbyNames } from "./chatModel";
 import type { ChatSource } from "./chatPanel";
 import { CAR_CLASS_INFO } from "./menuLogic";
 import { setupMapOf, sameCar } from "./raceSetupModel";
-import type { SetupInput, SetupMap, SetupMode } from "./raceSetupModel";
+import type { SetupInput, SetupMap, SetupMode, TrackSort } from "./raceSetupModel";
 import type { ChatBinding, SetupActions } from "./raceSetupView";
 
 export const FIXTURE_NAMES = [
@@ -57,6 +57,8 @@ export class UiFixture {
   maps: SetupMap[];
   selectedMapId: string;
   laps = 3;
+  sort: TrackSort = "default";
+  sortDesc = false;
   bots: { count: number; difficulty: BotDifficulty } = { count: 5, difficulty: "medium" };
   lobby: LobbyInfo | null = null;
   car: { classId: CarClassId; look: CarLook } = { ...DEFAULT_CAR };
@@ -112,6 +114,8 @@ export class UiFixture {
       hostId: this.lobby?.hostId ?? this.myId,
       car: { ...this.car, isDefault: sameCar(this.car, DEFAULT_CAR) },
       bestTimes: best,
+      sort: this.sort,
+      sortDesc: this.sortDesc,
       muted: this.chat?.feed.muted,
     };
   }
@@ -156,13 +160,18 @@ export class UiFixture {
   /** Actions that change the fake state and ask for a redraw. */
   actions(
     rerender: () => void,
-    base: Pick<SetupActions, "drag" | "prefetch" | "customize" | "setAvatar">,
+    base: Pick<SetupActions, "drag" | "prefetch" | "customize" | "setAvatar" | "setSort">,
   ): SetupActions {
     const me = (): LobbyPlayer | undefined => this.lobby?.players.find((p) => p.id === this.myId);
     return {
       ...base,
       back: () => {
         this.notice = "Fixture: Back / Leave does nothing here";
+        rerender();
+      },
+      setSort: (sort, desc) => {
+        this.sort = sort; // the fixture's own: the real settings stay untouched
+        this.sortDesc = desc;
         rerender();
       },
       pickTrack: (id) => {

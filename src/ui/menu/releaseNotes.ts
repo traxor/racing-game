@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-19",
-    version: "0.51.0",
+    version: "0.52.0",
     gameplay: [
       "Four new cars: Hauler (pickup, off-road and tough), Torque (muscle car, quickest off the line, widest powerslide, weak brakes), Interceptor (pursuit sedan, second-fastest, no weak spot) and Courier (panel van, the most HP, slow to accelerate).",
       "Every car has a perk. Striker +20% boost fuel, Bulwark 80 HP Rear guard, Wasp +1 Flares and Smoke, Lance 3 s spawn protection, Hauler +1 Oil, Spikes, Mine and Barrier.",
@@ -36,6 +36,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     ],
     other: [
       "This list: what changed, day by day, from the What's new button under the logo.",
+      "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
       "Customize each car class: paint finish (gloss, metallic, pearl, matte, satin), a second colour, liveries (stripes, checker, camo, hex, a roundel with a race number), rim colour and window tint. Looks only: no effect on the car. Customize opens from race setup and the online lobby.",
       "30 driver avatars to pick from on your row of the field. They show in the field, the scoreboard and the results; bots show their own names and faces.",
       "Rebind every keyboard action in Settings > Controls, with a main key and an alternative each, and Reset to defaults. Button prompts and the tutorial show the keys you picked.",
