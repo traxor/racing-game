@@ -9,6 +9,7 @@ import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
 import type { GpuProfile, GpuWorkaround, ResolvedQuirks } from "./gpuQuirks";
+import { sanitizeKeyBindings } from "../input/keymap";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
 import { CAR_CLASSES, DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -183,6 +184,7 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
     nametags: data.nametags !== false,
     avatar: sanitizeAvatar(data.avatar, rnd),
     resetConfirm: data.resetConfirm !== false,
+    keyBindings: sanitizeKeyBindings(data.keyBindings),
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     tutorialDone: data.tutorialDone === true,
     tutorialSeenVersion:

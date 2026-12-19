@@ -1,8 +1,18 @@
-// The one binding table: Input.poll(), the Controls screen and the HUD button prompts all read it.
+// The default binding tables. The keyboard keys a player rebinds (Settings > Controls) live in ./keymap.ts, which
+// Input.poll(), the App's UI keys, the HUD prompts and the tutorial read; the pad tables here are used as they are.
 // Pure and DOM-free. Pad inputs use the standard gamepad mapping.
 
 export type Action =
-  "throttle" | "brake" | "steerLeft" | "steerRight" | "drift" | "primary" | "secondary" | "front" | "lookBack" | "reset";
+  | "throttle"
+  | "brake"
+  | "steerLeft"
+  | "steerRight"
+  | "drift"
+  | "primary"
+  | "secondary"
+  | "front"
+  | "lookBack"
+  | "reset";
 
 export const ACTIONS: readonly Action[] = [
   "throttle",
@@ -22,7 +32,7 @@ export type PadInput = { button: number } | { trigger: number } | { axis: number
 
 export type PadLabelStyle = "xbox" | "playstation" | "generic";
 
-/** KeyboardEvent.code values; the first entry is the one shown in prompts. */
+/** Default KeyboardEvent.code values; the first entry is the one shown in prompts (the active keys: keymap.ts `keysFor`). */
 export const KEY_BINDINGS: Record<Action, readonly string[]> = {
   throttle: ["KeyW", "ArrowUp"],
   brake: ["KeyS", "ArrowDown"],
@@ -91,6 +101,28 @@ const KEY_NAMES: Record<string, string> = {
   ArrowDown: "DOWN",
   ArrowLeft: "LEFT",
   ArrowRight: "RIGHT",
+  NumpadEnter: "ENTER",
+  Minus: "-",
+  Equal: "=",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Backslash: "\\",
+  IntlBackslash: "\\",
+  Semicolon: ";",
+  Quote: "'",
+  Comma: ",",
+  Period: ".",
+  Slash: "/",
+  Backquote: "`",
+  PageUp: "PG UP",
+  PageDown: "PG DN",
+  Insert: "INS",
+  Delete: "DEL",
+  NumpadAdd: "NUM +",
+  NumpadSubtract: "NUM -",
+  NumpadMultiply: "NUM *",
+  NumpadDivide: "NUM /",
+  NumpadDecimal: "NUM .",
 };
 
 /** Short label for a KeyboardEvent.code: "KeyE" -> "E", "ControlLeft" -> "CTRL", "Digit1" -> "1". */
@@ -99,6 +131,8 @@ export function keyLabel(code: string): string {
   if (named) return named;
   const m = /^(?:Key|Digit)(.)$/.exec(code);
   if (m) return m[1]!;
+  const num = /^Numpad(\d)$/.exec(code);
+  if (num) return `NUM ${num[1]!}`;
   return code.toUpperCase();
 }
 

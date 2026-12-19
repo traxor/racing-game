@@ -8,7 +8,21 @@ import { setMinimapSetting } from "../hud/minimapMode";
 import { setShowFps } from "../hud/fpsMode";
 import { setNametags } from "../hud/nametagMode";
 import { sharedResetConfirm } from "../../input/resetConfirm";
-import { CONTROLS, MENU_CONTROLS } from "./controlsData";
+import { KEY_ACTION_ROWS, MENU_CONTROLS, fixedControlRows, keyActionName } from "./controlsData";
+import { keyLabel } from "../../input/bindings";
+import {
+  CLEAR_KEYS,
+  KEY_SLOTS,
+  RESERVED_KEYS,
+  activeKeyMap,
+  bindKey,
+  canonicalKey,
+  clearKey,
+  setKeyBindings,
+  unboundActions,
+} from "../../input/keymap";
+import type { KeyAction } from "../../input/keymap";
+import { LISTENING_CLASS, startKeyCapture } from "./keyCapture";
 import { h } from "./dom";
 import { gpuQuirks } from "../../app/Settings";
 import { effectiveGraphics, isCustom, newItemsSince, percent, withOverride } from "./menuLogic";
@@ -30,6 +44,9 @@ export interface SettingsCtx {
 
 /** Keyboard + gamepad tables are folded away on touch devices until asked for. */
 let keyboardOpen = false;
+
+/** Settings > Controls: the note on the last key change ("SPACE moved from Drift"). */
+let keyNote: { text: string; warn: boolean } | null = null;
 
 const PRESETS: GraphicsPreset[] = ["low", "medium", "high", "ultra"];
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -343,7 +360,11 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
       { off: "Off", low: "Light", medium: "Medium", high: "Full" },
       "Rain maps: falling rain, tyre spray and mist behind the cars. Light has fewer layers and less spray. One cheap full-screen pass",
     ),
-    sw("rainLens", "Rain on the lens", "Rain maps: droplets that build up on the screen at low speed and blow off at speed"),
+    sw(
+      "rainLens",
+      "Rain on the lens",
+      "Rain maps: droplets that build up on the screen at low speed and blow off at speed",
+    ),
     seg(
       "carDamage",
       "Car damage",
@@ -448,7 +469,7 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
         ),
       ),
     );
-  const tables = [table("Driving", CONTROLS), table("Menus", MENU_CONTROLS)];
+  const tables = [keyBindingsSection(ctx), table("Menus", MENU_CONTROLS)];
   const playTutorial = ctx.inRace ? null : tutorialRow(ctx);
   const confirmReset = row(
     "Confirm reset",
@@ -513,6 +534,134 @@ function tutorialRow(ctx: SettingsCtx): HTMLElement {
     "Tutorial",
     h("div", { class: "row-actions" }, b, n),
     "Learn to drive and fight on the Training Grounds; New items: only what was added since you last played it",
+  );
+}
+
+/** Settings > Controls: every rebindable action with its two key slots and gamepad button, the fixed rows, and Reset. */
+function keyBindingsSection(ctx: SettingsCtx): HTMLElement {
+  const { app } = ctx;
+  const map = activeKeyMap();
+  const unbound = new Set(unboundActions(map));
+  const apply = (overrides: typeof app.settings.keyBindings, note: { text: string; warn: boolean } | null): void => {
+    setKeyBindings(overrides);
+    app.updateSettings({ keyBindings: overrides });
+    const missing = unboundActions(activeKeyMap());
+    keyNote =
+      missing.length > 0
+        ? {
+            text: `${[note?.text, `No key: ${missing.map(keyActionName).join(", ")}`].filter(Boolean).join(". ")}`,
+            warn: true,
+          }
+        : note;
+    ctx.rerender();
+  };
+  const onKey = (action: KeyAction, slot: number, code: string): void => {
+    const overrides = app.settings.keyBindings;
+    if (CLEAR_KEYS.has(code)) {
+      apply(clearKey(overrides, action, slot), null);
+      return;
+    }
+    if (RESERVED_KEYS.has(code)) {
+      keyNote = { text: `${keyLabel(code)} cannot be bound`, warn: true };
+      ctx.rerender();
+      return;
+    }
+    const r = bindKey(overrides, action, slot, code);
+    const label = keyLabel(canonicalKey(code));
+    apply(
+      r.overrides,
+      r.movedFrom.length > 0
+        ? { text: `${label} moved from ${r.movedFrom.map(keyActionName).join(", ")}`, warn: false }
+        : null,
+    );
+  };
+  const slotButton = (action: KeyAction, name: string, slot: number): HTMLElement => {
+    const code = map[action][slot];
+    const empty = code === undefined;
+    const content = (): (Node | string)[] =>
+      empty ? [slot === 0 ? "None" : "\u2014"] : [h("kbd", {}, keyLabel(code))];
+    const b = h(
+      "button",
+      {
+        class: `keybind${empty ? " keybind--empty" : ""}`,
+        type: "button",
+        "data-fid": `key:${action}:${slot}`,
+        "aria-label": `${name}, ${slot === 0 ? "key" : "alternative key"}: ${empty ? "none" : keyLabel(code)}. Press to change`,
+      },
+      ...content(),
+    );
+    b.addEventListener("click", () => {
+      // another slot waiting: put it back first
+      for (const el of Array.from(document.querySelectorAll<HTMLElement>(`.${LISTENING_CLASS}`))) {
+        el.dispatchEvent(new CustomEvent("keybind-cancel"));
+      }
+      if (b.classList.contains(LISTENING_CLASS)) return;
+      b.classList.add(LISTENING_CLASS);
+      b.replaceChildren("Press a key\u2026");
+      const restore = (): void => {
+        b.classList.remove(LISTENING_CLASS);
+        b.replaceChildren(...content());
+      };
+      b.addEventListener("keybind-cancel", restore, { once: true });
+      startKeyCapture({
+        onKey: (c) => onKey(action, slot, c),
+        onCancel: restore,
+      });
+    });
+    return b;
+  };
+  const rows = KEY_ACTION_ROWS.map((r) => {
+    const cells: HTMLElement[] = [];
+    for (let s = 0; s < KEY_SLOTS; s++) cells.push(h("td", {}, slotButton(r.action, r.label, s)));
+    return h(
+      "tr",
+      { class: unbound.has(r.action) ? "keybind-row--unbound" : "" },
+      h("td", {}, r.label),
+      ...cells,
+      h("td", {}, h("kbd", {}, r.gamepad)),
+    );
+  });
+  const fixed = fixedControlRows().map((r) =>
+    h(
+      "tr",
+      { class: "keybind-row--fixed" },
+      h("td", {}, r.action),
+      h("td", { colspan: String(KEY_SLOTS) }, h("kbd", {}, r.keyboard)),
+      h("td", {}, h("kbd", {}, r.gamepad)),
+    ),
+  );
+  const changed = Object.keys(app.settings.keyBindings).length > 0;
+  const reset = h(
+    "button",
+    { class: "btn", type: "button", "data-fid": "keys-reset", disabled: !changed },
+    "Reset to defaults",
+  );
+  reset.addEventListener("click", () => apply({}, { text: "Keys reset to the defaults", warn: false }));
+  return h(
+    "div",
+    { class: "keybinds" },
+    h(
+      "table",
+      { class: "controls keybinds-table" },
+      h("caption", {}, "Driving"),
+      h(
+        "thead",
+        {},
+        h("tr", {}, h("th", {}, "Action"), h("th", {}, "Key"), h("th", {}, "Alternative"), h("th", {}, "Gamepad")),
+      ),
+      h("tbody", {}, ...rows, ...fixed),
+    ),
+    h(
+      "div",
+      { class: "keybinds-foot" },
+      h(
+        "small",
+        { class: `opt-note keybinds-note${keyNote?.warn ? " keybinds-note--warn" : ""}`, role: "status" },
+        keyNote?.text ??
+          "Click a key, then press the new one. Esc cancels, Backspace / Delete clears. A key in use moves to the new action",
+      ),
+      reset,
+    ),
   );
 }
 

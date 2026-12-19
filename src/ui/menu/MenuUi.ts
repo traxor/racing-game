@@ -1,5 +1,6 @@
 // MenuUi: DOM overlay (menu, settings, pause, results, loading) as a thin view over App. It renders
 // App.state and calls App methods; it owns no game state. Keyboard, mouse and gamepad navigation.
+import { keyCaptureActive } from "./keyCapture";
 import { avatarForName, avatarImg } from "../../race/avatars";
 import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
@@ -1841,6 +1842,7 @@ export class MenuUi {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (!this.visible) return; // in a race the game (and App's Esc handler) own the keyboard
+    if (keyCaptureActive()) return; // Settings > Controls waits for a new key (keyCapture.ts takes this press)
     const t = e.target as HTMLElement | null;
     if (t?.closest?.(".sandbox-panel")) return; // the sandbox panel stays usable under the pause overlay
     // the chat input owns its keys: typing, Enter sends, Esc leaves the field (never Back), no menu navigation
