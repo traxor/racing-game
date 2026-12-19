@@ -13,6 +13,7 @@ import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import type { MapDefinition } from "../maps/types";
 import { RaceSession } from "../race/RaceSession";
+import type { KillEvent } from "../race/killFeed";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { HornetSwarm } from "../weapons/HornetSwarm";
 import type { RacerSpec } from "../types";
@@ -577,8 +578,11 @@ interface PackStats {
    *  second where they and the barriers / dummies near them were; printed under the pack line, so a CI failure says where and why. */
   jamTrace: string[];
   wrecks: number;
-  /** Wrecks with a car within WRECK_CONTACT_M that no missile hit caused. */
+  /** Wrecks with a car within WRECK_CONTACT_M that no missile hit caused and the kill feed credits to nobody. */
   carWrecks: number;
+  /** One line per car-contact wreck (when, who, the kill feed's cause, the nearest car, health before): printed under the pack
+   *  line, so a CI failure says which wreck it was. */
+  carWreckTrace: string[];
   /** Wrecks right after a direct missile hit. */
   missileWrecks: number;
   /** Items picked up (a racer's held item went from none to some), missiles launched, launched with no target, launched at
@@ -737,6 +741,11 @@ export async function runPack(
     let touches = 0;
     let wrecks = 0;
     let carWrecks = 0;
+    const carWreckTrace: string[] = [];
+    // the kill feed's verdict on each wreck (RaceSession.kills, resolveKill): a wreck credited to another racer (a ram plate,
+    // a tether, a wreck blast, splash, a crash while thrown) was a weapon's doing even with no direct hit (hitCount) on record
+    const killOf: (KillEvent | null)[] = new Array<KillEvent | null>(N).fill(null);
+    let killsSeen = 0;
     let pileUpMax = 0;
     let pileRaw = 0;
     let slowSum = 0;
@@ -784,6 +793,10 @@ export async function runPack(
         else if (atWreckAtLaunch.has(m)) firedAtWrecked++;
       }
       const others = [...s.racers, ...s.dummies];
+      for (; killsSeen < session.kills.length; killsSeen++) {
+        const k = session.kills[killsSeen]!;
+        if (k.victim < N) killOf[k.victim] = k;
+      }
       let slow = 0;
       let slowJam = 0;
       for (let i = 0; i < N; i++) {
@@ -835,9 +848,23 @@ export async function runPack(
           // wrecked by the weapon, and so was one the weapons left nearly dead (WRECK_LOW_HP) a little earlier: only a
           // healthy car dying in a contact is a driving problem
           const sinceHit = (sample - hitAt[i]!) * SAMPLE_TICKS * DT;
-          if (sinceHit <= WRECK_HIT_WINDOW_S || (prevHealth[i]! <= WRECK_LOW_HP && sinceHit <= WRECK_LOW_WINDOW_S))
+          const kill = killOf[i];
+          const credited = kill !== null && kill.killer >= 0 && kill.killer !== i;
+          if (
+            credited ||
+            sinceHit <= WRECK_HIT_WINDOW_S ||
+            (prevHealth[i]! <= WRECK_LOW_HP && sinceHit <= WRECK_LOW_WINDOW_S)
+          )
             missileWrecks++;
-          else if (nearest < WRECK_CONTACT_M) carWrecks++;
+          else if (nearest < WRECK_CONTACT_M) {
+            carWrecks++;
+            carWreckTrace.push(
+              `t ${s.raceTime.toFixed(1)} s  racer ${i} (${specs[i]!.classId})  cause ${kill?.cause ?? "?"}  ` +
+                `nearest car ${nearest.toFixed(1)} m  ${prevHealth[i]!.toFixed(0)} HP a sample before  ` +
+                `last hit ${sinceHit > 1e6 ? "never" : `${sinceHit.toFixed(1)} s ago`}`,
+            );
+          }
+          killOf[i] = null;
         }
         prevHealth[i] = r.health;
         prevWrecked[i] = r.wrecked ? 1 : 0;
@@ -915,6 +942,7 @@ export async function runPack(
       jamTrace: longestJam !== null && longestJam.lengthS >= JAM_TRACE_FROM_S ? jamLines(longestJam) : [],
       wrecks,
       carWrecks,
+      carWreckTrace,
     };
   } finally {
     session.dispose();
@@ -2222,7 +2250,10 @@ export async function runAiScenarios(
   const packLine = (p: PackStats, seed: number): string =>
     `  pack ${p.map.padEnd(15)} seed ${String(seed).padEnd(4)} finished ${p.finished}/8 in ${f(p.raceSeconds, 1)} s  overtakes ${p.overtakes}  contacts ${p.contacts} (${f(p.contactsPerBotLap, 2)} per bot per lap)  pile-up max ${p.pileUpMax} (no grace ${p.pileRaw}, mean slow ${f(p.meanSlow, 2)}, longest jam ${f(p.jamLongestS, 1)} s)  wrecks ${p.wrecks} (car contact ${p.carWrecks}, missile ${p.missileWrecks})` +
     `  items picked ${p.picked} fired ${p.fired} (bots count ${p.botFired}, item presses ${p.botUses}, no target ${p.firedNoTarget}, at a wreck ${p.firedAtWrecked}) direct hits ${p.hits}`;
-  const jamTraceLines = (p: PackStats): string[] => p.jamTrace.map((l) => `      jam ${l}`);
+  const jamTraceLines = (p: PackStats): string[] => [
+    ...p.carWreckTrace.map((l) => `      car-contact wreck ${l}`),
+    ...p.jamTrace.map((l) => `      jam ${l}`),
+  ];
   const packChecks = (rec: Rec, p: PackStats, tag: string): void => {
     rec.range(`${tag}: bots finished`, p.finished, 8, 8, 0);
     rec.range(`${tag}: overtakes (every race at least ${MIN_OVERTAKES_RACE})`, p.overtakes, MIN_OVERTAKES_RACE, 1e9, 0);
