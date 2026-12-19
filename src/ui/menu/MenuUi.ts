@@ -691,7 +691,7 @@ export class MenuUi {
       "button",
       { class: "whats-new-btn", type: "button", "data-fid": "whats-new" },
       h("span", { class: "whats-new-label" }, "What's new"),
-      latest ? h("span", { class: "whats-new-version" }, `v${latest.version}`) : null,
+      latest ? h("span", { class: "whats-new-version" }, formatNoteDate(latest.date)) : null,
     );
     b.addEventListener("click", () => {
       this.releaseNotesOpen = true;
@@ -706,7 +706,7 @@ export class MenuUi {
     this.root.querySelector<HTMLElement>('[data-fid="whats-new"]')?.focus();
   }
 
-  /** What's new: every version's changes, newest first, gameplay changes apart from the rest (ui/menu/releaseNotes.ts). */
+  /** What's new: the changes day by day, newest first, gameplay changes and fixes apart from the rest (ui/menu/releaseNotes.ts). */
   private releaseNotesScreen(): HTMLElement {
     const list = (cls: string, label: string, lines: readonly string[] | undefined): HTMLElement | null =>
       lines && lines.length > 0
@@ -733,13 +733,7 @@ export class MenuUi {
             h(
               "section",
               { class: "notes-release" },
-              h(
-                "h3",
-                { class: "notes-head" },
-                h("span", { class: "notes-version" }, `v${note.version}`),
-                h("span", { class: "notes-title" }, note.title),
-                h("span", { class: "notes-date" }, formatNoteDate(note.date)),
-              ),
+              h("h3", { class: "notes-head" }, formatNoteDate(note.date)),
               list("gameplay", "Gameplay", note.gameplay),
               list("other", note.gameplay?.length ? "Also new" : "New", note.other),
               list("fixes", "Bug fixes", note.fixes),

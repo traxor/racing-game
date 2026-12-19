@@ -194,7 +194,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
     puddle, a 28 m mandatory jump, a rockfall; `TUTORIAL_VERSION` 4, objective `reach`); `PROTOCOL_VERSION` 13 (the v31 wire
     additions). Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep
     does not move the sky image; Tower Bridge only lowers / half raises; no dedicated granite river wall in London.
-- **Menu (HTML overlay):** a **What's new** button under the logo opens the release notes (`ui/menu/releaseNotes.ts`, per version: Gameplay, New / Also new, Bug fixes); single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
+- **Menu (HTML overlay):** a **What's new** button under the logo opens the release notes (`ui/menu/releaseNotes.ts`, per day: Gameplay, New / Also new, Bug fixes); single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
   `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
@@ -662,7 +662,8 @@ Done (`docs/PLAN.md`).
 - Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
   tuning, **minor** for a feature or any player-visible change (map, mechanic, mode, setting, menu entry); major stays
   0 until the game is declared released (1.0.0 is a deliberate decision).
-  A minor bump adds a release note (`src/ui/menu/releaseNotes.ts`, newest first; the main menu's **What's new** dialog under the logo):
+  A minor bump adds release notes (`src/ui/menu/releaseNotes.ts`, one entry per day, newest first, its `version` = the newest version
+  it covers; the main menu's **What's new** dialog under the logo):
   player words only, gameplay changes and bug fixes apart from the rest, no internals or small fixes (`unit: release notes` fails while the
   package's minor version has no entry).
 - **CI does not run the full suites:** run `npm run sim` and `npm run netsim` (both whole, not filtered) locally before merging

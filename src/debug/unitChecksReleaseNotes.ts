@@ -1,4 +1,4 @@
-// unit: release notes (ui/menu/releaseNotes.ts): order, shape, and an entry for the current minor version.
+// unit: release notes (ui/menu/releaseNotes.ts): one entry per day in order, the shape, and notes for the current minor version.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RELEASE_NOTES, compareVersions, formatNoteDate } from "../ui/menu/releaseNotes";
@@ -19,13 +19,13 @@ function releaseNoteChecks(r: UnitRecorder): void {
     RELEASE_NOTES.every((n) => DAY.test(n.date)),
   );
   const order = RELEASE_NOTES.slice(1).every((n, i) => compareVersions(RELEASE_NOTES[i]!.version, n.version) > 0);
-  r.ok("release notes: newest first, each version once", order);
-  const dates = RELEASE_NOTES.slice(1).every((n, i) => RELEASE_NOTES[i]!.date >= n.date);
-  r.ok("release notes: dates never go up down the list", dates);
+  r.ok("release notes: the versions go down with the days", order);
+  const dates = RELEASE_NOTES.slice(1).every((n, i) => RELEASE_NOTES[i]!.date > n.date);
+  r.ok("release notes: one entry per day, newest first", dates);
   const empty = RELEASE_NOTES.filter(
-    (n) => !n.title.trim() || (n.gameplay?.length ?? 0) + (n.other?.length ?? 0) + (n.fixes?.length ?? 0) === 0,
-  ).map((n) => n.version);
-  r.ok(`release notes: every entry has a title and a line (${empty.join(", ") || "ok"})`, empty.length === 0);
+    (n) => (n.gameplay?.length ?? 0) + (n.other?.length ?? 0) + (n.fixes?.length ?? 0) === 0,
+  ).map((n) => n.date);
+  r.ok(`release notes: every day has a line (${empty.join(", ") || "ok"})`, empty.length === 0);
   const lines = RELEASE_NOTES.flatMap((n) => [...(n.gameplay ?? []), ...(n.other ?? []), ...(n.fixes ?? [])]);
   r.ok(
     "release notes: no blank lines",
