@@ -5,6 +5,7 @@ import { DynamicResolution } from "../app/dynamicResolution";
 import { FrameClock } from "../app/FrameClock";
 import { FramePacer } from "../app/framePacer";
 import { FrameStamp } from "../app/frameStamp";
+import { FpsMeter } from "../app/fpsMeter";
 import { parseSettings } from "../app/Settings";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -381,6 +382,36 @@ function settingChecks(r: UnitRecorder): void {
   r.eq("steadyFrames: junk -> on", parse({ steadyFrames: "no" }).steadyFrames, true);
 }
 
+/** The FPS readout counts the frames drawn, with the real time between them, never the skipped callbacks. */
+function fpsMeterChecks(r: UnitRecorder): void {
+  const near = (a: number, b: number, tol = 0.5): boolean => Math.abs(a - b) <= tol;
+  const m = new FpsMeter();
+  r.ok("fps meter: 0 before any frame", m.fps === 0);
+  m.frame(0);
+  r.ok("fps meter: the first frame (no interval) counts nothing", m.fps === 0);
+  // a 120 Hz screen, the pacer drawing every 4th refresh: 30 drawn frames a second
+  for (let i = 0; i < 60; i++) m.frame(4 / 120);
+  r.ok(`fps meter: every 4th refresh of 120 Hz reads 30 (${m.fps.toFixed(1)})`, near(m.fps, 30));
+  // a capped 60 on a 120 Hz screen
+  const cap = new FpsMeter();
+  for (let i = 0; i < 120; i++) cap.frame(2 / 120);
+  r.ok(`fps meter: a 60 cap on 120 Hz reads 60 (${cap.fps.toFixed(1)})`, near(cap.fps, 60));
+  // judder: 8.3 / 16.7 ms alternating = 80 fps
+  const j = new FpsMeter();
+  for (let i = 0; i < 160; i++) j.frame((i % 2 === 0 ? 1 : 2) / 120);
+  r.ok(`fps meter: alternating 1 and 2 refreshes of 120 Hz reads 80 (${j.fps.toFixed(1)})`, near(j.fps, 80));
+  // the readout holds within a window, then follows a drop
+  const h = new FpsMeter();
+  for (let i = 0; i < 40; i++) h.frame(1 / 60); // one window published, ~0.17 s into the next
+  const before = h.fps;
+  for (let i = 0; i < 3; i++) h.frame(1 / 20);
+  r.ok("fps meter: holds within a window", h.fps === before);
+  for (let i = 0; i < 30; i++) h.frame(1 / 20);
+  r.ok(`fps meter: follows a drop to 20 (${h.fps.toFixed(1)})`, near(h.fps, 20, 1));
+  h.reset();
+  r.ok("fps meter: reset clears the readout", h.fps === 0);
+}
+
 export function framePacerSuites(): UnitSuite[] {
   return [
     { name: "unit: frame pacer locks to an even fraction", run: lockChecks },
@@ -388,6 +419,7 @@ export function framePacerSuites(): UnitSuite[] {
     { name: "unit: frame pacer probes and back-off", run: probeChecks },
     { name: "unit: frame pacer guards", run: guardChecks },
     { name: "unit: frame stamps", run: stampChecks },
+    { name: "unit: fps meter", run: fpsMeterChecks },
     { name: "unit: frame pacer display period", run: periodChecks },
     { name: "unit: dynamic resolution with CPU work", run: dynResChecks },
     { name: "unit: steady frame rate setting", run: settingChecks },

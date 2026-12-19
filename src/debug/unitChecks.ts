@@ -64,6 +64,7 @@ import { buildingSnapSuites } from "./unitChecksBuildingSnap";
 import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
 import { framePacerSuites } from "./unitChecksFramePacer";
+import { releaseNoteSuites } from "./unitChecksReleaseNotes";
 import { shadowCullingSuites } from "./unitChecksShadowCulling";
 import { viewCullingSuites } from "./unitChecksViewCulling";
 import { gpuSuites } from "./unitChecksGpu";
@@ -1229,6 +1230,7 @@ export function unitSuites(): UnitSuite[] {
     ...snowSuites(),
     ...dynResSuites(),
     ...framePacerSuites(),
+    ...releaseNoteSuites(),
     ...shadowCullingSuites(),
     ...viewCullingSuites(),
     ...gpuSuites(),

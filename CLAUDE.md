@@ -65,6 +65,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   refresh rate and under, and cut every late frame to a normal one (camera hitch, catch-up jumps); `smoothness: FrameClock` checks late frames at a lock.
   The pacer's period gets longer only on menu / lobby callbacks (`observe(dt, menu)`, 10 s): slow frames of a race, loading slices and the pause menu look like a slower screen (`unit:` frame pacer display period).
   Warm-up step 4c draws one mesh of every variant (`ViewCulling.warmDraw`): the GPU builds a pipeline at the first draw, a 40-250 ms stall `perfCounters()` does not count (the probe's `drive.pipelines` does).
+  The Show FPS readout counts drawn race frames over 0.5 s windows (`app/fpsMeter.ts`, fed by `App.frameBody` with the real elapsed time, `RaceSession.setFps`):
+  Babylon's `engine.getFps()` counts every animation frame callback, also those the cap / pacer skip, so it reads the refresh rate (`unit:` fps meter).
   Light shafts are off (`TUNING.graphics.lightShafts.strength` 0: the old pass never showed any). Measure with `node scripts/perf-probe.mjs --dist <build>` (CPU / GPU ms per map at
   12 spots, `--drive`, `--shots`, `--headed --vsync --pacer` for real-display judder); debug `__game.pacer()`. Checks: `unit:` frame pacer / stamps / shadow cascade / view culling / probe / shaft suites.
 - **Kill feed (v0.45):** Counter-Strike style "KILLER [icon] VICTIM" lines top right, under the lap / position block (`ui/hud/KillFeed.ts`, DOM, positioned from
@@ -192,7 +194,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
     puddle, a 28 m mandatory jump, a rockfall; `TUTORIAL_VERSION` 4, objective `reach`); `PROTOCOL_VERSION` 13 (the v31 wire
     additions). Known gaps: no dam model on The Long Haul and its lap is short of the 6:30 target; the sun sweep
     does not move the sky image; Tower Bridge only lowers / half raises; no dedicated granite river wall in London.
-- **Menu (HTML overlay):** single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
+- **Menu (HTML overlay):** a **What's new** button under the logo opens the release notes (`ui/menu/releaseNotes.ts`, per day: Gameplay, New / Also new, Bug fixes); single player with map selection, then a garage (car class, paint, stat bars, 3D turntable
   preview), online lobby (the same turntable car and stat bars, `garageView` pieces, the camera framed into the stage
   between the panels: `MenuBackdrop.frameCar`), graphics/audio/controls settings, pause and results, and a Credits screen. A map's optional
   `MapDefinition.credit` shows in the map selection and the lobby. The loading screen has Cancel (also Escape / Back).
@@ -660,6 +662,14 @@ Done (`docs/PLAN.md`).
 - Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
   tuning, **minor** for a feature or any player-visible change (map, mechanic, mode, setting, menu entry); major stays
   0 until the game is declared released (1.0.0 is a deliberate decision).
+- **Agents: every PR updates the release notes** (`src/ui/menu/releaseNotes.ts`, the main menu's **What's new** dialog under the
+  logo), in the same PR, before opening it:
+  - Add what a player would notice to the entry of the day the PR is made (YYYY-MM-DD; a new entry at the top on a new day):
+    `gameplay` (rules, cars, items, bots), `other` (menus, HUD, looks, settings, performance) or `fixes` (was broken, now works).
+  - Set that entry's `version` to the PR's new `package.json` version (it is not shown; it ties the notes to the build).
+  - Player words only: no version numbers, file names, internals, CI / tooling or small details. A line can be merged with a
+    similar line of the same day. A PR with nothing a player would notice adds no line and only sets the newest entry's `version`.
+  - `unit: release notes` fails while the newest entry's `version` is not `package.json`'s version.
 - **CI does not run the full suites:** run `npm run sim` and `npm run netsim` (both whole, not filtered) locally before merging
   any PR, and say in the PR that they passed.
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
