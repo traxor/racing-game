@@ -45,6 +45,7 @@ import { sameSetupVisit, screenKeyFor } from "./screenKey";
 import type { CarLook } from "../../vehicle/carLook";
 import { segmented } from "./widgets";
 import { GAME_FULL_TITLE, GAME_NAME, GAME_TAGLINE } from "../theme";
+import { RELEASE_NOTES, formatNoteDate } from "./releaseNotes";
 import "../theme.css";
 import "./menu.css";
 
@@ -145,6 +146,8 @@ export class MenuUi {
   private sbUrl = "";
   /** The main menu's Credits panel is open (a view-local panel over the main screen, not an App state). */
   private creditsOpen = false;
+  /** The main menu's What's new panel is open (view-local like the credits). */
+  private releaseNotesOpen = false;
   /** Lobby: the player the host pressed "Make host" on, waiting for Yes / Cancel in that row (null: none). */
   private hostConfirmId: number | null = null;
   /** The race setup screen (single player and the lobby): the live view, and what must outlive a re-render. */
@@ -184,6 +187,7 @@ export class MenuUi {
     this.wireSounds();
     app.onStateChange((s) => {
       this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
+      this.releaseNotesOpen = false;
       if (s.kind !== "lobby") this.hostConfirmId = null;
       // customizing in the lobby: nothing on the garage screen depends on the lobby, and a rebuild would drop a slider that is
       // being dragged; a race start, a kick or a disconnect still changes the state and ends it (render)
@@ -561,7 +565,8 @@ export class MenuUi {
       case "garage":
         return this.garageScreen();
       default:
-        return this.creditsOpen ? this.creditsScreen() : this.mainScreen(notice);
+        if (this.creditsOpen) return this.creditsScreen();
+        return this.releaseNotesOpen ? this.releaseNotesScreen() : this.mainScreen(notice);
     }
   }
 
@@ -619,6 +624,7 @@ export class MenuUi {
         { class: "main-left" },
         this.wordmark(),
         h("p", { class: "tagline" }, GAME_TAGLINE),
+        this.releaseNotesButton(),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
         this.newItemsCard(),
       ),
@@ -676,6 +682,72 @@ export class MenuUi {
       this.render(this.app.state); // a new view: its Back button takes the focus
     });
     return b;
+  }
+
+  /** Under the logo: opens the What's new panel (the release notes of every version). */
+  private releaseNotesButton(): HTMLButtonElement {
+    const latest = RELEASE_NOTES[0];
+    const b = h(
+      "button",
+      { class: "whats-new-btn", type: "button", "data-fid": "whats-new" },
+      h("span", { class: "whats-new-label" }, "What's new"),
+      latest ? h("span", { class: "whats-new-version" }, `v${latest.version}`) : null,
+    );
+    b.addEventListener("click", () => {
+      this.releaseNotesOpen = true;
+      this.render(this.app.state); // a new view: its Back button takes the focus
+    });
+    return b;
+  }
+
+  private closeReleaseNotes(): void {
+    this.releaseNotesOpen = false;
+    this.render(this.app.state);
+    this.root.querySelector<HTMLElement>('[data-fid="whats-new"]')?.focus();
+  }
+
+  /** What's new: every version's changes, newest first, gameplay changes apart from the rest (ui/menu/releaseNotes.ts). */
+  private releaseNotesScreen(): HTMLElement {
+    const list = (cls: string, label: string, lines: readonly string[] | undefined): HTMLElement | null =>
+      lines && lines.length > 0
+        ? h(
+            "div",
+            { class: `notes-group notes-group--${cls}` },
+            h("h4", { class: "notes-group-label" }, label),
+            h("ul", { class: "notes-list" }, ...lines.map((line) => h("li", {}, line))),
+          )
+        : null;
+    const back = this.button("‹ Back", () => this.closeReleaseNotes(), "btn--primary", "back");
+    back.dataset.autofocus = "";
+    return h(
+      "main",
+      { class: "screen screen--center" },
+      h(
+        "div",
+        { class: "panel panel--notes", role: "dialog", "aria-modal": "true", "aria-labelledby": "notes-title" },
+        h("h2", { class: "dialog-title", id: "notes-title" }, "What's new"),
+        h(
+          "div",
+          { class: "notes-scroll", tabindex: "0", "aria-label": "Release notes" },
+          ...RELEASE_NOTES.map((note) =>
+            h(
+              "section",
+              { class: "notes-release" },
+              h(
+                "h3",
+                { class: "notes-head" },
+                h("span", { class: "notes-version" }, `v${note.version}`),
+                h("span", { class: "notes-title" }, note.title),
+                h("span", { class: "notes-date" }, formatNoteDate(note.date)),
+              ),
+              list("gameplay", "Gameplay", note.gameplay),
+              list("other", note.gameplay?.length ? "Also new" : "New", note.other),
+            ),
+          ),
+        ),
+        h("div", { class: "row-actions" }, back),
+      ),
+    );
   }
 
   private closeCredits(): void {
@@ -1812,6 +1884,7 @@ export class MenuUi {
     else if (s.kind === "lobby") this.app.leaveOnline();
     else if (s.kind === "loading") this.app.cancelLoading();
     else if (s.kind === "menu" && s.screen === "main" && this.creditsOpen) this.closeCredits();
+    else if (s.kind === "menu" && s.screen === "main" && this.releaseNotesOpen) this.closeReleaseNotes();
     else if (s.kind === "menu" && s.screen === "multiplayer" && this.connecting) return;
     else if (s.kind === "menu" && s.screen !== "main") this.app.showMenu("main");
     else if (s.kind === "tutorialDone") this.app.quitToMenu();

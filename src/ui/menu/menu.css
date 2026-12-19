@@ -169,6 +169,109 @@
   text-align: center;
 }
 
+/* main menu: "What's new" under the tagline, and its panel (ui/menu/releaseNotes.ts) */
+.whats-new-btn {
+  appearance: none;
+  font: inherit;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.6em;
+  margin: 1em 0 0;
+  padding: 0.4em 0.9em;
+  border-radius: var(--tf-radius);
+  border: 1px solid var(--tf-line-strong);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--ink);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+.whats-new-version {
+  color: var(--ink-dim);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+}
+@media (hover: hover) {
+  .whats-new-btn:hover {
+    border-color: var(--accent);
+  }
+}
+.panel--notes {
+  width: min(44em, 94vw);
+  max-height: 92%;
+  display: flex;
+  flex-direction: column;
+}
+.notes-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -0.6em 1.2em;
+  padding: 0 0.6em;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.notes-release {
+  padding: 0.9em 0;
+  border-top: 1px solid var(--tf-line);
+}
+.notes-release:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.notes-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.2em 0.7em;
+  margin: 0 0 0.5em;
+  font-size: 1.1em;
+  font-weight: 700;
+}
+.notes-version {
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+.notes-title {
+  flex: 1 1 auto;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.notes-date {
+  color: var(--ink-dim);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.notes-group + .notes-group {
+  margin-top: 0.5em;
+}
+.notes-group-label {
+  margin: 0 0 0.25em;
+  font-size: 0.75em;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+.notes-group--gameplay .notes-group-label {
+  color: var(--tf-accent-2, #ffb224);
+}
+.notes-list {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  font-size: 0.95em;
+  line-height: 1.4;
+}
+html[data-form-factor="phone"] .whats-new-btn {
+  margin-top: 0.6em;
+  font-size: 0.75em;
+}
+
 /* big buttons */
 .main-nav,
 .stack {
