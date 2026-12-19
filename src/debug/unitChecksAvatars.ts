@@ -130,6 +130,13 @@ function mapping(r: UnitRecorder): void {
   );
   const hashed = ["Bot 1", "Bot 2", "Driver 9", "Tester", "", "名前"];
   r.eq("hashed names are stable", hashed.map(avatarForName), hashed.map(avatarForName));
+  r.eq("a fixed name hashes to a fixed avatar", avatarForName("Bot 1"), "p14");
+  r.ok(
+    "inherited object keys are hashed like any name",
+    ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"].every(
+      (n) => avatarKind(avatarForName(n)) === "driver",
+    ),
+  );
   r.ok(
     "hashed names give known DRIVER avatars only",
     Array.from({ length: 200 }, (_, i) => avatarForName(`Racer ${i}`))

@@ -39,7 +39,8 @@ import { ChatFeed } from "./chatModel";
 import type { ChatSource } from "./chatPanel";
 import type { UiFixture } from "./uiFixtures";
 import type { CarClassId } from "../../vehicle/CarClass";
-import { cloneLook, lookFromWire, sameLook } from "../../vehicle/carLook";
+import { cloneLook, lookFromWire, lookToWire, sameLook } from "../../vehicle/carLook";
+import { sameSetupVisit, screenKeyFor } from "./screenKey";
 import type { CarLook } from "../../vehicle/carLook";
 import { segmented } from "./widgets";
 import { GAME_FULL_TITLE, GAME_NAME, GAME_TAGLINE } from "../theme";
@@ -295,10 +296,20 @@ export class MenuUi {
   /** Back / Done / Escape while customizing: the looks are saved already; the setup screen comes back. */
   private closeCustomize(): void {
     if (!this.customizing) return;
+    this.saveDraft();
     this.flushOnlineCar();
     this.customizing = false;
     this.garageDraft = null;
     this.render(this.app.state);
+  }
+
+  /** Saves a draft that differs from its class's saved look (a live-only edit must never be lost). */
+  private saveDraft(): void {
+    const d = this.garageDraft;
+    if (d && !sameLook(d.look, this.app.lookFor(d.classId))) {
+      this.app.saveLook(d.classId, d.look);
+      if (this.customizing && this.app.state.kind === "lobby") this.queueOnlineCar();
+    }
   }
 
   private queueOnlineCar(): void {
@@ -321,9 +332,13 @@ export class MenuUi {
     if (this.customizing && !this.canCustomize(state)) {
       // the race started, the player was kicked or left: the setup screen is gone, so is the customize view
       this.customizing = false;
+      this.saveDraft();
       this.garageDraft = null;
-      if (this.onlineCarTimer !== null) clearTimeout(this.onlineCarTimer);
-      this.onlineCarTimer = null;
+      if (state.kind === "lobby") this.flushOnlineCar();
+      else {
+        if (this.onlineCarTimer !== null) clearTimeout(this.onlineCarTimer);
+        this.onlineCarTimer = null;
+      }
     }
     const prevKey = this.screenKey;
     const focusId = keepFocus ? (document.activeElement as HTMLElement | null)?.dataset?.fid : undefined;
@@ -336,10 +351,10 @@ export class MenuUi {
     this.setup = null;
     this.lobbyShowroom = null;
     const base = this.fixture ? "fixture" : state.kind + ("screen" in state ? `:${state.screen}` : "");
-    const key = this.customizing ? `${state.kind}:customize` : base;
+    const key = screenKeyFor(base, this.customizing);
     // the setup view's own state (rail scroll, open drawer) starts fresh on each entry; a visit to Customize keeps it
     if (key !== prevKey) {
-      if (key.replace(":customize", "") !== prevKey.replace(":customize", "")) this.setupState = new SetupViewState();
+      if (!sameSetupVisit(key, prevKey)) this.setupState = new SetupViewState();
       this.scrollMemory.clear();
     }
     if (!this.isGarageKey(key)) this.garageDraft = null;
@@ -1201,7 +1216,11 @@ export class MenuUi {
     };
     const p = this.lobbyCarPending;
     if (!p) return server;
-    const echoed = p.classId === server.classId && sameLook(p.look, server.look);
+    const echoed =
+      p.classId === server.classId &&
+      JSON.stringify(lookToWire(p.look)) === JSON.stringify(lookToWire(server.look)) &&
+      p.look.paint.map((x) => Math.round(x * 1000)).join() ===
+        server.look.paint.map((x) => Math.round(x * 1000)).join();
     if (echoed || performance.now() - p.at > LOBBY_CAR_ECHO_MS) {
       this.lobbyCarPending = null;
       return server;
@@ -1335,6 +1354,7 @@ export class MenuUi {
       const save = this.bigButton(
         "Save as default",
         () => {
+          this.saveDraft();
           this.app.saveDefaultCar(draft.classId);
           this.garageDraft = null;
           this.app.showMenu("main");

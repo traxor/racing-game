@@ -171,7 +171,13 @@ function bots(r: UnitRecorder): void {
     few.map((x) => x.look),
     a.slice(0, 3).map((x) => x.look),
   );
-  r.eq("the seeded rng per bot is independent", botLookRng(9, 2)(), botLookRng(9, 2)());
+  const seq = (seed: number, i: number): number[] => {
+    const f = botLookRng(seed, i);
+    return [f(), f(), f(), f()];
+  };
+  r.eq("the same (seed, bot) gives the same sequence from fresh rngs", seq(9, 2), seq(9, 2));
+  r.ok("another bot has its own sequence", seq(9, 2).join() !== seq(9, 3).join());
+  r.ok("another seed has its own sequence", seq(9, 2).join() !== seq(10, 2).join());
   const seen = { finish: new Set<string>(), livery: new Set<string>() };
   const rnd = mulberry32(77);
   for (let i = 0; i < 400; i++) {

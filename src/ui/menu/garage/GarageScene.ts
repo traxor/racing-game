@@ -19,7 +19,7 @@ import type { ShowroomCar } from "../../../vehicle/Showroom";
 import type { TurntableSpin } from "../turntable";
 import { carTurnRadius, followShot, garageCamera, REF_CAR_RADIUS, stepShot } from "./garageCamera";
 import type { ShotFollow } from "./garageCamera";
-import type { CarFrame } from "./garageCamera";
+import type { CameraShot, CarFrame } from "./garageCamera";
 import { buildGarageRoom } from "./garageRoom";
 import type { GarageRoom } from "./garageRoom";
 
@@ -120,9 +120,17 @@ export class GarageScene {
       this.room?.carFloorY ?? 0,
       this.car ? carTurnRadius(this.car.spec.length, this.car.spec.width) : REF_CAR_RADIUS,
     );
+    const finite = (s: CameraShot): boolean => [...s.position, ...s.look, s.fov].every(Number.isFinite);
+    if (!finite(wanted)) return; // never let a NaN reach the camera or the spring
     let shot = wanted;
     if (!this.follow || dt <= 0) this.follow = followShot(wanted);
-    else shot = stepShot(this.follow, wanted, dt);
+    else {
+      shot = stepShot(this.follow, wanted, dt);
+      if (!finite(shot) || !this.follow.vel.every(Number.isFinite)) {
+        this.follow = followShot(wanted);
+        shot = wanted;
+      }
+    }
     this.camera.fov = shot.fov;
     this.camera.position.set(...shot.position);
     this.look.set(...shot.look);

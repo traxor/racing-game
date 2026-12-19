@@ -320,7 +320,7 @@ function garageStyle(o: GarageOpts): HTMLElement {
           min: 0,
           max: MAX_CAR_NUMBER,
           value: look.number,
-          onChange: (number) => set({ number }, true),
+          onChange: (number) => set({ number }),
         }),
       ),
     );

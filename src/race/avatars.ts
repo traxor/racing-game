@@ -115,8 +115,7 @@ export const DRIVER_AVATARS: Readonly<Record<string, string>> = {
 
 /** The avatar of a name: a bot's fixed one, else a stable hash (FNV-1a) over the drivers only. */
 export function avatarForName(name: string): string {
-  const fixed = DRIVER_AVATARS[name];
-  if (fixed) return fixed;
+  if (Object.hasOwn(DRIVER_AVATARS, name)) return DRIVER_AVATARS[name]!;
   let hash = 0x811c9dc5;
   for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 0x01000193) >>> 0;
   return AVATAR_DRIVERS[hash % AVATAR_DRIVERS.length]!.id;
