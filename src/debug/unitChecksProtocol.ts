@@ -1,7 +1,7 @@
 // Unit suites (part of `npm run sim`, see unitChecks.ts): server-side message validation, the scenario file format
 // and snapshot interpolation. Pure logic: no Babylon scene, no sockets, no DOM.
 import { MAX_EXTRAPOLATE_TICKS } from "../net/replica";
-import { MAX_LAPS, TICK_RATE } from "../net/protocol";
+import { CAR_FLAG_WRECKED, MAX_LAPS, TICK_RATE } from "../net/protocol";
 import type { NetCar, NetSnapshot } from "../net/protocol";
 import {
   TELEPORT_DISTANCE,
@@ -1602,6 +1602,19 @@ export function interpolatorSuite(r: UnitRecorder): void {
   r.near("hermite3: a bulging curve falls back to the lerp", hp[0]!, 0.5);
   const bulge = blendCar(car(0, 6000), car(1, 6000), 0.5, 0, out(), 2);
   r.near("blend: velocity that contradicts the motion is ignored", bulge.p[0], 0.5);
+  // a respawn (wrecked in a, not in b) is a teleport even under TELEPORT_DISTANCE: one side, never a slide between them
+  const wreck = car(0, 0, { f: CAR_FLAG_WRECKED });
+  const back = car(9, 0, { f: 0 });
+  r.eq(
+    "blend: a respawn 9 m away shows the wreck, then the respawn spot",
+    [blendCar(wreck, back, 0.4, 0, out(), 2).p[0], blendCar(wreck, back, 0.6, 0, out(), 2).p[0]],
+    [0, 9],
+  );
+  r.near(
+    "blend: a wreck that moves (still wrecked) still blends",
+    blendCar(wreck, car(4, 0, { f: CAR_FLAG_WRECKED }), 0.5, 0, out()).p[0],
+    2,
+  );
 
   // slerp
   const yaw = (deg: number): [number, number, number, number] => [

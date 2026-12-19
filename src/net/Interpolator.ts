@@ -1,6 +1,6 @@
 // Snapshot interpolation for replica sessions: pure maths on NetSnapshot data (no Babylon, no DOM, Node-safe).
 import type { NetCar, NetHazard, NetProjectile, NetSnapshot } from "./protocol";
-import { TICK_RATE } from "./protocol";
+import { CAR_FLAG_WRECKED, TICK_RATE } from "./protocol";
 import { MAX_EXTRAPOLATE_TICKS } from "./replica";
 
 type V3 = [number, number, number];
@@ -125,7 +125,10 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
   out.w = a.w;
   out.v = a.v;
   if (b) {
-    const jump = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]) > TELEPORT_DISTANCE;
+    // a respawn is a teleport whatever its length: the car leaves the wreck (flag set in a, clear in b). A wreck respawns
+    // TUNING.respawn.backM (8 m) behind its anchor, often under TELEPORT_DISTANCE from where it lay: blending slid it across
+    const respawned = (a.f & CAR_FLAG_WRECKED) !== 0 && (b.f & CAR_FLAG_WRECKED) === 0;
+    const jump = respawned || Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]) > TELEPORT_DISTANCE;
     if (jump) {
       const src = t < 0.5 ? a : b;
       out.p = [...src.p];
