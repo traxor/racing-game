@@ -23,10 +23,10 @@ function releaseNoteChecks(r: UnitRecorder): void {
   const dates = RELEASE_NOTES.slice(1).every((n, i) => RELEASE_NOTES[i]!.date >= n.date);
   r.ok("release notes: dates never go up down the list", dates);
   const empty = RELEASE_NOTES.filter(
-    (n) => !n.title.trim() || (n.gameplay?.length ?? 0) + (n.other?.length ?? 0) === 0,
+    (n) => !n.title.trim() || (n.gameplay?.length ?? 0) + (n.other?.length ?? 0) + (n.fixes?.length ?? 0) === 0,
   ).map((n) => n.version);
   r.ok(`release notes: every entry has a title and a line (${empty.join(", ") || "ok"})`, empty.length === 0);
-  const lines = RELEASE_NOTES.flatMap((n) => [...(n.gameplay ?? []), ...(n.other ?? [])]);
+  const lines = RELEASE_NOTES.flatMap((n) => [...(n.gameplay ?? []), ...(n.other ?? []), ...(n.fixes ?? [])]);
   r.ok(
     "release notes: no blank lines",
     lines.every((l) => l.trim().length > 0),

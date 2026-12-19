@@ -2,8 +2,8 @@
 //
 // One entry per version a player would notice; patch versions with nothing a player would care about are left out.
 // `gameplay` = what changes how a race plays (rules, cars, items, bots); `other` = what is new to see or use (menus, HUD,
-// looks, settings). Write for players: no file names, no internals, no small fixes. A PR that bumps the minor version adds an
-// entry here (`unit: release notes` checks the order and the shape).
+// looks, settings); `fixes` = something that was broken and now works. Write for players: no file names, no internals, no
+// small fixes. A PR that bumps the minor version adds an entry here (`unit: release notes` checks the order and the shape).
 
 export interface ReleaseNote {
   /** Semver, as in package.json. */
@@ -16,6 +16,8 @@ export interface ReleaseNote {
   readonly gameplay?: readonly string[];
   /** Everything else worth knowing: menus, HUD, looks, settings, performance. */
   readonly other?: readonly string[];
+  /** Bug fixes a player would notice. */
+  readonly fixes?: readonly string[];
 }
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
@@ -23,8 +25,8 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     version: "0.51.0",
     date: "2026-12-19",
     title: "What's new",
-    other: [
-      "This list: the changes of every version, from the What's new button under the logo.",
+    other: ["This list: the changes of every version, from the What's new button under the logo."],
+    fixes: [
       "Show FPS now counts the frames the game really draws. Before, it showed the screen's refresh rate (120 on a 120 Hz screen even at 30 fps).",
     ],
   },
@@ -33,9 +35,9 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     date: "2026-12-19",
     title: "Race progress on the minimap",
     other: [
-      "The round minimap, and the map on one-lap grand maps, show how much of the race is done along their edge: lap marks, your car as a dot and the distance left (“9.4 KM LEFT”).",
-      "Phones: the picture is no longer stretched after starting in portrait and turning the phone.",
+      "The round minimap, and the map on one-lap grand maps, show how much of the race is done along their edge: lap marks, your car as a dot and the distance left (\u201c9.4 KM LEFT\u201d).",
     ],
+    fixes: ["Phones: the picture is no longer stretched after starting in portrait and turning the phone."],
   },
   {
     version: "0.49.0",
@@ -55,7 +57,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       "Once only bots are left you can end the race: Enter, pad A, END RACE on touch, or End race in the pause menu (online: the host). Bots still racing are placed by their progress.",
       "The next race starts by itself on the next map after 10 s. Offline you can pick Next race, Stay, Restart or Back to Menu; online the lobby counts down and the host can cancel.",
     ],
-    other: ["Online: WAITING FOR PLAYERS… while others are still loading, instead of a 3 that never moves."],
+    fixes: ["Online: WAITING FOR PLAYERS\u2026 while others are still loading, instead of a 3 that never moves."],
   },
   {
     version: "0.47.0",
@@ -81,7 +83,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     version: "0.45.1",
     date: "2026-12-18",
     title: "Smoother at low frame rates",
-    other: ["The camera no longer stutters when the game runs at 40 or 30 fps on a fast screen."],
+    fixes: ["The camera no longer stutters when the game runs at 40 or 30 fps on a fast screen."],
   },
   {
     version: "0.45.0",
@@ -95,15 +97,16 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     version: "0.44.0",
     date: "2026-12-17",
     title: "Steady frame rate",
-    gameplay: [
-      "A car wrecked on the run-up to a jump respawns at the start of the run-up, so it can reach jump speed again.",
-      "Bots no longer fire a harpoon on the way to a jump (both cars fell into the gap).",
-    ],
     other: [
       "Much less work per frame on every map: the game runs faster and smoother.",
       "New setting Graphics > Steady frame rate (on): holds an even frame rate when the full rate cannot be held.",
+      "Thames Reach: a rainbow in the rain.",
+    ],
+    fixes: [
+      "A car wrecked on the run-up to a jump respawns at the start of the run-up, so it can reach jump speed again.",
+      "Bots no longer fire a harpoon on the way to a jump (both cars fell into the gap).",
       "No more ground poking through roads, and road lines meet cleanly at forks.",
-      "Thames Reach: no more grey screen on the left fork, and a rainbow in the rain.",
+      "Thames Reach: no more grey screen on the left fork.",
     ],
   },
   {
@@ -124,7 +127,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     title: "Missile boosters",
     gameplay: [
       "Seeker, Tail-gunner and Hornet missiles light a booster and speed up, so they catch faster cars. Their range is unchanged.",
-      "Skyhammer: blast radius 10 → 18 m, cars thrown higher, more splash damage. A direct hit still costs 45 HP.",
+      "Skyhammer: blast radius 10 \u2192 18 m, cars thrown higher, more splash damage. A direct hit still costs 45 HP.",
       "Bots get out of jams at Barriers and parked cars much sooner.",
     ],
     other: ["Explosions light up their surroundings, and far-away ones sound far away."],
@@ -141,7 +144,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     version: "0.40.1",
     date: "2026-12-17",
     title: "Fixes",
-    gameplay: [
+    fixes: [
       "Wrecked cars are no longer missile targets and take no item boxes.",
       "Bots take the Tower Bridge jump at full speed, and get back on the road after being thrown off it.",
     ],
@@ -162,9 +165,9 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     other: [
       "Garage, race setup and lobby show your car in a 3D garage room.",
       "Detailed weapon models on the cars and on the road: you can count the rounds left. A new Gatling muzzle flash.",
-      "Picking another map in the menu no longer stutters.",
       "Container Port can be raced online.",
     ],
+    fixes: ["Picking another map in the menu no longer stutters."],
   },
   {
     version: "0.37.0",

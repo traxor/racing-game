@@ -258,6 +258,9 @@
 .notes-group--gameplay .notes-group-label {
   color: var(--tf-accent-2, #ffb224);
 }
+.notes-group--fixes .notes-group-label {
+  color: var(--tf-ok, #5be28b);
+}
 .notes-list {
   margin: 0;
   padding-left: 1.2em;

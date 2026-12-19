@@ -742,6 +742,7 @@ export class MenuUi {
               ),
               list("gameplay", "Gameplay", note.gameplay),
               list("other", note.gameplay?.length ? "Also new" : "New", note.other),
+              list("fixes", "Bug fixes", note.fixes),
             ),
           ),
         ),
