@@ -10,9 +10,10 @@
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **Every push and PR:** quick checks: typecheck, lint, `npm run sim -- unit` and a build. That's a few minutes.
-- **PRs that aren't drafts, and pushes to `main`:** also the full `npm run sim` and `npm run netsim`, as two parallel
-  jobs. They take about 7 and 11 minutes on an M-series Mac, and longer on GitHub's runners. Run them by hand from the
-  Actions tab: "Run workflow" with "full" ticked.
+- **Pushes to `main`:** also the full `npm run sim` and `npm run netsim`, as two parallel jobs. They take about 7 and
+  11 minutes on an M-series Mac and 30-60 minutes on GitHub's runners (job limit 90 minutes). Pull requests don't run
+  them: run both locally before merging. To run them on a branch in CI, use the Actions tab: "Run workflow" with
+  "full" ticked (or `gh workflow run ci.yml --ref <branch> -f full=true`).
 - **On `main`, after the quick checks and the full suites:** deploys the server to Fly, then the client to Pages. The
   server goes first, so on a protocol change the new server is live before the new client.
 - **PRs from this repository:** a Pages preview at `https://<branch>.<project>.pages.dev`. It talks to the production
@@ -20,7 +21,8 @@
 - **Docs-only changes** (`*.md`, `docs/`) skip CI.
 
 Actions minutes: a private repo gets 2,000 free minutes a month on the Free plan; a public repo is unlimited. A PR
-push costs roughly 30-50 minutes of runner time (full suites, quick check, preview), a push to `main` about the same (full suites, quick check, deploys).
+push costs roughly 5 minutes of runner time (quick check, preview), a push to `main` roughly 30-90 minutes (full suites,
+quick check, deploys).
 
 The one-time setup is below. Replace `racing-game-server` (Fly app) and `racing-game` (Pages project) with your own
 names: both are global, so the obvious ones may be taken.

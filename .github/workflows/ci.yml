@@ -1,16 +1,17 @@
 # Every push to main, pull request and manual run: quick checks (typecheck, lint, unit suites, build). The full
 # `npm run sim` and `npm run netsim` (about 2 + 2.5 min on an M-series Mac; each spreads its sections over worker
-# processes, scripts/workerPool.mjs; they still run as two parallel jobs) run on pull requests (not drafts), on every push to main, on a manual run on main, and on a manual run elsewhere
-# when "full" is ticked. On main the server (Fly.io) and then the client (Cloudflare Pages) deploy only after both the
-# quick checks and the full suites passed: a push or a manual run on main always runs the full suites first, so nothing
-# deploys with them skipped. Pull requests from this repository get a Pages preview deploy. Docs-only pushes and pull
-# requests skip it all (paths-ignore; a manual run always runs). The token is read-only (permissions below): no job
+# processes, scripts/workerPool.mjs; they still run as two parallel jobs) run on every push to main, on a manual run on
+# main and on a manual run elsewhere when "full" is ticked. Pull requests get the quick checks only: run the full suites
+# locally before merging (a GitHub runner takes 30-60 min for the sim alone; a slow runner hit the old 60 min limit).
+# On main the server (Fly.io) and then the client (Cloudflare Pages) deploy only after both the quick checks and the
+# full suites passed: a push or a manual run on main always runs the full suites first, so nothing deploys with them
+# skipped. Pull requests from this repository get a Pages preview deploy. Docs-only pushes and pull requests skip it
+# all (paths-ignore; a manual run always runs). The token is read-only (permissions below): no job
 # writes to GitHub, the deploys use their own Fly.io / Cloudflare tokens. One-time setup: docs/DEPLOY.md.
 #
 #   event                                  check  full-suite  deploy-server/-client  preview-client
-#   pull_request, draft                    yes    no          no                     yes (not forks)
-#   pull_request, ready (not draft)        yes    yes         no                     yes (not forks)
-#   pull_request from a fork               yes    as above    no                     no (no secrets)
+#   pull_request (draft or ready)          yes    no          no                     yes (not forks)
+#   pull_request from a fork               yes    no          no                     no (no secrets)
 #   push to main                           yes    yes         yes, if both passed    no
 #   push to another branch                 (workflow not triggered)
 #   docs-only push or pull request         (workflow not triggered: paths-ignore)
@@ -60,12 +61,11 @@ jobs:
   # suites would silently not deploy (and must never deploy untested).
   full-suite:
     if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
       github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && (inputs.full || github.ref == 'refs/heads/main'))
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
