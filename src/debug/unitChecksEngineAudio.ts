@@ -8,7 +8,7 @@ import type { EngineParams } from "../audio/engine/EngineModel";
 import { RPM_WANDER, atTopSpeed, createRpmWander, stepRpmWander } from "../audio/engine/rpmWander";
 import { ENGINE_PROFILES, firingHz } from "../audio/engine/profiles";
 import type { EngineProfile } from "../audio/engine/profiles";
-import { CAR_CLASSES } from "../vehicle/CarClass";
+import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 import { bestOf, workMs } from "./hostLoad";
@@ -28,24 +28,19 @@ const same = (a: Float32Array, b: Float32Array): boolean => a.length === b.lengt
 
 function profileTables(r: UnitRecorder): void {
   r.eq("one profile per car class", Object.keys(ENGINE_PROFILES).sort(), [...CAR_CLASSES].sort());
-  const rpm: Record<string, [number, number, number]> = {
-    striker: [850, 7200, 7400],
-    bulwark: [700, 6200, 6400],
-    wasp: [1000, 8800, 9000],
-    lance: [1100, 9000, 9200],
-  };
   for (const id of CAR_CLASSES) {
     const p = ENGINE_PROFILES[id];
-    r.eq(`${id} idle / redline / limiter`, [p.idleRpm, p.redlineRpm, p.limiterRpm], rpm[id]);
+    const g = resolveCarSpec(id).gearbox;
+    r.eq(`${id} idle / redline / limiter = the class gearbox`, [p.idleRpm, p.redlineRpm, p.limiterRpm], [g.idleRpm, g.redlineRpm, g.limiterRpm]);
     r.eq(`${id} one firing slot per cylinder`, p.fire.length, p.cylinders);
     const sorted = p.fire.every((s, i) => s.angle >= 0 && s.angle < 1 && (i === 0 || s.angle > p.fire[i - 1]!.angle));
     r.ok(`${id} firing angles ascend in [0, 1)`, sorted);
     r.eq(`${id} id matches`, p.id, id);
   }
   r.eq(
-    "only the Wasp has a turbo",
+    "turbo engines: Wasp, Hauler, Interceptor, Courier",
     CAR_CLASSES.filter((id) => ENGINE_PROFILES[id].turbo !== null),
-    ["wasp"],
+    ["wasp", "hauler", "interceptor", "courier"],
   );
   r.eq("firingHz 6000 rpm 8 cyl", firingHz(ENGINE_PROFILES.bulwark, 6000), 400);
   // crossplane V8: each bank fires unevenly

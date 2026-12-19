@@ -1,10 +1,13 @@
 // Car classes: per-car resolved specs. Pure (no Babylon, no DOM). The base values are TUNING.car; each class in
 // TUNING.carClasses overrides some of them (plus its own damage numbers). Gameplay code reads `car.spec`, never TUNING.car.
 import { TUNING } from "../config/tuning";
-import type { Tuning } from "../config/tuning";
+import type { CarPerk, Tuning } from "../config/tuning";
+export type { CarPerk } from "../config/tuning";
 import type { GearboxSpec } from "./gearbox";
 
-export const CAR_CLASSES = ["striker", "bulwark", "wasp", "lance"] as const;
+// v37 (docs/PLAN-v37-cars-and-customization.md): hauler (pickup), torque (muscle car), interceptor (sedan), courier
+// (panel van). New ids go at the end: menus and the bot deck keep the order.
+export const CAR_CLASSES = ["striker", "bulwark", "wasp", "lance", "hauler", "torque", "interceptor", "courier"] as const;
 export type CarClassId = (typeof CAR_CLASSES)[number];
 export const DEFAULT_CAR_CLASS: CarClassId = "striker";
 
@@ -42,6 +45,8 @@ export const isIdentityAssist = (a: CarAssist | null | undefined): boolean =>
 export type CarSpec = Readonly<Tuning["car"]> & {
   readonly classId: CarClassId;
   readonly damage: CarDamageSpec;
+  /** The class's one perk (TUNING.carClasses.<id>.perk; empty = none). Gameplay reads it from here. */
+  readonly perk: CarPerk;
   /** Set on an assisted spec only. */
   readonly assist?: CarAssist;
 };
@@ -120,11 +125,12 @@ export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS, assist?: CarA
   }
   const hit = cache.get(id);
   if (hit) return hit;
-  const { damage: dmg, ...carOver } = TUNING.carClasses[id];
+  const { damage: dmg, perk, ...carOver } = TUNING.carClasses[id];
   const merged = mergeDeep(TUNING.car as object, carOver) as Tuning["car"];
   const spec: CarSpec = deepFreeze({
     ...merged,
     classId: id,
+    perk: mergeDeep({} as CarPerk, (perk ?? {}) as Record<string, unknown>),
     damage: {
       maxHealth: dmg?.maxHealth ?? TUNING.damage.maxHealth,
       armor: dmg?.armor ?? 1,
@@ -133,6 +139,19 @@ export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS, assist?: CarA
   });
   cache.set(id, spec);
   return spec;
+}
+
+const plainCache = new WeakMap<CarSpec, CarSpec>();
+
+/** The same spec without its class perk (one cached instance per spec): the tutorial teaches the base item numbers. */
+export function withoutPerk(spec: CarSpec): CarSpec {
+  if (Object.keys(spec.perk).length === 0) return spec;
+  let p = plainCache.get(spec);
+  if (!p) {
+    p = deepFreeze({ ...mergeDeep(spec as object, {}), perk: {} }) as unknown as CarSpec;
+    plainCache.set(spec, p);
+  }
+  return p;
 }
 
 function assistedSpec(base: CarSpec, a: CarAssist): CarSpec {

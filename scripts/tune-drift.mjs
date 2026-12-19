@@ -24,7 +24,7 @@ const MAPS = [
   "iron-gorge",
   "five-boroughs",
 ];
-const CLASSES = ["striker", "bulwark", "wasp", "lance"];
+let CLASSES = []; // every CAR_CLASSES id (filled in load()); --classes a,b or a class argument narrows the run and keeps the other classes' table entries as they are
 const OUT = "node_modules/.cache/tune-drift";
 const TABLE = "src/ai/driftTable.ts";
 
@@ -34,8 +34,9 @@ const flag = (name, dflt) => {
   return i >= 0 ? Number(argv[i + 1]) : dflt;
 };
 const bare = argv.filter(
-  (a, i) => !a.startsWith("-") && !(i > 0 && ["-j", "--random", "--rounds"].includes(argv[i - 1])),
+  (a, i) => !a.startsWith("-") && !(i > 0 && ["-j", "--random", "--rounds", "--classes"].includes(argv[i - 1])),
 );
+const classesArg = argv.indexOf("--classes") >= 0 ? argv[argv.indexOf("--classes") + 1].split(",") : null;
 const force = argv.includes("--force");
 const bakeOnly = argv.includes("--bake");
 const jobs = flag("-j", undefined) ?? defaultJobs(1.5e9, 10);
@@ -57,6 +58,10 @@ async function load() {
   const wasmBinary = wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.byteLength);
   const mod = await server.ssrLoadModule("/src/debug/driftTuner.ts");
   ASSIST = mod.expertAssistKey();
+  CLASSES = (await server.ssrLoadModule("/src/vehicle/CarClass.ts")).CAR_CLASSES.slice();
+  if (classesArg) CLASSES = classesArg;
+  else if (bare[1]) CLASSES = [bare[1]];
+  OLD_TABLE = classesArg || bare[1] ? (await server.ssrLoadModule("/src/ai/driftTable.ts")).DRIFT_TABLE : null;
   return { server, wasmBinary, mod, ctx: mod.tunerContext(wasmBinary) };
 }
 
@@ -64,6 +69,7 @@ const file = (map, cls, start) => `${OUT}/${map}.${cls}.${start}.json`;
 
 // A saved outcome counts only when it was tuned with the current expert assist (outcomes carry `assist`; none = stale).
 let ASSIST = null;
+let OLD_TABLE = null; // the current table when only some classes are re-tuned: the other classes keep their entries
 const fresh = (path) => {
   if (!existsSync(path)) return false;
   try {
@@ -90,8 +96,13 @@ function bake() {
     .filter((o) => o.assist === ASSIST);
   const lapOf = (map, cls, tier) => laps.find((l) => l.map === map && l.cls === cls && l.tier === tier);
   const table = {};
+  if (OLD_TABLE)
+    for (const [m, byClass] of Object.entries(OLD_TABLE))
+      for (const [c, list] of Object.entries(byClass))
+        if (!CLASSES.includes(c)) ((table[m] ??= {})[c] = list.map((z) => ({ ...z })));
   for (const o of all) {
     if (!o.kept) continue;
+    if (OLD_TABLE && !CLASSES.includes(o.cls)) continue;
     // the whole-lap refinement (phase 2) has the last word where it ran: a zone it removed is out, its gains are the final ones
     const le = lapOf(o.map, o.cls, "expert");
     const lh = lapOf(o.map, o.cls, "hard");
@@ -163,9 +174,9 @@ if (process.env.WORKER === "1") {
   realLog(`baked ${all.filter((o) => o.kept).length} of ${all.length} saved outcomes into ${TABLE}`);
 } else {
   const maps = bare[0] ? [bare[0]] : MAPS;
-  const classes = bare[1] ? [bare[1]] : CLASSES;
   const started = Date.now();
   const h = await load();
+  const classes = CLASSES;
   const names = [];
   for (const m of maps) {
     const zs = await h.mod.listZones(h.ctx, m);

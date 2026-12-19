@@ -59,9 +59,15 @@ function botChecks(r: UnitRecorder): void {
     "different seeds differ",
     JSON.stringify(buildBotRacers(7, "medium", 1, player)) !== JSON.stringify(buildBotRacers(7, "medium", 2, player)),
   );
+  // v37: eight classes and at most seven bots: one deck has no repeat, and every class turns up over a few seeds
   r.ok(
-    "all classes appear in a field of 4+",
-    new Set(buildBotRacers(4, "medium", 5, player).map((b) => b.carClass)).size === CAR_CLASSES.length,
+    "a field of 7 has 7 different classes (one deck, no repeat)",
+    new Set(buildBotRacers(7, "medium", 5, player).map((b) => b.carClass)).size === Math.min(7, CAR_CLASSES.length),
+  );
+  r.ok(
+    "all classes appear over fields of 7 from a few seeds",
+    new Set([1, 2, 3, 4, 5, 6].flatMap((sd) => buildBotRacers(7, "medium", sd, player).map((b) => b.carClass))).size ===
+      CAR_CLASSES.length,
   );
   r.ok("unknown difficulty falls back", buildBotRacers(1, "nope" as never, 1)[0]!.ai?.difficulty === "medium");
   r.ok("difficulties are a known list", BOT_DIFFICULTIES.length === 4);

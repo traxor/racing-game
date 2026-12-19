@@ -331,7 +331,7 @@ export async function runGorgeScenarios(ctx: Ctx, filter?: string, verbose = fal
   await guard(GORGE_SCENARIO_NAMES[12]!, async (r) => {
     const laps = 4;
     const session = await create(
-      (["striker", "bulwark", "wasp", "lance"] as const).map((cls) => ({
+      CAR_CLASSES.map((cls) => ({
         cls,
         control: "ai" as const,
         difficulty: "expert" as const,

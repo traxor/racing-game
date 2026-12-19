@@ -349,6 +349,16 @@ export class MenuUi {
     if (chatCaret && target?.classList.contains("rs-chat-input"))
       (this.setup as SetupHandle | null)?.restoreChatCaret();
     if (scrolls && key === prevKey) this.writeScrolls(scrolls);
+    else this.revealSelectedCar();
+  }
+
+  /** A screen with the scrolling car list opens with the selected car in view (it may be below the fold). */
+  private revealSelectedCar(): void {
+    const list = this.root.querySelector<HTMLElement>(".garage-cars");
+    const on = list?.querySelector<HTMLElement>(".garage-car--on");
+    if (!list || !on || list.scrollHeight <= list.clientHeight) return;
+    const offset = on.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    list.scrollTop = Math.max(0, offset - (list.clientHeight - on.offsetHeight) / 2);
   }
 
   /** The garage screen: the car fits between the two panels. */
@@ -396,7 +406,7 @@ export class MenuUi {
     else this.frameGarage();
   };
 
-  private static readonly SCROLL_SELECTORS = [".panel--scroll", ".garage-side", ".results-tables"];
+  private static readonly SCROLL_SELECTORS = [".panel--scroll", ".garage-side", ".garage-cars", ".results-tables"];
 
   private readScrolls(): { sel: string; i: number; top: number; left: number }[] {
     const out: { sel: string; i: number; top: number; left: number }[] = [];

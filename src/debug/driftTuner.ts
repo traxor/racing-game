@@ -28,6 +28,10 @@ import type { BotDifficulty } from "../ai/types";
 const DT = TUNING.sim.fixedDt;
 const DEG = Math.PI / 180;
 
+/** Extra off-road ticks a tuned lap may have over the grip lap. The sim's `ai: bots powerslide` check allows 3; the count flips by a few
+ * ticks between platforms (macOS arm64 31, Linux x86_64 33 against 28 on one Hauler zone set), so the tuner keeps well under it. */
+const OFF_TICKS_SLACK = 1;
+
 /** A context (one NullEngine) for a worker process. */
 export function tunerContext(wasmBinary: ArrayBuffer): TunerCtx {
   return { engine: new NullEngine(), wasmBinary };
@@ -385,6 +389,7 @@ export async function tuneZone(
       [3, 1],
     ];
     const cache = new Map<string, number>();
+    const notes = new Map<string, string>(); // why each invalid candidate was invalid (the failure message names the least invalid one's)
     let evals = 0;
     const cost = (p: DriftParams): number => {
       const k = key(p);
@@ -398,6 +403,7 @@ export async function tuneZone(
         const rr = runSegment(exp, zi, zonesWith(exp, p), seed, sc, b);
         if (!rr.valid) {
           worst = 1000 + rr.severity;
+          notes.set(k, rr.note);
           sum = worst * searchRuns.length;
           break;
         }
@@ -474,7 +480,7 @@ export async function tuneZone(
     );
     outcome.evals = evals;
     if (finals.length === 0 || finals[0]!.c >= 1000) {
-      outcome.why = `no valid parameter set in ${evals} tries (least invalid: ${finals[0] ? finals[0].c.toFixed(2) : "-"})`;
+      outcome.why = `no valid parameter set in ${evals} tries (least invalid: ${finals[0] ? finals[0].c.toFixed(2) : "-"}${finals[0] ? `: ${notes.get(key(finals[0].p)) ?? ""}` : ""})`;
       outcome.seconds = (Date.now() - t00) / 1000;
       return outcome;
     }
@@ -741,7 +747,7 @@ export async function refineLaps(
       for (let i = 0; i < seeds.length; i++) {
         const x = lapRun(r, zs, seeds[i]!);
         const o = offRuns[i]!;
-        if (!x.valid || x.hpLost > 0.01 || x.wrecked || x.recoveries > o.recoveries || x.offTicks > o.offTicks + 3 || x.peakSlipDeg > spec.driftSlipCap + 3) return Infinity;
+        if (!x.valid || x.hpLost > 0.01 || x.wrecked || x.recoveries > o.recoveries || x.offTicks > o.offTicks + OFF_TICKS_SLACK || x.peakSlipDeg > spec.driftSlipCap + 3) return Infinity;
         sum += x.lap;
       }
       return sum / seeds.length;

@@ -2,6 +2,7 @@
 // A car carries at most one item per mount. Which mount an item takes, how many charges a pickup gives and the cap
 // come from TUNING.weapons.items; the lifecycle (what pressing does) lives in pickups/ItemTypes.ts.
 import { TUNING } from "../config/tuning";
+import type { CarPerk } from "../config/tuning";
 import { ITEM_IDS } from "../types";
 import type { ItemId } from "../types";
 
@@ -43,13 +44,34 @@ export function itemMeta(id: ItemId): ItemMeta {
   return TUNING.weapons.items[id] as ItemMeta;
 }
 
+/** The meta of `id` for a car with this perk: pickup charges and cap scaled / raised, shield hit points replaced. No perk = `itemMeta`. */
+export function itemMetaFor(id: ItemId, perk?: CarPerk | null): ItemMeta {
+  const m = itemMeta(id);
+  if (!perk) return m;
+  const scale = perk.chargeScale?.[id];
+  const extra = perk.extraCharges?.[id];
+  const shieldHp = perk.shieldHp?.[id];
+  if (scale === undefined && extra === undefined && shieldHp === undefined) return m;
+  const out: ItemMeta = { ...m };
+  if (scale !== undefined) {
+    out.charges = Math.round(m.charges * scale);
+    out.maxCharges = Math.round(m.maxCharges * scale);
+  }
+  if (extra !== undefined) {
+    out.charges += extra;
+    out.maxCharges += extra;
+  }
+  if (shieldHp !== undefined && m.shield) out.shield = { ...m.shield, hp: shieldHp };
+  return out;
+}
+
 export function emptyLoadout(): Loadout {
   return { roof: null, front: null, rear: null };
 }
 
 /** A fresh mounted item with the pickup's charges (and the shield's hit points / life, if it is one). */
-export function mountItem(id: ItemId): MountedItem {
-  const m = itemMeta(id);
+export function mountItem(id: ItemId, perk?: CarPerk | null): MountedItem {
+  const m = itemMetaFor(id, perk);
   return { id, charges: m.charges, heat: 0, hp: m.shield?.hp ?? 0, ttl: m.shield?.ttl ?? 0, cooldown: 0 };
 }
 
@@ -62,8 +84,8 @@ export function cloneLoadout(l: Loadout): Loadout {
 }
 
 /** Would `addItem` take `id`? Same item mounted: only while below its charge cap; otherwise its slot must be empty. */
-export function canAccept(l: Loadout, id: ItemId): boolean {
-  const m = itemMeta(id);
+export function canAccept(l: Loadout, id: ItemId, perk?: CarPerk | null): boolean {
+  const m = itemMetaFor(id, perk);
   const cur = l[m.slot];
   if (cur === null) return true;
   if (cur.id !== id) return false;
@@ -76,8 +98,8 @@ export function canAccept(l: Loadout, id: ItemId): boolean {
  *  ("replace") or nothing ("none": the same item already at its cap). */
 export type PickupMode = "add" | "replace" | "none";
 
-export function pickupMode(l: Loadout, id: ItemId): PickupMode {
-  if (canAccept(l, id)) return "add";
+export function pickupMode(l: Loadout, id: ItemId, perk?: CarPerk | null): PickupMode {
+  if (canAccept(l, id, perk)) return "add";
   const cur = l[itemMeta(id).slot];
   return cur !== null && cur.id !== id ? "replace" : "none";
 }
@@ -85,10 +107,10 @@ export function pickupMode(l: Loadout, id: ItemId): PickupMode {
 /** Roll weight multiplier of `id` for this loadout. Empty mounts come first: while any mount is empty only items for an
  *  empty mount can roll (1). With every mount filled: 1 for a top-up, TUNING.weapons.replaceWeight for a different item
  *  in that mount, 0 for the same item at its cap. */
-export function pickupFactor(l: Loadout, id: ItemId): number {
+export function pickupFactor(l: Loadout, id: ItemId, perk?: CarPerk | null): number {
   if (l[itemMeta(id).slot] === null) return 1;
   if (hasEmptyMount(l)) return 0; // fill the empty mount before topping up or replacing anything
-  const m = pickupMode(l, id);
+  const m = pickupMode(l, id, perk);
   return m === "add" ? 1 : m === "replace" ? TUNING.weapons.replaceWeight : 0;
 }
 
@@ -100,13 +122,13 @@ export function hasEmptyMount(l: Loadout): boolean {
 
 /** Could a box give this loadout anything? false only when every item is capped (a car drives through the box). A full
  *  loadout still takes a box: it swaps one item. */
-export function canAcceptAny(l: Loadout): boolean {
-  return ITEM_IDS.some((id) => pickupMode(l, id) !== "none");
+export function canAcceptAny(l: Loadout, perk?: CarPerk | null): boolean {
+  return ITEM_IDS.some((id) => pickupMode(l, id, perk) !== "none");
 }
 
 /** Would `addItem` take something (an empty mount or a top-up)? false = every mount holds a fresh item: a box can only swap. */
-export function canFillAny(l: Loadout): boolean {
-  return ITEM_IDS.some((id) => canAccept(l, id));
+export function canFillAny(l: Loadout, perk?: CarPerk | null): boolean {
+  return ITEM_IDS.some((id) => canAccept(l, id, perk));
 }
 
 /** Share of the mounts that are empty (0..1): how much a box is worth to the car (AI item detours). */
@@ -118,19 +140,19 @@ export function emptySlotShare(l: Loadout): number {
 
 /** Mounts a fresh `id` in its slot, replacing what is there. Returns the item that was displaced (null if the mount was
  *  empty). Pure data: the caller handles side effects (gatling reset, shield debris). */
-export function replaceItem(l: Loadout, id: ItemId): MountedItem | null {
+export function replaceItem(l: Loadout, id: ItemId, perk?: CarPerk | null): MountedItem | null {
   const slot = itemMeta(id).slot;
   const old = l[slot];
-  l[slot] = mountItem(id);
+  l[slot] = mountItem(id, perk);
   return old;
 }
 
 /** Picks `id` up: the same item mounted gains charges (up to its cap; a shield is refreshed to full hp and life), else it fills its empty slot. false = rejected. */
-export function addItem(l: Loadout, id: ItemId): boolean {
-  if (!canAccept(l, id)) return false;
-  const m = itemMeta(id);
+export function addItem(l: Loadout, id: ItemId, perk?: CarPerk | null): boolean {
+  if (!canAccept(l, id, perk)) return false;
+  const m = itemMetaFor(id, perk);
   const cur = l[m.slot];
-  if (cur === null) l[m.slot] = mountItem(id);
+  if (cur === null) l[m.slot] = mountItem(id, perk);
   else if (m.shield) {
     cur.hp = m.shield.hp;
     cur.ttl = m.shield.ttl;

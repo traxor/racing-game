@@ -406,6 +406,18 @@ function worldChecks(r: UnitRecorder): void {
   const jump = [snap(10, [{}, { p: [0, 0, 0] }]), snap(12, [{}, { p: [TELEPORT_DISTANCE + 10, 0, 0] }])];
   remotePoseAt(jump, 1, 11, 15, out);
   r.near("a respawn jump between snapshots is not blended", out.p[0], 0, 1e-9);
+  const WR = CAR_FLAG_WRECKED;
+  const respawn = [snap(10, [{}, { p: [0, 0, 0], f: WR }]), snap(12, [{}, { p: [9, 0, 0], f: 0 }])];
+  remotePoseAt(respawn, 1, 11, 15, out);
+  r.near("a respawn 9 m away is not blended (the wreck side)", out.p[0], 0, 1e-9);
+  remotePoseAt(respawn, 1, 12, 15, out);
+  r.near("... and the respawn side on the second snapshot", out.p[0], 9, 1e-9);
+  const wrecked = [snap(10, [{}, { p: [0, 0, 0], f: WR }]), snap(12, [{}, { p: [4, 0, 0], f: WR }])];
+  remotePoseAt(wrecked, 1, 11, 15, out);
+  r.near("a wreck that still moves is blended", out.p[0], 2, 1e-9);
+  const nine = [snap(10, [{}, { p: [0, 0, 0], f: 0 }]), snap(12, [{}, { p: [9, 0, 0], f: 0 }])];
+  remotePoseAt(nine, 1, 11, 15, out);
+  r.near("a normal car moving 9 m is blended", out.p[0], 4.5, 1e-9);
   r.ok("an unknown racer: false", !remotePoseAt(snaps, 5, 11, 15, out));
   r.ok("no snapshots: false", !remotePoseAt([], 1, 11, 15, out));
 
@@ -439,7 +451,7 @@ function worldChecks(r: UnitRecorder): void {
 }
 
 function protocolChecks(r: UnitRecorder): void {
-  r.eq("protocol version is 13", PROTOCOL_VERSION, 13);
+  r.eq("protocol version is 14", PROTOCOL_VERSION, 14);
   const input: InputState = { steer: -0.5, throttle: 1, brake: 0.25, drift: true, useItem: false, useSecondary: true, useFront: true, lookBack: false, reset: true };
   const back = decodeApplied(encodeApplied(input));
   r.eq("an applied input survives the compact form (to 1/100)", JSON.stringify(back, Object.keys(back).sort()), JSON.stringify(input, Object.keys(input).sort()));

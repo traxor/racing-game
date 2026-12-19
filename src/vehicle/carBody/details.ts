@@ -41,6 +41,41 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
     return [hl.x0 + (hl.x1 - hl.x0) * a, zc + (b - 0.5) * depth];
   };
   for (const sx of [-1, 1]) {
+    if (hl.face) {
+      // a wide rectangular unit on the flat nose face: bezel, housing, lens discs and a LED brow along its top edge
+      const f = hl.face;
+      const fz = noseZ + 0.004;
+      const xm = sx * ((hl.x0 + hl.x1) / 2);
+      const ym = (f.y0 + f.y1) / 2;
+      const w = hl.x1 - hl.x0;
+      const h = f.y1 - f.y0;
+      out.metal.push(box(`${n}_hlBezel${sx}`, scene, w + 2 * hl.bezel, h + 2 * hl.bezel, 0.006, xm, ym, fz + 0.003));
+      out.trim.push(box(`${n}_hlHousing${sx}`, scene, w, h, 0.006, xm, ym, fz + 0.007));
+      for (const a of hl.lensAt) {
+        const lens = MeshBuilder.CreateCylinder(
+          `${n}_hlLens${sx}${a}`,
+          { diameter: hl.lensRadius * 2, height: 0.006, tessellation: 16 },
+          scene,
+        );
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(sx * (hl.x0 + w * a), ym - h * 0.08, fz + 0.011);
+        out.head.push(lens);
+      }
+      const brow = h * (hl.brow[1] - hl.brow[0]) * 0.5;
+      out.head.push(
+        box(
+          `${n}_hlLed${sx}`,
+          scene,
+          w * 0.9,
+          Math.max(0.012, brow),
+          0.004,
+          xm,
+          f.y0 + h * hl.brow[0] + brow / 2 + h * 0.04,
+          fz + 0.0105,
+        ),
+      );
+      continue;
+    }
     const pt = (x: number, z: number, lift: number): Vector3 => V(sx * x, surfaceY(c, z, x) + lift, z);
     const grid = (a0: number, a1: number, b0: number, b1: number, lift: number): Vector3[][] =>
       Array.from({ length: 5 }, (_, j) =>
@@ -224,6 +259,26 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
       );
   }
 
+  // ------------------------------------------------------------------ an open bed is a separate box: a panel gap at its front wall
+  if (p.bed) {
+    const z = p.bed.z0 + 0.012;
+    const y0 = bodySection(c, z).yb + 0.03;
+    const y1 = bodySection(c, z).shell[4]![1];
+    for (const sx of [-1, 1])
+      out.trim.push(
+        box(
+          `${n}_bedGap${sx}`,
+          scene,
+          0.012,
+          y1 - y0,
+          0.012,
+          sx * (Math.max(...[0, 0.25, 0.5, 0.75, 1].map((t) => sideX(c, z, y0 + (y1 - y0) * t))) + 0.001),
+          (y0 + y1) / 2,
+          z,
+        ),
+      );
+  }
+
   // ------------------------------------------------------------------ rear: diffuser with fins, plate recess, exhausts
   const df = a.diffuser;
   const dh = df.y1 - df.y0;
@@ -243,6 +298,7 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
       ),
     );
   }
+  const pl2 = c.p.panels.rearDoors ? { y: c.p.panels.bumperR.y, x: c.p.taillight.xInner - 0.02 } : null;
   const pl = a.plate;
   if (pl) {
     out.trim.push(box(`${n}_plateRecess`, scene, pl.halfWidth * 2, pl.height, 0.012, 0, pl.y, tailZ - 0.004));
@@ -342,6 +398,28 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
           ),
         );
     }
+  } else if (r.kind === "rollBar") {
+    // a tube hoop over the front of the bed: two uprights standing on the wall tops, a top tube and a lower cross tube
+    const tube = r.thickness;
+    const half = r.halfSpan;
+    const z = r.leadZ;
+    const baseY = surfaceY(c, z, half) - 0.01;
+    const lowY = baseY + (r.leadY - baseY) * 0.45;
+    for (const sx of [-1, 1])
+      out.metal.push(
+        beam(
+          `${n}_rollBarPost${sx}`,
+          scene,
+          V(sx * half, baseY, z),
+          V(sx * half, r.leadY + tube / 2, z),
+          tube / 2,
+          tube / 2,
+        ),
+      );
+    out.metal.push(box(`${n}_rollBarTop`, scene, 2 * half, tube, tube, 0, r.leadY, z));
+    out.metal.push(box(`${n}_rollBarLow`, scene, 2 * half, tube * 0.8, tube * 0.8, 0, lowY, z));
+  } else if (r.kind === "none") {
+    // no aero on the tail (a panel van)
   } else if (r.kind === "ducktail") {
     const yD = deckY(r.leadZ) - 0.01;
     const th = r.thickness;
@@ -415,7 +493,7 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
         out.trim.push(
           ribbon(
             `${n}_clad${az > 0 ? "f" : "r"}${sx}`,
-            [ring(c.archR + 0.004), ring(c.archR + cl.arch)],
+            [ring(c.archR + (cl.inner ?? 0.004)), ring(c.archR + cl.arch)],
             false,
             scene,
             (q) => V(q.x, 0, 0),
@@ -487,6 +565,175 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
       ),
     );
   }
+  if (ac.hoodScoop) {
+    // like the roof scoop, but standing on the hood's centre line: the mouth faces the nose
+    const hs = ac.hoodScoop;
+    const yb = (z: number): number => surfaceY(c, z, 0) - 0.02;
+    const w = hs.halfWidth;
+    const top = (z: number): number => surfaceY(c, z, 0);
+    out.paint.push(
+      hexa(`${n}_hoodScoop`, scene, [
+        V(-w, yb(hs.zFront), hs.zFront),
+        V(w, yb(hs.zFront), hs.zFront),
+        V(w, yb(hs.zRear), hs.zRear),
+        V(-w, yb(hs.zRear), hs.zRear),
+        V(-w * 0.8, top(hs.zFront) + hs.height, hs.zFront),
+        V(w * 0.8, top(hs.zFront) + hs.height, hs.zFront),
+        V(w, top(hs.zRear) + 0.004, hs.zRear),
+        V(-w, top(hs.zRear) + 0.004, hs.zRear),
+      ]),
+    );
+    out.trim.push(
+      box(
+        `${n}_hoodScoopMouth`,
+        scene,
+        2 * w * 0.8 - 0.04,
+        hs.height * 0.6,
+        0.008,
+        0,
+        top(hs.zFront) + hs.height * 0.5,
+        hs.zFront + 0.002,
+      ),
+    );
+  }
+  if (ac.doors) {
+    // a four-door body: panel gaps down the flank at the door edges and the B pillar, and the rear door's handle
+    const dr = ac.doors;
+    for (const sx of [-1, 1]) {
+      dr.gaps.forEach((z, i) => {
+        const ys = [0, 0.25, 0.5, 0.75, 1].map((t) => dr.y0 + (dr.y1 - dr.y0) * t);
+        const x = Math.max(...ys.map((y) => sideX(c, z, y)));
+        out.trim.push(
+          box(`${n}_doorGap${sx}${i}`, scene, 0.012, dr.y1 - dr.y0, 0.01, sx * (x + 0.001), (dr.y0 + dr.y1) / 2, z),
+        );
+      });
+      dr.handles.forEach((hd, i) =>
+        out.trim.push(
+          box(`${n}_handle2${sx}${i}`, scene, 0.012, 0.022, 0.13, sx * (sideX(c, hd.z, hd.y) + 0.001), hd.y, hd.z),
+        ),
+      );
+    }
+  }
+  if (ac.slider) {
+    // a sliding side door on the cargo box: panel gaps at both ends and a long rail along the flank, no glass
+    const sl2 = ac.slider;
+    const flankX = (z: number, y0: number, y1: number): number =>
+      Math.max(...[0, 0.25, 0.5, 0.75, 1].map((t) => sideX(c, z, y0 + (y1 - y0) * t)));
+    for (const sx of [-1, 1]) {
+      [sl2.z0, sl2.z1].forEach((z, i) => {
+        out.trim.push(
+          box(
+            `${n}_slideGap${sx}${i}`,
+            scene,
+            0.012,
+            sl2.y1 - sl2.y0,
+            0.01,
+            sx * (flankX(z, sl2.y0, sl2.y1) + 0.001),
+            (sl2.y0 + sl2.y1) / 2,
+            z,
+          ),
+        );
+      });
+      const zc = (sl2.railZ0 + sl2.railZ1) / 2;
+      const len = Math.abs(sl2.railZ0 - sl2.railZ1);
+      out.trim.push(
+        box(
+          `${n}_slideRail${sx}0`,
+          scene,
+          0.016,
+          0.022,
+          len,
+          sx *
+            (Math.max(sideX(c, sl2.railZ0, sl2.railY), sideX(c, sl2.railZ1, sl2.railY), sideX(c, zc, sl2.railY)) +
+              0.002),
+          sl2.railY,
+          zc,
+        ),
+      );
+      // the door's lower edge
+      out.trim.push(
+        box(
+          `${n}_slideRail${sx}1`,
+          scene,
+          0.012,
+          0.012,
+          Math.abs(sl2.z0 - sl2.z1),
+          sx * (flankX((sl2.z0 + sl2.z1) / 2, sl2.y0, sl2.y0) + 0.001),
+          sl2.y0,
+          (sl2.z0 + sl2.z1) / 2,
+        ),
+      );
+    }
+  }
+  if (ac.rearDoorDetails && pl2) {
+    // twin rear doors: a hinge strip on each outer edge, a handle each side of the centre and the centre gap
+    const dy0 = pl2.y;
+    const dy1 = bodySection(c, tailZ).shell[7]![1];
+    const hx = pl2.x;
+    const zf2 = tailZ - 0.004;
+    for (const sx of [-1, 1]) {
+      out.trim.push(
+        box(
+          `${n}_rdHinge${sx}0`,
+          scene,
+          0.014,
+          dy1 - dy0 - 0.06,
+          0.012,
+          sx * (hx - 0.007),
+          (dy0 + dy1) / 2,
+          zf2 - 0.002,
+        ),
+      );
+      // the door's inside: a dark lining behind the skin, so a door that hangs open has a back (the sheets are one-sided) and
+      // its handle does not stand alone
+      out.trim.push(
+        box(
+          `${n}_rdLining${sx}0`,
+          scene,
+          hx - 0.06,
+          dy1 - dy0 - 0.1,
+          0.02,
+          sx * (hx / 2),
+          (dy0 + dy1) / 2 - 0.02,
+          tailZ + 0.03,
+        ),
+      );
+      out.metal.push(
+        box(`${n}_rdHandle${sx}0`, scene, 0.025, 0.2, 0.02, sx * 0.07, ac.rearDoorDetails.handleY, zf2 - 0.006),
+      );
+    }
+    out.trim.push(box(`${n}_rdGap`, scene, 0.014, dy1 - dy0, 0.012, 0, (dy0 + dy1) / 2, zf2 - 0.002));
+  }
+  if (ac.roofRack) {
+    const rk = ac.roofRack;
+    const zc = (rk.z0 + rk.z1) / 2;
+    const len = Math.abs(rk.z0 - rk.z1);
+    const top = (z: number): number => surfaceY(c, z, 0);
+    for (const sx of [-1, 1]) {
+      out.metal.push(
+        box(`${n}_roofRail${sx}0`, scene, rk.tube, rk.tube, len, sx * rk.halfWidth, top(zc) + rk.height, zc),
+      );
+      for (const z of [rk.z0, rk.z1])
+        out.metal.push(
+          box(
+            `${n}_roofRail${sx}${z > zc ? 1 : 2}`,
+            scene,
+            rk.tube,
+            rk.height,
+            rk.tube,
+            sx * rk.halfWidth,
+            top(z) + rk.height / 2,
+            z,
+          ),
+        );
+    }
+    for (let i = 0; i < rk.bars; i++) {
+      const z = rk.z0 + ((rk.z1 - rk.z0) * i) / Math.max(1, rk.bars - 1);
+      out.metal.push(
+        box(`${n}_roofBar${i}`, scene, 2 * rk.halfWidth, rk.tube * 0.8, rk.tube * 0.8, 0, top(z) + rk.height, z),
+      );
+    }
+  }
   if (ac.blades) {
     const bl = ac.blades;
     const zc = (bl.z0 + bl.z1) / 2;
@@ -519,7 +766,9 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
   }
   if (ac.auxLights) {
     const al = ac.auxLights;
-    const fz = noseZ + 0.004;
+    const onBar = !!(al.onBar && ac.pushBar);
+    const fz = onBar ? noseZ + ac.pushBar!.out + ac.pushBar!.tube / 2 : noseZ + 0.004;
+    const ay = onBar ? ac.pushBar!.y1 : al.y;
     for (const sx of [-1, 1]) {
       const rimM = MeshBuilder.CreateCylinder(
         `${n}_auxRim${sx}`,
@@ -527,7 +776,7 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
         scene,
       );
       rimM.rotation.x = Math.PI / 2;
-      rimM.position.set(sx * al.x, al.y, fz + 0.004);
+      rimM.position.set(sx * al.x, ay, fz + 0.004);
       out.metal.push(rimM);
       const lens = MeshBuilder.CreateCylinder(
         `${n}_aux${sx}`,
@@ -535,7 +784,7 @@ export function buildDetails(scene: Scene, n: string, c: BodyCtx): DetailParts {
         scene,
       );
       lens.rotation.x = Math.PI / 2;
-      lens.position.set(sx * al.x, al.y, fz + 0.0085);
+      lens.position.set(sx * al.x, ay, fz + 0.0085);
       out.head.push(lens);
     }
   }

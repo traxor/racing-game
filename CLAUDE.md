@@ -4,7 +4,17 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed:
+**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed and v37 WP1-WP4 (eight car classes and perks; liveries WP5 and upgrades WP6 are open):
+- **Eight car classes and perks (v37, v0.46, `docs/PLAN-v37-cars-and-customization.md`):** four more classes: **Hauler** (pickup truck: off-road, tough, open bed with a
+  tailgate part), **Torque** (muscle car: the fastest 0-100, the widest powerslide, weak brakes), **Interceptor** (pursuit sedan: second top speed, never the worst at a stat),
+  **Courier** (panel van: the most HP (125 / 0.92, 4 missiles to wreck), the slowest 0-100 and tied with the Bulwark for the slowest lap; twin rear doors `rearDoorL` / `rearDoorR`).
+  Each has its own `carBody` profile (new optional fields: `bed`, `panels.rearDoors`, `rearMount`, `accents.hoodScoop` / `doors` / `slider` / `roofRack`, `aero.rear.onLid` / kind `"none"`),
+  damage parts (`PartDef.hangByBody`) and engine voice. **Perks** (`CarPerk`, `TUNING.carClasses.<id>.perk`, frozen as `car.spec.perk`; item numbers per car from
+  `itemMetaFor(id, perk)`): Striker Boost fuel +20%, Bulwark Rear guard 80 HP, Wasp +1 Flares / Smoke, Lance 3 s spawn protection, Hauler +1 drop-item charge, Torque a push
+  out of a clean powerslide exit (`driftExitPush`, +3-5 km/h), Interceptor **Takedown** (+25 HP per credited wreck, `RaceSession.applyTakedown` after `emitKill`, HUD "+25 TAKEDOWN"),
+  Courier Gatling +30% rounds and a 7-missile Hornet. No wire change (`PROTOCOL_VERSION` 14 is for the class ids). The tutorial runs without perks (`noPerk`). The garage shows a PERK line.
+  Balance checks are by role (`carScenarios.ts` `PACE` / `HEAVY`). Drift tables cover all eight (`tune-drift.mjs` takes its classes from `CAR_CLASSES`; `--classes a,b` re-tunes only those and keeps the other entries; a bare `--bake` rebuilds from `node_modules/.cache/tune-drift`, which may hold stale outcomes).
+  Checks: `unit:` car perks / sedan and muscle car bodies / panel van body, `perks:`, `cars:`, `balance:`.
 - **Steady frame rate (v36, v0.44, `docs/PLAN-v36-frame-rate.md`):** fewer draws for the same picture. Depth for atmosphere / snow / rain comes from the main pass's prepass
   (`effects/sceneDepth.ts`; only water has its own small depth pass, `Water.ts` `underWater`), casters are tested per cascade (`effects/shadowCulling.ts`), probe faces are spread
   over frames (`effects/probeSlices.ts`), the motion mask draws one merged outline per class as thin instances, `effects/viewCulling.ts` hands Babylon only enabled meshes and drops
@@ -195,9 +205,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   for the nearest cars (`GraphicsConfig.nightCarLights`), an effect light pool (explosions, muzzle, missiles) and fake
   headlight pools. At most `NIGHT_LIGHT_SLOTS` (5) extra lights: WebGPU's 12 uniform buffers per stage; clustered
   lights add a varying and black out the frame. Day maps run none of it. Dev map: `?map=city-test-night`.
-- **Car classes:** four original classes (`vehicle/CarClass.ts`, numbers in `TUNING.carClasses`): Striker
+- **Car classes:** eight original classes (`vehicle/CarClass.ts`, numbers in `TUNING.carClasses`): Striker
   (all-rounder, = `TUNING.car`), Bulwark (heavy, armoured), Wasp (light, agile, off-road), Lance (fast, fragile,
-  downforce). Every car reads its resolved `car.spec`, never `TUNING.car`. Each class has its own procedural body
+  downforce), and since v37 Hauler, Torque, Interceptor and Courier (above). Every car reads its resolved `car.spec`, never `TUNING.car`. Each class has its own procedural body
   (`vehicle/carBody/` profiles: arches, wheels with brakes, glass and pillars, lights, aero). `npm run sim` checks
   each class's role (`cars:`) and the balance (`balance:` clean-lap spread ≤ 5% per map, an expected-cost under-fire
   model, no class dominating another); class and paint are saved in settings, chosen per player online, and per

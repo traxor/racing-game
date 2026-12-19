@@ -18,6 +18,7 @@ import { runTunnelScenarios } from "./tunnelScenarios";
 import { runGearboxScenarios } from "./gearboxScenarios";
 import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
+import { runPerkScenarios } from "./perkScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runMeridianScenarios } from "./meridianScenarios";
@@ -129,6 +130,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["repair", runRepairScenarios],
     // Wreck respawn on the road and spawn protection ("respawn:").
     ["respawn", runRespawnScenarios],
+    // Car perks: Takedown, Torque push, shield / charge / protection numbers per class ("perks:").
+    ["perks", runPerkScenarios],
     // World events (train, aircraft, crane) and rockfall on the dev map events-test ("events:", "rockfall:").
     ["events", runEventsScenarios],
     ["rockfall", runRockfallScenarios],

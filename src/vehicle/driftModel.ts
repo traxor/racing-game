@@ -28,6 +28,8 @@ export interface DriftSpec {
   driftExitMaxTime: number;
   driftEnterTime: number;
   driftHoldFrac: number;
+  /** A class perk (Torque): a clean exit after a slide held this long (s) earns a push (RaycastVehicle). Absent = none. */
+  perk?: { driftExitPush?: { minHoldS: number } };
 }
 
 /** The part of DamageMods the slip target reads. */
@@ -60,6 +62,12 @@ export interface DriftPhaseState {
   prevThrottle: number;
   /** Exiting only: the button was up at the exit or at some tick since, so pressing it again re-enters (a fresh press). */
   exitReleased: boolean;
+  /** Seconds in the current slide (entering + holding) since it was entered, side-switched or re-entered. */
+  heldTime: number;
+  /** Exiting: the slide was ended by the button (not a spin, a low speed or an air time) after `perk.driftExitPush.minHoldS`. */
+  pushArmed: boolean;
+  /** True for the one tick on which the exit ended clean (slip and yaw error gone, not the time limit) with the push armed. */
+  cleanExit: boolean;
 }
 
 export function newDriftPhaseState(): DriftPhaseState {
@@ -72,6 +80,9 @@ export function newDriftPhaseState(): DriftPhaseState {
     airTime: 0,
     prevThrottle: 0,
     exitReleased: false,
+    heldTime: 0,
+    pushArmed: false,
+    cleanExit: false,
   };
 }
 
@@ -151,6 +162,7 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
     else s.flickTimer = Math.max(0, s.flickTimer - dt);
   } else s.flickTimer = Math.max(0, s.flickTimer - dt);
   s.prevThrottle = i.throttle;
+  s.cleanExit = false;
   s.airTime = i.grounded < 2 ? s.airTime + dt : 0;
   s.phaseTime += dt;
 
@@ -165,11 +177,14 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.phase = DRIFT_ENTERING;
         s.phaseTime = 0;
         s.switchTimer = 0;
+        s.heldTime = 0;
+        s.pushArmed = false;
       }
       break;
     }
     case DRIFT_ENTERING:
     case DRIFT_HOLDING: {
+      s.heldTime += dt;
       if (
         !i.drift ||
         kmh < spec.driftMinSpeedKmh - spec.driftExitSpeedMargin ||
@@ -180,6 +195,14 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.phaseTime = 0;
         s.switchTimer = 0;
         s.exitReleased = !i.drift;
+        // the perk push needs a button release at speed on the ground after a long enough slide (not a spin / stall / air exit)
+        s.pushArmed =
+          !!spec.perk?.driftExitPush &&
+          i.drift === false &&
+          s.heldTime >= spec.perk.driftExitPush.minHoldS &&
+          Math.abs(i.beta) <= spinRad &&
+          kmh >= spec.driftMinSpeedKmh - spec.driftExitSpeedMargin &&
+          s.airTime <= spec.driftAirTime;
         break;
       }
       // side switch: holding the opposite steer first shrinks the angle (the target is the counter angle); only
@@ -191,6 +214,7 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.switchTimer = 0;
         s.phase = DRIFT_ENTERING;
         s.phaseTime = 0;
+        s.heldTime = 0; // a counter-steer swap starts a new slide
         break;
       }
       if (
@@ -211,6 +235,8 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         s.phaseTime = 0;
         s.switchTimer = 0;
         s.exitReleased = false;
+        s.heldTime = 0;
+        s.pushArmed = false;
         break;
       }
       const done =
@@ -218,6 +244,8 @@ export function stepDriftPhase(s: DriftPhaseState, i: DriftStepInput, spec: Drif
         (i.yawErr ?? 0) < spec.driftExitDoneYaw &&
         s.phaseTime >= spec.driftExitMinTime;
       if (done || s.phaseTime >= spec.driftExitMaxTime) {
+        s.cleanExit = done && s.pushArmed;
+        s.pushArmed = false;
         s.phase = DRIFT_IDLE;
         s.phaseTime = 0;
         s.flickTimer = 0;

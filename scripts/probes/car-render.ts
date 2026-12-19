@@ -91,11 +91,16 @@ export function parseLevels(text: string): number[] {
 }
 
 async function renderClass(cls: CarClassId, out: string, only: string | undefined, mode: "off" | "base" | "dense", hide: string, levelsText: string) {
-  const scene = new Scene(new NullEngine());
+  const eng = new NullEngine();
+  // WEAPONS=1: the mounts are only built for an engine with a canvas; a stub is enough
+  if (process.env.WEAPONS) (eng as unknown as { getRenderingCanvas: () => object }).getRenderingCanvas = () => ({});
+  const scene = new Scene(eng);
   const spec = resolveCarSpec(cls);
   const parent = new TransformNode("p", scene);
   const anchors = [0, 1, 2, 3].map((i) => new Vector3(i % 2 === 0 ? -spec.trackHalf : spec.trackHalf, 0, i < 2 ? spec.wheelBaseHalf : -spec.wheelBaseHalf));
   const model = buildCarModel(scene, parent, "car", spec, new Color3(0.75, 0.08, 0.06), 0, anchors, { damage: mode });
+  // WEAPONS=1 mounts a roof, a front and a rear item (the real weapon models), to see where they stand
+  if (process.env.WEAPONS) model.setWeapons({ id: "gatling", charges: 1 }, { id: "ramplate", charges: 1 }, { id: "barrier", charges: 1 });
   if (model.damageGeometry && hide) hideParts(model.damageGeometry, hide);
   if (model.damageGeometry && levelsText) {
     const def = prepareDeform(model.damageGeometry, deformDimsOf(spec));
@@ -111,7 +116,7 @@ async function renderClass(cls: CarClassId, out: string, only: string | undefine
   const tris: Tri[] = [];
   for (const m of model.meshes as Mesh[]) {
     const mat = m.material as PBRMaterial;
-    const alb = mat.albedoColor; const em = mat.emissiveColor;
+    const alb = mat.albedoColor ?? { r: 0.25, g: 0.27, b: 0.3 }; const em = mat.emissiveColor ?? { r: 0, g: 0, b: 0 }; // weapon mounts: a plain dark grey
     let col = [alb.r, alb.g, alb.b];
     let spec_ = mat.name.endsWith("paint") ? 0.35 : mat.name.endsWith("glass") ? 0.8 : mat.name.endsWith("_rim") ? 0.7 : mat.name.endsWith("dark") ? 0.4 : 0.06;
     const emissive = (em.r + em.g + em.b) > 0.01 ? [Math.min(1, em.r / 4), Math.min(1, em.g / 4), Math.min(1, em.b / 4)] : null;

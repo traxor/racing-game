@@ -19,6 +19,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
+import type { CarPerk } from "../config/tuning";
 import { CollisionGroup, GROUND_QUERY } from "../types";
 import { NEUTRAL_INPUT } from "../types";
 import type { InputState, ItemId, Spot } from "../types";
@@ -38,12 +39,12 @@ import {
 } from "../net/protocol";
 import { newGunState, resetGun } from "../weapons/gatling";
 import type { GunState } from "../weapons/gatling";
-import { cloneLoadout, emptyLoadout, isShield, itemMeta, loadoutAbsorb } from "../weapons/loadout";
+import { cloneLoadout, emptyLoadout, isShield, itemMetaFor, loadoutAbsorb } from "../weapons/loadout";
 import type { Loadout, MountedItem } from "../weapons/loadout";
 import { isRam, ramSplit } from "../weapons/ram";
 import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
-import { gearboxSpecOf, resolveCarSpec, suspensionFullLength } from "./CarClass";
+import { gearboxSpecOf, resolveCarSpec, suspensionFullLength, withoutPerk } from "./CarClass";
 import type { CarAssist, CarClassId, CarSpec } from "./CarClass";
 import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
@@ -114,6 +115,8 @@ export interface CarOptions {
   carClass?: CarClassId;
   /** Performance bonus of an expert AI bot (CarClass.ts `CarAssist`); absent = the plain class. */
   assist?: CarAssist;
+  /** The tutorial: the class perk is off (the lessons use the base item numbers). */
+  noPerk?: boolean;
   /** v35: the body geometry that can show damage (damageSchedule.ts `damageModeOf`); absent / "off" = the plain body (the sim, the server). */
   damage?: "off" | "base" | "dense";
 }
@@ -375,7 +378,9 @@ export class Car {
     this.role = opts.role;
     this.spot = opts.spot;
     this.env = opts.env ?? null;
-    this.spec = resolveCarSpec(opts.carClass, opts.assist);
+    this.spec = opts.noPerk
+      ? withoutPerk(resolveCarSpec(opts.carClass, opts.assist))
+      : resolveCarSpec(opts.carClass, opts.assist);
     this.gearboxSpec = gearboxSpecOf(this.spec);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage, this.spec.air);
@@ -841,6 +846,15 @@ export class Car {
     return true;
   }
 
+  /** Takedown (CarPerk.takedownHp): repairs `hp` HP, capped at the class max; part damage stays. Returns the HP gained (0 for a wrecked car). */
+  healBy(hp: number): number {
+    if (this.hp.wrecked || this.hp.health <= 0 || hp <= 0) return 0;
+    const to = Math.min(this.spec.damage.maxHealth, this.hp.health + hp);
+    const gained = to - this.hp.health;
+    this.hp.health = to;
+    return gained;
+  }
+
   /** Sets the health (0 wrecks the car on the next tick). */
   setHealth(hp: number): void {
     this.hp.health = Math.max(0, Math.min(this.spec.damage.maxHealth, hp));
@@ -1270,7 +1284,7 @@ export class Car {
       (f & CAR_FLAG_PROTECTED) !== 0
         ? hp.protectLeft > 0
           ? Math.max(0.001, hp.protectLeft - dt)
-          : TUNING.respawn.protectS
+          : (this.spec.perk.protectS ?? TUNING.respawn.protectS)
         : 0;
   }
 
@@ -1886,7 +1900,11 @@ export class Car {
     this.updateProtectShimmer(dt);
     const roof = this.loadout.roof;
     this.model.setWeapons(roof, this.loadout.front, this.loadout.rear);
-    this.model.setShields(shieldView(this.loadout.front), shieldView(this.loadout.rear), dt);
+    this.model.setShields(
+      shieldView(this.loadout.front, this.spec.perk),
+      shieldView(this.loadout.rear, this.spec.perk),
+      dt,
+    );
     if (roof?.id === "gatling") this.model.setGun(this.gun.yaw, this.gun.barrel);
     else if (this.gun.flash > 0) this.gun.flash = 0; // the gun left the roof mid-burst: nothing may stay lit
     const L0 = suspensionFullLength(this.spec);
@@ -1994,9 +2012,9 @@ export class Car {
 }
 
 /** What the model shows of a bumper shield: its item and hit points as a fraction of full (null = nothing mounted). */
-function shieldView(m: MountedItem | null): { id: ItemId; frac: number } | null {
+function shieldView(m: MountedItem | null, perk: CarPerk): { id: ItemId; frac: number } | null {
   if (m === null || !isShield(m)) return null;
-  const full = itemMeta(m.id).shield!.hp;
+  const full = itemMetaFor(m.id, perk).shield!.hp;
   return { id: m.id, frac: Math.max(0, Math.min(1, m.hp / full)) };
 }
 

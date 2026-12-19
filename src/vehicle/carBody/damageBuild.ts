@@ -82,18 +82,26 @@ export function partOfMesh(short: string, c: BodyCtx): RangeId | "shell" | null 
   }
   if ((m = short.match(/^(?:hlHousing|hlBezel|hlLens|hlLed)(-?1)/))) return `head${sideOf(m[1]!)}`;
   if ((m = short.match(/^tl(?:Frame|Lens|Strip)(-?1)/))) return `tail${sideOf(m[1]!)}`;
-  if (short === "tlBar") return hasBoot ? "bootLid" : "bumperR";
+  // a lid that hangs open must not take the tail light bar (it stays on the tail panel)
+  if (short === "tlBar") return hasBoot && !c.p.aero.rear.onLid ? "bootLid" : "bumperR";
   if ((m = short.match(/^(?:mirror|mirrorFace|stalk)(-?1)$/))) return `mirror${sideOf(m[1]!)}`;
   if (/^(?:splitter|grille|slat\d+|pb(?:Bar|Post|Stay).*|aux(?:Rim)?-?1|hook(?:Plate)?-?1|intake-?1)$/.test(short))
     return "bumperF";
-  if ((m = short.match(/^(?:sill|vent|bladeIntake)(-?1)\d*$/)) || (m = short.match(/^blade(-?1)[\d.]+$/)))
+  if ((m = short.match(/^rd(?:Hinge|Handle|Lining)(-?1)\d*$/))) return `rearDoor${sideOf(m[1]!)}`;
+  if (short === "rdGap") return "rearDoorR";
+  if ((m = short.match(/^slide(?:Gap|Rail)(-?1)\d*$/))) return `sill${sideOf(m[1]!)}`;
+  if (/^roof(?:Rail|Bar)/.test(short)) return "roof";
+  if ((m = short.match(/^(?:sill|vent|bladeIntake|bedGap)(-?1)\d*$/)) || (m = short.match(/^blade(-?1)[\d.]+$/)))
     return `sill${sideOf(m[1]!)}`;
   if ((m = short.match(/^clad[fr](-?1)$/))) return `sill${sideOf(m[1]!)}`;
   if ((m = short.match(/^handle(-?1)$/))) return `door${sideOf(m[1]!)}`;
   if (/^(?:diffuser|fin\d+|plateRecess|plate)$/.test(short)) return "bumperR";
   if ((m = short.match(/^(?:exTube|exInner)(-?1)$/))) return `exhaust${sideOf(m[1]!)}`;
-  if (/^(?:wing|endplate-?1|mount-?1\d+|lip|roofSpoiler|spoilerFin-?1)$/.test(short)) return "wing";
+  if (short === "lip" && c.p.aero.rear.onLid) return "bootLid";
+  if (/^(?:wing|endplate-?1|mount-?1\d+|lip|roofSpoiler|spoilerFin-?1|rollBar\S+)$/.test(short)) return "wing";
   if (/^(?:scoop|scoopMouth)$/.test(short)) return "roof";
+  if (/^hoodScoop(?:Mouth)?$/.test(short)) return "hood";
+  if ((m = short.match(/^(?:doorGap|handle2)(-?1)\d*$/))) return `door${sideOf(m[1]!)}`;
   if (/^(?:arm[fr]-?1[ul]|flap[fr]-?1)$/.test(short)) return "floor";
   return null;
 }
@@ -176,6 +184,17 @@ export function panelCuts(c: BodyCtx, pl: PanelLines): Cut[] {
   };
   lid(pl.hood);
   if (pl.bootLid) lid(pl.bootLid);
+  if (pl.rearDoors) {
+    // the rear doors: the cut across the tail, and the sides between the tail lights above the tail bumper's line
+    const t = pl.rearDoors;
+    cuts.push({ axis: 2, value: t.z, box: box3([-t.x, t.x], [r.y, BIG], [-BIG, BIG]) });
+    for (const s of [-1, 1]) cuts.push({ axis: 0, value: s * t.x, box: box3([-BIG, BIG], [r.y, BIG], [-BIG, t.z]) });
+  }
+  if (pl.tailgate) {
+    // the tailgate's sides: between the tail lights, above the tail bumper's line
+    const t = pl.tailgate;
+    for (const s of [-1, 1]) cuts.push({ axis: 0, value: s * t.x, box: box3([-BIG, BIG], [r.y, BIG], [-BIG, t.z]) });
+  }
   const d = pl.door;
   let lo = Infinity;
   let hi = -Infinity;

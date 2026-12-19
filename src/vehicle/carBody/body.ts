@@ -6,7 +6,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { CarSpec } from "../CarClass";
-import { ribbon, sample } from "./geom";
+import { merge, ribbon, sample } from "./geom";
 import type { OutwardFn } from "./geom";
 import type { CarProfile } from "./profiles";
 
@@ -95,6 +95,15 @@ export function bodySection(c: BodyCtx, z: number): Section {
     [0.3 * w, ys - dip * 0.85],
     [0, ys - dip],
   ];
+  // an open bed: the wall tops stay, the top of the section becomes a trough (inner wall tops S5, foot of the inner wall
+  // S6, centre of the floor S7); the columns keep their order, so the cuts and the deformer still find them by index
+  const bed = p.bed;
+  if (bed && z <= bed.z0 + 1e-9 && z >= bed.z1 - 1e-9) {
+    const xi = w - bed.wall;
+    shell[5] = [xi, shell[4]![1]];
+    shell[6] = [xi, bed.floorY];
+    shell[7] = [0, bed.floorY];
+  }
   return { z, w, yb, ys, ya, archF, liner, shell };
 }
 
@@ -126,6 +135,9 @@ export function sideX(c: BodyCtx, z: number, y: number): number {
   return s[3]![0];
 }
 
+/** Length (nominal m) of the loft step that forms a bed's front and back wall. */
+export const BED_STEP = 0.004;
+
 /** Slice positions (nominal z, descending): table rows, plus dense samples across each arch and the flare around it. */
 function bodySlices(c: BodyCtx): number[] {
   const { p } = c;
@@ -140,6 +152,8 @@ function bodySlices(c: BodyCtx): number[] {
     zs.push(az);
     for (let d = 0.1; d < flareLen; d += 0.1) zs.push(az + rNom + d, az - rNom - d);
   }
+  // an open bed: its walls (front, back) are loft steps a few mm long, so they stand almost straight
+  if (p.bed) zs.push(p.bed.z0 + BED_STEP, p.bed.z0, p.bed.z1, p.bed.z1 - BED_STEP);
   const noseZ = p.body[0]![0]!;
   const tailZ = p.body[p.body.length - 1]![0]!;
   const sorted = zs.filter((z) => z <= noseZ + 1e-9 && z >= tailZ - 1e-9).sort((a, b) => b - a);
@@ -193,9 +207,73 @@ function lowerBody(scene: Scene, n: string, c: BodyCtx): { shell: Mesh; liner: M
     collapse(linerPath(last), last.z - 0.004, capY(last)),
   ];
   return {
-    shell: ribbon(`${n}_shell`, shellPaths, false, scene, bodyOutward),
+    shell: c.p.bed
+      ? bedShell(scene, n, c, secs, shellPaths)
+      : c.p.panels.rearDoors
+        ? flatTailShell(scene, n, shellPaths)
+        : ribbon(`${n}_shell`, shellPaths, false, scene, bodyOutward),
     liner: ribbon(`${n}_liner`, linerPaths, false, scene, bodyOutward),
   };
+}
+
+/**
+ * The shell of a body with twin rear doors: the flat tail face is its own ribbon, so its normals all point back and the
+ * doors shade as flat panels (a ribbon smooths the normals of the vertices it shares: a fan from one cap point would shade
+ * as a gradient).
+ */
+function flatTailShell(scene: Scene, n: string, shellPaths: Vector3[][]): Mesh {
+  const k = shellPaths.length;
+  const m = merge(`${n}_shell`, [
+    ribbon(`${n}_shellBody`, shellPaths.slice(0, k - 1), false, scene, bodyOutward),
+    ribbon(`${n}_shellTail`, shellPaths.slice(k - 2), false, scene, () => V(0, 0, -1)),
+  ]);
+  if (!m) throw new Error("tail: no shell");
+  return m;
+}
+
+/**
+ * The shell of a body with an open bed: the same loft, but cut into ribbons where the surface has an edge (the bed's front and
+ * back wall in z, the wall tops, the inner walls and the floor across), so every edge shades crisp: a ribbon smooths the normals
+ * of the vertices it shares. `shellPaths` is the loft's list of paths with the collapsed cap rows at both ends.
+ */
+function bedShell(scene: Scene, n: string, c: BodyCtx, secs: Section[], shellPaths: Vector3[][]): Mesh {
+  const bed = c.p.bed!;
+  const at = (z: number): number => secs.findIndex((s) => Math.abs(s.z - z) < 1e-6) + 1; // +1: shellPaths has the cap row first
+  const iA = at(bed.z0 + BED_STEP);
+  const iB = at(bed.z0);
+  const iC = at(bed.z1);
+  const iD = at(bed.z1 - BED_STEP);
+  if (iA < 1 || iB < 1 || iC < 1 || iD < 1) throw new Error("bed: the loft has no slice at a bed wall");
+  const up = V(0, 1, 0);
+  const parts: Mesh[] = [];
+  const full = (name: string, from: number, to: number): void => {
+    parts.push(ribbon(`${n}_shell${name}`, shellPaths.slice(from, to + 1), false, scene, bodyOutward));
+  };
+  // the section path indexes: 0..7 = S0..S7 of the right half, 8..14 = S6..S0 of the left half
+  const sub = (name: string, from: number, to: number, idx: number[], outward: (p: Vector3) => Vector3): void => {
+    const paths = shellPaths.slice(from, to + 1).map((p) => idx.map((i) => p[i]!));
+    parts.push(ribbon(`${n}_shell${name}`, paths, false, scene, outward));
+  };
+  const flank = (name: string, from: number, to: number): void => {
+    sub(`${name}FlankR`, from, to, [0, 1, 2, 3, 4], bodyOutward);
+    sub(`${name}FlankL`, from, to, [10, 11, 12, 13, 14], bodyOutward);
+    sub(`${name}TopR`, from, to, [4, 5], () => up);
+    sub(`${name}TopL`, from, to, [9, 10], () => up);
+  };
+  full("Front", 0, iA);
+  // the front wall of the bed (faces the tail), the trough, the back wall (faces the nose)
+  flank("FrontWall", iA, iB);
+  sub("FrontWall", iA, iB, [5, 6, 7, 8, 9], () => V(0, 0, -1));
+  flank("Bed", iB, iC);
+  sub("BedInnerR", iB, iC, [5, 6], () => V(-1, 0, 0));
+  sub("BedInnerL", iB, iC, [8, 9], () => V(1, 0, 0));
+  sub("BedFloor", iB, iC, [6, 7, 8], () => up);
+  flank("BackWall", iC, iD);
+  sub("BackWall", iC, iD, [5, 6, 7, 8, 9], () => V(0, 0, 1));
+  full("Back", iD, shellPaths.length - 1);
+  const m = merge(`${n}_shell`, parts);
+  if (!m) throw new Error("bed: no shell");
+  return m;
 }
 
 // ---------------------------------------------------------------------------------------------------- greenhouse

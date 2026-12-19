@@ -17,7 +17,7 @@ import type { CarClassId } from "../../../vehicle/CarClass";
 import { buildShowroomCar } from "../../../vehicle/Showroom";
 import type { ShowroomCar } from "../../../vehicle/Showroom";
 import type { TurntableSpin } from "../turntable";
-import { garageCamera } from "./garageCamera";
+import { carTurnRadius, garageCamera, REF_CAR_RADIUS } from "./garageCamera";
 import type { CarFrame } from "./garageCamera";
 import { buildGarageRoom } from "./garageRoom";
 import type { GarageRoom } from "./garageRoom";
@@ -109,6 +109,7 @@ export class GarageScene {
       this.engine.getAspectRatio(this.camera),
       t,
       this.room?.carFloorY ?? 0,
+      this.car ? carTurnRadius(this.car.spec.length, this.car.spec.width) : REF_CAR_RADIUS,
     );
     this.camera.fov = shot.fov;
     this.camera.position.set(...shot.position);

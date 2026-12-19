@@ -4,6 +4,8 @@
 // behind the door, ...). A new part is one row here plus a tag on its geometry (`partOfMesh` in damageBuild.ts).
 //
 // Zones are the ten damage zones of vehicle/bodyDamage.ts, in this fixed order (+x = right, +z = front).
+import { isCarClassId } from "../CarClass";
+import { carProfile } from "./profiles";
 
 export const ZONE_NAMES = [
   "front",
@@ -40,6 +42,9 @@ export const PART_IDS = [
   "exhaustR",
   "windscreen",
   "rearScreen",
+  "tailgate",
+  "rearDoorL",
+  "rearDoorR",
 ] as const;
 /** Body pieces that dent but never come off. */
 export const BODY_IDS = ["fenderL", "fenderR", "roof", "sillL", "sillR", "floor"] as const;
@@ -94,6 +99,18 @@ export interface PartDef {
   uncovers: readonly InnerId[];
   /** the classes that have it (undefined = every class) */
   classes?: readonly string[];
+  /** a body profile id -> its own `hang` level (the sedan's boot lid hangs open before it comes off; the others' do not) */
+  hangByBody?: Readonly<Record<string, number>>;
+}
+
+/** The level at which a part hangs loose on a car class (its own profile's level, else the table's). */
+export function hangLevel(def: PartDef, classId: string): number | null {
+  if (def.hangByBody) {
+    const body = isCarClassId(classId) ? carProfile(classId).id : classId;
+    const l = def.hangByBody[body];
+    if (l !== undefined) return l;
+  }
+  return def.hang;
 }
 
 // zone indices by name, for the table below
@@ -151,7 +168,9 @@ export const PARTS: readonly PartDef[] = [
     gone: 6,
     hinge: { edge: "front", axis: [1, 0, 0] },
     uncovers: ["bootBay", "railR"],
-    classes: ["striker", "bulwark", "lance"],
+    classes: ["striker", "bulwark", "lance", "torque", "interceptor"],
+    // the sedan's and the muscle car's lid pop up on its front hinge a level before it comes off
+    hangByBody: { interceptor: 4, torque: 4 },
   },
   {
     id: "wing",
@@ -163,6 +182,8 @@ export const PARTS: readonly PartDef[] = [
     gone: 6,
     hinge: { edge: "bottom", axis: [0, 0, 1] },
     uncovers: [],
+    // the muscle car's and the sedan's ducktail lip is part of the boot lid (`aero.rear.onLid`): they have no wing
+    classes: ["striker", "bulwark", "wasp", "lance", "hauler"],
   },
   {
     id: "doorL",
@@ -278,6 +299,44 @@ export const PARTS: readonly PartDef[] = [
     hinge: null,
     uncovers: ["sheetRear"],
   },
+  // a pickup's tailgate (the shell behind the bed, above the bed floor): hangs open on its bottom edge, then comes off
+  {
+    id: "tailgate",
+    side: "c",
+    zones: [RL, B, RR],
+    crack: null,
+    out: null,
+    hang: 4,
+    gone: 6,
+    hinge: { edge: "bottom", axis: [1, 0, 0] },
+    uncovers: ["bootBay"],
+    classes: ["hauler"],
+  },
+  // a panel van's twin rear doors: they swing open on their outer vertical edges, then come off
+  {
+    id: "rearDoorL",
+    side: "l",
+    zones: [RL, B],
+    crack: null,
+    out: null,
+    hang: 4,
+    gone: 6,
+    hinge: { edge: "outer", axis: [0, 1, 0] },
+    uncovers: ["bootBay"],
+    classes: ["courier"],
+  },
+  {
+    id: "rearDoorR",
+    side: "r",
+    zones: [RR, B],
+    crack: null,
+    out: null,
+    hang: 4,
+    gone: 6,
+    hinge: { edge: "outer", axis: [0, 1, 0] },
+    uncovers: ["bootBay"],
+    classes: ["courier"],
+  },
 ];
 
 /** Body pieces that never come off: the zones that dent them. */
@@ -291,8 +350,11 @@ export const BODY_ZONES: Readonly<Record<BodyId, readonly ZoneIndex[]>> = {
 };
 
 export const partDef = (id: PartId): PartDef => PARTS.find((p) => p.id === id)!;
-export const partsOfClass = (classId: string): PartDef[] =>
-  PARTS.filter((p) => !p.classes || p.classes.includes(classId));
+/** The parts of a class's body. `classes` names body profiles: a class that borrows another's profile gets its parts. */
+export const partsOfClass = (classId: string): PartDef[] => {
+  const body = isCarClassId(classId) ? carProfile(classId).id : classId;
+  return PARTS.filter((p) => !p.classes || p.classes.includes(body));
+};
 
 export interface Bounds {
   min: [number, number, number];
@@ -336,6 +398,9 @@ export const DENSE_EDGE_M: Partial<Record<RangeId, number>> = {
   bumperR: 0.3,
   hood: 0.5,
   bootLid: 0.5,
+  tailgate: 0.5,
+  rearDoorL: 0.4,
+  rearDoorR: 0.4,
   wing: 0.25,
   doorL: 0.4,
   doorR: 0.4,

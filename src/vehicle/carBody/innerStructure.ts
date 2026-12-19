@@ -152,6 +152,76 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx, segments = 4, ra
   bay("engineBay", pl.hood, "hood", pl.noseZ - BEAM_IN);
   if (pl.bootLid) bay("bootBay", pl.bootLid, "boot", pl.tailZ + BEAM_IN);
 
+  // ------------------------------------------------------------------ an open bed's end (behind the tailgate)
+  // The bed floor goes on to the tail, between two walls that stand at the tailgate's sides (the tail lights' corner blocks
+  // are the body's). The tail itself stays open: the bed shows.
+  if (c.p.bed && pl.tailgate) {
+    const bed = c.p.bed;
+    const zA = bed.z1 + 0.002; // under the bed floor's last row: no crack
+    const zB = pl.tailZ + 0.006;
+    const nSteps = Math.max(2, Math.ceil((zA - zB) / 0.06));
+    const zs = Array.from({ length: nSteps + 1 }, (_, i) => zA + ((zB - zA) * i) / nSteps);
+    const fy = bed.floorY - 0.004;
+    const xo = pl.tailgate.x + 0.004;
+    const yTop = (z: number): number => bodySection(c, z).shell[4]![1] - 0.0005;
+    const up = V(0, 1, 0);
+    add(
+      "bootBay",
+      "trim",
+      ribbon(name("BedFloor"), [zs.map((z) => V(-xo, fy, z)), zs.map((z) => V(xo, fy, z))], false, scene, () => up),
+    );
+    for (const s of [-1, 1])
+      add(
+        "bootBay",
+        "trim",
+        ribbon(
+          name("BedWall"),
+          [zs.map((z) => V(s * xo, yTop(z), z)), zs.map((z) => V(s * xo, fy, z))],
+          false,
+          scene,
+          () => V(-s, 0, 0),
+        ),
+      );
+  }
+
+  // ------------------------------------------------------------------ a van's cargo space behind the rear doors
+  // A floor at the doors' lower edge, two walls at their sides, a ceiling and a front wall: dark, so the open doors show a box.
+  if (pl.rearDoors) {
+    const rd = pl.rearDoors;
+    const xo = rd.x + 0.004;
+    const fy = pl.bumperR.y - 0.004;
+    const zB = pl.tailZ + 0.006;
+    const zF = rd.z + 1.0;
+    const yTop = bodySection(c, rd.z).shell[7]![1] - 0.01;
+    const zs = [zB, (zB + zF) / 2, zF];
+    const up = V(0, 1, 0);
+    add(
+      "bootBay",
+      "trim",
+      ribbon(name("CargoFloor"), [zs.map((z) => V(-xo, fy, z)), zs.map((z) => V(xo, fy, z))], false, scene, () => up),
+    );
+    add(
+      "bootBay",
+      "trim",
+      ribbon(name("CargoRoof"), [zs.map((z) => V(xo, yTop, z)), zs.map((z) => V(-xo, yTop, z))], false, scene, () =>
+        V(0, -1, 0),
+      ),
+    );
+    for (const s of [-1, 1])
+      add(
+        "bootBay",
+        "trim",
+        ribbon(
+          name("CargoWall"),
+          [zs.map((z) => V(s * xo, yTop, z)), zs.map((z) => V(s * xo, fy, z))],
+          false,
+          scene,
+          () => V(-s, 0, 0),
+        ),
+      );
+    add("bootBay", "trim", quad(V(-xo, fy, zF), V(xo, fy, zF), V(xo, yTop, zF), V(-xo, yTop, zF), V(0, 0, -1)));
+  }
+
   // ------------------------------------------------------------------ behind the nose and tail bumpers
   const behind = (id: InnerId, z: number, y: number, dir: 1 | -1, beamZ: number): void => {
     // a panel closing the opening where the bumper's shell stops, as wide as the shell is at each height (a hair more,
@@ -282,6 +352,7 @@ export function buildInner(scene: Scene, n: string, c: BodyCtx, segments = 4, ra
   };
   const fz = wp.front.z / c.sz;
   rail("railF", fz, wp.front.y, (outlineHalfWidth(c, pl.hood, fz) || 0.25) - 0.01);
+  if (c.p.bed) return out; // the bed's own rear weapon stands on its floor: no cross rail
   const rearZ = pl.bootLid ? wp.rear.z / c.sz : Math.max(wp.rear.z / c.sz, pl.tailZ + 0.12);
   rail("railR", rearZ, wp.rear.y, ((pl.bootLid ? outlineHalfWidth(c, pl.bootLid, rearZ) : 0) || 0.25) - 0.01);
   return out;

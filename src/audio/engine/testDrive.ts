@@ -21,6 +21,10 @@ const GEARS: Record<string, { n: number; v1: number; accel: number; vmax: number
   bulwark: { n: 5, v1: 17, accel: 11, vmax: 66 },
   wasp: { n: 6, v1: 21, accel: 14, vmax: 70 },
   lance: { n: 7, v1: 22, accel: 17, vmax: 90 },
+  hauler: { n: 5, v1: 17, accel: 11, vmax: 64 },
+  torque: { n: 6, v1: 20, accel: 15, vmax: 70 },
+  interceptor: { n: 6, v1: 19, accel: 13, vmax: 71 },
+  courier: { n: 5, v1: 16, accel: 10, vmax: 64 },
 };
 
 export class TestDrive {
@@ -45,7 +49,7 @@ export class TestDrive {
     const k1 = up / this.cfg.v1;
     const kn = (prof.redlineRpm * 0.93) / this.cfg.vmax;
     for (let g = 0; g < this.cfg.n; g++) this.k.push(k1 * Math.pow(kn / k1, g / (this.cfg.n - 1)));
-    this.shiftLen = prof.id === "lance" ? 0.12 : prof.id === "bulwark" ? 0.24 : 0.17;
+    this.shiftLen = prof.id === "lance" ? 0.12 : prof.id === "bulwark" || prof.id === "hauler" || prof.id === "courier" ? 0.24 : 0.17;
   }
 
   /** rpm a gear would turn at the current speed (>= idle; a launch floor in first gear). */

@@ -17,6 +17,7 @@ import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
+import type { CarPerk } from "../../config/tuning";
 import { idleWarningText } from "../../race/idleWarning";
 import type { IdleWarning } from "../../race/idleWarning";
 import { formatTime } from "../menu/menuLogic";
@@ -58,7 +59,7 @@ import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint, SolidObstacle } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
-import { isShield, itemMeta } from "../../weapons/loadout";
+import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 
@@ -94,6 +95,8 @@ export interface HudState {
   waterDepth: number;
   /** What is mounted on the car: the roof item (big slot), the front and rear mounts (small slots). */
   loadout: Loadout;
+  /** The viewed car's perk (shield / fuel bars are relative to its full values). */
+  perk?: CarPerk | null;
   /** The roof gatling is overheated (its heat bar flashes red until it has cooled). */
   gunLocked: boolean;
   /** What a Front press would do right now (Grapple front slot glyph, v23): harpoon (a car in the cone), anchor (an obstacle in reach), miss. Absent / null: not shown. */
@@ -405,6 +408,7 @@ export class Hud {
   private layoutMode: HudLayout = "desktop";
   private safe: SafeArea = NO_SAFE_AREA;
   private fixedSafe = false;
+  private perk: CarPerk | null = null;
   private readonly svCtx: SlotViewCtx = {
     device: "kbm",
     padStyle: "generic",
@@ -714,11 +718,11 @@ export class Hud {
       v: BOT,
       weight: "800",
       color: COLORS.ok,
-      width: "220px",
+      width: "320px",
       height: "44px",
     });
     this.repairText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.repairText.left = `${-(DAMAGE_PANEL_RIGHT + DAMAGE_PANEL_W / 2 - 110)}px`; // centred over the panel
+    this.repairText.left = `${-(DAMAGE_PANEL_RIGHT + DAMAGE_PANEL_W / 2 - 160)}px`; // centred over the panel
     this.repairText.top = `${-(M + DAMAGE_PANEL_H + 6)}px`;
     this.repairText.isVisible = false;
     adt.addControl(this.repairText);
@@ -1569,6 +1573,15 @@ export class Hud {
 
   /** A repair kit was taken by the view car: the damage diagram flashes green and "+REPAIR" floats up beside it. */
   repairFlash(): void {
+    this.repairText.text = "+REPAIR";
+    const now = performance.now();
+    this.damageDiagram.flashRepair(now, TUNING.repair.flashS * 1000);
+    this.repairUntil = now + TUNING.repair.textS * 1000;
+  }
+
+  /** A Takedown (the Interceptor's perk): the same green flash as a repair kit with "+25 TAKEDOWN". */
+  takedownFlash(hp: number): void {
+    this.repairText.text = `+${hp} TAKEDOWN`;
     const now = performance.now();
     this.damageDiagram.flashRepair(now, TUNING.repair.flashS * 1000);
     this.repairUntil = now + TUNING.repair.textS * 1000;
@@ -1717,6 +1730,8 @@ export class Hud {
     ctx.inactive = inactive;
     ctx.gunLocked = s.gunLocked;
     ctx.grappleMode = s.grappleMode ?? null;
+    ctx.perk = s.perk ?? null;
+    this.perk = s.perk ?? null;
     let promptsDirty = ctxChanged;
     if (ctxChanged) {
       this.lastCtxDevice = s.inputDevice;
@@ -1911,7 +1926,7 @@ export class Hud {
     mini.name.fontSize = nameW > w ? Math.max(11, Math.floor((16 * w) / nameW)) : 16;
     mini.charges.width = `${w}px`;
     if (shield) {
-      const frac = Math.max(0, Math.min(1, m.hp / itemMeta(m.id).shield!.hp));
+      const frac = Math.max(0, Math.min(1, m.hp / itemMetaFor(m.id, this.perk).shield!.hp));
       mini.fill.width = `${Math.round(frac * mini.barW)}px`;
     }
   }
@@ -2033,7 +2048,7 @@ export class Hud {
       this.repairText.alpha = Math.min(1, repairLeft / 400);
       this.repairText.top = `${this.repairBaseTop - Math.round((1 - Math.min(1, repairLeft / (TUNING.repair.textS * 1000))) * 14)}px`;
     }
-    this.damageDiagram.setShields(shieldFrac(s.loadout.front), shieldFrac(s.loadout.rear));
+    this.damageDiagram.setShields(shieldFrac(s.loadout.front, s.perk), shieldFrac(s.loadout.rear, s.perk));
 
     // wrecked banner + respawn countdown
     if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;
