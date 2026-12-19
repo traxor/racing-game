@@ -13,7 +13,7 @@ import { TUNING } from "../../config/tuning";
 import { HUD_FONT } from "./hudFont";
 import { PANEL_BG, PANEL_BORDER, PANEL_RADIUS, PANEL_THICKNESS } from "./hudStyle";
 import { clampToRim, northOnRim, radarScale, worldToRadar } from "./minimapMath";
-import { ringPoint, roundRectLength, roundRectPoint } from "./courseProgress";
+import { ringPoint, roundRectPieces, roundRectPoint } from "./courseProgress";
 import type { CoursePt } from "./courseProgress";
 import type { RadarPt } from "./minimapMath";
 
@@ -531,7 +531,6 @@ export class Minimap extends Rectangle {
     const ins = COURSE_INSET;
     const side = size - 2 * ins;
     const cr = Math.max(1, (this.rotating ? half : PANEL_RADIUS) - ins);
-    const len = this.rotating ? 2 * Math.PI * ringR : roundRectLength(side, side, cr);
     const at = (t: number): CoursePt =>
       this.rotating
         ? ringPoint(t, half, half, ringR, this.coursePt)
@@ -561,12 +560,19 @@ export class Minimap extends Rectangle {
     c.strokeStyle = "rgba(255,255,255,0.22)";
     c.lineWidth = COURSE_W;
     c.stroke();
+    // the part driven as a path of its own (no dash pattern: a browser that ignores one would stroke the whole outline)
     if (f > 0) {
-      outline();
-      c.setLineDash([f * len, len + 1]);
+      c.beginPath();
+      if (this.rotating) c.arc(half, half, ringR, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * Math.min(1, f));
+      else {
+        c.moveTo(half, ins);
+        for (const pc of roundRectPieces(f, ins, ins, side, side, cr)) {
+          if (pc.kind === "line") c.lineTo(pc.x, pc.y);
+          else c.arc(pc.cx, pc.cy, pc.r, pc.a0, pc.a1);
+        }
+      }
       c.strokeStyle = ACCENT;
       c.stroke();
-      c.setLineDash([]);
     }
 
     // sector ticks across the line

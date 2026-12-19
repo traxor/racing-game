@@ -12,6 +12,7 @@ import {
   courseTickFractions,
   ringPoint,
   roundRectLength,
+  roundRectPieces,
   roundRectPoint,
   showsCourseProgress,
 } from "../ui/hud/courseProgress";
@@ -163,6 +164,30 @@ function courseProgressChecks(r: UnitRecorder): void {
   r.eq("course progress: half way is the bottom centre", sq(0.5), [50, 100]);
   r.eq("course progress: the left edge runs up", sq(0.75), [0, 50]);
   r.eq("course progress: the whole way is back at the start", sq(1), [50, 0]);
+  // the driven part as pieces: their length is the fraction of the outline, and they end where the dot is
+  const pieceCheck = (f: number): boolean => {
+    let x = 50;
+    let y = 0;
+    let total = 0;
+    for (const pc of roundRectPieces(f, 0, 0, 100, 100, 10)) {
+      if (pc.kind === "line") {
+        total += Math.hypot(pc.x - x, pc.y - y);
+        x = pc.x;
+        y = pc.y;
+      } else {
+        total += (pc.a1 - pc.a0) * pc.r;
+        x = pc.cx + pc.r * Math.cos(pc.a1);
+        y = pc.cy + pc.r * Math.sin(pc.a1);
+      }
+    }
+    const end = roundRectPoint(f, 0, 0, 100, 100, 10, pt);
+    return near(total, f * L) && Math.abs(x - end.x) < 1e-6 && Math.abs(y - end.y) < 1e-6;
+  };
+  r.ok(
+    "course progress: the driven pieces match the fraction and end at the dot",
+    [0.05, 30 / L, (40 + (Math.PI * 10) / 4) / L, 0.37, 0.5, 0.75, 0.99, 1].every(pieceCheck),
+  );
+  r.eq("course progress: nothing driven is no pieces", roundRectPieces(0, 0, 0, 100, 100, 10).length, 0);
   const desk = courseLabelPose({ h: "left", v: "bottom", left: 40, top: -40, scale: 1, cx: 0, cy: 0 }, 280, 4);
   r.eq("course progress: km label right above a bottom minimap", [desk.v, desk.top, desk.cy], ["bottom", -324, 1]);
   const touch = courseLabelPose({ h: "left", v: "top", left: 176, top: 28, scale: 1.2, cx: 0, cy: 0 }, 280, 4);
