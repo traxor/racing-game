@@ -1,18 +1,19 @@
 // Lobby chat model (v30): pure, DOM-free. System lines are derived on the client from consecutive lobby states (nobody can
-// fake one: they never come from a player message), merged with the network lines, filtered by the local mute list and
-// capped at 100. Also the chat placement rule (panel under the rail, or a drawer when the column is too short) and the
+// fake one: they never come from a player message). Only events make a line (join, leave, host, track, race); what the
+// lobby screen shows anyway and players change often (car, vote dots, laps, bot count) does not (v0.49.1). Merged with
+// the network lines, filtered by the local mute list and capped at 100. Also the chat placement rule (panel under the rail, or a drawer when the column is too short) and the
 // unread count. `ChatFeed` is the small stateful holder the menu keeps while an online session lasts.
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
 
 /** Rows kept (network lines + system lines + notes). */
 export const CHAT_ROW_CAP = 100;
 
-export type SysKind = "join" | "leave" | "host" | "track" | "laps" | "bots" | "car" | "vote" | "race" | "note";
+export type SysKind = "join" | "leave" | "host" | "track" | "race" | "note";
 
 export interface SysDraft {
   kind: SysKind;
   text: string;
-  /** The player the line is about (vote / car lines): a muted player's vote lines are hidden. */
+  /** The player the line is about (join / leave / host lines), else null. */
   actorId: number | null;
 }
 
@@ -33,11 +34,6 @@ export interface LobbyNames {
   className(c: LobbyPlayer["carClass"]): string;
 }
 
-function botSummary(l: LobbyInfo): { count: number; difficulty: string | null } {
-  const bots = l.players.filter((p) => p.bot);
-  return { count: bots.length, difficulty: bots[0]?.bot ?? null };
-}
-
 /** The system lines one lobby update makes (none for the first state). */
 export function diffLobby(prev: LobbyInfo | null, next: LobbyInfo, names: LobbyNames): SysDraft[] {
   if (!prev) return [];
@@ -53,30 +49,9 @@ export function diffLobby(prev: LobbyInfo | null, next: LobbyInfo, names: LobbyN
     if (host) out.push({ kind: "host", text: `${host.name} is now the host`, actorId: host.id });
   }
   const phaseChanged = next.phase !== prev.phase;
+  // the next race's map moved by the votes at the race end is still a line: it says what the next race is
   if (next.mapId !== prev.mapId)
     out.push({ kind: "track", text: `Track: ${names.mapName(next.mapId)}`, actorId: null });
-  if (next.laps !== prev.laps) out.push({ kind: "laps", text: `Laps: ${next.laps}`, actorId: null });
-  const pb = botSummary(prev);
-  const nb = botSummary(next);
-  if (pb.count !== nb.count || (nb.count > 0 && pb.difficulty !== nb.difficulty))
-    out.push({
-      kind: "bots",
-      text: nb.count === 0 ? "Bots: none" : `Bots: ${nb.count} (${nb.difficulty})`,
-      actorId: null,
-    });
-  for (const p of next.players) {
-    const was = prevById.get(p.id);
-    if (!was || p.bot) continue;
-    if (was.carClass !== p.carClass)
-      out.push({ kind: "car", text: `${p.name} switched to ${names.className(p.carClass)}`, actorId: p.id });
-    // the server clears every vote when a race starts: that is not a "removed vote" for each player
-    if (!phaseChanged && was.vote !== p.vote)
-      out.push({
-        kind: "vote",
-        text: p.vote ? `${p.name} voted ${names.mapName(p.vote)}` : `${p.name} removed their vote`,
-        actorId: p.id,
-      });
-  }
   if (phaseChanged)
     out.push({ kind: "race", text: next.phase === "race" ? "Race started" : "Race ended", actorId: null });
   return out;
@@ -92,7 +67,7 @@ export interface MergeOpts {
 
 /**
  * Network lines (oldest first) and system lines merged: a system line sits right after the network line whose id is its
- * `afterId` (before any later one), several in creation order. Muted players' lines and vote lines are dropped, then the
+ * `afterId` (before any later one), several in creation order. Muted players' chat lines are dropped, then the
  * newest `cap` rows (100) are kept.
  */
 export function mergeChatRows(net: readonly ChatLine[], sys: readonly SysLine[], o: MergeOpts): ChatRow[] {
@@ -100,7 +75,6 @@ export function mergeChatRows(net: readonly ChatLine[], sys: readonly SysLine[],
   const sysSorted = [...sys].sort((a, b) => a.afterId - b.afterId || a.seq - b.seq);
   const rows: ChatRow[] = [];
   const pushSys = (s: SysLine): void => {
-    if (muted && s.kind === "vote" && s.actorId !== null && muted.has(s.actorId)) return;
     rows.push({ type: "sys", key: `s${s.seq}`, kind: s.kind, text: s.text });
   };
   let si = 0;

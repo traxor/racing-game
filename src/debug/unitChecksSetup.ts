@@ -397,33 +397,30 @@ function diffs(r: UnitRecorder): void {
   r.eq("same state: no lines", texts(base, base), []);
   r.eq("joined", texts(base, lobby([lp(1), lp(2), lp(3)])), ["N3 joined"]);
   r.eq("left", texts(base, lobby([lp(1)])), ["N2 left"]);
-  r.eq("a bot seat joining is not a join line", texts(base, lobby([lp(1), lp(2), lp(9, { bot: "easy" })])), [
-    "Bots: 1 (easy)",
-  ]);
+  r.eq("a bot seat joining is not a line", texts(base, lobby([lp(1), lp(2), lp(9, { bot: "easy" })])), []);
   r.eq("host changed", texts(base, lobby([lp(1), lp(2)], { hostId: 2 })), ["N2 is now the host"]);
   r.eq("track changed", texts(base, lobby([lp(1), lp(2)], { mapId: "b" })), ["Track: Map b"]);
-  r.eq("laps changed", texts(base, lobby([lp(1), lp(2)], { laps: 5 })), ["Laps: 5"]);
+  // what the lobby screen shows anyway and players change often makes no line (v0.49.1)
+  r.eq("laps change is not a line", texts(base, lobby([lp(1), lp(2)], { laps: 5 })), []);
   const withBots = lobby([lp(1), lp(2), lp(8, { bot: "easy" }), lp(9, { bot: "easy" })]);
-  r.eq("bots count", texts(base, withBots), ["Bots: 2 (easy)"]);
-  r.eq("bots difficulty", texts(withBots, lobby([lp(1), lp(2), lp(8, { bot: "hard" }), lp(9, { bot: "hard" })])), [
-    "Bots: 2 (hard)",
-  ]);
-  r.eq("bots removed", texts(withBots, base), ["Bots: none"]);
-  r.eq("car changed (class only)", texts(base, lobby([lp(1), lp(2, { carClass: "lance" })])), ["N2 switched to LANCE"]);
+  r.eq("bot count is not a line", texts(base, withBots), []);
+  r.eq(
+    "bot difficulty is not a line",
+    texts(withBots, lobby([lp(1), lp(2), lp(8, { bot: "hard" }), lp(9, { bot: "hard" })])),
+    [],
+  );
+  r.eq("car change is not a line", texts(base, lobby([lp(1), lp(2, { carClass: "lance" })])), []);
   r.eq("paint change is not a line", texts(base, lobby([lp(1), lp(2, { color: [0.9, 0.9, 0.9] })])), []);
-  r.eq("vote", texts(base, lobby([lp(1), lp(2, { vote: "c" })])), ["N2 voted Map c"]);
-  r.eq("vote removed", texts(lobby([lp(1), lp(2, { vote: "c" })]), base), ["N2 removed their vote"]);
-  r.eq("vote changed", texts(lobby([lp(1), lp(2, { vote: "c" })]), lobby([lp(1), lp(2, { vote: "b" })])), [
-    "N2 voted Map b",
-  ]);
+  r.eq("vote is not a line", texts(base, lobby([lp(1), lp(2, { vote: "c" })])), []);
+  r.eq("vote removed is not a line", texts(lobby([lp(1), lp(2, { vote: "c" })]), base), []);
   r.eq("race started", texts(base, lobby([lp(1), lp(2)], { phase: "race" })), ["Race started"]);
   r.eq(
     "race ended; the server's vote reset is not a line each",
     texts(lobby([lp(1), lp(2, { vote: "c" })], { phase: "race" }), base),
     ["Race ended"],
   );
-  const act = diffLobby(base, lobby([lp(1), lp(2, { vote: "c" })]), names)[0]!;
-  r.eq("vote line names its actor (for mute)", act.actorId, 2);
+  const act = diffLobby(base, lobby([lp(1), lp(2), lp(3)]), names)[0]!;
+  r.eq("join line names its actor", act.actorId, 3);
 }
 
 const line = (id: number, from: number, t = `t${id}`): ChatLine => ({ id, from, name: `N${from}`, t, at: id });
@@ -455,9 +452,9 @@ function merging(r: UnitRecorder): void {
   ]);
   const muted = new Set([2]);
   r.eq(
-    "a muted player's lines and vote lines are hidden, other system lines stay",
-    keysOf(mergeChatRows(net, [sys(1, 5, "vote", 2), sys(2, 5, "vote", 3), sys(3, 5, "join", 2)], { myId: 1, muted })),
-    ["s2", "s3", "c6"],
+    "a muted player's chat lines are hidden, system lines about them stay",
+    keysOf(mergeChatRows(net, [sys(1, 5, "host", 2), sys(2, 5, "join", 3)], { myId: 1, muted })),
+    ["s1", "s2", "c6"],
   );
   r.eq("muting yourself changes nothing", keysOf(mergeChatRows([line(1, 1)], [], { myId: 1, muted: new Set([1]) })), [
     "c1",
