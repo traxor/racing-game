@@ -519,3 +519,17 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
   the socket (the `ws` server has none today): future work if Fly.io bandwidth or a phone's data plan asks for it.
 - **Not done:** a real phone on 4G (`npm run dev:lan`): the numbers above are a simulated link on one machine (the server, the bots and the
   replica share a CPU: replay costs are pessimistic). The finished-car cool-down lap time bug is out of scope.
+
+## Open: light cars in contacts (noted 2026-12-19, v0.46)
+
+The netsim `nearContacts` check "partner drawn error around contacts p95" at 150 ms RTT was raised from 2 m to 2.5 m when the
+eight car classes landed (PR #49). Measured: on the eight-class branch 1.6-2.6 m per run (7-9 contacts), on main 1.1-1.25 m;
+per partner class the errors are the same on both, but the Wasp (light: the hardest car to forward-simulate through a bump)
+has a long tail (single samples up to 5 m on main) and is now the human's usual start-grid partner, so its tail sets the
+p95. Nothing in the netcode regressed; the old limit only held because Bulwark / Striker contacts diluted the Wasp's.
+
+Long-term fix: make a near car's contact response closer to the server's for light cars, then bring the limit back to 2 m.
+Leads: the repeated-last-input assumption through a bump (a bot steers out of it on the server, the client keeps its old
+input), the contact-risk joint replay window (`nearContactRisk`) for low-mass partners, and the per-car render correction
+fade after a contact. Measure per partner class (log the class with each contact sample; `NEAR_DIAG=1` lists the replays),
+with `NETSIM_NEAR_COMPARE=1` for the A/B.
