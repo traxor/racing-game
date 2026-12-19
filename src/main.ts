@@ -1,5 +1,6 @@
 // Entry point: create the Babylon engine on #renderCanvas and start the App (which owns the
 // render loop, the app state machine, settings and the window.__game debug wiring).
+import { installCanvasResize } from "./app/canvasResize";
 import { netStatsPredictionText, netStatsWorldText } from "./net/netStatsLine";
 import type { NetStatsSample } from "./net/netStatsLine";
 import { sharedInputDevice } from "./input/InputDevice";
@@ -283,8 +284,8 @@ async function main(): Promise<void> {
     const level = dprCappedLevel(window.devicePixelRatio || 1, cap, engine.getHardwareScalingLevel());
     if (level !== engine.getHardwareScalingLevel()) engine.setHardwareScalingLevel(level);
   }
-  window.addEventListener("resize", () => engine.resize());
-  window.visualViewport?.addEventListener("resize", () => engine.resize()); // iOS toolbars show / hide
+  // the drawing buffer follows the canvas box, not only window resizes (a rotation on a phone otherwise left a stretched picture)
+  installCanvasResize(canvas, () => engine.resize());
   if (import.meta.env.DEV) {
     // Dev tool: bakes every map sky HDR to a prefiltered .env in public/assets/env (see debug/bakeSkies.ts).
     (window as unknown as { __bakeSkies?: () => Promise<unknown> }).__bakeSkies = async () =>
