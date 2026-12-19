@@ -109,6 +109,9 @@ export function sanitizeLobby(msg: unknown): LobbyInfo | null {
     mapId: typeof msg.mapId === "string" ? msg.mapId : "",
     laps: isNum(msg.laps) && msg.laps >= 1 ? msg.laps : 3,
     phase: msg.phase === "race" ? "race" : "lobby",
+    ...(isObj(msg.nextRace) && isNum(msg.nextRace.inMs) && msg.nextRace.inMs >= 0
+      ? { nextRace: { inMs: Math.min(msg.nextRace.inMs, 600_000) } }
+      : {}),
   };
 }
 

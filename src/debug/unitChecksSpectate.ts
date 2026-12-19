@@ -96,7 +96,7 @@ function machineChecks(r: UnitRecorder): void {
 }
 
 function bindingChecks(r: UnitRecorder): void {
-  r.eq("UI actions", UI_ACTIONS, ["scoreboard", "spectateNext", "spectatePrev"]);
+  r.eq("UI actions", UI_ACTIONS, ["scoreboard", "spectateNext", "spectatePrev", "endRace"]);
   r.eq(
     "keyboard: E / Right next, Q / Left previous",
     [UI_KEY_BINDINGS.spectateNext, UI_KEY_BINDINGS.spectatePrev],

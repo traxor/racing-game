@@ -98,6 +98,7 @@ const BUTTONS: readonly TouchControl[] = [
   "scoreboard",
   "specNext",
   "specPrev",
+  "endRace",
 ];
 const LABELS: Partial<Record<TouchControl, string>> = {
   pedal: "Brake",
@@ -109,6 +110,7 @@ const LABELS: Partial<Record<TouchControl, string>> = {
   reset: "Reset",
   specNext: "Next",
   specPrev: "Prev",
+  endRace: "End race",
 };
 /** Controls that fire InputState.reset (the pulsing RESET pill while stuck, and the small always-on button under PAUSE). */
 const isReset = (c: TouchControl): boolean => c === "reset" || c === "resetBtn";
@@ -185,6 +187,8 @@ export class TouchControls {
   onScoreboard: (() => void) | null = null;
   /** Called when a spectate arrow is pressed (1 next, -1 previous): the App cycles the watched car. */
   onSpectate: ((dir: 1 | -1) => void) | null = null;
+  /** Called when the END RACE button is pressed (v0.48): the App ends the race (only bots are left). */
+  onEndRace: (() => void) | null = null;
   private spectating = false;
   /** The FRONT button shows only while the front mount holds a button-driven item (setSlot). */
   private frontHidden = true;
@@ -286,7 +290,8 @@ export class TouchControls {
       const chip = document.createElement("div");
       chip.className = "tc-chip";
       b.append(ring, icon, label, badge, chip);
-      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev" || c === "front") b.hidden = true;
+      if (c === "reset" || c === "resetBtn" || c === "specNext" || c === "specPrev" || c === "front" || c === "endRace")
+        b.hidden = true;
       this.buttons[c] = b;
       root.appendChild(b);
     }
@@ -394,6 +399,11 @@ export class TouchControls {
     this.setControlHidden("front", on || this.frontHidden);
     this.setControlHidden("specNext", !on);
     this.setControlHidden("specPrev", !on);
+  }
+
+  /** v0.48: the END RACE button shows while only bots are left racing (RaceSession.endRacePrompt "end"). */
+  setEndRace(on: boolean): void {
+    this.setControlHidden("endRace", !on);
   }
 
   /**
@@ -776,6 +786,9 @@ export class TouchControls {
     } else if (c === "scoreboard") {
       this.buzz();
       this.onScoreboard?.();
+    } else if (c === "endRace") {
+      this.buzz();
+      this.onEndRace?.();
     } else if (c === "specNext" || c === "specPrev") {
       this.buzz();
       this.onSpectate?.(c === "specNext" ? 1 : -1);

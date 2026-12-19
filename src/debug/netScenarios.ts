@@ -10,7 +10,8 @@ import { BOT_DIFFICULTIES, isBotDifficulty } from "../ai/types";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
-import { TUTORIAL_MAP_ID, getMap } from "../maps";
+import { MAPS, TUTORIAL_MAP_ID, getMap } from "../maps";
+import { nextMapId } from "../race/raceEnd";
 import {
   CAR_FLAG_DRIFTING,
   CAR_FLAG_FIRING,
@@ -154,6 +155,11 @@ async function withRig(
     /** Open sockets per client address (default: no cap) and whether `fly-client-ip` names the client. */
     maxConnectionsPerIp?: number;
     trustFlyClientIp?: boolean;
+    /** v0.48: the lobby countdown to the next race (default 0 = off here, so a race that ends is followed by the lobby only). */
+    nextRaceS?: number;
+    resultsToLobbySeconds?: number;
+    /** A race with bots lasts until the bots are done (default true, as in production). */
+    waitForBots?: boolean;
   },
   fn: (rig: Rig) => Promise<void>,
 ): Promise<void> {
@@ -176,6 +182,9 @@ async function withRig(
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
     trust: opts.trust,
     allowedOrigins: opts.allowedOrigins,
+    nextRaceS: opts.nextRaceS ?? 0,
+    ...(opts.resultsToLobbySeconds === undefined ? {} : { resultsToLobbySeconds: opts.resultsToLobbySeconds }),
+    ...(opts.waitForBots === undefined ? {} : { waitForBots: opts.waitForBots }),
     ...(opts.gridSeed === undefined ? {} : { gridSeed: opts.gridSeed }),
     ...(sectionSeed === undefined ? {} : { seed: sectionSeed }),
     onRaceEnd: (r) => ended.push(r),
@@ -2261,7 +2270,8 @@ const idleRetire: ScenarioFn = async (env, c) => {
 /** Every human idle from the start, one bot racing: both humans are retired at idleS and the race ends there (the bot
  *  does not hold it open, and before v19 nothing would have ended it but the ping timeout). */
 const allIdle: ScenarioFn = async (env, c) => {
-  await withRig(env, {}, async (rig) => {
+  // v0.48: with waitForBots a bot would keep the race open for the retired humans (botWaitNet); this tests the idle rule alone
+  await withRig(env, { waitForBots: false }, async (rig) => {
     rig.server.game.idleRetire = SHORT_IDLE;
     const a = await rig.connect("Idle A", LAN_LINK);
     const b = await rig.connect("Idle B", LAN_LINK);
@@ -7698,6 +7708,189 @@ const backwardGateNet: ScenarioFn = async (env, c) => {
   });
 };
 
+// ------------------------------------------------------------------ bots hold the race open, host ends it, next race (v0.48)
+
+/** Alice finishes first on the test oval (the racing-line AI at expert); `bots` easy server bots are still out. */
+/** The autopilot cap of the human racers of the bot-wait scenarios: faster than the easy server bots. */
+const HUMAN_KMH = 200;
+const finishedAt = (x: BotClient): number | null => x.lastSnap?.racers[x.myIndex]?.finishTime ?? null;
+
+/**
+ * botWaitNet: a race with bots does not end when the last human finishes: no `result` until the bots are done, and the
+ * finished human keeps receiving snapshots meanwhile (it spectates). The result then carries every racer finished.
+ */
+const botWaitNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    await until(() => !!a.lobby, 3000, "lobby");
+    a.send({ type: "setBots", count: 7, difficulty: "easy" });
+    await until(() => aiBots(a).length === 7, 3000, "seven bots");
+    await startRace(a, [a], "test-oval", 1);
+    void a.driveWithAutopilot(env, HUMAN_KMH);
+    await until(() => finishedAt(a) !== null, 150000, "Alice finished");
+    const tFin = performance.now();
+    const tickFin = a.lastSnap!.tick;
+    const botsLeft = a.lastSnap!.racers.filter((r, i) => i !== a.myIndex && r.finishTime === null).length;
+    c.check("a bot is still racing when Alice finishes", botsLeft >= 1, `${botsLeft} bots out`);
+    await new Promise((r) => setTimeout(r, 1500));
+    c.check(
+      "no result while a bot is still racing",
+      a.result === null && botsLeft >= 1,
+      `result ${a.result ? "yes" : "no"}`,
+    );
+    c.check(
+      "snapshots keep coming (the finished human watches)",
+      a.lastSnap!.tick > tickFin + 30,
+      `${a.lastSnap!.tick - tickFin} ticks`,
+    );
+    await until(() => a.result !== null, 150000, "result");
+    const waited = (performance.now() - tFin) / 1000;
+    c.range("the result came after the bots finished (s after Alice)", waited, 1.5, 150);
+    const rows = a.result!.standings;
+    c.check(
+      "every racer finished in the result",
+      rows.length === 8 && rows.every((r) => r.finished),
+      rows.map((r) => `${r.name} ${r.finished}`).join(", "),
+    );
+  });
+};
+
+/**
+ * endRaceNet: the host ends a race at once when only bots are left. Before that (a human still racing) it does nothing,
+ * a guest's endRace is refused (notHost, a violation), the result then follows within seconds and some bot never finished.
+ */
+const endRaceNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    a.send({ type: "setBots", count: 6, difficulty: "easy" });
+    await until(() => aiBots(a).length === 6, 3000, "six bots");
+    await startRace(a, [a, b], "test-oval", 1);
+    void a.driveWithAutopilot(env, HUMAN_KMH);
+    void b.driveWithAutopilot(env, HUMAN_KMH);
+    const v0 = rig.server.game.violationCount;
+    b.send({ type: "endRace" });
+    await until(() => b.errors.includes("notHost"), 3000, "notHost");
+    c.check(
+      "a guest's endRace is refused (notHost, violation)",
+      rig.server.game.violationCount === v0 + 1,
+      `+${rig.server.game.violationCount - v0}`,
+    );
+    a.send({ type: "endRace" }); // humans are racing: nothing
+    await new Promise((r) => setTimeout(r, 1000));
+    c.check("endRace while humans race does nothing", a.result === null && !!rig.server.game.currentRace, "");
+    await until(() => finishedAt(a) !== null && finishedAt(b) !== null, 150000, "both humans finished");
+    const botsOut = a.lastSnap!.racers.filter((r) => r.finishTime === null).length;
+    c.check("a bot is still racing", botsOut >= 1, `${botsOut} bots out`);
+    const t0 = performance.now();
+    a.send({ type: "endRace" });
+    await until(() => a.result !== null && b.result !== null, 10000, "result after endRace");
+    c.range("the result follows the host's endRace (s)", (performance.now() - t0) / 1000, 0, 8);
+    const rows = a.result!.standings;
+    c.check(
+      "the unfinished bots are listed as not finished",
+      rows.some((r) => !r.finished) && rows.length === 8,
+      rows.map((r) => `${r.name} ${r.finished}`).join(", "),
+    );
+  });
+};
+
+/**
+ * nextRaceNet: after a race the lobby carries the countdown (`nextRace`) and the next map; a vote moves the map until
+ * the host picks one; `cancelNextRace` clears it (a guest's is refused). In a second run the race starts by itself on
+ * the host's pick, and the countdown is gone once it runs.
+ */
+const nextRaceNet: ScenarioFn = async (env, c) => {
+  const order = MAPS.map((m) => m.id);
+  const finishRace = async (a: BotClient, b: BotClient): Promise<void> => {
+    await startRace(a, [a, b], "test-oval", 1);
+    void a.driveWithAutopilot(env, HUMAN_KMH);
+    void b.driveWithAutopilot(env, HUMAN_KMH);
+    await until(() => a.result !== null && b.result !== null, 150000, "results");
+  };
+  await withRig(env, { nextRaceS: 60, resultsToLobbySeconds: 1 }, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    await finishRace(a, b);
+    // both: the same broadcast can reach Bob a moment after Alice on a busy host
+    await until(
+      () => a.lobby?.phase === "lobby" && !!a.lobby.nextRace && b.lobby?.phase === "lobby" && !!b.lobby.nextRace,
+      10000,
+      "nextRace in both lobbies",
+    );
+    const want = nextMapId(order, "test-oval");
+    c.check(
+      "the lobby shows the countdown and the next map",
+      a.lobby!.mapId === want && b.lobby!.nextRace !== undefined,
+      `${a.lobby!.mapId} (want ${want}), ${a.lobby!.nextRace?.inMs} ms`,
+    );
+    c.range("the countdown is about nextRaceS", a.lobby!.nextRace!.inMs / 1000, 50, 60.1);
+    c.check("the laps are the map's default", a.lobby!.laps === getMap(want)!.defaultLaps, `${a.lobby!.laps}`);
+    const other = order.find((id) => id !== want && id !== "test-oval")!;
+    b.send({ type: "vote", mapId: other });
+    await until(() => a.lobby?.mapId === other, 3000, "vote moves the map");
+    c.check(
+      "a vote moves the next map and its laps",
+      a.lobby!.laps === getMap(other)!.defaultLaps && !!a.lobby!.nextRace,
+      `${a.lobby!.mapId}`,
+    );
+    const v0 = rig.server.game.violationCount;
+    b.send({ type: "cancelNextRace" });
+    await until(() => b.errors.includes("notHost"), 3000, "notHost");
+    c.check(
+      "a guest cannot cancel (notHost, violation)",
+      rig.server.game.violationCount === v0 + 1 && !!a.lobby!.nextRace,
+      "",
+    );
+    a.send({ type: "lobby", mapId: "pinewood-ridge", laps: 2 });
+    await until(() => a.lobby?.mapId === "pinewood-ridge", 3000, "host pick");
+    b.send({ type: "vote", mapId: other });
+    await new Promise((r) => setTimeout(r, 400));
+    c.check(
+      "after the host's pick votes no longer move the map, the countdown stays",
+      a.lobby!.mapId === "pinewood-ridge" && a.lobby!.laps === 2 && !!a.lobby!.nextRace,
+      `${a.lobby!.mapId}`,
+    );
+    a.send({ type: "cancelNextRace" });
+    await until(() => a.lobby?.nextRace === undefined && b.lobby?.nextRace === undefined, 3000, "cancelled");
+    c.check(
+      "cancelNextRace clears the countdown for everybody",
+      b.lobby!.nextRace === undefined && a.lobby!.mapId === "pinewood-ridge",
+      "",
+    );
+  });
+  await withRig(env, { nextRaceS: 3, resultsToLobbySeconds: 1 }, async (rig) => {
+    rig.server.game.idleRetire = null;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Bob", LAN_LINK);
+    await until(() => a.lobby?.players.length === 2, 3000, "two players");
+    await finishRace(a, b);
+    a.raceStart = null;
+    b.raceStart = null;
+    await until(() => !!a.lobby?.nextRace && a.lobby.phase === "lobby", 10000, "countdown");
+    a.send({ type: "lobby", mapId: "test-oval", laps: 1 });
+    const t0 = performance.now();
+    await until(() => !!a.raceStart && !!b.raceStart, 20000, "the race starts by itself");
+    c.range("the start came after the countdown (s)", (performance.now() - t0) / 1000, 1, 12);
+    c.check(
+      "it starts on the host's pick",
+      a.raceStart!.mapId === "test-oval" && a.raceStart!.laps === 1,
+      a.raceStart!.mapId,
+    );
+    await until(() => a.lobby?.phase === "race", 5000, "race phase");
+    c.check("no countdown while the race runs", a.lobby!.nextRace === undefined, "");
+    rig.server.game.abortRace();
+    await until(() => a.lobby?.phase === "lobby", 5000, "lobby again");
+    await new Promise((r) => setTimeout(r, 300));
+    c.check("an aborted race arms no countdown", a.lobby!.nextRace === undefined, "");
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
   backwardGateNet,
   ironGorgeNet,
@@ -7755,6 +7948,9 @@ const SCENARIOS: Record<string, ScenarioFn> = {
   spectateLate,
   bodyDamageNet,
   countdownSync,
+  botWaitNet,
+  endRaceNet,
+  nextRaceNet,
 };
 
 /** A long-lived autopilot bot on a running server (npm run netbot): joins the lobby and drives every race. */

@@ -1191,6 +1191,9 @@ export class MenuUi {
       notice: error ?? null,
       actions,
       giveHostControls: (id, name) => this.hostGiveControls(id, name),
+      nextRace: this.app.net?.nextRaceAt
+        ? { at: this.app.net.nextRaceAt, host: isHost, cancel: () => this.app.net?.cancelNextRace() }
+        : null,
     });
   }
 
@@ -1468,6 +1471,12 @@ export class MenuUi {
           tutorial && playground
             ? this.bigButton("Finish tutorial", () => this.app.finishTutorial(), { fid: "tutorial-finish" })
             : null,
+          this.app.canEndRace
+            ? this.bigButton("End race", () => this.app.endRace(), {
+                fid: "end-race",
+                sub: "Place the bots by progress",
+              })
+            : null,
           online && this.app.state.kind === "paused" && this.app.state.setup.mode !== "sandbox"
             ? null
             : this.bigButton("Restart", () => this.restart()),
@@ -1484,6 +1493,7 @@ export class MenuUi {
   }
 
   private resultsScreen(result: RaceResult, online: boolean): HTMLElement {
+    const next = online ? null : this.app.nextRaceSetup();
     const best = bestLapIndex(result.lapTimes);
     const rec = result.record;
     const lapRows = result.lapTimes.map((t, i) =>
@@ -1616,8 +1626,22 @@ export class MenuUi {
           { class: "row-actions" },
           online
             ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
-            : this.button("Restart", () => this.restart(), "btn--primary", "restart"),
-          online ? this.resultsCountdown() : null,
+            : next
+              ? this.button("Next race", () => void this.app.startNextRace(), "btn--primary", "next")
+              : null,
+          online ? this.resultsCountdown() : this.nextRaceCountdown(),
+          next && this.app.nextRaceAt
+            ? this.button(
+                "Stay",
+                () => {
+                  this.app.cancelNextRace();
+                  this.render(this.app.state, true);
+                },
+                "btn--ghost",
+                "stay",
+              )
+            : null,
+          online ? null : this.button("Restart", () => this.restart(), next ? "" : "btn--primary", "restart"),
           this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
         ),
       ),
@@ -1631,7 +1655,26 @@ export class MenuUi {
     const el = h("span", { class: "results-countdown", role: "timer", "aria-live": "off" });
     const tick = (): void => {
       const left = Math.max(0, Math.ceil((at - performance.now()) / 1000));
-      el.textContent = `Back to the lobby in ${left} s`;
+      // v0.48: the server starts the next race by itself on the lobby's map (votes can still move it there)
+      const net = this.app.net;
+      const next = net?.nextRaceAt && net.lobby ? getMap(net.lobby.mapId)?.name : undefined;
+      el.textContent = `Back to the lobby in ${left} s${next ? ` · Next: ${next}` : ""}`;
+      if (left > 0 && (el.isConnected || !el.parentNode)) setTimeout(tick, 250);
+    };
+    tick();
+    return el;
+  }
+
+  /** Offline results: "Next: <map> in N s" (App starts it by itself at app.nextRaceAt; Stay cancels). Ticks while shown. */
+  private nextRaceCountdown(): HTMLElement | null {
+    const at = this.app.nextRaceAt;
+    const next = this.app.nextRaceSetup();
+    if (!at || !next) return null;
+    const name = getMap(next.mapId)?.name ?? next.mapId;
+    const el = h("span", { class: "results-countdown", role: "timer", "aria-live": "off" });
+    const tick = (): void => {
+      const left = Math.max(0, Math.ceil((at - performance.now()) / 1000));
+      el.textContent = `Next: ${name} in ${left} s`;
       if (left > 0 && (el.isConnected || !el.parentNode)) setTimeout(tick, 250);
     };
     tick();

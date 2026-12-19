@@ -26,6 +26,7 @@ import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
 import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
 import { TUNING } from "../config/tuning";
+import { nextMapId } from "../race/raceEnd";
 import { IdleWarningOverlay } from "../ui/hud/IdleWarningOverlay";
 import { idleWarningText } from "../race/idleWarning";
 import { SliceCancelled } from "../core/slicing";
@@ -314,6 +315,11 @@ export class App {
       if (UI_KEY_BINDINGS.spectateNext.includes(e.code)) this._session.spectateCycle(1);
       else if (UI_KEY_BINDINGS.spectatePrev.includes(e.code)) this._session.spectateCycle(-1);
     }
+    // only bots are left racing: Enter ends the race (v0.48)
+    if (!e.repeat && this._state.kind === "race" && UI_KEY_BINDINGS.endRace.includes(e.code) && this.canEndRace) {
+      e.preventDefault();
+      this.endRace();
+    }
   };
   private readonly onKeyUp = (e: KeyboardEvent): void => {
     if (UI_KEY_BINDINGS.scoreboard.includes(e.code)) {
@@ -334,6 +340,7 @@ export class App {
   private prevPadScoreboard = false;
   private prevPadSpecNext = false;
   private prevPadSpecPrev = false;
+  private prevPadEndRace = false;
   private tutorialOverlay: TutorialOverlay | null = null;
   private tutorialOverlaySession: RaceSession | null = null;
   /** The tutorial's playground mode was seen in this session (the settings were set once). */
@@ -790,6 +797,39 @@ export class App {
     }
     this.prevPadSpecNext = next;
     this.prevPadSpecPrev = prev;
+    // only bots left racing: pad A ends the race (on the press)
+    const end = held(UI_PAD_BINDINGS.endRace);
+    if (end && !this.prevPadEndRace && this._state.kind === "race" && this.canEndRace) this.endRace();
+    this.prevPadEndRace = end;
+  }
+
+  /** v0.48: the player may end the race now (finished, only bots racing; offline, or the online host). */
+  get canEndRace(): boolean {
+    return this._session?.endRacePrompt === "end";
+  }
+
+  /** The own racer is done and only bots race, and the viewer may end it ("end"), or has to wait ("wait"); else null. */
+  get endRacePrompt(): "end" | "wait" | null {
+    return this._session?.endRacePrompt ?? null;
+  }
+
+  /**
+   * End the race now, placing the bots by their progress (Enter / pad A / touch END RACE / the pause menu entry).
+   * Offline: the session finishes its clock. Online: the host sends the protocol message `endRace`
+   * (HOOK for the online side: send it through the NetClient here when the setup is multiplayer).
+   */
+  endRace(): void {
+    const session = this._session;
+    if (!session || session.endRacePrompt !== "end") return;
+    if (this._state.kind !== "race" && this._state.kind !== "paused") return;
+    if (this._state.setup.mode === "multiplayer") {
+      // online: only the host may; the server checks again and ends it (the result follows as usual)
+      this._net?.endRace();
+      if (this._state.kind === "paused") this.resume();
+      return;
+    }
+    if (!session.endRace()) return;
+    if (this._state.kind === "paused") this.resume();
   }
 
   // ------------------------------------------------------------------ state
@@ -813,6 +853,7 @@ export class App {
       this.prefetcher.pause();
     }
     this.armResultsToLobby(next);
+    this.armNextRace(next);
     this.audio?.onAppState(next);
     devLog("[App] state:", next.kind, "screen" in next ? next.screen : "");
     for (const cb of [...this.listeners]) cb(next);
@@ -840,6 +881,57 @@ export class App {
       this._resultsToLobbyAt = 0;
       this.backToLobby();
     }, ms);
+  }
+
+  // ---- offline: after the results the next race starts by itself (v0.48, src/race/raceEnd.ts)
+  private nextRaceTimer: ReturnType<typeof setTimeout> | null = null;
+  private _nextRaceAt = 0;
+  /** The player pressed Stay: no automatic next race for this results screen. */
+  private nextRaceCancelled = false;
+  /** performance.now() when the next race starts by itself after the offline results; 0 when none is counting. */
+  get nextRaceAt(): number {
+    return this._nextRaceAt;
+  }
+  private armNextRace(next: AppState): void {
+    const offline = next.kind === "results" && next.setup.mode === "singlePlayer";
+    if (offline && (this.nextRaceTimer || this.nextRaceCancelled)) return; // already counting (or stayed) for this screen
+    if (this.nextRaceTimer) clearTimeout(this.nextRaceTimer);
+    this.nextRaceTimer = null;
+    this._nextRaceAt = 0;
+    this.nextRaceCancelled = false;
+    if (!offline) return;
+    const ms = TUNING.race.nextRaceSeconds * 1000;
+    this._nextRaceAt = performance.now() + ms;
+    this.nextRaceTimer = setTimeout(() => {
+      this.nextRaceTimer = null;
+      this._nextRaceAt = 0;
+      void this.startNextRace();
+    }, ms);
+  }
+  /** Stay: cancel the automatic next race (the results stay up; Next race / Restart / Back to Menu still work). */
+  cancelNextRace(): void {
+    if (this.nextRaceTimer) clearTimeout(this.nextRaceTimer);
+    this.nextRaceTimer = null;
+    this._nextRaceAt = 0;
+    if (this._state.kind === "results") this.nextRaceCancelled = true;
+  }
+  /** The offline next race: the next menu map in order (never a dev map), its default laps, the rest of the setup kept. */
+  nextRaceSetup(): RaceSetup | null {
+    const s = this._state;
+    if (s.kind !== "results" || s.setup.mode !== "singlePlayer") return null;
+    const id = nextMapId(
+      MAPS.map((m) => m.id),
+      s.setup.mapId,
+    );
+    const map = getMap(id);
+    if (!map) return null;
+    return { ...s.setup, mapId: id, laps: map.defaultLaps };
+  }
+  /** Starts the next race now (the results' "Next race" button and the countdown's end). */
+  async startNextRace(): Promise<void> {
+    const setup = this.nextRaceSetup();
+    this.cancelNextRace();
+    if (setup) await this.startRace(setup);
   }
 
   private togglePause(): void {
@@ -926,6 +1018,7 @@ export class App {
         // parked dummy cars are test targets: only the sandbox (its Dummies switch) puts them in a race
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
+        waitForBots: setup.mode === "singlePlayer",
         tutorialRun: tutorial ? setup.tutorialRun : undefined,
         tutorialSince: tutorial ? setup.tutorialSince : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
@@ -952,6 +1045,7 @@ export class App {
     }
     this._session = session;
     this.frameClock.reset();
+    if (setup.mode === "singlePlayer") session.setEndRaceRole("self");
     session.onFinished.add((result) => {
       if (tutorial) {
         // no records and no results screen: the completion screen with the chapters; finishing counts as done
@@ -1570,6 +1664,8 @@ export class App {
     }
     this._session = session;
     this.frameClock.reset();
+    // v0.48: once only bots are left, the host may end the race (the role cannot change during a race)
+    if (!sb && !spectator) session.setEndRaceRole(net.isHost ? "host" : "guest");
     if (sb && this.sandboxTarget && this.sandboxMod) {
       this._sandbox = new this.sandboxMod.SandboxController({
         app: this,
@@ -1634,6 +1730,9 @@ export class App {
     tc.onPause = () => this.pause();
     tc.onScoreboard = () => {
       if (this._state.kind === "race") this.scoreboard.toggle();
+    };
+    tc.onEndRace = () => {
+      if (this._state.kind === "race") this.endRace();
     };
     tc.onSpectate = (dir) => {
       if (this._state.kind === "race") this._session?.spectateCycle(dir);

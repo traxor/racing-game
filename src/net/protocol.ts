@@ -111,6 +111,14 @@ export type ClientMessage =
   | { type: "chat"; t: string }
   /** v30 (additive): vote for a map for the next race (null: remove the vote). */
   | { type: "vote"; mapId: string | null }
+  /**
+   * v0.48 (additive, no version bump): host only, race phase only. Ends the running race at once when only bots are
+   * still racing (every human finished, retired or left: `race/raceEnd.ts` `onlyBotsLeft`); the bots are placed by
+   * their progress. Ignored otherwise (error `badMessage` from a non-host, nothing when humans still race).
+   */
+  | { type: "endRace" }
+  /** v0.48 (additive): host only, lobby phase. Stops the automatic start of the next race (LobbyInfo.nextRace). */
+  | { type: "cancelNextRace" }
   /** Inputs ordered by tick, the newest last (up to INPUT_REDUNDANCY, repeats of earlier messages are fine). */
   | { type: "input"; inputs: NetInput[] }
   /** t: client clock, ms (echoed in pong). */
@@ -171,6 +179,11 @@ export interface LobbyInfo {
   laps: number;
   /** "lobby": waiting for the host; "race": a race is running (new players wait for it to end). */
   phase: "lobby" | "race";
+  /**
+   * v0.48 (additive): the server starts the next race by itself on `mapId` / `laps` in `inMs` milliseconds (counted from
+   * when this lobby message was sent). Absent: no automatic start (the host starts it, or cancelled it).
+   */
+  nextRace?: { inMs: number };
 }
 
 /** A racer of a started race; `index` is its racer index (= car index, grid order; no dummies online). */

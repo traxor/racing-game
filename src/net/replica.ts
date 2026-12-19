@@ -28,6 +28,11 @@ export interface ReplicaSource {
   readonly worldSeed?: number;
   /** Estimated server tick right now, fractional (clock-synced from pongs/snapshots, advances with wall time). */
   serverTick(): number;
+  /**
+   * Online: the server built the race but has not started its loop yet (it waits until every racer has loaded, up to
+   * READY_TIMEOUT_MS): the countdown stands still. The HUD shows WAITING FOR PLAYERS instead of a frozen "3".
+   */
+  readonly waitingForStart?: boolean;
   /** Snapshots received for the current race, ascending by tick, oldest dropped after ~2 s. Each snapshot is delivered
    *  once in this list; consumers track the newest tick they processed (events/race states must be applied for every
    *  snapshot in order, even ones interpolation skips). */

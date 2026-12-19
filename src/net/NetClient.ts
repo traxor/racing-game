@@ -140,6 +140,7 @@ export class NetClient implements ReplicaSource {
   private readonly now: () => number;
   private _playerId: PlayerId | null = null;
   private _lobby: LobbyInfo | null = null;
+  private _nextRaceAt: number | null = null;
   /** v30 chat: kept lines (cap CHAT_KEEP, newest last), whether the server knows `chat`, last `chatRate` error (Date.now()). */
   private _chat: ChatLine[] = [];
   private _chatSupported = true;
@@ -264,6 +265,10 @@ export class NetClient implements ReplicaSource {
    *  an estimate that ran on with the wall clock would start the countdown up to a ping interval early on this client. */
   private startTick = 0;
   private awaitingStart = false;
+  /** ReplicaSource.waitingForStart: the race was started but the server's loop is not running yet (players still loading). */
+  get waitingForStart(): boolean {
+    return this._racing && this.awaitingStart;
+  }
   drainSampledInputs(out: SampledInput[]): void {
     for (const s of this.sampled) out.push(s);
     this.sampled.length = 0;
@@ -432,6 +437,18 @@ export class NetClient implements ReplicaSource {
   start(): void {
     this.rawSend({ type: "start" });
   }
+  /** v0.48, host: end the running race now when only bots are still racing (ignored otherwise). */
+  endRace(): void {
+    this.rawSend({ type: "endRace" });
+  }
+  /** v0.48, host: stop the automatic start of the next race. */
+  cancelNextRace(): void {
+    this.rawSend({ type: "cancelNextRace" });
+  }
+  /** v0.48: performance.now() at which the server starts the next race by itself; null: no automatic start. */
+  get nextRaceAt(): number | null {
+    return this._nextRaceAt;
+  }
   /** Lobby, while a race runs that we are not in: watch it (`raceStart` with `spectate` follows, or error noRace). */
   spectate(): void {
     this.rawSend({ type: "spectate", on: true });
@@ -525,6 +542,7 @@ export class NetClient implements ReplicaSource {
         const lobby = sanitizeLobby(msg);
         if (!lobby) return;
         this._lobby = lobby;
+        this._nextRaceAt = lobby.nextRace ? performance.now() + lobby.nextRace.inMs : null;
         if (lobby.phase === "lobby") {
           this._racing = false;
           this._spectating = false;

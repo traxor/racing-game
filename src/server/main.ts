@@ -39,6 +39,10 @@ export async function startServer(opts: {
   /** Allow dev maps in the lobby (default: same as `debug`). */
   devMaps?: boolean;
   trust?: GameServerOptions["trust"];
+  /** v0.48 (tests): lobby countdown before the next race (0 = off), results display time, wait for the bots. */
+  nextRaceS?: number;
+  resultsToLobbySeconds?: number;
+  waitForBots?: boolean;
 }): Promise<RunningServer> {
   const engine = new NullEngine();
   let boundPort = 0;
@@ -54,6 +58,9 @@ export async function startServer(opts: {
     debug: opts.debug,
     devMaps: opts.devMaps,
     trust: opts.trust,
+    ...(opts.nextRaceS !== undefined ? { nextRaceS: opts.nextRaceS } : {}),
+    ...(opts.resultsToLobbySeconds !== undefined ? { resultsToLobbySeconds: opts.resultsToLobbySeconds } : {}),
+    ...(opts.waitForBots !== undefined ? { waitForBots: opts.waitForBots } : {}),
     botUrl: () => `ws://127.0.0.1:${boundPort}`,
   });
   const ws = await startWsServer({
