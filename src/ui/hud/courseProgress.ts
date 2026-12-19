@@ -104,3 +104,51 @@ export function roundRectPoint(
   }
   return out;
 }
+
+/** One piece of the square map's driven part, drawn from the top centre on: a straight to (x, y), or a clockwise arc. */
+export type CoursePiece =
+  { kind: "line"; x: number; y: number } | { kind: "arc"; cx: number; cy: number; r: number; a0: number; a1: number };
+
+/** The driven part of the rounded border (the course from the top centre, clockwise, up to `fraction`) as explicit pieces:
+ *  the Minimap draws exactly this path instead of dashing the whole outline (a dash pattern a browser ignores strokes all
+ *  of it). Start the path at (x0 + w / 2, y0). */
+export function roundRectPieces(
+  fraction: number,
+  x0: number,
+  y0: number,
+  w: number,
+  h: number,
+  r: number,
+): CoursePiece[] {
+  const sw = w - 2 * r;
+  const sh = h - 2 * r;
+  const q = (Math.PI * r) / 2;
+  let d = Math.min(1, Math.max(0, fraction)) * roundRectLength(w, h, r);
+  const runs: readonly (readonly [number, number, number, number])[] = [
+    [sw / 2, x0 + w / 2, y0, 0],
+    [sh, x0 + w, y0 + r, Math.PI / 2],
+    [sw, x0 + w - r, y0 + h, Math.PI],
+    [sh, x0, y0 + h - r, -Math.PI / 2],
+    [sw / 2, x0 + r, y0, 0],
+  ];
+  const centres: readonly (readonly [number, number])[] = [
+    [x0 + w - r, y0 + r],
+    [x0 + w - r, y0 + h - r],
+    [x0 + r, y0 + h - r],
+    [x0 + r, y0 + r],
+  ];
+  const out: CoursePiece[] = [];
+  for (let i = 0; i < runs.length && d > 0; i++) {
+    const [len, sx, sy, dir] = runs[i]!;
+    const t = Math.min(d, len);
+    out.push({ kind: "line", x: sx + Math.cos(dir) * t, y: sy + Math.sin(dir) * t });
+    d -= t;
+    if (d <= 0 || i === runs.length - 1) break;
+    const arc = Math.min(d, q);
+    const a0 = dir - Math.PI / 2;
+    const [cx, cy] = centres[i]!;
+    out.push({ kind: "arc", cx, cy, r, a0, a1: a0 + arc / r });
+    d -= arc;
+  }
+  return out;
+}
