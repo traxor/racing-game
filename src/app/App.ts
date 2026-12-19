@@ -1,6 +1,10 @@
 // App: owns the engine render loop, the AppState machine (pure reducer in appStateMachine.ts),
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
+import { removeBotNameAt, shuffleDriverNames, syncBotNames } from "../race/botNames";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { sanitizeAvatar } from "../race/avatars";
+import { cloneLook, lookForClass } from "../vehicle/carLook";
+import type { CarLook } from "../vehicle/carLook";
 import type { AppAudio, AppAudioStats } from "../audio/AppAudio";
 import type { formatResults, runScenarios } from "../debug/scenarios";
 import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
@@ -146,7 +150,7 @@ export interface MenuBackdrop {
   /** Must free everything synchronously (the race scene is created right after). */
   hide(): void;
   /** Garage preview: a turntable car on the map's start (class change rebuilds it, colour change repaints it). Idempotent. */
-  showCar?(classId: CarClassId, color: readonly [number, number, number]): void;
+  showCar?(classId: CarClassId, look: CarLook): void;
   /**
    * Where on screen the turntable car must fit (the online lobby's stage between its panels), as fractions of the
    * canvas width: the stage's centre and width. null: the garage framing (centred, panels at the sides).
@@ -277,7 +281,7 @@ export class App {
   private raceToken = 0; // invalidates a race load that was superseded
   private prevGamepadStart = false;
   private _selectedMapId: string;
-  private _sessionCar: { carClass: CarClassId; color: [number, number, number] } | null = null;
+  private _sessionCar: CarClassId | null = null;
   private backdrop: MenuBackdrop | null = null;
   private _net: NetClient | null = null;
   private _sandbox: SandboxController | null = null;
@@ -415,23 +419,50 @@ export class App {
     return this._selectedMapId;
   }
   /** v30: the car the setup screens and an online `hello` start with: the session pick (changed in a setup screen or the
-   *  lobby, kept until the page closes), else the saved default car (Garage). */
-  get sessionCar(): { carClass: CarClassId; color: [number, number, number] } {
-    const s = this._sessionCar;
-    return s
-      ? { carClass: s.carClass, color: [...s.color] }
-      : { carClass: this._settings.carClass, color: [...this._settings.carColor] };
+   *  lobby, kept until the page closes), else the saved default car (Garage). Its look is always the class's saved look. */
+  /** Offline bot names for this app start: a shuffle of DRIVER_NAMES (app layer: Math.random is fine), the active ones in place. */
+  private readonly botNameOrder = shuffleDriverNames(Math.random);
+  private botNamesActive: string[] = [];
+  /** The names of `count` offline bots; asking again with another count keeps the names that stay. */
+  botNames(count: number): readonly string[] {
+    this.botNamesActive = syncBotNames(this.botNamesActive, this.botNameOrder, count);
+    return this.botNamesActive;
+  }
+  /** Offline: the bot at `index` goes; the other bots keep their names (the caller lowers the count). */
+  removeBotName(index: number): void {
+    this.botNamesActive = removeBotNameAt(this.botNamesActive, index);
+  }
+  get sessionCar(): { carClass: CarClassId; color: [number, number, number]; look: CarLook } {
+    const carClass = this._sessionCar ?? this._settings.carClass;
+    const look = this.lookFor(carClass);
+    return { carClass, color: [...look.paint], look };
   }
 
-  /** A car pick that holds for this session only (not saved). */
-  setSessionCar(carClass: CarClassId, color: readonly [number, number, number]): void {
-    this._sessionCar = { carClass, color: [color[0], color[1], color[2]] };
+  /** The look a class has: the saved one (edited in the garage), else the class's own default style. A copy. */
+  lookFor(carClass: CarClassId): CarLook {
+    return lookForClass(this._settings.carLooks, carClass);
   }
 
-  /** Saves a car as the default (Garage, or "Set as default" in a setup screen); the session pick follows it. */
-  saveDefaultCar(carClass: CarClassId, color: readonly [number, number, number]): void {
+  /** Saves a class's look as soon as it is edited (no save step). The mirrors `carColor` / `carLook` follow the default class. */
+  saveLook(carClass: CarClassId, look: CarLook): void {
+    const carLooks = { ...this._settings.carLooks, [carClass]: cloneLook(look) };
+    this.updateSettings(
+      carClass === this._settings.carClass
+        ? { carLooks, carColor: [...look.paint], carLook: cloneLook(look) }
+        : { carLooks },
+    );
+  }
+
+  /** A car class pick that holds for this session only (not saved); the look is the class's saved one. */
+  setSessionCar(carClass: CarClassId): void {
+    this._sessionCar = carClass;
+  }
+
+  /** Saves a class as the default car (Garage, or "Set as default" in a setup screen); the session pick follows it. */
+  saveDefaultCar(carClass: CarClassId): void {
     this._sessionCar = null;
-    this.updateSettings({ carClass, carColor: [color[0], color[1], color[2]] });
+    const look = this.lookFor(carClass);
+    this.updateSettings({ carClass, carColor: [...look.paint], carLook: look });
   }
 
   /** Personal best total time on a map for a lap count (seconds), null when there is none. */
@@ -555,7 +586,8 @@ export class App {
         laps: this._settings.lastLaps,
         mode: "singlePlayer",
         carClass,
-        color: [...this._settings.carColor],
+        color: [...this.lookFor(carClass).paint],
+        look: this.lookFor(carClass),
       }).catch((e: unknown) => console.error("[App] race failed to start", e));
     } else {
       this.showMenu();
@@ -956,7 +988,8 @@ export class App {
       laps: 1,
       mode: "tutorial",
       carClass: "striker",
-      color: [...this._settings.carColor],
+      color: [...this.lookFor("striker").paint],
+      look: this.lookFor("striker"),
       ...(run ? { tutorialRun: run, tutorialSince: since ?? 0 } : {}),
     });
   }
@@ -1117,24 +1150,31 @@ export class App {
   private racersFor(setup: RaceSetup): readonly RacerSpec[] | undefined {
     if (setup.mode === "tutorial") {
       // the player and the Rookie (sparring car); no bots, ignores ?racers
-      const color = setup.color ?? ([...this._settings.carColor] as [number, number, number]);
+      const look = setup.look ?? this.lookFor("striker");
+      const color = setup.color ?? ([...look.paint] as [number, number, number]);
       return [
-        { name: "You", control: "local", carClass: "striker", color },
+        { name: "You", control: "local", carClass: "striker", color, look },
         { name: "Rookie", control: "autopilot", carClass: "striker", color: [0.22, 0.24, 0.28] },
       ];
     }
     if (setup.mode !== "singlePlayer") return this.racersOpt;
     const carClass = setup.carClass;
     const color = setup.color;
+    const look = setup.look;
     let field: readonly RacerSpec[] | undefined = this.racersOpt;
     if (!field && setup.bots && setup.bots.count > 0) {
       // app code: Math.random is fine here (the sim never gets here)
       const seed = Math.floor(Math.random() * 0x100000000);
-      field = [DEFAULT_RACERS[0]!, ...buildBotRacers(setup.bots.count, setup.bots.difficulty, seed, color)];
+      field = [
+        DEFAULT_RACERS[0]!,
+        ...buildBotRacers(setup.bots.count, setup.bots.difficulty, seed, color, setup.bots.names),
+      ];
     }
-    if (!carClass && !color) return field;
+    const avatar = this._settings.avatar;
     return (field ?? DEFAULT_RACERS).map((r, i) =>
-      i === 0 && r.control === "local" ? { ...r, carClass: carClass ?? r.carClass, color: color ?? r.color } : r,
+      i === 0 && r.control === "local"
+        ? { ...r, carClass: carClass ?? r.carClass, color: color ?? r.color, ...(look ? { look } : {}), avatar }
+        : r,
     );
   }
 
@@ -1290,7 +1330,7 @@ export class App {
     ];
     this.wireWindow();
     try {
-      await net.connect(url, name, this.sessionCar);
+      await net.connect(url, name, this.sessionCar, this._settings.avatar);
     } catch (e) {
       if (this._net === net) this.dropNet(); // not when the player moved on (or began a second connect): that already dropped it
       throw e instanceof Error ? e : new Error(String(e));
@@ -1350,9 +1390,17 @@ export class App {
   }
 
   /** Online lobby: picks this player's car (stored like the single player choice, sent to the server). */
-  setOnlineCar(carClass: CarClassId, color: [number, number, number]): void {
-    this.setSessionCar(carClass, color); // for this session only: the saved default car (Garage) is untouched
-    this._net?.setCar(carClass, color);
+  setOnlineCar(carClass: CarClassId, look: CarLook): void {
+    this.setSessionCar(carClass); // for this session only: the saved default car (Garage) is untouched
+    this._net?.setCar(carClass, look);
+  }
+
+  /** Picks the player's avatar (saved at once); online it is also sent to the server. */
+  setAvatar(av: string): void {
+    const avatar = sanitizeAvatar(av);
+    if (avatar === this._settings.avatar) return;
+    this.updateSettings({ avatar });
+    this._net?.setAvatar(avatar);
   }
 
   /** Host: start the race. */

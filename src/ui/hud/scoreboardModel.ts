@@ -2,6 +2,7 @@
 // board shows: position, name, paint, lap, best lap, damage dealt, KOs and the ping. There is deliberately no hit-point or
 // damage-taken field anywhere, so the "nothing that gives HP away" rule holds by construction.
 import { TUNING } from "../../config/tuning";
+import { avatarForName, isAvatarId } from "../../race/avatars";
 import { formatTime } from "../menu/menuLogic";
 
 /** What the ping cell shows: 4..1 bars by latency, or a grey label. */
@@ -57,7 +58,9 @@ export interface ScoreboardRow {
   racer: number;
   pos: number;
   name: string;
-  /** CSS colour of the car's paint (the swatch). */
+  /** Avatar id (race/avatars.ts). */
+  avatar: string;
+  /** CSS colour of the car's paint (the swatch / ring). */
   color: string;
   /** "2/3" while racing, the flag and the final time once finished. */
   lap: string;
@@ -80,6 +83,8 @@ export interface ScoreboardRow {
 /** The standing fields the board reads (a subset of app/AppState `Standing`). */
 export interface ScoreboardStanding {
   name: string;
+  /** Avatar id; absent: the avatar of the name. */
+  avatar?: string;
   position: number;
   finished: boolean;
   totalTime: number | null;
@@ -129,6 +134,7 @@ export function buildScoreboardRows(input: ScoreboardInput): ScoreboardRow[] {
       racer,
       pos: s.position,
       name: s.name,
+      avatar: isAvatarId(s.avatar) ? s.avatar : avatarForName(s.name),
       color: input.colors[racer] ?? "#cccccc",
       lap: lapText(s.finished, s.totalTime, s.lapsCompleted, input.totalLaps),
       finished: s.finished,

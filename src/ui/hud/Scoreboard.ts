@@ -3,6 +3,7 @@
 // rebuilt at most `TUNING.hud.scoreboard.refreshHz` times a second and diffed by racer key (nodes are reused, only changed
 // text is written); closed, it does nothing. The look shares the results table's classes (`.standings`, `.stand-you`).
 import { TUNING } from "../../config/tuning";
+import { avatarImg } from "../../race/avatars";
 import type { ScoreboardRow } from "./scoreboardModel";
 import { drawOverview } from "./overviewModel";
 import type { OverviewFrame } from "./overviewModel";
@@ -19,6 +20,8 @@ interface RowView {
   ping: HTMLTableCellElement;
   bars: HTMLSpanElement[];
   pingText: HTMLSpanElement;
+  /** The avatar id drawn in `dot`. */
+  av: string;
   /** What the row shows now (one string compare decides whether the DOM is touched). */
   sig: string;
 }
@@ -173,7 +176,7 @@ export class Scoreboard {
     wrap.append(barBox, pingText);
     ping.appendChild(wrap);
     tr.append(pos, driver, lap, best, dmg, ko, ping);
-    return { tr, pos, dot, name, lap, best, dmg, ko, ping, bars, pingText, sig: "" };
+    return { tr, pos, dot, name, lap, best, dmg, ko, ping, bars, pingText, av: "", sig: "" };
   }
 
   private render(list: readonly ScoreboardRow[]): void {
@@ -193,6 +196,7 @@ export class Scoreboard {
         r.pos,
         r.name,
         r.color,
+        r.avatar,
         r.lap,
         r.best,
         r.dealt,
@@ -214,7 +218,11 @@ export class Scoreboard {
         .filter(Boolean)
         .join(" ");
       v.pos.textContent = String(r.pos);
-      v.dot.style.background = r.color;
+      v.dot.style.borderColor = r.color;
+      if (v.av !== r.avatar) {
+        v.av = r.avatar;
+        v.dot.innerHTML = avatarImg(r.avatar, 24);
+      }
       v.name.textContent = r.name;
       v.lap.textContent = r.lap;
       v.best.textContent = r.best;

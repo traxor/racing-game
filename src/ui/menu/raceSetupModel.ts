@@ -2,11 +2,13 @@
 // mode, the map list, the lobby (or the offline field), the car and the votes; output = rail rows, what is editable, the
 // field rows with empty slots, the Start button and whether the chat shows. No DOM: raceSetupView draws it, a unit suite
 // checks it (src/debug/unitChecksSetup.ts).
+import { avatarForName, isAvatarId, sanitizeAvatar } from "../../race/avatars";
 import type { BotDifficulty } from "../../ai/types";
+import { sameLook } from "../../vehicle/carLook";
+import type { CarLook } from "../../vehicle/carLook";
 import { MAX_BOTS, MAX_RACERS } from "../../race/botField";
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from "../../net/protocol";
 import type { CarClassId } from "../../vehicle/CarClass";
-import { sameColor } from "../../vehicle/paintSwatches";
 import type { MapDefinition } from "../../maps/types";
 import { isDevMap } from "../../maps";
 import { CAR_CLASS_INFO, formatLength, formatTime, trackLength } from "./menuLogic";
@@ -57,6 +59,8 @@ export interface SetupPlayer {
   /** Linear paint colour (the player's dot and vote colour). */
   color: readonly [number, number, number];
   carClass: CarClassId;
+  /** Avatar id (absent: the avatar of the name). */
+  av?: string;
   bot?: BotDifficulty;
   rttMs?: number;
   /** Racing in the running race (false: joined during it). */
@@ -68,7 +72,8 @@ export interface SetupPlayer {
 
 export interface SetupCar {
   classId: CarClassId;
-  color: readonly [number, number, number];
+  /** The whole cosmetic look (its `paint` is the car's colour). */
+  look: CarLook;
   /** The car equals the saved default (Garage). */
   isDefault: boolean;
 }
@@ -79,12 +84,18 @@ export interface SetupInput {
   selectedMapId: string;
   laps: number;
   /** Offline: the field's bots. Online: only `difficulty` is read (what the host's next Bots change uses). */
-  bots: { count: number; difficulty: BotDifficulty };
+  bots: {
+    count: number;
+    difficulty: BotDifficulty;
+    /** offline: the bots' names (the App's); missing ones read "Bot N" */ names?: readonly string[];
+  };
   /** Online lobby players (humans and bot seats). Ignored offline. */
   players: readonly SetupPlayer[];
   myId: number;
   hostId: number;
   car: SetupCar;
+  /** The local player's chosen avatar id (race/avatars.ts; default avatar when absent). */
+  avatar?: string;
   /** Best total time per map id for the current lap count (seconds). */
   bestTimes?: Readonly<Record<string, number>>;
   /** Player ids muted locally (their field row shows the toggle on). */
@@ -121,6 +132,8 @@ export interface FieldPlayerRow {
   kind: "player";
   id: number;
   name: string;
+  /** Avatar id (race/avatars.ts). */
+  avatar: string;
   color: readonly [number, number, number];
   carName: string;
   you: boolean;
@@ -184,8 +197,8 @@ export interface SetupModel {
   showChat: boolean;
 }
 
-export function sameCar(a: { classId: CarClassId; color: readonly [number, number, number] }, b: typeof a): boolean {
-  return a.classId === b.classId && sameColor(a.color, b.color);
+export function sameCar(a: { classId: CarClassId; look: CarLook }, b: typeof a): boolean {
+  return a.classId === b.classId && sameLook(a.look, b.look);
 }
 
 /** The map with the most votes among `rail` ids (first in rail order on a tie); null when nobody voted for a listed map. */
@@ -285,7 +298,8 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       kind: "player",
       id: input.myId,
       name: "You",
-      color: input.car.color,
+      avatar: sanitizeAvatar(input.avatar),
+      color: input.car.look.paint,
       carName: CAR_CLASS_INFO[input.car.classId].name,
       you: true,
       host: false,
@@ -297,11 +311,13 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       muted: false,
       removable: false,
     });
-    for (let i = 0; i < Math.min(MAX_BOTS, Math.max(0, input.bots.count)); i++)
+    for (let i = 0; i < Math.min(MAX_BOTS, Math.max(0, input.bots.count)); i++) {
+      const botName = input.bots.names?.[i] ?? `Bot ${i + 1}`;
       field.push({
         kind: "player",
         id: -1 - i,
-        name: `Bot ${i + 1}`,
+        name: botName,
+        avatar: avatarForName(botName),
         color: [0.35, 0.37, 0.42],
         carName: "Random",
         you: false,
@@ -314,6 +330,7 @@ export function buildSetupModel(input: SetupInput): SetupModel {
         muted: false,
         removable: botsEditable,
       });
+    }
   } else {
     for (const p of input.players.slice(0, MAX_PLAYERS)) {
       const human = !p.bot;
@@ -321,6 +338,12 @@ export function buildSetupModel(input: SetupInput): SetupModel {
         kind: "player",
         id: p.id,
         name: p.name,
+        avatar:
+          p.id === input.myId && input.avatar
+            ? sanitizeAvatar(input.avatar)
+            : isAvatarId(p.av)
+              ? p.av
+              : avatarForName(p.name),
         color: p.color,
         carName: CAR_CLASS_INFO[p.carClass].name,
         you: p.id === input.myId,

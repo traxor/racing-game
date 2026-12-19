@@ -3,6 +3,7 @@ import { Input } from "../input/Input";
 import { ACTIONS, KEY_BINDINGS, PAD_BINDINGS, UI_ACTIONS, UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
 import { parseClientMessage } from "../server/validate";
 import { BOGUS_LIMIT, LAT_UNKNOWN, MAX_PINGS_IN_FLIGHT, PING_STALE_MS, PingTracker } from "../server/pingTracker";
+import { avatarForName } from "../race/avatars";
 import { buildScoreboardRows, lapText, pingBars, pingLabel, pingTier } from "../ui/hud/scoreboardModel";
 import type { ScoreboardInput, ScoreboardStanding } from "../ui/hud/scoreboardModel";
 import type { UnitSuite } from "./unitChecks";
@@ -56,6 +57,19 @@ function tierChecks(r: UnitRecorder): void {
 
 function rowChecks(r: UnitRecorder): void {
   const rows = buildScoreboardRows(input());
+  r.eq(
+    "avatar: absent = the name's avatar",
+    rows.map((x) => x.avatar),
+    ["Mara", "You", "Dex"].map(avatarForName),
+  );
+  const withAv = buildScoreboardRows(
+    input({ standings: [st("Mara", 1, { avatar: "p19" }), st("You", 2, { avatar: "zz" }), st("Dex", 3)] }),
+  );
+  r.eq(
+    "avatar: a known id is used, an unknown one falls back",
+    withAv.map((x) => x.avatar),
+    ["p19", avatarForName("You"), avatarForName("Dex")],
+  );
   r.eq(
     "sorted by position",
     rows.map((x) => x.name),

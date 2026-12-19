@@ -2,6 +2,8 @@
 // ServerRace: one authoritative online race. Runs a headless RaceSession at a real-time 60 Hz, accepts per-tick
 // inputs from the players (validated, windowed, rate limited), and broadcasts a snapshot every SNAPSHOT_EVERY ticks.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { lookFromWire } from "../vehicle/carLook";
+import type { CarLookWire } from "../vehicle/carLook";
 import type { BotDifficulty } from "../ai/types";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
@@ -60,6 +62,10 @@ export interface ServerRacePlayer {
   /** Validated lobby choice (GameServer). */
   carClass: CarClassId;
   color: [number, number, number];
+  /** v37: the rest of the look (validated by the server before it gets here). */
+  look?: CarLookWire;
+  /** Avatar id (race/avatars.ts). */
+  av?: string;
   /** Set for a server-side AI bot: driven by the session itself, no socket, no inputs, nothing sent, never waited on. */
   bot?: BotDifficulty;
   /** Delivers a server message to this player (GameServer encodes it); absent for bots. */
@@ -134,6 +140,8 @@ export class ServerRace {
       control: p.bot ? "ai" : "external",
       ...(p.bot ? { ai: { difficulty: p.bot } } : {}),
       color: p.color,
+      look: lookFromWire(p.color, p.look),
+      ...(p.av ? { avatar: p.av } : {}),
       carClass: p.carClass,
     }));
     const t0 = performance.now();
@@ -235,6 +243,8 @@ export class ServerRace {
       playerId: p.id,
       name: p.name,
       color: specs[i]!.color!,
+      ...(opts.players[i]!.look ? { look: opts.players[i]!.look } : {}),
+      ...(p.av ? { av: p.av } : {}),
       carClass: specs[i]!.carClass!,
       ...(p.bot ? { bot: p.bot } : {}),
     }));

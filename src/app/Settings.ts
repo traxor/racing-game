@@ -1,13 +1,17 @@
 // Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
 // URL flags, into the GraphicsConfig for a race.
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
+import { isAvatarId, sanitizeAvatar } from "../race/avatars";
+import { classDefaultLook, lookForClass, migrateCarColor, sameLook, sanitizeCarLook } from "../vehicle/carLook";
+import type { CarLook } from "../vehicle/carLook";
 import type { DamageNumbersSetting, MinimapSetting, TouchSettings, UserSettings } from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
 import type { GpuProfile, GpuWorkaround, ResolvedQuirks } from "./gpuQuirks";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
-import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
+import { CAR_CLASSES, DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
+import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR, parseLinearColor } from "../vehicle/paintSwatches";
 
 export const SETTINGS_STORAGE_KEY = "racing-game.settings";
@@ -103,18 +107,53 @@ export function sanitizeDamageNumbers(v: unknown): DamageNumbersSetting {
   return v === "dealt" || v === "off" ? v : "all";
 }
 
+/**
+ * The saved look of each class. A stored `carLooks` map keeps its valid entries (an unknown class or a non-object entry is dropped,
+ * a damaged one is sanitised field by field). Settings from before per-class looks held ONE look (`carLook`, or only `carColor`):
+ * it becomes the look of the stored `carClass` and every other class gets its own default style.
+ */
+function parseCarLooks(data: Record<string, unknown>, carClass: CarClassId): Partial<Record<CarClassId, CarLook>> {
+  const out: Partial<Record<CarClassId, CarLook>> = {};
+  if (isObject(data.carLooks)) {
+    for (const id of CAR_CLASSES) {
+      const v = (data.carLooks as Record<string, unknown>)[id];
+      if (isObject(v)) out[id] = sanitizeCarLook(v, classDefaultLook(id).paint);
+    }
+  }
+  if (out[carClass]) return out;
+  // v37 WP5: the look supersedes the plain colour; a settings file from before it keeps its colour (metallic, no livery)
+  const legacyColor = parseLinearColor(data.carColor) ?? DEFAULT_CAR_COLOR;
+  const stored = data.carLook === undefined ? migrateCarColor(legacyColor) : sanitizeCarLook(data.carLook, legacyColor);
+  // both fields were written together; if they differ an older build changed the plain colour last, and that wins
+  const plain = parseLinearColor(data.carColor);
+  const single = plain ? { ...stored, paint: plain } : stored;
+  // the single look (or the mirror of the default class, which is that class's look) is the stored class's own; untouched
+  // settings (no look, no colour) and a look equal to the class's default style pin nothing
+  if ((data.carLook === undefined && !plain) || sameLook(single, classDefaultLook(carClass))) return out;
+  out[carClass] = single;
+  return out;
+}
+
 /** Parses stored settings; anything invalid (bad JSON, other version, wrong shape) gives the defaults. */
-export function parseSettings(raw: string | null): UserSettings {
-  if (!raw) return defaults();
+function fresh(rnd?: () => number): UserSettings {
+  return { ...defaults(), avatar: sanitizeAvatar(null, rnd) };
+}
+
+export function parseSettings(raw: string | null, rnd?: () => number): UserSettings {
+  if (!raw) return fresh(rnd);
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    return defaults();
+    return fresh(rnd);
   }
-  if (!isObject(data) || data.version !== DEFAULT_SETTINGS.version) return defaults();
+  if (!isObject(data) || data.version !== DEFAULT_SETTINGS.version) return fresh(rnd);
   const { graphicsPreset, renderer, audio, lastMapId, lastLaps } = data;
   const overrides = sanitizeOverrides(data.graphicsOverrides);
+  const carClass = isCarClassId(data.carClass) ? data.carClass : DEFAULT_CAR_CLASS;
+  const carLooks = parseCarLooks(data, carClass);
+  // `carLook` / `carColor` mirror the default class's look (older readers); the per-class map is the truth
+  const carLook = lookForClass(carLooks, carClass);
   if (typeof graphicsPreset !== "string" || !Object.hasOwn(GRAPHICS_PRESETS, graphicsPreset)) return defaults();
   if (renderer !== "auto" && renderer !== "webgpu" && renderer !== "webgl") return defaults();
   if (!isObject(audio) || !isUnit(audio.master) || !isUnit(audio.music) || !isUnit(audio.effects)) return defaults();
@@ -130,8 +169,10 @@ export function parseSettings(raw: string | null): UserSettings {
     lastMapId,
     lastLaps,
     // the car fields are newer than version 2: a missing / unknown value falls back on its own, the rest is kept
-    carClass: isCarClassId(data.carClass) ? data.carClass : DEFAULT_CAR_CLASS,
-    carColor: parseLinearColor(data.carColor) ?? [...DEFAULT_CAR_COLOR],
+    carClass,
+    carColor: carLook.paint,
+    carLook,
+    carLooks,
     botCount: sanitizeBotCount(data.botCount),
     botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
     touch: sanitizeTouch(data.touch),
@@ -140,6 +181,7 @@ export function parseSettings(raw: string | null): UserSettings {
     minimap: sanitizeMinimap(data.minimap),
     showFps: data.showFps === true,
     nametags: data.nametags !== false,
+    avatar: sanitizeAvatar(data.avatar, rnd),
     resetConfirm: data.resetConfirm !== false,
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     tutorialDone: data.tutorialDone === true,
@@ -164,9 +206,26 @@ function storage(): Storage | null {
   }
 }
 
-export function loadSettings(): UserSettings {
+/** True when the stored settings carry a valid avatar id (a player who never chose one has none). */
+export function storedAvatarValid(raw: string | null): boolean {
+  if (!raw) return false;
   try {
-    return parseSettings(storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null);
+    return isAvatarId((JSON.parse(raw) as { avatar?: unknown } | null)?.avatar);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Loads the settings. A player who never chose an avatar (none stored, or an old / invalid id) gets a random driver
+ * from `rnd` and it is saved at once, so it stays the same on every later load.
+ */
+export function loadSettings(rnd: () => number = Math.random): UserSettings {
+  try {
+    const raw = storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null;
+    const s = parseSettings(raw, rnd);
+    if (!storedAvatarValid(raw)) saveSettings(s);
+    return s;
   } catch {
     return defaults();
   }

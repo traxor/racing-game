@@ -1,6 +1,7 @@
 // Unit suites: the race setup model (single player + online lobby), the chat model (system lines, merge, mute, cap,
 // unread, placement) and the fixtures' data (v30, ui/menu/raceSetupModel.ts, chatModel.ts). Pure logic, no DOM.
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../net/protocol";
+import { defaultCarLook } from "../vehicle/carLook";
 import {
   ChatFeed,
   CHAT_ROW_CAP,
@@ -59,7 +60,7 @@ const map = (id: string, extra: Partial<SetupMap> = {}): SetupMap => ({
   ...extra,
 });
 const MAPS: SetupMap[] = [map("a"), map("b"), map("c"), map("dev", { dev: true })];
-const CAR = { classId: "striker" as const, color: [0.1, 0.2, 0.3] as [number, number, number], isDefault: true };
+const CAR = { classId: "striker" as const, look: defaultCarLook([0.1, 0.2, 0.3]), isDefault: true };
 
 const pl = (id: number, extra: Partial<SetupPlayer> = {}): SetupPlayer => ({
   id,

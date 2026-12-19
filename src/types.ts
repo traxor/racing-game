@@ -23,6 +23,7 @@ import type { CarAssist, CarClassId } from "./vehicle/CarClass";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
 import type { BodyZone } from "./vehicle/bodyDamage";
+import type { CarLook } from "./vehicle/carLook";
 import type { Concealment } from "./weapons/concealment";
 import type { Loadout } from "./weapons/loadout";
 import type { Weapon } from "./weapons/Weapon";
@@ -200,6 +201,10 @@ export interface RacerSpec {
   control: RacerControl;
   /** Linear paint albedo. Default: a palette colour by grid slot. */
   color?: [number, number, number];
+  /** v37: the cosmetic look (finish, second colour, livery, rim, tint; carLook.ts). Its `paint` is `color`. Default: plain paint. */
+  look?: CarLook;
+  /** Avatar id (race/avatars.ts) shown on the scoreboard and results. Default: the avatar of `name` (a bot's fixed one). */
+  avatar?: string;
   /** autopilot only: target speed. Default TUNING.autopilot.targetSpeedKmh. */
   autopilotSpeedKmh?: number;
   /** autopilot only: cornering limit (m/s^2) of its speed profile. Default TUNING.autopilot.lateralAccel. */

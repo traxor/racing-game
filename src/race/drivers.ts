@@ -1,7 +1,7 @@
 // Display names of the non-player cars (invented; the player is "You").
 export const PLAYER_NAME = "You";
 
-const DRIVER_NAMES = [
+export const DRIVER_NAMES = [
   "Kasper Voss",
   "Mara Okonkwo",
   "Dex Harlan",

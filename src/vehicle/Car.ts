@@ -77,6 +77,7 @@ import type { RoadAnchor } from "../track/roadAnchor";
 import type { IPhysicsCollisionEvent } from "@babylonjs/core/Physics/v2/IPhysicsEnginePlugin";
 import type { Observer } from "@babylonjs/core/Misc/observable";
 import { buildCarModel } from "./CarModel";
+import type { CarLook } from "./carLook";
 import { mountPoints } from "./carBody/profiles";
 import { restHeightOf, wheelAnchorOf } from "./restPose";
 import type { CarModel, WheelParts } from "./CarModel";
@@ -119,6 +120,8 @@ export interface CarOptions {
   noPerk?: boolean;
   /** v35: the body geometry that can show damage (damageSchedule.ts `damageModeOf`); absent / "off" = the plain body (the sim, the server). */
   damage?: "off" | "base" | "dense";
+  /** v37: the car's cosmetic look (carLook.ts); its paint is `color`. Absent = plain paint. */
+  look?: CarLook;
 }
 
 type WheelVisual = WheelParts;
@@ -371,6 +374,8 @@ export class Car {
   private damageOpt: "off" | "base" | "dense" = "off";
   /** The paint colour the car was built with (flying parts copy it). */
   readonly paintColor: Color3;
+  /** The cosmetic look the car was built with (null = plain paint). */
+  private look: CarLook | null = null;
 
   constructor(scene: Scene, opts: CarOptions) {
     this.scene = scene;
@@ -424,6 +429,7 @@ export class Car {
 
     this.damageOpt = opts.damage ?? "off";
     this.paintColor = opts.color.clone();
+    this.look = opts.look ?? null;
     this.buildVisuals(opts.color);
     this.vehicle = new RaycastVehicle(scene, this.body, this.root, this.spec);
     this.vehicle.setSnowSurface(this.env?.surface === "alpine");
@@ -1983,6 +1989,12 @@ export class Car {
     this.model.setWheelsFar(far);
   }
 
+  /** v37: changes the cosmetic look live (colours / finish / livery: uniforms only). */
+  setLook(look: CarLook): void {
+    this.look = look;
+    this.model.setLook(look);
+  }
+
   /** Per-map paint look: scales the HDR reflection on the body paint. */
   setPaintEnvScale(scale: number): void {
     this.model.setPaintEnvScale(scale);
@@ -1992,6 +2004,7 @@ export class Car {
     const anchors = [0, 1, 2, 3].map((i) => this.wheelAnchor(i));
     this.model = buildCarModel(this.scene, this.root, this.name, this.spec, color, -this.restHeight(), anchors, {
       damage: this.damageOpt,
+      ...(this.look ? { look: this.look } : {}),
     });
     this.meshes.push(...this.model.meshes);
     this.materials.push(...this.model.materials);

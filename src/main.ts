@@ -224,8 +224,8 @@ async function main(): Promise<void> {
     .catch((e: unknown) => console.warn("[boot] physics preload failed", e));
   void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
+  const firstRun = !hasSavedSettings(); // before loadSettings: it stores a random avatar for a player who has none
   let settings = loadSettings();
-  const firstRun = !hasSavedSettings();
   // Touch mode: ?touch=1|0, then Settings > Touch controls, then detection. Resolved once; the App gets it as an option.
   const profile = readTouchProfile();
   const touch = resolveTouchMode(settings.touch.mode, params.get("touch"), profile.touch);
@@ -374,7 +374,7 @@ async function main(): Promise<void> {
     engine,
     () => app.getAssets(),
     () => resolveGraphics(app.settings, offFlags),
-    () => ({ classId: app.settings.carClass, color: app.settings.carColor }),
+    () => ({ classId: app.settings.carClass, look: app.lookFor(app.settings.carClass) }),
   );
   app.onSettingsChange(() => backdrop.settingsChanged());
   app.setMenuBackdrop(backdrop);

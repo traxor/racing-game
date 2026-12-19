@@ -6,6 +6,7 @@ import { mulberry32 } from "../core/rng";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import { PAINT_SWATCHES, sameColor } from "../vehicle/paintSwatches";
 import type { LinearColor } from "../vehicle/paintSwatches";
+import { botLookRng, randomCarLook } from "../vehicle/carLook";
 import type { RacerSpec } from "../types";
 import { PLAYER_NAME, pickDriverName } from "./drivers";
 
@@ -42,6 +43,8 @@ export function buildBotRacers(
   difficulty: BotDifficulty,
   seed: number,
   playerColor?: LinearColor,
+  /** Names fixed at setup (the App's bot names): bot i is `names[i]`. Without them the seeded pick below stands. */
+  names?: readonly string[],
 ): RacerSpec[] {
   const n = sanitizeBotCount(count);
   const rnd = mulberry32(seed >>> 0);
@@ -53,13 +56,19 @@ export function buildBotRacers(
   for (let i = 0; i < n; i++) {
     if (classDeck.length === 0) classDeck = shuffled(CAR_CLASSES, rnd);
     if (paintDeck.length === 0) paintDeck = shuffled(swatches, rnd);
-    const name = pickDriverName(rnd(), taken);
+    const picked = pickDriverName(rnd(), taken); // always drawn: the class / paint deals keep their sequence
+    const given = names?.[i];
+    const name = given && !taken.has(given) ? given : picked;
     taken.add(name);
+    const carClass = classDeck.pop()!;
+    const color: [number, number, number] = [...paintDeck.pop()!.color];
     out.push({
       name,
       control: "ai",
-      carClass: classDeck.pop()!,
-      color: [...paintDeck.pop()!.color],
+      carClass,
+      color,
+      // v37 WP5: a seeded cosmetic look (its own rng per bot: the name / class / paint deals above keep their sequence)
+      look: randomCarLook(botLookRng(seed, i), carClass, color),
       ai: { difficulty: sanitizeBotDifficulty(difficulty) },
     });
   }

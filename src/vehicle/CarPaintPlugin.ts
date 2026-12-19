@@ -6,6 +6,10 @@
 // (fwidth of the cell coordinate) so far away paint averages to a plain metallic colour instead of shimmering.
 // No new varyings: everything comes from vPositionW + two uniforms.
 //
+// v37 WP5 (CarLook, carLook.ts): finish flake scale, pearl hue shift and the procedural liveries (the CAR_LOOK block) read the same
+// object-space position (vPositionW through the per-car inverse world matrix `carFlakeInv`, which already existed: no varying added,
+// every car has its own material and plugin, so the look is per car uniforms). Four more vec4 uniforms, no recompile on a change.
+//
 // v35 WP4 (CAR_WEAR, docs/PLAN-v35-car-damage.md): paint wear on a damaged car. Scratches, primer, bare metal, chips, dull paint and
 // soot from the same object-space position, driven by one uniform array (`carWear`, src/vehicle/surfaceWear.ts: the 10 zone levels,
 // the fold lines and dents of the fold model). No texture, no varying; compiled in for every race car built with damage geometry, so
@@ -137,17 +141,235 @@ fn cwStk(a: f32, b: f32, slope: f32, seed: f32, dens: f32, fp: f32) -> vec2f {
 #endif
 `;
 
+// ---- CarLook (carLook.ts): livery + pearl from the local position and two uniforms vec4s, no varyings
+const GLSL_LOOK_DEFS = `
+#ifdef CAR_LOOK
+float clH3(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.zyx+31.32); return fract((p.x+p.y)*p.z); }
+float clN(vec3 p){
+  vec3 i=floor(p); vec3 f=fract(p); f=f*f*(3.0-2.0*f);
+  return mix(mix(mix(clH3(i),clH3(i+vec3(1.0,0.0,0.0)),f.x),mix(clH3(i+vec3(0.0,1.0,0.0)),clH3(i+vec3(1.0,1.0,0.0)),f.x),f.y),
+              mix(mix(clH3(i+vec3(0.0,0.0,1.0)),clH3(i+vec3(1.0,0.0,1.0)),f.x),mix(clH3(i+vec3(0.0,1.0,1.0)),clH3(i+vec3(1.0,1.0,1.0)),f.x),f.y),f.z);
+}
+float clBox(vec2 q, vec2 lo, vec2 hi, float aa){ vec2 d=min(q-lo,hi-q); return clamp(min(d.x,d.y)/aa+0.5,0.0,1.0); }
+int clMask(int d){
+  if (d==0) return 63; if (d==1) return 6; if (d==2) return 91; if (d==3) return 79; if (d==4) return 102;
+  if (d==5) return 109; if (d==6) return 125; if (d==7) return 7; if (d==8) return 127; return 111;
+}
+float clDigit(vec2 q, int d, float aa){
+  // a 1 is a stem with a short flag, no foot bar (the 7-segment 1 reads like a T inside the ring)
+  if (d==1) return max(clBox(q,vec2(0.34,0.0),vec2(0.68,1.0),aa), clBox(q,vec2(0.08,0.72),vec2(0.4,0.98),aa));
+  // a 7 is a top bar and a diagonal from the top right corner (the 7-segment 7 reads like a T)
+  if (d==7) { vec2 pa=q-vec2(0.88,0.9); vec2 ba=vec2(0.3,0.0)-vec2(0.88,0.9); float hh=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0); float dd=length(pa-ba*hh); return max(clBox(q,vec2(0.0,0.86),vec2(1.0,1.0),aa), clamp((0.13-dd)/aa+0.5,0.0,1.0)); }
+  int m=clMask(d); float c=0.0;
+  if ((m & 1)!=0) c=max(c,clBox(q,vec2(0.1,0.88),vec2(0.9,1.0),aa));
+  if ((m & 2)!=0) c=max(c,clBox(q,vec2(0.74,0.52),vec2(1.0,0.96),aa));
+  if ((m & 4)!=0) c=max(c,clBox(q,vec2(0.74,0.04),vec2(1.0,0.48),aa));
+  if ((m & 8)!=0) c=max(c,clBox(q,vec2(0.1,0.0),vec2(0.9,0.12),aa));
+  if ((m & 16)!=0) c=max(c,clBox(q,vec2(0.0,0.04),vec2(0.26,0.48),aa));
+  if ((m & 32)!=0) c=max(c,clBox(q,vec2(0.0,0.52),vec2(0.26,0.96),aa));
+  if ((m & 64)!=0) c=max(c,clBox(q,vec2(0.1,0.44),vec2(0.9,0.56),aa));
+  return c;
+}
+vec3 clHex(vec2 p){
+  vec2 r=vec2(1.0,1.7320508); vec2 h=r*0.5;
+  vec2 a=p-r*floor(p/r)-h; vec2 b=(p-h)-r*floor((p-h)/r)-h;
+  vec2 g=dot(a,a)<dot(b,b)?a:b; vec2 ag=abs(g);
+  return vec3(0.5-max(dot(ag,vec2(0.5,0.8660254)),ag.x),p-g);
+}
+#endif
+`;
+const GLSL_LOOK_BODY = `
+#ifdef CAR_LOOK
+if (carLookA.x > 0.5 || carLookA.z > 0.001) {
+  vec3 clP = (carFlakeInv * vec4(vPositionW, 1.0)).xyz;
+  vec3 clNo = normalize(mat3(carFlakeInv) * normalW);
+  vec3 clBase = surfaceAlbedo;
+  vec3 clCol = carLookB.xyz;
+  float clFw = max(max(fwidth(clP.x), max(fwidth(clP.y), fwidth(clP.z))), 0.0001);
+  float clHt = max(carLookD.y - carLookD.x, 0.1);
+  float clHh = (clP.y - carLookD.x) / clHt;
+  float clAa = clFw / clHt;
+  float clUp = smoothstep(0.2, 0.55, clNo.y);
+  float clSd = smoothstep(0.45, 0.75, abs(clNo.x)) * step(0.0, clP.x * clNo.x);
+  float clM = 0.0; float clInk = 0.0; float clDk = 0.0;
+  int clL = int(carLookA.x + 0.5);
+  if (clL == 1) { // LIVERY 1 roof
+    clM = smoothstep(0.7 - clAa, 0.7 + clAa, clHh);
+  } else if (clL == 2) { // LIVERY 2 lower
+    clM = 1.0 - smoothstep(0.27 - clAa, 0.27 + clAa, clHh);
+  } else if (clL == 3) { // LIVERY 3 twin
+    float d = abs(abs(clP.x - carLookC.x) - carLookC.z * 0.15);
+    clM = (1.0 - smoothstep(carLookC.z * 0.075 - clFw, carLookC.z * 0.075 + clFw, d)) * clUp;
+  } else if (clL == 4) { // LIVERY 4 side
+    float d = abs(clHh - 0.42);
+    float d2 = abs(clHh - 0.31);
+    clM = max(1.0 - smoothstep(0.05 - clAa, 0.05 + clAa, d), 1.0 - smoothstep(0.012 - clAa, 0.012 + clAa, d2)) * clSd;
+  } else if (clL == 5) { // LIVERY 5 checker
+    float band = (1.0 - smoothstep(0.075 - clAa, 0.075 + clAa, abs(clHh - 0.4)));
+    vec2 ck = floor(vec2(clP.z, clP.y) / 0.065);
+    float chk = mod(ck.x + ck.y, 2.0);
+    clM = band * chk * clSd;
+  } else if (clL == 6) { // LIVERY 6 camo
+    float n1 = clN(clP * vec3(4.0, 5.0, 4.0)) * 0.65 + clN(clP * 9.0 + 11.0) * 0.35;
+    clM = smoothstep(0.5, 0.54, n1);
+    clDk = smoothstep(0.6, 0.64, clN(clP * vec3(6.0, 7.0, 6.0) + 31.0)) * (1.0 - clM);
+  } else if (clL == 7) { // LIVERY 7 hex
+    vec3 ax = abs(clNo);
+    vec2 uv = ax.x > max(ax.y, ax.z) ? clP.zy : (ax.y > ax.z ? clP.xz : clP.xy);
+    vec3 hx = clHex(uv / 0.16);
+    float line = 1.0 - smoothstep(0.035 - clFw / 0.16 * 0.7, 0.035 + clFw / 0.16 * 0.7, hx.x);
+    float fill = step(0.7, clH3(vec3(hx.yz * 13.37, 5.0)));
+    clM = max(line, fill * 0.85);
+  } else if (clL == 8) { // LIVERY 8 roundel
+    float R = clamp(carLookC.z * 0.3, 0.12, 0.3);
+    float sgn = clP.x > 0.0 ? 1.0 : -1.0;
+    vec2 d = vec2(sgn * (clP.z - (carLookC.y - 0.05 * carLookC.w)), clP.y - (carLookD.x + 0.4 * clHt));
+    float r = length(d);
+    float disc = 1.0 - smoothstep(R - clFw, R + clFw, r);
+    float ring = smoothstep(R * 0.9 - clFw, R * 0.9 + clFw, r) * (1.0 - smoothstep(R * 0.97 - clFw, R * 0.97 + clFw, r));
+    float Hd = R * 1.05; float Wd = Hd * 0.55; float gp = Wd * 0.14;
+    int num = int(carLookA.y + 0.5);
+    int tens = num / 10; int ones = num - tens * 10;
+    float digit = 0.0;
+    if (num >= 10) {
+      digit = max(clDigit(vec2((d.x + Wd + gp * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), tens, clFw / Hd),
+                  clDigit(vec2((d.x - gp * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), ones, clFw / Hd));
+    } else {
+      digit = clDigit(vec2((d.x + Wd * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), ones, clFw / Hd);
+    }
+    clM = disc * clSd;
+    clInk = max(ring, digit) * clM;
+  }
+  vec3 clAlb = mix(clBase, clCol, clM);
+  clAlb = mix(clAlb, clBase, clInk);
+  clAlb = mix(clAlb, clAlb * 0.35, clDk);
+  float clPe = pow(1.0 - clamp(abs(dot(normalize(vEyePosition.xyz - vPositionW), normalW)), 0.0, 1.0), 2.0) * carLookA.z;
+  clAlb = mix(clAlb, (clAlb.brg * 0.6 + clAlb.gbr * 0.4) * 1.1, clPe);
+  surfaceAlbedo = clAlb;
+}
+#endif
+`;
+
+const WGSL_LOOK_DEFS = `
+#ifdef CAR_LOOK
+fn clH3(p0: vec3f) -> f32 { var p = fract(p0*0.1031); p = p + dot(p, p.zyx+31.32); return fract((p.x+p.y)*p.z); }
+fn clN(p: vec3f) -> f32 {
+  let i = floor(p); var f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(mix(clH3(i),clH3(i+vec3f(1.0,0.0,0.0)),f.x),mix(clH3(i+vec3f(0.0,1.0,0.0)),clH3(i+vec3f(1.0,1.0,0.0)),f.x),f.y),
+              mix(mix(clH3(i+vec3f(0.0,0.0,1.0)),clH3(i+vec3f(1.0,0.0,1.0)),f.x),mix(clH3(i+vec3f(0.0,1.0,1.0)),clH3(i+vec3f(1.0,1.0,1.0)),f.x),f.y),f.z);
+}
+fn clBox(q: vec2f, lo: vec2f, hi: vec2f, aa: f32) -> f32 { let d = min(q-lo, hi-q); return clamp(min(d.x,d.y)/aa+0.5, 0.0, 1.0); }
+fn clMask(d: i32) -> i32 {
+  if (d==0) { return 63; } if (d==1) { return 6; } if (d==2) { return 91; } if (d==3) { return 79; } if (d==4) { return 102; }
+  if (d==5) { return 109; } if (d==6) { return 125; } if (d==7) { return 7; } if (d==8) { return 127; } return 111;
+}
+fn clDigit(q: vec2f, d: i32, aa: f32) -> f32 {
+  if (d==1) { return max(clBox(q,vec2f(0.34,0.0),vec2f(0.68,1.0),aa), clBox(q,vec2f(0.08,0.72),vec2f(0.4,0.98),aa)); }
+  if (d==7) { let pa=q-vec2f(0.88,0.9); let ba=vec2f(0.3,0.0)-vec2f(0.88,0.9); let hh=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0); let dd=length(pa-ba*hh); return max(clBox(q,vec2f(0.0,0.86),vec2f(1.0,1.0),aa), clamp((0.13-dd)/aa+0.5,0.0,1.0)); }
+  let m = clMask(d); var c = 0.0;
+  if ((m & 1)!=0) { c = max(c, clBox(q,vec2f(0.1,0.88),vec2f(0.9,1.0),aa)); }
+  if ((m & 2)!=0) { c = max(c, clBox(q,vec2f(0.74,0.52),vec2f(1.0,0.96),aa)); }
+  if ((m & 4)!=0) { c = max(c, clBox(q,vec2f(0.74,0.04),vec2f(1.0,0.48),aa)); }
+  if ((m & 8)!=0) { c = max(c, clBox(q,vec2f(0.1,0.0),vec2f(0.9,0.12),aa)); }
+  if ((m & 16)!=0) { c = max(c, clBox(q,vec2f(0.0,0.04),vec2f(0.26,0.48),aa)); }
+  if ((m & 32)!=0) { c = max(c, clBox(q,vec2f(0.0,0.52),vec2f(0.26,0.96),aa)); }
+  if ((m & 64)!=0) { c = max(c, clBox(q,vec2f(0.1,0.44),vec2f(0.9,0.56),aa)); }
+  return c;
+}
+fn clHex(p: vec2f) -> vec3f {
+  let r = vec2f(1.0,1.7320508); let h = r*0.5;
+  let a = p-r*floor(p/r)-h; let b = (p-h)-r*floor((p-h)/r)-h;
+  let g = select(b, a, dot(a,a)<dot(b,b)); let ag = abs(g);
+  return vec3f(0.5-max(dot(ag,vec2f(0.5,0.8660254)),ag.x), p-g);
+}
+#endif
+`;
+const WGSL_LOOK_BODY = `
+#ifdef CAR_LOOK
+if (uniforms.carLookA.x > 0.5 || uniforms.carLookA.z > 0.001) {
+  let clInv3 = mat3x3f(uniforms.carFlakeInv[0].xyz, uniforms.carFlakeInv[1].xyz, uniforms.carFlakeInv[2].xyz);
+  let clP = (uniforms.carFlakeInv * vec4f(fragmentInputs.vPositionW, 1.0)).xyz;
+  let clNo = normalize(clInv3 * normalW);
+  let clBase = surfaceAlbedo;
+  let clCol = uniforms.carLookB.xyz;
+  let clFw = max(max(fwidth(clP.x), max(fwidth(clP.y), fwidth(clP.z))), 0.0001);
+  let clHt = max(uniforms.carLookD.y - uniforms.carLookD.x, 0.1);
+  let clHh = (clP.y - uniforms.carLookD.x) / clHt;
+  let clAa = clFw / clHt;
+  let clUp = smoothstep(0.2, 0.55, clNo.y);
+  let clSd = smoothstep(0.45, 0.75, abs(clNo.x)) * step(0.0, clP.x * clNo.x);
+  var clM = 0.0; var clInk = 0.0; var clDk = 0.0;
+  let clL = i32(uniforms.carLookA.x + 0.5);
+  if (clL == 1) { // LIVERY 1 roof
+    clM = smoothstep(0.7 - clAa, 0.7 + clAa, clHh);
+  } else if (clL == 2) { // LIVERY 2 lower
+    clM = 1.0 - smoothstep(0.27 - clAa, 0.27 + clAa, clHh);
+  } else if (clL == 3) { // LIVERY 3 twin
+    let d = abs(abs(clP.x - uniforms.carLookC.x) - uniforms.carLookC.z * 0.15);
+    clM = (1.0 - smoothstep(uniforms.carLookC.z * 0.075 - clFw, uniforms.carLookC.z * 0.075 + clFw, d)) * clUp;
+  } else if (clL == 4) { // LIVERY 4 side
+    let d = abs(clHh - 0.42);
+    let d2 = abs(clHh - 0.31);
+    clM = max(1.0 - smoothstep(0.05 - clAa, 0.05 + clAa, d), 1.0 - smoothstep(0.012 - clAa, 0.012 + clAa, d2)) * clSd;
+  } else if (clL == 5) { // LIVERY 5 checker
+    let band = (1.0 - smoothstep(0.075 - clAa, 0.075 + clAa, abs(clHh - 0.4)));
+    let ck = floor(vec2f(clP.z, clP.y) / 0.065);
+    let chk = (ck.x + ck.y) - 2.0 * floor((ck.x + ck.y) / 2.0);
+    clM = band * chk * clSd;
+  } else if (clL == 6) { // LIVERY 6 camo
+    let n1 = clN(clP * vec3f(4.0, 5.0, 4.0)) * 0.65 + clN(clP * 9.0 + 11.0) * 0.35;
+    clM = smoothstep(0.5, 0.54, n1);
+    clDk = smoothstep(0.6, 0.64, clN(clP * vec3f(6.0, 7.0, 6.0) + 31.0)) * (1.0 - clM);
+  } else if (clL == 7) { // LIVERY 7 hex
+    let ax = abs(clNo);
+    let uv = select(select(clP.xy, clP.xz, ax.y > ax.z), clP.zy, ax.x > max(ax.y, ax.z));
+    let hx = clHex(uv / 0.16);
+    let line = 1.0 - smoothstep(0.035 - clFw / 0.16 * 0.7, 0.035 + clFw / 0.16 * 0.7, hx.x);
+    let fill = step(0.7, clH3(vec3f(hx.yz * 13.37, 5.0)));
+    clM = max(line, fill * 0.85);
+  } else if (clL == 8) { // LIVERY 8 roundel
+    let R = clamp(uniforms.carLookC.z * 0.3, 0.12, 0.3);
+    let sgn = select(-1.0, 1.0, clP.x > 0.0);
+    let d = vec2f(sgn * (clP.z - (uniforms.carLookC.y - 0.05 * uniforms.carLookC.w)), clP.y - (uniforms.carLookD.x + 0.4 * clHt));
+    let r = length(d);
+    let disc = 1.0 - smoothstep(R - clFw, R + clFw, r);
+    let ring = smoothstep(R * 0.9 - clFw, R * 0.9 + clFw, r) * (1.0 - smoothstep(R * 0.97 - clFw, R * 0.97 + clFw, r));
+    let Hd = R * 1.05; let Wd = Hd * 0.55; let gp = Wd * 0.14;
+    let num = i32(uniforms.carLookA.y + 0.5);
+    let tens = num / 10; let ones = num - tens * 10;
+    var digit = 0.0;
+    if (num >= 10) {
+      digit = max(clDigit(vec2f((d.x + Wd + gp * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), tens, clFw / Hd),
+                  clDigit(vec2f((d.x - gp * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), ones, clFw / Hd));
+    } else {
+      digit = clDigit(vec2f((d.x + Wd * 0.5) / Wd, (d.y + Hd * 0.5) / Hd), ones, clFw / Hd);
+    }
+    clM = disc * clSd;
+    clInk = max(ring, digit) * clM;
+  }
+  var clAlb = mix(clBase, clCol, clM);
+  clAlb = mix(clAlb, clBase, clInk);
+  clAlb = mix(clAlb, clAlb * 0.35, clDk);
+  let clPe = pow(1.0 - clamp(abs(dot(normalize(scene.vEyePosition.xyz - fragmentInputs.vPositionW), normalW)), 0.0, 1.0), 2.0) * uniforms.carLookA.z;
+  clAlb = mix(clAlb, (clAlb.brg * 0.6 + clAlb.gbr * 0.4) * 1.1, clPe);
+  surfaceAlbedo = clAlb;
+}
+#endif
+`;
+
 const GLSL_DEFS = `
 #ifdef CAR_FLAKE
 vec3 cpHash(vec3 p){ p=fract(p*vec3(0.1031,0.1030,0.0973)); p+=dot(p,p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
 #endif
 ${GLSL_WEAR_DEFS}
+${GLSL_LOOK_DEFS}
 `;
 const WGSL_DEFS = `
 #ifdef CAR_FLAKE
 fn cpHash(p0: vec3f) -> vec3f { var p = fract(p0*vec3f(0.1031,0.1030,0.0973)); p = p + dot(p,p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
 #endif
 ${WGSL_WEAR_DEFS}
+${WGSL_LOOK_DEFS}
 `;
 
 const GLSL_WEAR_BODY = `
@@ -431,6 +653,7 @@ ${WGSL_WEAR_FINAL}
 `;
 
 const GLSL_BODY = `
+${GLSL_LOOK_BODY}
 ${GLSL_WEAR_BODY}
 #ifdef CAR_FLAKE
 {
@@ -441,12 +664,13 @@ ${GLSL_WEAR_BODY}
   vec3 cpDirO = cpH * 2.0 - 1.0;
   vec3 cpDirW = cpDirO * mat3(carFlakeInv); // object -> world direction (rigid transform: transpose of the inverse)
   cpDirW -= normalW * dot(cpDirW, normalW);
-  normalW = normalize(normalW + cpDirW * (carFlake.y * cpAmp));
-  surfaceAlbedo *= 1.0 + carFlake.z * cpAmp * (cpH.z * 2.0 - 1.0);
+  normalW = normalize(normalW + cpDirW * (carFlake.y * cpAmp * carLookA.w));
+  surfaceAlbedo *= 1.0 + carFlake.z * cpAmp * carLookA.w * (cpH.z * 2.0 - 1.0);
 }
 #endif
 `;
 const WGSL_BODY = `
+${WGSL_LOOK_BODY}
 ${WGSL_WEAR_BODY}
 #ifdef CAR_FLAKE
 {
@@ -458,11 +682,14 @@ ${WGSL_WEAR_BODY}
   let cpInv3 = mat3x3f(uniforms.carFlakeInv[0].xyz, uniforms.carFlakeInv[1].xyz, uniforms.carFlakeInv[2].xyz);
   var cpDirW = cpDirO * cpInv3;
   cpDirW = cpDirW - normalW * dot(cpDirW, normalW);
-  normalW = normalize(normalW + cpDirW * (uniforms.carFlake.y * cpAmp));
-  surfaceAlbedo = surfaceAlbedo * (1.0 + uniforms.carFlake.z * cpAmp * (cpH.z * 2.0 - 1.0));
+  normalW = normalize(normalW + cpDirW * (uniforms.carFlake.y * cpAmp * uniforms.carLookA.w));
+  surfaceAlbedo = surfaceAlbedo * (1.0 + uniforms.carFlake.z * cpAmp * uniforms.carLookA.w * (cpH.z * 2.0 - 1.0));
 }
 #endif
 `;
+
+/** The look block's text (both shader languages), for the `unit:` check that every livery id is handled. */
+export const LOOK_SHADER_SOURCE = { glsl: GLSL_LOOK_BODY, wgsl: WGSL_LOOK_BODY };
 
 export class CarPaintPlugin extends MaterialPluginBase {
   private readonly inv = new Matrix();
@@ -471,6 +698,11 @@ export class CarPaintPlugin extends MaterialPluginBase {
   /** The wear uniform array (surfaceWear.ts packWear), WEAR_COUNT vec4. Written only by `setWear`; an inactive car has [0].x = 0. */
   private readonly wear = new Float32Array(WEAR_FLOATS);
   private wearSet = false;
+  /** CarLook (carLook.ts): livery id, race number, pearl, flake scale | secondary colour | body centre x, z, half width, half length | min y, max y. Uniforms only. */
+  private readonly lookA = [0, 7, 0, 1];
+  private readonly lookB = [0.7, 0.7, 0.7, 0];
+  private readonly lookC = [0, 0, 0.9, 2.2];
+  private readonly lookD = [0, 1.3, 0, 0];
 
   constructor(
     material: Material,
@@ -478,7 +710,7 @@ export class CarPaintPlugin extends MaterialPluginBase {
     /** Compile the wear block in (race cars built with damage geometry). It stays compiled: damage and the setting only change uniforms. */
     private readonly withWear = false,
   ) {
-    super(material, "CarPaint", 220, { CAR_FLAKE: false, CAR_SHIELD: true, CAR_WEAR: false });
+    super(material, "CarPaint", 220, { CAR_FLAKE: false, CAR_SHIELD: true, CAR_WEAR: false, CAR_LOOK: true });
     this.registerForExtraEvents = true; // hardBindForSubMesh
     this._enable(true);
   }
@@ -496,6 +728,28 @@ export class CarPaintPlugin extends MaterialPluginBase {
     d.CAR_FLAKE = this.params.normal > 0 || this.params.sparkle > 0;
     d.CAR_SHIELD = true;
     d.CAR_WEAR = this.withWear;
+    d.CAR_LOOK = true;
+  }
+
+  /** The look's shader numbers (a uniform change: never recompiles). `flake` scales the flake jitter, `pearl` the hue shift. */
+  setLook(livery: number, number: number, secondary: readonly number[], flake: number, pearl: number): void {
+    this.lookA[0] = livery;
+    this.lookA[1] = number;
+    this.lookA[2] = pearl;
+    this.lookA[3] = flake;
+    this.lookB[0] = secondary[0]!;
+    this.lookB[1] = secondary[1]!;
+    this.lookB[2] = secondary[2]!;
+  }
+
+  /** The paint's local bounds (the livery's frame: centre, half extents, height range). */
+  setBounds(minX: number, maxX: number, minY: number, maxY: number, minZ: number, maxZ: number): void {
+    this.lookC[0] = (minX + maxX) / 2;
+    this.lookC[1] = (minZ + maxZ) / 2;
+    this.lookC[2] = (maxX - minX) / 2;
+    this.lookC[3] = (maxZ - minZ) / 2;
+    this.lookD[0] = minY;
+    this.lookD[1] = maxY;
   }
 
   /** Sets the wear uniforms (a pack from surfaceWear.ts); takes effect on the next draw, never recompiles. */
@@ -518,12 +772,16 @@ export class CarPaintPlugin extends MaterialPluginBase {
       { name: "carFlake", size: 4, type: "vec4" },
       { name: "carFlake2", size: 4, type: "vec4" },
       { name: "carShield", size: 4, type: "vec4" },
+      { name: "carLookA", size: 4, type: "vec4" },
+      { name: "carLookB", size: 4, type: "vec4" },
+      { name: "carLookC", size: 4, type: "vec4" },
+      { name: "carLookD", size: 4, type: "vec4" },
     ];
     if (this.withWear) ubo.push({ name: "carWear", size: 4, type: "vec4", arraySize: WEAR_COUNT });
     return {
       ubo,
       fragment:
-        "#if defined(CAR_FLAKE) || defined(CAR_WEAR)\nuniform mat4 carFlakeInv;\n#endif\n#ifdef CAR_FLAKE\nuniform vec4 carFlake;\nuniform vec4 carFlake2;\n#endif\nuniform vec4 carShield;" +
+        "#if defined(CAR_FLAKE) || defined(CAR_WEAR) || defined(CAR_LOOK)\nuniform mat4 carFlakeInv;\n#endif\n#ifdef CAR_FLAKE\nuniform vec4 carFlake;\nuniform vec4 carFlake2;\n#endif\nuniform vec4 carShield;\nuniform vec4 carLookA;\nuniform vec4 carLookB;\nuniform vec4 carLookC;\nuniform vec4 carLookD;" +
         (this.withWear ? `\n#ifdef CAR_WEAR\nuniform vec4 carWear[${WEAR_COUNT}];\n#endif` : ""),
     };
   }
@@ -541,6 +799,14 @@ export class CarPaintPlugin extends MaterialPluginBase {
     uniformBuffer.updateFloat4("carFlake", p.size, p.normal, p.sparkle, 0);
     uniformBuffer.updateFloat4("carFlake2", p.fadeStart, p.fadeEnd, 0, 0);
     uniformBuffer.updateFloat4("carShield", this.shield, 0, 0, 0);
+    const a = this.lookA,
+      b = this.lookB,
+      c = this.lookC,
+      e = this.lookD;
+    uniformBuffer.updateFloat4("carLookA", a[0]!, a[1]!, a[2]!, a[3]!);
+    uniformBuffer.updateFloat4("carLookB", b[0]!, b[1]!, b[2]!, 0);
+    uniformBuffer.updateFloat4("carLookC", c[0]!, c[1]!, c[2]!, c[3]!);
+    uniformBuffer.updateFloat4("carLookD", e[0]!, e[1]!, 0, 0);
     // a car that was never damaged writes nothing (the buffer starts at zero: the block is off); after that the whole array (a static
     // buffer compares and uploads only a change)
     if (this.withWear && this.wearSet) uniformBuffer.updateFloatArray("carWear", this.wear);

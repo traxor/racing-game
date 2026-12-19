@@ -2,6 +2,7 @@
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
 import { detonate } from "../weapons/blast";
+import { lookFromWire } from "../vehicle/carLook";
 import type { HudSpot } from "../tutorial/script";
 import { TUTORIAL_TUNING } from "../tutorial/script";
 import type { TutorialControl } from "../tutorial/types";
@@ -178,6 +179,7 @@ import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import { createDebugApi } from "./DebugApi";
 import type { DebugHost } from "./DebugApi";
 import { driverName } from "./drivers";
+import { avatarForName } from "./avatars";
 import { InputQueue } from "./InputQueue";
 import { ActivityTracker, isNeutral } from "./activity";
 import type { Activity, IdleRetireLimits } from "./activity";
@@ -1002,6 +1004,8 @@ export class RaceSession implements GameContext {
           name: r.name,
           control: "external" as const,
           color: r.color,
+          look: lookFromWire(r.color, r.look),
+          ...(r.av ? { avatar: r.av } : {}),
           carClass: r.carClass,
           // a server-side bot's seat: its difficulty gives the car the same performance bonus as on the server
           ...(r.bot ? { assist: botAssist(r.bot) } : {}),
@@ -1201,6 +1205,7 @@ export class RaceSession implements GameContext {
         name: spec.name,
         spot: track.gridSpot(this.gridSlots[i]!, this.specs.length),
         color: c,
+        ...(spec.look ? { look: { ...spec.look, paint: [c.r, c.g, c.b] as [number, number, number] } } : {}),
         role: "racer",
         env,
         carClass: spec.carClass,
@@ -4100,6 +4105,10 @@ export class RaceSession implements GameContext {
       return {
         car,
         name: i < this.specs.length ? this.specs[i]!.name : driverName(i - this.specs.length),
+        avatar:
+          i < this.specs.length
+            ? (this.specs[i]!.avatar ?? avatarForName(this.specs[i]!.name))
+            : avatarForName(driverName(i - this.specs.length)),
         finishTime: rm.finishTime(car),
         progress: rm.progress(car),
         bestLap: laps.length ? Math.min(...laps) : null,
@@ -4124,6 +4133,7 @@ export class RaceSession implements GameContext {
       const st = roundedStats(this.ledger.stats(e.index));
       return {
         name: e.name,
+        avatar: e.avatar,
         isPlayer:
           ref !== null &&
           e.car === ref &&

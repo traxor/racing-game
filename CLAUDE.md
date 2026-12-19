@@ -4,7 +4,20 @@ Lane War: Hostile Overtake (the repo is still `racing-game`) is a browser 3D com
 with a more realistic look — realistic cars, realistic weapons, impressive graphics and
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
-**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed and v37 WP1-WP4 (eight car classes and perks; liveries WP5 and upgrades WP6 are open):
+**Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed and v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open):
+- **Car looks and avatars (v37 WP5, v0.47):** `vehicle/carLook.ts` (pure, shared by menu, settings, server and shader): `CarLook` = paint, finish
+  (`CAR_FINISHES` gloss / metallic / pearl / matte / satin, `FINISH_PARAMS`), secondary colour, procedural livery drawn in `CarPaintPlugin` from the car's local
+  position (`CAR_LIVERIES`: roof, lower, twin, side, checker, camo, hex, roundel with a race number), rim colour, window tint. Cosmetic only. A look per class
+  (`UserSettings.carLooks`, `classDefaultLook`, `App.lookFor` / `saveLook`); wire `look` next to the old `color` (`CarLookWire`, additive). Race setup and lobby
+  show the car with a **Customize** button (left) and Set as default / Default car (right) that open the garage over the setup (`MenuUi.customizing`, screen key
+  `<kind>:customize`); the garage camera follows its framed shot with a critically damped spring (`garageCamera.ts` `followShot` / `stepShot`, `SHOT_SETTLE_S`).
+  Menu lists keep their scroll over a re-render (`MenuUi` scroll memory; `data-own-scroll` opts out) and long lists show "▲ / ▼ N more" (`garageView.ts` `scrollingList`).
+  **Avatars** (`race/avatars.ts`, pure): 30 round pictures `public/assets/avatars/p01..p30.webp` (20 drivers, 6 animals, 4 masked; cut from one grid image by
+  `node scripts/slice-avatars.mjs <grid.png> <outDir> <cols> <rows>`), picked from a dropdown on the own Field row (`UserSettings.avatar`, a random driver on first
+  start), shown in the Field list, Tab scoreboard and results. Bots: a fixed avatar per name (`DRIVER_AVATARS`, else `avatarForName` hashes over the drivers);
+  offline setup shows the bots' real names from a per-app-start shuffle (`race/botNames.ts`, `RaceSetup.bots.names`, the seeded pick when absent) and a BOT chip.
+  Online: `hello.av`, `setAvatar` (validated, rate limited), `LobbyPlayer.av`, `NetRacer.av` (additive, no version bump). Checks: `unit:` car look / avatar /
+  bot names / garage camera suites.
 - **Eight car classes and perks (v37, v0.46, `docs/PLAN-v37-cars-and-customization.md`):** four more classes: **Hauler** (pickup truck: off-road, tough, open bed with a
   tailgate part), **Torque** (muscle car: the fastest 0-100, the widest powerslide, weak brakes), **Interceptor** (pursuit sedan: second top speed, never the worst at a stat),
   **Courier** (panel van: the most HP (125 / 0.92, 4 missiles to wreck), the slowest 0-100 and tied with the Bulwark for the slowest lap; twin rear doors `rearDoorL` / `rearDoorR`).

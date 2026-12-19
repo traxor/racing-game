@@ -7,7 +7,16 @@ import type { GearboxSpec } from "./gearbox";
 
 // v37 (docs/PLAN-v37-cars-and-customization.md): hauler (pickup), torque (muscle car), interceptor (sedan), courier
 // (panel van). New ids go at the end: menus and the bot deck keep the order.
-export const CAR_CLASSES = ["striker", "bulwark", "wasp", "lance", "hauler", "torque", "interceptor", "courier"] as const;
+export const CAR_CLASSES = [
+  "striker",
+  "bulwark",
+  "wasp",
+  "lance",
+  "hauler",
+  "torque",
+  "interceptor",
+  "courier",
+] as const;
 export type CarClassId = (typeof CAR_CLASSES)[number];
 export const DEFAULT_CAR_CLASS: CarClassId = "striker";
 

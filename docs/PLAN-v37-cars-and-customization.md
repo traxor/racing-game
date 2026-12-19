@@ -1,6 +1,7 @@
 # Plan v37: four more car classes, liveries and upgrades
 
-Status: proposal (not started). Decisions taken with the owner on 2026-12-18:
+Status: WP1-WP4 done (v0.46.0, PR #49); WP5 done in v0.47.0 without body kits and underglow (paint finishes, procedural liveries,
+rims, tint, a look per class, a Customize screen; plus driver avatars); WP6 open. Decisions taken with the owner on 2026-12-18:
 
 - **Classes:** add all four: Pickup truck, Muscle car, Interceptor sedan, Panel van (8 classes in all).
 - **Upgrades:** unlock progression: currency earned in races buys real stat upgrades (tyres, engine, nitro, suspension).
