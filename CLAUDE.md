@@ -416,8 +416,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and pauses, page hide pauses; `app/immersive.ts` requests fullscreen + landscape lock; `public/manifest.webmanifest`.
   `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
 - **Deployment (`docs/DEPLOY.md`):** the static client on Cloudflare Pages, the multiplayer server on Fly.io (`Dockerfile`,
-  `fly.toml`: one machine, auto stop/start), both deployed by `.github/workflows/ci.yml` on push to `main` after the checks
-  and the full sim and netsim (server first, then client; PRs get a Pages preview). The client's default server is `VITE_GAME_SERVER` at build time
+  `fly.toml`: one machine, auto stop/start), both deployed by `.github/workflows/ci.yml` on push to `main` after the quick checks
+  (server first, then client; PRs get a Pages preview; CI runs the full sim and netsim only on a manual run with "full" ticked). The client's default server is `VITE_GAME_SERVER` at build time
   (`net/defaultServerUrl.ts`; else `ws(s)://<page host>:8787`; a saved loopback URL is ignored on a non-loopback page).
   The server takes `HOST`, `PORT`, `ALLOWED_ORIGINS` (Origin allowlist, `server/origin.ts`, `https://*.x.pages.dev` wildcard)
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
@@ -630,6 +630,8 @@ Done (`docs/PLAN.md`).
 - Every PR bumps `package.json` `version` (`npm version patch|minor --no-git-tag-version`): **patch** for fixes and
   tuning, **minor** for a feature or any player-visible change (map, mechanic, mode, setting, menu entry); major stays
   0 until the game is declared released (1.0.0 is a deliberate decision).
+- **CI does not run the full suites:** run `npm run sim` and `npm run netsim` (both whole, not filtered) locally before merging
+  any PR, and say in the PR that they passed.
 - Gameplay changes must keep `npm run sim` green (`src/debug/scenarios.ts`); add a scenario for
   new mechanics, and a `unit:` check for new pure logic (parsing, validation, maths). The sim runs in fixed ticks and
   must stay deterministic and DOM-free. Changing scenery placement on purpose means updating `EXPECTED_PLACEMENT`.

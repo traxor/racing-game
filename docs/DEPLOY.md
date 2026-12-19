@@ -10,17 +10,19 @@
 `.github/workflows/ci.yml` runs on every push and pull request:
 
 - **Every push and PR:** quick checks: typecheck, lint, `npm run sim -- unit` and a build. That's a few minutes.
-- **PRs that aren't drafts, and pushes to `main`:** also the full `npm run sim` and `npm run netsim`, as two parallel
-  jobs. They take about 7 and 11 minutes on an M-series Mac, and longer on GitHub's runners. Run them by hand from the
-  Actions tab: "Run workflow" with "full" ticked.
-- **On `main`, after the quick checks and the full suites:** deploys the server to Fly, then the client to Pages. The
-  server goes first, so on a protocol change the new server is live before the new client.
+- **The full `npm run sim` and `npm run netsim` don't run in CI by default.** Run both locally before merging a PR:
+  they take about 7 and 11 minutes on an M-series Mac, against 30-60 minutes each on GitHub's runners. To run them in
+  CI anyway, use the Actions tab: "Run workflow" with "full" ticked (or `gh workflow run ci.yml --ref <branch> -f
+  full=true`); they run as two parallel jobs (limit 90 minutes), and on `main` the deploys wait for them.
+- **On `main`, after the quick checks:** deploys the server to Fly, then the client to Pages. The server goes first,
+  so on a protocol change the new server is live before the new client.
 - **PRs from this repository:** a Pages preview at `https://<branch>.<project>.pages.dev`. It talks to the production
   server, so it works as long as the PR doesn't change `PROTOCOL_VERSION`.
 - **Docs-only changes** (`*.md`, `docs/`) skip CI.
 
 Actions minutes: a private repo gets 2,000 free minutes a month on the Free plan; a public repo is unlimited. A PR
-push costs roughly 30-50 minutes of runner time (full suites, quick check, preview), a push to `main` about the same (full suites, quick check, deploys).
+push costs roughly 5 minutes of runner time (quick check, preview), a push to `main` roughly 10 (quick check, deploys),
+and a manual run with "full" another 60-120.
 
 The one-time setup is below. Replace `racing-game-server` (Fly app) and `racing-game` (Pages project) with your own
 names: both are global, so the obvious ones may be taken.
