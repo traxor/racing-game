@@ -28,6 +28,10 @@ import type { BotDifficulty } from "../ai/types";
 const DT = TUNING.sim.fixedDt;
 const DEG = Math.PI / 180;
 
+/** Extra off-road ticks a tuned lap may have over the grip lap. The sim's `ai: bots powerslide` check allows 3; the count flips by a few
+ * ticks between platforms (macOS arm64 31, Linux x86_64 33 against 28 on one Hauler zone set), so the tuner keeps well under it. */
+const OFF_TICKS_SLACK = 1;
+
 /** A context (one NullEngine) for a worker process. */
 export function tunerContext(wasmBinary: ArrayBuffer): TunerCtx {
   return { engine: new NullEngine(), wasmBinary };
@@ -743,7 +747,7 @@ export async function refineLaps(
       for (let i = 0; i < seeds.length; i++) {
         const x = lapRun(r, zs, seeds[i]!);
         const o = offRuns[i]!;
-        if (!x.valid || x.hpLost > 0.01 || x.wrecked || x.recoveries > o.recoveries || x.offTicks > o.offTicks + 3 || x.peakSlipDeg > spec.driftSlipCap + 3) return Infinity;
+        if (!x.valid || x.hpLost > 0.01 || x.wrecked || x.recoveries > o.recoveries || x.offTicks > o.offTicks + OFF_TICKS_SLACK || x.peakSlipDeg > spec.driftSlipCap + 3) return Infinity;
         sum += x.lap;
       }
       return sum / seeds.length;
