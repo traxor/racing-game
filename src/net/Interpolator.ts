@@ -9,6 +9,15 @@ type Q4 = [number, number, number, number];
 /** Two snapshots further apart than this (m) per car are a teleport (respawn): no blending across the jump. */
 export const TELEPORT_DISTANCE = 12;
 
+/**
+ * Whether a car went from `a` to `b` by a jump, not by driving: it left a wreck (flag set in a, clear in b; a respawn sits
+ * TUNING.respawn.backM (8 m) behind its anchor, often under TELEPORT_DISTANCE from the wreck) or moved over TELEPORT_DISTANCE.
+ */
+export function isTeleport(a: NetCar, b: NetCar): boolean {
+  const respawned = (a.f & CAR_FLAG_WRECKED) !== 0 && (b.f & CAR_FLAG_WRECKED) === 0;
+  return respawned || Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]) > TELEPORT_DISTANCE;
+}
+
 export interface Bracket {
   /** Newest snapshot with tick <= renderTick (the oldest one when renderTick precedes all of them). */
   a: NetSnapshot;
@@ -125,10 +134,7 @@ export function blendCar(a: NetCar, b: NetCar | null, t: number, extrap: number,
   out.w = a.w;
   out.v = a.v;
   if (b) {
-    // a respawn is a teleport whatever its length: the car leaves the wreck (flag set in a, clear in b). A wreck respawns
-    // TUNING.respawn.backM (8 m) behind its anchor, often under TELEPORT_DISTANCE from where it lay: blending slid it across
-    const respawned = (a.f & CAR_FLAG_WRECKED) !== 0 && (b.f & CAR_FLAG_WRECKED) === 0;
-    const jump = respawned || Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1], b.p[2] - a.p[2]) > TELEPORT_DISTANCE;
+    const jump = isTeleport(a, b);
     if (jump) {
       const src = t < 0.5 ? a : b;
       out.p = [...src.p];

@@ -6,7 +6,7 @@
 import type { RacePhase } from "../types";
 import type { NetCar, NetHazard, NetSnapshot } from "./protocol";
 import { TICK_RATE } from "./protocol";
-import { TELEPORT_DISTANCE } from "./Interpolator";
+import { isTeleport } from "./Interpolator";
 
 type V3 = [number, number, number];
 type Q4 = [number, number, number, number];
@@ -98,7 +98,7 @@ function lerpV(a: V3, b: V3, t: number, out: V3): void {
 /**
  * Where racer `index` is at tick `tick` (an integer or fractional state tick) for the predicted car's collisions:
  * between the two snapshots around the tick when they exist (positions and velocities lerped, the rotation nlerped, a
- * jump over TELEPORT_DISTANCE not blended), else dead-reckoned from the nearest snapshot by at most `horizonTicks`
+ * jump (isTeleport: a respawn or over TELEPORT_DISTANCE) not blended), else dead-reckoned from the nearest snapshot by at most `horizonTicks`
  * (either way). Returns false when no snapshot holds the car.
  */
 export function remotePoseAt(
@@ -118,7 +118,7 @@ export function remotePoseAt(
   if (b && cb && i >= 0) {
     const span = b.tick - a.tick;
     const t = span > 0 ? Math.min(1, Math.max(0, (tick - a.tick) / span)) : 0;
-    const jump = Math.hypot(cb.p[0] - ca.p[0], cb.p[1] - ca.p[1], cb.p[2] - ca.p[2]) > TELEPORT_DISTANCE;
+    const jump = isTeleport(ca, cb);
     if (!jump) {
       lerpV(ca.p, cb.p, t, out.p);
       lerpV(ca.v, cb.v, t, out.v);
