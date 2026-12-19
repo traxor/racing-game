@@ -22,7 +22,8 @@ import type { PrefetchStats } from "../assets/Prefetcher";
 import type { BotDifficulty } from "../ai/types";
 import { Input } from "../input/Input";
 import { sharedResetConfirm } from "../input/resetConfirm";
-import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
+import { UI_PAD_BINDINGS } from "../input/bindings";
+import { keysFor } from "../input/keymap";
 import type { PadInput } from "../input/bindings";
 import { Scoreboard } from "../ui/hud/Scoreboard";
 import { TUNING } from "../config/tuning";
@@ -306,23 +307,23 @@ export class App {
     // Escape on the loading screen is the menu's (MenuUi.back -> cancelLoading): its capturing handler stops it first
     if (e.code === "Escape" && !e.repeat) this.togglePause();
     // the scoreboard is a UI action (input/bindings.ts UI_ACTIONS), not driving input: hold to show; Tab must not move focus in a race
-    if (UI_KEY_BINDINGS.scoreboard.includes(e.code) && this._state.kind === "race") {
+    if (keysFor("scoreboard").includes(e.code) && this._state.kind === "race") {
       e.preventDefault();
       this.scoreboard.setOpen(true);
     }
     // spectator mode: next / previous car (UI actions; the same keys fire / steer, but only while the own car races)
     if (!e.repeat && this._state.kind === "race" && this._session?.spectating) {
-      if (UI_KEY_BINDINGS.spectateNext.includes(e.code)) this._session.spectateCycle(1);
-      else if (UI_KEY_BINDINGS.spectatePrev.includes(e.code)) this._session.spectateCycle(-1);
+      if (keysFor("spectateNext").includes(e.code)) this._session.spectateCycle(1);
+      else if (keysFor("spectatePrev").includes(e.code)) this._session.spectateCycle(-1);
     }
-    // only bots are left racing: Enter ends the race (v0.48)
-    if (!e.repeat && this._state.kind === "race" && UI_KEY_BINDINGS.endRace.includes(e.code) && this.canEndRace) {
+    // only bots are left racing: Enter (or the player's End race key) ends the race (v0.48)
+    if (!e.repeat && this._state.kind === "race" && keysFor("endRace").includes(e.code) && this.canEndRace) {
       e.preventDefault();
       this.endRace();
     }
   };
   private readonly onKeyUp = (e: KeyboardEvent): void => {
-    if (UI_KEY_BINDINGS.scoreboard.includes(e.code)) {
+    if (keysFor("scoreboard").includes(e.code)) {
       if (this.scoreboard.isOpen) e.preventDefault();
       this.scoreboard.setOpen(false);
     }

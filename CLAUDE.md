@@ -5,6 +5,13 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed, v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open) and the v0.48 race end:
+- **Keyboard remapping:** Settings > Controls lists every rebindable action (`input/keymap.ts` `KEY_ACTIONS`: the 10 driving actions, scoreboard, end race) with
+  a Key and an Alternative slot: click, press the new key (Esc cancels, Backspace / Delete clears; `ui/menu/keyCapture.ts` takes the press in the window capture
+  phase, MenuUi skips it), a key in use moves to the new action ("F moved from Front fire", unbound actions in red), Reset to defaults. Saved as
+  `UserSettings.keyBindings` (only the changed actions; `sanitizeKeyBindings`, no version bump), applied at boot and live (`setKeyBindings`). Everything reads the
+  active map: `Input.poll` (`keysFor`; a bound key's browser default is prevented in a race), App UI keys, HUD prompts (`promptKey`), tutorial text. Left / right
+  modifiers and the two Enters are one key (`canonicalKey`, `matchCodes`); Esc / Meta / F5 / F11 / F12 are reserved; spectate keys follow Primary / Secondary +
+  the arrows (`spectateKeys`). `bindings.ts` `KEY_BINDINGS` are the defaults. Gamepad buttons are not rebindable. Checks: `unit:` key remap suites.
 - **Race end and the next race (v0.48):** a race with bots ends when every racer, bots included, is done (`RaceSessionOptions.waitForBots`: offline
   single player and every online race; off by default, so sim scenarios keep the old "last human" rule), with a cap of `TUNING.race.botWaitS` (150 s) after
   every human was done. Pure rules in `race/raceEnd.ts` (`onlyBotsLeft`, `humansDone`, `raceDone`, `nextMapId`, `votedNextMap`). The finished player spectates

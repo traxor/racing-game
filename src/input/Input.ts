@@ -1,7 +1,8 @@
 // Input: keyboard + gamepad mapping to throttle, brake, steer, drift, primary/secondary fire, look back.
 import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
-import { KEY_BINDINGS, PAD_BINDINGS } from "./bindings";
+import { PAD_BINDINGS } from "./bindings";
+import { isGameKey, keysFor } from "./keymap";
 import type { Action, PadInput } from "./bindings";
 import { sharedInputDevice } from "./InputDevice";
 import { sharedPadGate } from "./padGate";
@@ -32,11 +33,19 @@ function padHeld(pad: Gamepad, bindings: readonly PadInput[]): boolean {
   return false;
 }
 
+function isTextTarget(t: EventTarget | null): boolean {
+  if (typeof HTMLElement === "undefined" || !(t instanceof HTMLElement)) return false;
+  return (
+    t.isContentEditable || t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type === "text")
+  );
+}
+
 export class Input {
   private readonly keys = new Set<string>();
   private readonly onDown = (e: KeyboardEvent): void => {
     this.keys.add(e.code);
-    if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
+    // a bound key must not scroll, move focus or open the browser's quick find (a text field keeps its keys)
+    if ((/^(Arrow|Space)/.test(e.code) || isGameKey(e.code)) && !isTextTarget(e.target)) e.preventDefault();
   };
   private readonly onUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
@@ -53,12 +62,14 @@ export class Input {
     }
   }
 
-  private down(...codes: string[]): boolean {
-    return codes.some((c) => this.keys.has(c));
+  private down(codes: readonly string[]): boolean {
+    for (let i = 0; i < codes.length; i++) if (this.keys.has(codes[i]!)) return true;
+    return false;
   }
 
   poll(): InputState {
-    const key = (a: Action): boolean => this.down(...KEY_BINDINGS[a]);
+    // the player's keys (keymap.ts; Settings > Controls changes them live)
+    const key = (a: Action): boolean => this.down(keysFor(a));
     let throttle = key("throttle") ? 1 : 0;
     let brake = key("brake") ? 1 : 0;
     let steer = (key("steerRight") ? 1 : 0) - (key("steerLeft") ? 1 : 0);

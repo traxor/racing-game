@@ -664,6 +664,81 @@
   padding: 0.5em 0.6em;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
+/* Settings > Controls: rebindable keys (input/keymap.ts, settingsView.ts keyBindingsSection) */
+.keybinds-table td {
+  padding-top: 0.3em;
+  padding-bottom: 0.3em;
+  vertical-align: middle;
+}
+.keybinds-table th:nth-child(2),
+.keybinds-table th:nth-child(3) {
+  width: 8.5em;
+}
+.keybinds-table tr:not(.keybind-row--fixed) + .keybind-row--fixed td {
+  border-top: 1px solid var(--line);
+}
+.keybind {
+  appearance: none;
+  font: inherit;
+  font-size: 0.9em;
+  color: var(--ink);
+  cursor: pointer;
+  min-width: 6.5em;
+  min-height: 2.1em;
+  padding: 0.2em 0.6em;
+  border-radius: var(--tf-radius-s);
+  border: 1px solid var(--tf-line);
+  background: rgba(255, 255, 255, 0.04);
+  transition:
+    background var(--tf-fast),
+    border-color var(--tf-fast);
+}
+.keybind kbd {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+@media (hover: hover) {
+  .keybind:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: var(--tf-line-strong);
+  }
+}
+.keybind--empty {
+  color: var(--ink-dim);
+}
+.keybind--listening {
+  color: var(--tf-accent);
+  border-color: var(--tf-accent);
+  background: var(--tf-accent-soft);
+  animation: keybind-pulse 1s var(--tf-ease) infinite alternate;
+}
+@keyframes keybind-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--tf-accent-soft);
+  }
+  to {
+    box-shadow: 0 0 0 0.3em transparent;
+  }
+}
+.keybind-row--unbound td:first-child,
+.keybind-row--unbound .keybind--empty {
+  color: var(--tf-bad);
+}
+.keybind-row--fixed td:first-child {
+  color: var(--ink-dim);
+}
+.keybinds-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  margin: -0.8em 0 1.6em;
+}
+.keybinds-note--warn {
+  color: var(--tf-warn);
+}
+
 kbd {
   font:
     700 0.85em ui-monospace,

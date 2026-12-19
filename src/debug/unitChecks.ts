@@ -141,6 +141,7 @@ import { lobbySuites } from "./unitChecksLobby";
 import { activitySuites } from "./unitChecksActivity";
 import { missedGateSuites } from "./unitChecksMissedGate";
 import { resetConfirmSuites } from "./unitChecksResetConfirm";
+import { keymapSuites } from "./unitChecksKeymap";
 import { hostLoadSuites } from "./unitChecksHostLoad";
 import { idleWarningSuites } from "./unitChecksIdleWarning";
 import { predictSuites } from "./unitChecksPredict";
@@ -1153,6 +1154,7 @@ export function unitSuites(): UnitSuite[] {
     ...setupSuites(),
     ...activitySuites(),
     ...resetConfirmSuites(),
+    ...keymapSuites(),
     ...missedGateSuites(),
     ...branchSuites(),
     ...idleWarningSuites(),

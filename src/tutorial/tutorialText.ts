@@ -2,7 +2,8 @@
 // toasts and notices. Pure and DOM-free. Keys and glyphs always come from input/bindings.ts through itemPrompt.ts, never
 // from literals here; the bodies name controls only generically ("the stick", "ROOF") or use labels computed from the
 // binding tables. Text lives in this one file so it can be localised later.
-import { KEY_BINDINGS, PAD_BINDINGS, UI_KEY_BINDINGS, UI_PAD_BINDINGS, keyLabel, padLabel } from "../input/bindings";
+import { PAD_BINDINGS, UI_PAD_BINDINGS, keyLabel, padLabel } from "../input/bindings";
+import { activeKeyMap, promptKey } from "../input/keymap";
 import type { Action } from "../input/bindings";
 import type { InputDevice, PadStyle } from "../input/InputDevice";
 import { actionPrompt, keyPrompt } from "../ui/hud/itemPrompt";
@@ -77,7 +78,7 @@ function textCtx(device: InputDevice, touch: TextTouch, padStyle: PadStyle = "xb
       ? "FRONT"
       : device === "pad"
         ? padLabel(PAD_BINDINGS.front[0]!, padStyle)
-        : keyLabel(KEY_BINDINGS.front[0]!),
+        : keyLabel(promptKey("front")),
   };
 }
 
@@ -111,7 +112,7 @@ export function touchControlFor(action: Action, touch: TextTouch): string {
 
 /** The second keyboard key of an action when it is a natural alternative (W / UP, A / LEFT); null otherwise. */
 function naturalAltCode(action: Action): string | null {
-  const [first, second] = KEY_BINDINGS[action];
+  const [first, second] = activeKeyMap()[action];
   return second !== undefined && first !== undefined && second.startsWith("Arrow") && !first.startsWith("Arrow")
     ? second
     : null;
@@ -809,7 +810,7 @@ export function hintText(step: TutorialStep, device: InputDevice, padStyle: PadS
         const view = padLabel(UI_PAD_BINDINGS.scoreboard[0]!, padStyle);
         return `Hold ${view} for the scoreboard. ${PAUSE_PAD[padStyle]} pauses.`;
       }
-      return `Hold ${keyLabel(UI_KEY_BINDINGS.scoreboard[0]!)} for the scoreboard. ${keyLabel(PAUSE_KEY)} pauses.`;
+      return `Hold ${keyLabel(promptKey("scoreboard"))} for the scoreboard. ${keyLabel(PAUSE_KEY)} pauses.`;
     default: {
       const fn = WORDS[step.id];
       return fn ? fn(t, step).body : null;
@@ -818,7 +819,7 @@ export function hintText(step: TutorialStep, device: InputDevice, padStyle: PadS
 }
 
 function brakeLabel(device: InputDevice, padStyle: PadStyle): string {
-  return device === "pad" ? padLabel(PAD_BINDINGS.brake[0]!, padStyle) : keyLabel(KEY_BINDINGS.brake[0]!);
+  return device === "pad" ? padLabel(PAD_BINDINGS.brake[0]!, padStyle) : keyLabel(promptKey("brake"));
 }
 
 /** The notice's text: the retry banner, the pass-anyway note, or a tick for a finished objective. */
