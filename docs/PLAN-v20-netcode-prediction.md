@@ -522,8 +522,9 @@ piece after WP2. WP3 and WP4 are independent of each other after WP2.
 
 ## Open: light cars in contacts (noted 2026-12-19, v0.46)
 
-The netsim `nearContacts` check "partner drawn error around contacts p95" at 150 ms RTT was raised from 2 m to 2.5 m when the
-eight car classes landed (PR #49). Measured: on the eight-class branch 1.6-2.6 m per run (7-9 contacts), on main 1.1-1.25 m;
+The netsim `nearContacts` check "partner drawn error around contacts p95" at 150 ms RTT was raised from 2 m to 3 m when the
+eight car classes landed (PR #49; 2.5 m first, then CI x86_64 measured 2.52-3.39 m over 3-5 contacts, so the test now also races
+on until it has 8 contacts, `NEAR_MIN_CONTACTS`). Measured: on the eight-class branch 1.6-2.6 m per run (7-9 contacts), on main 1.1-1.25 m;
 per partner class the errors are the same on both, but the Wasp (light: the hardest car to forward-simulate through a bump)
 has a long tail (single samples up to 5 m on main) and is now the human's usual start-grid partner, so its tail sets the
 p95. Nothing in the netcode regressed; the old limit only held because Bulwark / Striker contacts diluted the Wasp's.
