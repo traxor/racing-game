@@ -5,6 +5,7 @@
 // that we draw the cached road Path2D, start line, bridges, boost pads, pickups and car markers in
 // "panel units" (1080p px), scaled by the control's measured size so it follows the HUD scale.
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import { Measure } from "@babylonjs/gui/2D/measure";
 import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
 import type { HudOptions } from "./Hud";
 import { pulseStepOf, redrawDue } from "./redrawThrottle";
@@ -12,6 +13,8 @@ import { TUNING } from "../../config/tuning";
 import { HUD_FONT } from "./hudFont";
 import { PANEL_BG, PANEL_BORDER, PANEL_RADIUS, PANEL_THICKNESS } from "./hudStyle";
 import { clampToRim, northOnRim, radarScale, worldToRadar } from "./minimapMath";
+import { ringPoint, roundRectLength, roundRectPoint } from "./courseProgress";
+import type { CoursePt } from "./courseProgress";
 import type { RadarPt } from "./minimapMath";
 
 export type MinimapMode = "fixed" | "rotating";
@@ -27,6 +30,16 @@ const REDRAW_MS = 1000 / 30;
 const PULSE_MS = 1000 / 15;
 const PULSE_STEPS = 15;
 const NO_HAZARDS: readonly HazardMark[] = [];
+/** Course progress line (one-lap grand maps): its inset from the panel edge (centre of the line), width and the car
+ *  dot's radius, in panel units. The dot is centred on the line, so it reaches past the panel's edge: the panel does not
+ *  clip, and redraws and hit tests of its rectangle reach `COURSE_OVERFLOW` further. The km left is a HUD text outside. */
+const COURSE_INSET = 4;
+const COURSE_W = 5;
+const COURSE_DOT_R = 7;
+/** Panel units the course dot may draw past the panel edge (its radius and outline, less the inset, plus a margin). */
+const COURSE_OVERFLOW = COURSE_DOT_R + 1.5 - COURSE_INSET + 1.5;
+/** The dot moves at least this far (panel units) before the minimap redraws for it. */
+const COURSE_MOVE = 0.5;
 
 /** A road hazard to mark on the map: oil black, spikes grey, barrier white, mine red. */
 export interface HazardMark {
@@ -116,6 +129,10 @@ export class Minimap extends Rectangle {
   private readonly pivotX: number;
   private readonly pivotY: number;
   private focusIdx = 0;
+  /** Course progress (one-lap grand maps): share driven (0..1, negative = not drawn). */
+  private courseF = -1;
+  private readonly overflowRect = new Measure(0, 0, 0, 0);
+  private readonly coursePt: CoursePt = { x: 0, y: 0, dir: 0 };
   /** The car drawn as the arrow (the camera subject; -1 = none): the `isPlayer` car until setFocus moves it. */
   private arrowIdx = -1;
   private focusX = 0;
@@ -135,6 +152,7 @@ export class Minimap extends Rectangle {
     this.color = PANEL_BORDER;
     this.background = PANEL_BG;
     this.isHitTestVisible = false;
+    this.clipContent = false; // the course dot reaches past the edge (the radar clips its own drawing to the rim)
 
     // fit the waypoint bounding box (x, z) into the panel
     const wp = opts.waypoints;
@@ -314,6 +332,43 @@ export class Minimap extends Rectangle {
     if (this.rotating) this.pending = true;
   }
 
+  /** One-lap grand maps: the view car's share of the race driven (0..1; negative hides the line). */
+  setCourse(fraction: number): void {
+    const f = fraction >= 0 ? Math.min(1, fraction) : -1;
+    const perim = this.rotating ? 2 * Math.PI * (this.size / 2) : 4 * this.size;
+    if (f < 0 === this.courseF < 0 && Math.abs(f - this.courseF) * perim < COURSE_MOVE) return;
+    this.courseF = f;
+    this.pending = true;
+  }
+
+  /** Screen pixels the course dot may draw past the panel edge (0 without it). */
+  private overflowPx(): number {
+    if (this.courseF < 0) return 0;
+    const k = (this._currentMeasure.width / this.size) * Math.max(Math.abs(this.scaleX), Math.abs(this.scaleY));
+    return Math.ceil(COURSE_OVERFLOW * k);
+  }
+
+  // The GUI clears and redraws only invalidated rectangles: widen this panel's by the overflow, both when it invalidates
+  // (the dot moved) and when another control's rectangle is redrawn over the overflow strip.
+  protected override _computeAdditionalOffsetX(): number {
+    return this.overflowPx();
+  }
+
+  protected override _computeAdditionalOffsetY(): number {
+    return this.overflowPx();
+  }
+
+  override _intersectsRect(rect: Measure, context?: ICanvasRenderingContext): boolean {
+    const o = this.overflowPx();
+    if (o === 0) return super._intersectsRect(rect, context);
+    const r = this.overflowRect;
+    r.left = rect.left - o;
+    r.top = rect.top - o;
+    r.width = rect.width + 2 * o;
+    r.height = rect.height + 2 * o;
+    return super._intersectsRect(r, context);
+  }
+
   /** Switches between the full north-up map and the rotating radar. */
   setMode(mode: MinimapMode): void {
     const rot = mode === "rotating" && this.worldLayer !== null;
@@ -449,6 +504,7 @@ export class Minimap extends Rectangle {
     const scale = m.width / this.size;
     if (this.rotating) {
       this.drawRadar(context as unknown as CanvasRenderingContext2D, m.left, m.top, scale);
+      this.drawCourse(context as unknown as CanvasRenderingContext2D, m.left, m.top, scale);
       return;
     }
     if (!this.staticLayer || Math.abs(scale - this.staticScale) > 0.01) this.renderStatic(scale);
@@ -460,6 +516,95 @@ export class Minimap extends Rectangle {
     setCap(context, "round");
     this.drawDynamic(context);
     context.restore();
+    this.drawCourse(context as unknown as CanvasRenderingContext2D, m.left, m.top, scale);
+  }
+
+  /** The course progress round the panel: the line on the rim (radar) or the border (square map) from 12 o'clock clockwise,
+   *  the part driven in the accent colour, sector ticks, a chequered start / finish and the view car as a dot on the
+   *  line. */
+  private drawCourse(c: CanvasRenderingContext2D, left: number, top: number, scale: number): void {
+    const f = this.courseF;
+    if (f < 0) return;
+    const size = this.size;
+    const half = size / 2;
+    const ringR = half - COURSE_INSET;
+    const ins = COURSE_INSET;
+    const side = size - 2 * ins;
+    const cr = Math.max(1, (this.rotating ? half : PANEL_RADIUS) - ins);
+    const len = this.rotating ? 2 * Math.PI * ringR : roundRectLength(side, side, cr);
+    const at = (t: number): CoursePt =>
+      this.rotating
+        ? ringPoint(t, half, half, ringR, this.coursePt)
+        : roundRectPoint(t, ins, ins, side, side, cr, this.coursePt);
+    const outline = (): void => {
+      c.beginPath();
+      if (this.rotating) {
+        c.arc(half, half, ringR, -Math.PI / 2, (3 * Math.PI) / 2);
+        return;
+      }
+      // from the top centre, clockwise: the dash below starts there
+      c.moveTo(half, ins);
+      c.arcTo(size - ins, ins, size - ins, size - ins, cr);
+      c.arcTo(size - ins, size - ins, ins, size - ins, cr);
+      c.arcTo(ins, size - ins, ins, ins, cr);
+      c.arcTo(ins, ins, size - ins, ins, cr);
+      c.closePath();
+    };
+    c.save();
+    c.translate(left, top);
+    c.scale(scale, scale);
+    c.lineCap = "butt";
+    c.lineJoin = "round";
+
+    // the line, then the part driven over it
+    outline();
+    c.strokeStyle = "rgba(255,255,255,0.22)";
+    c.lineWidth = COURSE_W;
+    c.stroke();
+    if (f > 0) {
+      outline();
+      c.setLineDash([f * len, len + 1]);
+      c.strokeStyle = ACCENT;
+      c.stroke();
+      c.setLineDash([]);
+    }
+
+    // sector ticks across the line
+    c.strokeStyle = "rgba(255,255,255,0.75)";
+    c.lineWidth = 2;
+    for (const t of this.opts.courseTicks ?? []) {
+      if (!(t > 0 && t < 1)) continue;
+      const p = at(t);
+      const nx = -Math.sin(p.dir);
+      const ny = Math.cos(p.dir);
+      c.beginPath();
+      c.moveTo(p.x - nx * 5, p.y - ny * 5);
+      c.lineTo(p.x + nx * 5, p.y + ny * 5);
+      c.stroke();
+    }
+
+    // start / finish: a chequered block across the line at 12 o'clock
+    const q = 3.5;
+    for (let r = 0; r < 3; r++)
+      for (let k = 0; k < 2; k++) {
+        c.fillStyle = (r + k) % 2 === 0 ? "#ffffff" : "#11161f";
+        c.fillRect(half - q + k * q, ins - 1.5 * q + r * q, q, q);
+      }
+
+    // the view car: a dot centred on the line (a little past the panel edge: see COURSE_OVERFLOW)
+    const p = at(f);
+    c.beginPath();
+    c.arc(p.x, p.y, COURSE_DOT_R, 0, Math.PI * 2);
+    c.strokeStyle = "rgba(10,14,22,0.95)";
+    c.lineWidth = 3;
+    c.stroke();
+    c.fillStyle = this.opts.cars[this.focusIdx]?.color ?? "#ffffff";
+    c.fill();
+    c.strokeStyle = "#ffffff";
+    c.lineWidth = 1.5;
+    c.stroke();
+
+    c.restore();
   }
 
   /** Static layer: boundary, road, bridges, tunnels, start line, boost pads. */

@@ -110,3 +110,20 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record
     },
   };
 }
+
+/** The "5.8 KM LEFT" label of the course progress (one-lap grand maps), as wide as the minimap and at its scale: right above
+ *  it when the minimap sits at the bottom (desktop), right under it when it sits at the top (touch: the radar's top is the
+ *  screen's). */
+export function courseLabelPose(minimap: Pose, minimapSize: number, gap: number): Pose {
+  const below = minimap.v === "top";
+  const span = (minimapSize + gap) * minimap.scale;
+  return {
+    h: minimap.h,
+    v: minimap.v,
+    left: minimap.left,
+    top: below ? minimap.top + span : minimap.top - span,
+    scale: minimap.scale,
+    cx: 0,
+    cy: below ? 0 : 1,
+  };
+}

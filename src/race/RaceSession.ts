@@ -58,6 +58,7 @@ import type { FrameSanity } from "../effects/frameSanity";
 import { effectiveRenderScale } from "../app/dynamicResolution";
 import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { isGrand, mapScale, sectorCount, sectorFractions } from "../maps/scale";
+import { courseFraction, courseLeftM, courseTickFractions } from "../ui/hud/courseProgress";
 import { nightLevelAt } from "../effects/nightBlend";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
@@ -4287,6 +4288,7 @@ export class RaceSession implements GameContext {
       waypointStep: this.track.length / this.track.waypoints.length,
       branches: this.track.branches?.map((b) => b.waypoints),
       grand: isGrand(this.map),
+      courseTicks: this.courseTicks(),
       roadHalfWidth: this.track.halfWidth,
       boundary: this.track.boundary,
       checkpoints: this.track.checkpoints,
@@ -4311,6 +4313,15 @@ export class RaceSession implements GameContext {
   private trackDataCache: Map<string, unknown> | undefined;
   private readonly gapMe: GapRacer = { distance: 0, speed: 0 };
   private readonly gapOthers: GapRacer[] = [];
+
+  /** The lines across the course progress round the minimap: lap lines over several laps, else the sector starts (the
+   *  map's regions, else equal sectors; none on a sprint map). */
+  private courseTicks(): number[] {
+    const n = sectorCount(this.map);
+    const sectors =
+      sectorFractions(this.map, this.track.length) ?? Array.from({ length: Math.max(0, n - 1) }, (_, i) => (i + 1) / n);
+    return courseTickFractions(this.totalLaps, sectors);
+  }
 
   /** The sector time line and the gaps ahead / behind, "" on maps that are not grand. */
   private grandHudText(view: Car): string {
@@ -4408,6 +4419,12 @@ export class RaceSession implements GameContext {
     h.padStyle = dev.padStyle;
     h.speedKmh = view.speedKmh;
     h.grandText = this.grandHudText(view);
+    // the race progress round the minimap (the Hud decides whether its minimap shows it); not in the tutorial, a lesson
+    // is no race to the line
+    if (!this.tut) {
+      h.courseFraction = courseFraction(rm.progress(view), this.totalLaps);
+      h.courseLeftM = courseLeftM(h.courseFraction, this.track.length * this.totalLaps);
+    } else h.courseFraction = -1;
     h.gear = view.gear;
     h.shiftSeq = view.shiftSeq;
     h.shifting = view.shifting;

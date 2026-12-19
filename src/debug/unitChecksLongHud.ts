@@ -5,7 +5,18 @@ import { TUNING } from "../config/tuning";
 import { LONG_TEST } from "../maps/longTest";
 import { PINEWOOD_RIDGE } from "../maps/pinewoodRidge";
 import { lodFarBase } from "../scenery/Scenery";
+import {
+  courseFraction,
+  courseLeftM,
+  courseLeftText,
+  courseTickFractions,
+  ringPoint,
+  roundRectLength,
+  roundRectPoint,
+  showsCourseProgress,
+} from "../ui/hud/courseProgress";
 import { gapSeconds, gaps } from "../ui/hud/gapModel";
+import { courseLabelPose } from "../ui/hud/hudLayout";
 import { effectiveMinimapModeFor, radarRadiusFor, stepRadarRadius } from "../ui/hud/minimapMode";
 import { fitOverview, overviewPoint } from "../ui/hud/overviewModel";
 import { SectorTimer, sectorText } from "../ui/hud/sectorModel";
@@ -14,7 +25,11 @@ import type { UnitRecorder } from "./unitRecorder";
 
 function sectorChecks(r: UnitRecorder): void {
   const t = new SectorTimer(4);
-  r.eq("sector: fraction to sector", [0, 0.24, 0.25, 0.99, 1].map((f) => t.sectorOf(f)), [0, 0, 1, 3, 3]);
+  r.eq(
+    "sector: fraction to sector",
+    [0, 0.24, 0.25, 0.99, 1].map((f) => t.sectorOf(f)),
+    [0, 0, 1, 3, 3],
+  );
   // lap 1: sector times 10, 12, 11, 9 (race time starts at 0 at the line)
   r.ok("sector: no line crossed at the start", !t.update(1, 0.01, 0));
   r.ok("sector: first line crossed", t.update(1, 0.26, 10));
@@ -53,7 +68,11 @@ function gapChecks(r: UnitRecorder): void {
 
 function radarChecks(r: UnitRecorder): void {
   const R = TUNING.longMap.radar;
-  r.eq("radar: zoom at standstill and at full speed", [radarRadiusFor(0), radarRadiusFor(R.fullSpeed * 3)], [R.radiusSlow, R.radiusFast]);
+  r.eq(
+    "radar: zoom at standstill and at full speed",
+    [radarRadiusFor(0), radarRadiusFor(R.fullSpeed * 3)],
+    [R.radiusSlow, R.radiusFast],
+  );
   r.ok("radar: zoom grows with speed", radarRadiusFor(20) < radarRadiusFor(40));
   const s = stepRadarRadius(R.radiusSlow, R.radiusFast, 0.5);
   r.ok("radar: the shown radius eases toward the target", s > R.radiusSlow && s < R.radiusFast);
@@ -71,8 +90,87 @@ function overviewChecks(r: UnitRecorder): void {
   r.ok("overview: inside the margin", a.x >= 0.1 - 1e-9 && b.x <= 0.9 + 1e-9 && a.y >= 0.1 && b.y <= 0.9);
   r.ok("overview: aspect kept", Math.abs((b.x - a.x) / (b.y - a.y) - 2) < 1e-9);
   r.ok("overview: centred on the short axis", Math.abs((a.y + b.y) / 2 - 0.5) < 1e-9);
-  const big = fitOverview(new Float64Array(5000).map((_, i) => i), new Float64Array(5000).map((_, i) => i % 7));
+  const big = fitOverview(
+    new Float64Array(5000).map((_, i) => i),
+    new Float64Array(5000).map((_, i) => i % 7),
+  );
   r.eq("overview: polyline sampled to the point budget", big.line.length / 2, TUNING.longMap.overview.points);
+}
+
+function courseProgressChecks(r: UnitRecorder): void {
+  r.eq(
+    "course progress: every round minimap shows it",
+    [showsCourseProgress(false, 3, true), showsCourseProgress(true, 2, true), showsCourseProgress(true, 1, true)],
+    [true, true, true],
+  );
+  r.eq(
+    "course progress: a square minimap only on a grand map over one lap",
+    [showsCourseProgress(true, 1, false), showsCourseProgress(true, 2, false), showsCourseProgress(false, 1, false)],
+    [true, false, false],
+  );
+  r.eq("course progress: lap lines over several laps", courseTickFractions(4, [0.3, 0.6]), [0.25, 0.5, 0.75]);
+  r.eq("course progress: sector lines over one lap", courseTickFractions(1, [0, 0.3, 0.6, 1]), [0.3, 0.6]);
+  r.eq("course progress: no lines on a one-lap map without sectors", courseTickFractions(1, []), []);
+  r.eq("course progress: the grid behind the line is the start", courseFraction(-0.002, 1), 0);
+  r.eq("course progress: past the line is the finish", courseFraction(1.03, 1), 1);
+  r.eq("course progress: share of a race over laps", courseFraction(1.5, 2), 0.75);
+  r.eq(
+    "course progress: no laps or a broken progress is the start",
+    [courseFraction(0.5, 0), courseFraction(NaN, 1)],
+    [0, 0],
+  );
+  r.eq("course progress: metres left", courseLeftM(0.25, 15000), 11250);
+  r.eq("course progress: never negative", courseLeftM(1.2, 15000), 0);
+  r.eq(
+    "course progress: km left rounded up to 100 m",
+    [courseLeftText(11250), courseLeftText(15000), courseLeftText(100), courseLeftText(3), courseLeftText(0)],
+    ["11.3 KM LEFT", "15.0 KM LEFT", "0.1 KM LEFT", "0.1 KM LEFT", "FINISH"],
+  );
+  const pt = { x: 0, y: 0, dir: 0 };
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-6;
+  const ring = (f: number): number[] => {
+    const p = ringPoint(f, 100, 100, 50, pt);
+    return [p.x, p.y, p.dir].map((v) => Math.round(v * 1000) / 1000);
+  };
+  r.eq("course progress: the ring starts at 12 o'clock heading right", ring(0), [100, 50, 0]);
+  r.eq("course progress: a quarter is at 3 o'clock heading down", ring(0.25), [
+    150,
+    100,
+    Math.round((Math.PI / 2) * 1000) / 1000,
+  ]);
+  r.eq("course progress: half is at 6 o'clock", ring(0.5).slice(0, 2), [100, 150]);
+  r.ok(
+    "course progress: rounded square outline length",
+    near(roundRectLength(100, 60, 10), 2 * 80 + 2 * 40 + 2 * Math.PI * 10),
+  );
+  const sq = (f: number): number[] => {
+    const p = roundRectPoint(f, 0, 0, 100, 100, 10, pt);
+    return [p.x, p.y].map((v) => Math.round(v * 1000) / 1000);
+  };
+  const L = roundRectLength(100, 100, 10);
+  r.eq("course progress: the border starts at the top centre", sq(0), [50, 0]);
+  r.eq("course progress: along the top edge", sq(30 / L), [80, 0]);
+  const c45 = roundRectPoint((40 + (Math.PI * 10) / 4) / L, 0, 0, 100, 100, 10, pt);
+  r.ok(
+    "course progress: half way round the top-right corner",
+    near(c45.x, 90 + 10 * Math.SQRT1_2) && near(c45.y, 10 - 10 * Math.SQRT1_2) && near(c45.dir, Math.PI / 4),
+  );
+  r.eq(
+    "course progress: the right edge runs down",
+    [...sq((40 + Math.PI * 5 + 20) / L), roundRectPoint((40 + Math.PI * 5 + 20) / L, 0, 0, 100, 100, 10, pt).dir],
+    [100, 30, Math.PI / 2],
+  );
+  r.eq("course progress: half way is the bottom centre", sq(0.5), [50, 100]);
+  r.eq("course progress: the left edge runs up", sq(0.75), [0, 50]);
+  r.eq("course progress: the whole way is back at the start", sq(1), [50, 0]);
+  const desk = courseLabelPose({ h: "left", v: "bottom", left: 40, top: -40, scale: 1, cx: 0, cy: 0 }, 280, 4);
+  r.eq("course progress: km label right above a bottom minimap", [desk.v, desk.top, desk.cy], ["bottom", -324, 1]);
+  const touch = courseLabelPose({ h: "left", v: "top", left: 176, top: 28, scale: 1.2, cx: 0, cy: 0 }, 280, 4);
+  r.eq(
+    "course progress: km label under a top radar, at its scale",
+    [touch.v, touch.top, touch.scale],
+    ["top", 28 + 284 * 1.2, 1.2],
+  );
 }
 
 function phoneChecks(r: UnitRecorder): void {
@@ -89,7 +187,11 @@ function phoneChecks(r: UnitRecorder): void {
   r.eq("phone: rain off stays off", grandPhoneRain({ rain: "off" as const, rainLens: true }, p).rain, "off");
   r.ok("phone: rain untouched without a profile", grandPhoneRain(wet, null) === wet);
   r.ok("phone: impostors earlier than on desktop", lodFarBase(LONG_TEST, "phone") < lodFarBase(LONG_TEST, "desktop"));
-  r.eq("phone: other maps keep the far distance", lodFarBase(PINEWOOD_RIDGE, "phone"), lodFarBase(PINEWOOD_RIDGE, "desktop"));
+  r.eq(
+    "phone: other maps keep the far distance",
+    lodFarBase(PINEWOOD_RIDGE, "phone"),
+    lodFarBase(PINEWOOD_RIDGE, "desktop"),
+  );
 }
 
 export function longHudSuites(): UnitSuite[] {
@@ -99,5 +201,6 @@ export function longHudSuites(): UnitSuite[] {
     { name: "unit: grand radar", run: radarChecks },
     { name: "unit: scoreboard overview fit", run: overviewChecks },
     { name: "unit: grand map phone profile", run: phoneChecks },
+    { name: "unit: course progress", run: courseProgressChecks },
   ];
 }

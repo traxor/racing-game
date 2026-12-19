@@ -48,7 +48,8 @@ import type { DamageNumberInput } from "./DamageNumbers";
 import { Nametags } from "./Nametags";
 import type { TagRaceInfo } from "./Nametags";
 import { nametagsVisible } from "./nametagMode";
-import { TOUCH, touchPoses } from "./hudLayout";
+import { TOUCH, courseLabelPose, touchPoses } from "./hudLayout";
+import { courseLeftText, showsCourseProgress } from "./courseProgress";
 import { effectiveMinimapModeFor, minimapSetting, radarRadiusFor, stepRadarRadius } from "./minimapMode";
 import type { Pose, PoseKey } from "./hudLayout";
 import { NO_SAFE_AREA, measureSafeAreaHud } from "./safeArea";
@@ -111,6 +112,10 @@ export interface HudState {
   totalCars: number;
   /** Grand maps: the sector time line and the gaps, newline separated; absent / empty = nothing shown. */
   grandText?: string;
+  /** One-lap grand maps (ui/hud/courseProgress.ts): the view car's share of the race driven (0..1) and the metres left, for
+   *  the progress line round the minimap and the km label next to it. Absent / negative: not drawn. */
+  courseFraction?: number;
+  courseLeftM?: number;
   fps: number;
   /** Race flow (see RacePhase in src/types.ts). */
   phase: RacePhase;
@@ -200,6 +205,8 @@ export interface HudOptions {
   branches?: readonly (readonly Vector3[])[];
   /** A grand-scale map (maps/scale.ts): the radar is the default and zooms by speed; sector and gap readout. */
   grand?: boolean;
+  /** Grand maps: lap fractions where sectors 2..n start, drawn as ticks on the course progress line round the minimap. */
+  courseTicks?: readonly number[];
   roadHalfWidth: number;
   /** Closed boundary contours (x, z): drawn as a thin outline on the minimap. */
   boundary: readonly (readonly { x: number; z: number }[])[];
@@ -266,6 +273,10 @@ const SLOT_SIZE = 168;
 /** Top of the lap / best line under the race clock. */
 const LAP_ROW_TOP = HUD_MARGIN + 56;
 const SPEED_FONT = 124;
+/** The course progress label next to the minimap (one-lap grand maps): font size, box height, gap to the minimap. */
+const COURSE_LABEL_FONT = 26;
+const COURSE_LABEL_H = 32;
+const COURSE_LABEL_GAP = 4;
 const SPEED_BOX_W = 440;
 /** Width of the unit column (gear digit over KM/H) right of the digits. */
 const SPEED_UNIT_W = 112;
@@ -468,6 +479,9 @@ export class Hud {
   private grandBox: TextBlock | null = null;
   private lastGrandText = "";
   private lastGrandMs = 0;
+  /** One-lap grand maps: "5.8 KM LEFT" just outside the minimap (above it on desktop, under the radar on touch). */
+  private readonly courseText: TextBlock;
+  private lastCourseText = "";
 
   // countdown / banners
   private readonly lamps: Ellipse[] = [];
@@ -956,6 +970,14 @@ export class Hud {
     this.minimap.left = `${M}px`;
     this.minimap.top = `${-M}px`;
     adt.addControl(this.minimap);
+    this.courseText = text("", COURSE_LABEL_FONT, {
+      width: `${TUNING.hud.minimapSizePx}px`,
+      height: `${COURSE_LABEL_H}px`,
+    });
+    this.courseText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+    this.courseText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+    this.courseText.isVisible = false;
+    adt.addControl(this.courseText);
 
     // ---------------- timer (top centre) ----------------
     const C = Control.HORIZONTAL_ALIGNMENT_CENTER;
@@ -1465,6 +1487,7 @@ export class Hud {
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
     }
+    applyPose(this.courseText, courseLabelPose(capturePose(this.minimap), TUNING.hud.minimapSizePx, COURSE_LABEL_GAP));
     this.repairBaseTop = this.repairText.topInPixels;
     this.applyItemPanel();
     this.specW = touch ? SPEC_W_TOUCH : SPEC_W;
@@ -1692,6 +1715,19 @@ export class Hud {
     this.minimap.setRadarRadius(this.radarRadius);
   }
 
+  /** The race progress round the minimap and the km label: every round minimap, the square one on a one-lap grand map. */
+  private updateCourse(s: HudState): void {
+    const raw = s.courseFraction ?? -1;
+    const f = raw >= 0 && showsCourseProgress(this.grand, s.totalLaps, this.minimap.mode === "rotating") ? raw : -1;
+    this.minimap.setCourse(f);
+    const t = f >= 0 ? courseLeftText(s.courseLeftM ?? 0) : "";
+    if (t !== this.lastCourseText) {
+      this.lastCourseText = t;
+      this.courseText.text = t;
+      this.courseText.isVisible = t !== "";
+    }
+  }
+
   update(s: HudState): void {
     // speed number; boosting turns the digits and the unit to the accent colour
     const speed = Math.max(0, Math.round(s.speedKmh));
@@ -1738,6 +1774,7 @@ export class Hud {
     this.updateWarnings(s);
     if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
     if (this.grand) this.updateGrand(s);
+    this.updateCourse(s);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
     const nowMs = performance.now();
     const tagDt = Math.min(0.1, (nowMs - this.lastTagMs) / 1000);

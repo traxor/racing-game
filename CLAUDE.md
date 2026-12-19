@@ -5,6 +5,14 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed, v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open) and the v0.48 race end:
+- **Race progress round the minimap (v0.50):** every round minimap (the radar: touch, grand maps, or the setting), and the square map on a one-lap grand
+  map (`showsCourseProgress`; never in the tutorial), draws the race progress on its edge: a line round the rim (square: along the rounded border) from
+  12 o'clock clockwise back to a chequered start / finish, the part of the whole race driven in the accent colour, lap lines over several laps else the
+  sector starts (`courseTickFractions`, `HudOptions.courseTicks`), the view car as a dot centred on the line (it may draw past the panel edge: `Minimap`
+  does not clip and widens its redraw rectangle, `COURSE_OVERFLOW`); "9.4 KM LEFT" (the race, rounded up to 100 m, FINISH at the line) is a HUD text just
+  outside the minimap (above it, under the radar on touch: `hudLayout.ts` `courseLabelPose`). Pure `ui/hud/courseProgress.ts` (`ringPoint`,
+  `roundRectPoint`), drawn by `Minimap.drawCourse` (`setCourse`), shown by `Hud.updateCourse`; `HudState.courseFraction` / `courseLeftM` from
+  `RaceSession.hudState`. Checks: `unit:` course progress.
 - **Keyboard remapping:** Settings > Controls lists every rebindable action (`input/keymap.ts` `KEY_ACTIONS`: the 10 driving actions, scoreboard, end race) with
   a Key and an Alternative slot: click, press the new key (Esc cancels, Backspace / Delete clears; `ui/menu/keyCapture.ts` takes the press in the window capture
   phase, MenuUi skips it), a key in use moves to the new action ("F moved from Front fire", unbound actions in red), Reset to defaults. Saved as
