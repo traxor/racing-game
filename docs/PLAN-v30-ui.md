@@ -132,7 +132,7 @@ pick can keep it without going back to the Garage. `?car=<class>` keeps overridi
 - Votes live in the lobby state: `LobbyPlayer.vote?: string` (a map id), set by a new client message `vote {mapId | null}`. The server
   validates the id against the maps it allows (dev maps only with `--debug`), clears a player's vote when they leave, and clears all
   votes when a race starts. Spectating late joiners may vote for the next race.
-- A vote change shows as a system line in the chat ("Juno voted Frostline Pass"), rate limited with the chat (below).
+- A vote shows as a dot on the rail, not as a chat line (since v0.49.1 the chat only gets event lines: join, leave, host, track, race).
 
 ### Lobby chat (WP5)
 
