@@ -65,6 +65,8 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   refresh rate and under, and cut every late frame to a normal one (camera hitch, catch-up jumps); `smoothness: FrameClock` checks late frames at a lock.
   The pacer's period gets longer only on menu / lobby callbacks (`observe(dt, menu)`, 10 s): slow frames of a race, loading slices and the pause menu look like a slower screen (`unit:` frame pacer display period).
   Warm-up step 4c draws one mesh of every variant (`ViewCulling.warmDraw`): the GPU builds a pipeline at the first draw, a 40-250 ms stall `perfCounters()` does not count (the probe's `drive.pipelines` does).
+  The Show FPS readout counts drawn race frames over 0.5 s windows (`app/fpsMeter.ts`, fed by `App.frameBody` with the real elapsed time, `RaceSession.setFps`):
+  Babylon's `engine.getFps()` counts every animation frame callback, also those the cap / pacer skip, so it reads the refresh rate (`unit:` fps meter).
   Light shafts are off (`TUNING.graphics.lightShafts.strength` 0: the old pass never showed any). Measure with `node scripts/perf-probe.mjs --dist <build>` (CPU / GPU ms per map at
   12 spots, `--drive`, `--shots`, `--headed --vsync --pacer` for real-display judder); debug `__game.pacer()`. Checks: `unit:` frame pacer / stamps / shadow cascade / view culling / probe / shaft suites.
 - **Kill feed (v0.45):** Counter-Strike style "KILLER [icon] VICTIM" lines top right, under the lap / position block (`ui/hud/KillFeed.ts`, DOM, positioned from

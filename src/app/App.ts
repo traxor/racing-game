@@ -56,6 +56,7 @@ import { FrameClock } from "./FrameClock";
 import { FrameLimiter } from "./mobilePerf";
 import { FramePacer } from "./framePacer";
 import { FrameStamp } from "./frameStamp";
+import { FpsMeter } from "./fpsMeter";
 import { DynamicResolution } from "./dynamicResolution";
 import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
@@ -252,6 +253,9 @@ export class App {
   private readonly pacer = new FramePacer();
   private readonly frameStamp = new FrameStamp();
   private pacerSession: object | null = null;
+  /** The HUD's FPS readout: drawn race frames only (Babylon's getFps counts the skipped callbacks too). */
+  private readonly fpsMeter = new FpsMeter();
+  private fpsSession: object | null = null;
   /** CPU work time (s) of the last drawn frame, for the pacer and the dynamic resolution governor. */
   private lastWorkS = 0;
   /** Visual-only resolution governor (app/dynamicResolution.ts); fed in frameBody, applied through the session. */
@@ -655,6 +659,12 @@ export class App {
     let drew = false;
     if (netOnFrame) net.update(dt);
     if (this._session) {
+      if (this.fpsSession !== this._session) {
+        this.fpsSession = this._session;
+        this.fpsMeter.reset();
+      }
+      this.fpsMeter.frame(elapsed);
+      this._session.setFps(this.fpsMeter.fps);
       this.updateDynamicResolution(this._session, dt);
       const sb = this._sandbox;
       sb?.beforeFrame(dt, this._state.kind === "race");

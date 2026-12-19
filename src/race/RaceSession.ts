@@ -4478,7 +4478,7 @@ export class RaceSession implements GameContext {
     h.totalLaps = this.totalLaps;
     h.position = rm.position(view);
     h.totalCars = this.racers.length;
-    h.fps = this.engine.getFps();
+    h.fps = this.shownFps;
     h.phase = clock.phase;
     h.countdown = clock.countdownLeft;
     h.waitingForPlayers = !!this.replica?.waitingForStart;
@@ -6908,6 +6908,12 @@ export class RaceSession implements GameContext {
         }
       },
     };
+  }
+
+  /** The HUD's FPS readout, measured by the App over the frames it draws (app/fpsMeter.ts). */
+  private shownFps = 0;
+  setFps(fps: number): void {
+    this.shownFps = fps;
   }
 
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
