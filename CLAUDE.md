@@ -441,6 +441,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   settings (`UserSettings.touch`, `frameCap`). Phones start on `low` + 30 fps cap, tablets `medium`
   (`app/mobilePerf.ts`), DPR capped (`TUNING.graphics.touchDprCap`), fewer engine voices; portrait shows a rotate overlay
   and pauses, page hide pauses; `app/immersive.ts` requests fullscreen + landscape lock; `public/manifest.webmanifest`.
+  The drawing buffer follows the canvas box (`app/canvasResize.ts`: a ResizeObserver plus re-checks after an orientation /
+  fullscreen change), not only window resizes: after a portrait start the resize event can come before the canvas has its
+  landscape size, which left a portrait buffer stretched over a landscape screen (v0.50).
   `npm run dev:lan` serves https on the LAN (port 5443) for phone testing.
 - **Deployment (`docs/DEPLOY.md`):** the static client on Cloudflare Pages, the multiplayer server on Fly.io (`Dockerfile`,
   `fly.toml`: one machine, auto stop/start), both deployed by `.github/workflows/ci.yml` on push to `main` after the quick checks
