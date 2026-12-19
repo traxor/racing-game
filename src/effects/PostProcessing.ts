@@ -293,6 +293,17 @@ export class PostProcessing {
     // ---- 6. the default pipeline: bloom, FXAA, tonemapper + grade, vignette, sharpen, DoF ----
     const p = new DefaultRenderingPipeline("defaultPipeline", true, scene, [camera]);
     this.pipeline = p;
+    // No pass writes into another pass's texture. The pipeline lets a pass share the output of the pass two before it, but
+    // the first pass of the camera's chain draws into a render target it is handed and has no texture of its own (image
+    // processing on Low with motion blur: the pre-pass renderer feeds it). The boost's chromatic aberration shared it, so
+    // it drew into nothing and threw on every frame from the first boost on: a frozen picture. Rebuilt on every pipeline
+    // build (each property change rebuilds); a pass's own texture is made only while it runs.
+    p.onBuildObservable.add(() => {
+      for (const pass of [p.imageProcessing, p.sharpen, p.grain, p.chromaticAberration]) {
+        if (pass && (pass as unknown as { _shareOutputWithPostProcess: unknown })._shareOutputWithPostProcess)
+          pass.useOwnOutput();
+      }
+    });
 
     p.bloomEnabled = graphics.bloom;
     const night = theme.night ? g.night : null;
