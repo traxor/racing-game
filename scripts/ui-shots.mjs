@@ -36,6 +36,10 @@ const FIXTURES = [
   "chat-unsupported",
   "results-cash",
   "results-arena",
+  "garage-upgrades",
+  "cup-standings",
+  "cup-picker",
+  "cup-podium",
 ];
 // [w, h, dsf, touch, mobile]
 const SIZES = [
@@ -117,6 +121,19 @@ function inspect({ SEL, fixture, tier, hasChat }) {
     if (!document.querySelector(".row-actions button")) failures.push("no result buttons");
     if (panel.scrollWidth > panel.clientWidth + 1)
       failures.push(`results panel overflows horizontally (${panel.scrollWidth}>${panel.clientWidth})`);
+    return { failures, info };
+  }
+  if (fixture.startsWith("garage")) {
+    // the garage on the Upgrades tab: four rows, the wallet, a buy button each, all in the window; the stat panel shows ghost marks
+    const g = document.querySelector(".garage-upgrades");
+    if (!g) return { failures: [...failures, "selector missing: .garage-upgrades"], info };
+    const rows = g.querySelectorAll(".upgrade-row");
+    if (rows.length !== 4) failures.push(`expected 4 upgrade rows, got ${rows.length}`);
+    info.push(`wallet ${g.querySelector("[data-wallet]")?.textContent}`);
+    const list = g.closest(".garage-side");
+    const lr = list?.getBoundingClientRect();
+    if (lr && (lr.left < -0.5 || lr.right > vw + 0.5)) failures.push("upgrades panel outside the viewport width");
+    if (!document.querySelector(".garage-bar-ghost")) failures.push("no ghost marks on the stat bars");
     return { failures, info };
   }
   const screen = document.querySelector(SEL.screen);
@@ -246,7 +263,7 @@ for (const fixture of fixtures) {
     await page.goto(`${base}/?debug&mute&engine=webgl&uifixture=${fixture}${s.touch ? "&touch=1" : "&touch=0"}`, {
       waitUntil: "domcontentloaded",
     });
-    await page.waitForSelector(fixture.startsWith("results") ? ".panel--results" : SEL.screen, { timeout: 90000 });
+    await page.waitForSelector(fixture.startsWith("results") ? ".panel--results" : fixture.startsWith("garage") ? ".garage-upgrades" : SEL.screen, { timeout: 90000 });
     await page
       .waitForFunction((b) => !document.querySelector(b), SEL.boot, { timeout: 150000 })
       .catch(() => {

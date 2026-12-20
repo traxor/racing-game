@@ -15,6 +15,12 @@ import {
 } from "../vehicle/carTune";
 import type { CarTune, TunePart, TuneStage } from "../vehicle/carTune";
 import { itemMetaFor } from "../weapons/loadout";
+import { DEFAULT_SETTINGS } from "../app/AppState";
+import { parseSettings } from "../app/Settings";
+import { BotDriver } from "../ai/BotDriver";
+import { BOT_TUNES, botAssist, botTune } from "../ai/skill";
+import { BOT_DIFFICULTIES } from "../ai/types";
+import { buildBotRacers } from "../race/botField";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -220,6 +226,91 @@ function bounded(r: UnitRecorder): void {
   r.eq("four tunes, four specs, however often", seen.size, 4);
 }
 
+/** How far the bot tune's grip may sit from the grip its drift-table tier was tuned at (the assist's: expert 1.03, the rest stock). */
+const DRIFT_GRIP_TOL = 0.03;
+
+function botTunes(r: UnitRecorder): void {
+  r.eq(
+    "the table",
+    BOT_DIFFICULTIES.map((d) => tuneKey(BOT_TUNES[d])),
+    ["0000", "1111", "1111", "0000"],
+  );
+  r.same("easy is the stock instance", botTune("easy"), STOCK_TUNE);
+  r.same("expert is the stock instance (it keeps its assist)", botTune("expert"), STOCK_TUNE);
+  r.eq("medium and hard: stages on every part", [botTune("medium"), botTune("hard")].map(tuneKey), ["1111", "1111"]);
+  for (const d of BOT_DIFFICULTIES) {
+    const m = tuneMultipliers(botTune(d));
+    const a = botAssist(d);
+    r.ok(
+      `${d}: grip within ${DRIFT_GRIP_TOL} of the drift table's tier (${a.grip})`,
+      Math.abs(m.grip - a.grip) <= DRIFT_GRIP_TOL + 1e-9,
+      `${m.grip} vs ${a.grip}`,
+    );
+  }
+  // upgrades on never makes a bot's car weaker than upgrades off: for every difficulty and class, whichever of assist / tune is used
+  r.ok(
+    "the resolved spec with upgrades on is never weaker than off (every difficulty and class)",
+    BOT_DIFFICULTIES.every((d) =>
+      CAR_CLASSES.every((cls) => {
+        const off = resolveCarSpec(cls, botAssist(d));
+        const on = resolveCarSpec(cls, botAssist(d), botTune(d));
+        return (
+          on.maxSpeedKmh >= off.maxSpeedKmh - 1e-9 &&
+          on.engineForce >= off.engineForce - 1e-9 &&
+          on.frontMu >= off.frontMu - 1e-9 &&
+          on.rearMu >= off.rearMu - 1e-9
+        );
+      }),
+    ),
+  );
+  r.same(
+    "the expert's resolved spec is the same instance with upgrades on",
+    resolveCarSpec("lance", botAssist("expert"), botTune("expert")),
+    resolveCarSpec("lance", botAssist("expert")),
+  );
+
+  const stockField = buildBotRacers(7, "hard", 99);
+  const upField = buildBotRacers(7, "hard", 99, undefined, undefined, true);
+  r.ok(
+    "upgrades off: no bot has a tune",
+    stockField.every((x) => x.tune === undefined),
+  );
+  r.ok(
+    "upgrades on: every hard bot has its tune",
+    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === tuneKey(botTune("hard"))),
+  );
+  r.eq(
+    "the deal is the same with and without",
+    upField.map((x) => [x.name, x.carClass, x.color]),
+    stockField.map((x) => [x.name, x.carClass, x.color]),
+  );
+  r.ok(
+    "easy and expert bots stay as they are with upgrades on",
+    (["easy", "expert"] as const).every((d) =>
+      buildBotRacers(5, d, 99, undefined, undefined, true).every((x) => x.tune === undefined),
+    ),
+  );
+
+  const parse = (o: Record<string, unknown>) => parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, ...o }));
+  r.eq(
+    "setting: upgrades default on, off kept, junk -> on",
+    [DEFAULT_SETTINGS.upgrades, parse({ upgrades: false }).upgrades, parse({ upgrades: "x" }).upgrades],
+    [true, false, true],
+  );
+
+  const tunedBrain = new BotDriver(1, "hard", "striker", 5, undefined, botTune("hard"));
+  r.eq(
+    "the brain plans on the tuned spec",
+    tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune),
+    tuneKey(botTune("hard")),
+  );
+  r.same(
+    "the brain without a tune keeps the assisted spec",
+    new BotDriver(1, "expert", "striker", 5).spec,
+    resolveCarSpec("striker", EXPERT),
+  );
+}
+
 export function tuneSuites(): UnitSuite[] {
   return [
     {
@@ -233,5 +324,6 @@ export function tuneSuites(): UnitSuite[] {
         bounded(r);
       },
     },
+    { name: "unit: bot tunes", run: botTunes },
   ];
 }

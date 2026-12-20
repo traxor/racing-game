@@ -4,7 +4,9 @@
  * and adds the player release-note line.
  */
 export const FEATURE_PREVIEW = {
-  upgrades: true,
+  upgrades: false,
+  /** Grand Prix (docs/PLAN-v39-grand-prix.md): finished in WP5, shown to everyone (the offline cups; the online cup is WP6). */
+  grandPrix: false,
   arena: false,
 } as const;
 

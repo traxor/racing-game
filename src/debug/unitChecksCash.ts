@@ -18,6 +18,11 @@ import { TUNING } from "../config/tuning";
 import { difficultyMultiplier, lengthMultiplier, positionPay, raceEarnings } from "../race/earnings";
 import type { EarningLine } from "../race/earnings";
 import { cashPanelModel, formatCash } from "../ui/menu/cashPanel";
+import { carClassStats } from "../ui/menu/menuLogic";
+import { partEffect, upgradesModel } from "../ui/menu/upgradesView";
+import { STOCK_TUNE, TUNE_PARTS } from "../vehicle/carTune";
+import type { CarTune } from "../vehicle/carTune";
+import { CAR_CLASSES } from "../vehicle/CarClass";
 import { resultsPanels } from "../ui/menu/resultsPanels";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -352,6 +357,73 @@ function panel(r: UnitRecorder): void {
   );
 }
 
+function upgradesView(r: UnitRecorder): void {
+  const store = memoryStore();
+  const fresh = readProgress(store);
+  const m0 = upgradesModel(fresh, "striker");
+  r.eq(
+    "four rows, no stages, nothing affordable",
+    [m0.rows.length, m0.total, m0.rows.some((x) => x.affordable)],
+    [4, 0, false],
+  );
+  r.eq("the first stage shows what is missing", m0.rows[0]!.action, `Need ${formatCash(C.stageCost[0]!)} more`);
+  awardCash(store, "k", [L("a", C.stageCost[0]! + 100)]);
+  const m1 = upgradesModel(readProgress(store), "striker");
+  r.ok(
+    "with cash the rows are affordable",
+    m1.rows.every((x) => x.affordable && x.missing === 0),
+  );
+  r.eq("buy label", m1.rows[0]!.action, `Buy ${formatCash(C.stageCost[0]!)}`);
+  r.ok(
+    "after one buy the balance, pips and total follow",
+    (() => {
+      buyStage(store, "striker", "tyres");
+      const m = upgradesModel(readProgress(store), "striker");
+      const row = m.rows.find((x) => x.part === "tyres")!;
+      return (
+        m.balance === 100 &&
+        m.total === 1 &&
+        row.stage === 1 &&
+        row.pips.join() === "true,false,false" &&
+        !m.rows.some((x) => x.affordable)
+      );
+    })(),
+  );
+  r.ok("another class is untouched", upgradesModel(readProgress(store), "wasp").total === 0);
+  awardCash(store, "k2", [L("a", 20000)]);
+  awardCash(store, "k3", [L("a", 20000)]);
+  for (let i = 0; i < 12; i++) for (const part of TUNE_PARTS) buyStage(store, "lance", part);
+  const maxed = upgradesModel(readProgress(store), "lance");
+  r.eq(
+    "a maxed class",
+    [maxed.total, maxed.rows.every((x) => x.maxed && x.cost === null && x.action === "Maxed")],
+    [12, true],
+  );
+  r.eq("stage words", [partEffect("tyres", 0), partEffect("tyres", 3)], ["Stock", "Grip +3%"]);
+  r.ok(
+    "every effect line names a number at stages 1..3",
+    TUNE_PARTS.every((p) => [1, 2, 3].every((s) => /\+\d/.test(partEffect(p, s)))),
+  );
+
+  // the stat bars follow the tune: the right numbers move the right way and nothing else changes
+  const all3: CarTune = { tyres: 3, engine: 3, nitro: 3, suspension: 3 };
+  r.ok(
+    "stage 3 improves the garage numbers, durability stays",
+    CAR_CLASSES.every((id) => {
+      const a = carClassStats(id).raw;
+      const b = carClassStats(id, all3).raw;
+      return (
+        b.topSpeedKmh > a.topSpeedKmh &&
+        b.zeroTo100 < a.zeroTo100 &&
+        b.lateralMs2 > a.lateralMs2 &&
+        b.offRoadScore > a.offRoadScore &&
+        b.effectiveHp === a.effectiveHp
+      );
+    }),
+  );
+  r.eq("a stock tune is the stock stats", carClassStats("striker", STOCK_TUNE).raw, carClassStats("striker").raw);
+}
+
 export function cashSuites(): UnitSuite[] {
   return [
     {
@@ -363,5 +435,6 @@ export function cashSuites(): UnitSuite[] {
     },
     { name: "unit: progress store", run: progress },
     { name: "unit: cash panel", run: panel },
+    { name: "unit: upgrades view", run: upgradesView },
   ];
 }

@@ -3,12 +3,11 @@ import type { VibrationSetting } from "../../input/rumbleSetting";
 import type { App } from "../../app/App";
 import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
-import type { DamageNumbersSetting, KillCamSetting, MinimapSetting } from "../../app/AppState";
+import type { DamageNumbersSetting, MinimapSetting } from "../../app/AppState";
 import { setDamageNumbers } from "../hud/damageNumberMode";
 import { setMinimapSetting } from "../hud/minimapMode";
 import { setShowFps } from "../hud/fpsMode";
 import { setNametags } from "../hud/nametagMode";
-import { setKillCam } from "../../replay/killCamSetting";
 import { sharedResetConfirm } from "../../input/resetConfirm";
 import { KEY_ACTION_ROWS, MENU_CONTROLS, fixedControlRows, keyActionName } from "./controlsData";
 import { keyLabel } from "../../input/bindings";
@@ -392,25 +391,6 @@ function graphicsTab(ctx: SettingsCtx): HTMLElement {
         app.updateSettings({ nametags: v });
       }),
       "Position and name above nearby cars. Applies live",
-    ),
-    row(
-      "Kill cam",
-      segmented<KillCamSetting>({
-        fid: "killCam",
-        label: "Kill cam",
-        options: [
-          { value: "auto", label: "Auto" },
-          { value: "on", label: "On" },
-          { value: "off", label: "Off" },
-        ],
-        value: s.killCam,
-        onPick: (v) => {
-          setKillCam(v);
-          app.updateSettings({ killCam: v });
-          ctx.rerender();
-        },
-      }),
-      "A short replay of how you were wrecked, while the respawn timer runs (it never delays the respawn). Auto: on, except on phones.",
     ),
     row(
       "Damage numbers",

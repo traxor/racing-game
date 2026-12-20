@@ -9,6 +9,7 @@ import { TUNING } from "../../config/tuning";
 import { TUTORIAL_VERSION } from "../../tutorial/script";
 import { CAR_CLASSES, resolveCarSpec } from "../../vehicle/CarClass";
 import type { CarClassId, CarSpec } from "../../vehicle/CarClass";
+import type { CarTune } from "../../vehicle/carTune";
 
 // ---------------------------------------------------------------- formatting
 
@@ -308,9 +309,13 @@ const RATING_FLOOR = 0.2;
 function rawStats(spec: CarSpec): { raw: CarStats["raw"]; score: Record<StatKey, number> } {
   const effectiveHp = spec.damage.maxHealth / spec.damage.armor;
   const measuredLat = (TUNING.ai.classGrip as Partial<Record<string, number>>)[spec.classId];
-  const lateralMs2 = measuredLat ?? ((spec.frontMu + spec.rearMu) / 2) * G;
+  // the measured tables are per class at stock: a tuned spec scales them by what the tune changed (grip, engine force)
+  const stock = spec.tune ? resolveCarSpec(spec.classId) : spec;
+  const gripScale = (spec.frontMu + spec.rearMu) / (stock.frontMu + stock.rearMu) || 1;
+  const engineScale = spec.engineForce / stock.engineForce || 1;
+  const lateralMs2 = measuredLat !== undefined ? measuredLat * gripScale : ((spec.frontMu + spec.rearMu) / 2) * G;
   const measuredZero = (TUNING.ai.classZeroTo100S as Partial<Record<string, number>>)[spec.classId];
-  const zeroTo100 = measuredZero ?? 28 / (spec.engineForce / spec.mass);
+  const zeroTo100 = measuredZero !== undefined ? measuredZero / engineScale : 28 / (spec.engineForce / spec.mass);
   const raw: CarStats["raw"] = {
     topSpeedKmh: spec.maxSpeedKmh,
     zeroTo100,
@@ -345,7 +350,8 @@ export function carStats(spec: CarSpec): CarStats {
   return { raw: own.raw, rating };
 }
 
-export const carClassStats = (id: CarClassId): CarStats => carStats(resolveCarSpec(id));
+export const carClassStats = (id: CarClassId, tune?: CarTune | null): CarStats =>
+  carStats(resolveCarSpec(id, undefined, tune));
 
 /** Display data of the garage list. */
 export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string; perk: string }> = {

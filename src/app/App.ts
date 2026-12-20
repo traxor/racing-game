@@ -1,6 +1,5 @@
 // App: owns the engine render loop, the AppState machine (pure reducer in appStateMachine.ts),
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
-import { rumbleOn } from "../input/rumbleGate";
 import { removeBotNameAt, shuffleDriverNames, syncBotNames } from "../race/botNames";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { sanitizeAvatar } from "../race/avatars";
@@ -20,7 +19,7 @@ import { dealBots } from "../race/botField";
 import { applyRace, cupDefOf, cupSetupFor, isCupDone, newCupRun, playerPlace } from "../race/cup";
 import type { CupRun } from "../race/cup";
 import { getCup } from "../race/cups";
-import { clearCupRun, loadCupRun, saveCupRun } from "./cupStore";
+import { clearCupRun, cupHintSeen, loadCupRun, markCupHintSeen, saveCupRun } from "./cupStore";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { commonAssets, mapAssets } from "../assets/mapAssets";
 import { Prefetcher } from "../assets/Prefetcher";
@@ -69,10 +68,16 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { getRecord, memoryStore, submitCup, submitResult } from "./Records";
-import { awardCash as awardCashTo, readProgress } from "./Progress";
+import { cupEarnings } from "../race/cupCash";
+import { getCupRecord, getRecord, memoryStore, submitCup, submitResult } from "./Records";
+import type { CupRecord } from "./Records";
+import { awardCash as awardCashTo, buyStage as buyStageIn, readProgress, tuneOf } from "./Progress";
+import type { BuyResult } from "./Progress";
+import type { TunePart } from "../vehicle/carTune";
+import { featureVisible } from "./featurePreview";
+import { STOCK_TUNE, isStockTune } from "../vehicle/carTune";
 import type { Progress } from "./Progress";
-import { earningsForResult, raceCashKey } from "./raceCash";
+import { arenaCashKey, earningsForResult, raceCashKey } from "./raceCash";
 import type { RaceCashContext } from "./raceCash";
 import type { CashReceipt, EarningLine } from "../race/earnings";
 import type { KeyValueStore } from "./Records";
@@ -722,13 +727,13 @@ export class App {
     }
   }
 
-  /** Rumble gate (v41): a live race on screen and no kill cam replay playing (`input/rumbleGate.ts`). The session decides the rest (own car, racing, not frozen). */
+  /** Rumble gate (v41): a live race on screen, the window in front. The session decides the rest (own car, racing, not frozen). */
   private syncRumble(): void {
     const r = this.rumble;
     if (!r) return;
     const session = this._session;
     const front = !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
-    const on = rumbleOn(this._state.kind === "race" && !!session, front, !!session?.killCamPlaying);
+    const on = this._state.kind === "race" && !!session && front;
     if (session) session.setRumble(on ? r : null);
     r.setActive(on);
   }
@@ -1003,6 +1008,14 @@ export class App {
   savedCupRun(): CupRun | null {
     return loadCupRun(recordStore());
   }
+  /** Whether the picker's first-time scoring hint was already shown (a cup was started once). */
+  cupHintSeen(): boolean {
+    return cupHintSeen(recordStore());
+  }
+  /** The stored best of a cup at the current bot difficulty (for the picker), or null. */
+  cupRecord(cupId: string): CupRecord | null {
+    return getCupRecord(recordStore(), cupId, this._settings.botDifficulty);
+  }
   /** Starts a cup (offline): the same field for every race, the car class locked to the session car's class. */
   async startCup(cupId: string): Promise<void> {
     const def = getCup(cupId);
@@ -1015,10 +1028,12 @@ export class App {
       botNames: this.botNames(count),
       difficulty: this._settings.botDifficulty,
       carClass: car.carClass,
+      look: car.look,
       playerAvatar: this._settings.avatar,
     });
     this._cupRun = run;
     saveCupRun(recordStore(), run);
+    markCupHintSeen(recordStore());
     await this.startCupRace(run, { color: car.color, look: car.look });
   }
   /** Resumes the saved cup at its next race. */
@@ -1026,10 +1041,9 @@ export class App {
     const run = loadCupRun(recordStore());
     if (!run || isCupDone(run)) return;
     this._cupRun = run;
-    await this.startCupRace(run, {
-      color: this.lookFor(run.carClass).paint as [number, number, number],
-      look: this.lookFor(run.carClass),
-    });
+    // the look the cup started with (a run saved before it was stored falls back to the class's current look)
+    const look = run.look ?? this.lookFor(run.carClass);
+    await this.startCupRace(run, { color: [...look.paint], look });
   }
   private async startCupRace(run: CupRun, car: { color: [number, number, number]; look: CarLook }): Promise<void> {
     const setup = cupSetupFor(run, { mapId: "", laps: 1, mode: "singlePlayer", color: [...car.color], look: car.look });
@@ -1050,10 +1064,20 @@ export class App {
     const next = applyRace(run, result, index);
     if (next === run) return;
     this._cupRun = next;
+    result.cup = { run: next, before: run };
     if (isCupDone(next)) {
       clearCupRun(recordStore());
       const me = next.rows.find((r) => r.isPlayer);
-      if (me && cupDefOf(next)) submitCup(recordStore(), next, me.points, playerPlace(next));
+      const place = playerPlace(next);
+      if (me && cupDefOf(next)) {
+        const rec = submitCup(recordStore(), next, me.points, place);
+        result.cup.record = {
+          isBest: rec.isBest,
+          bestPoints: rec.record.bestPoints,
+          previousBestPoints: rec.previousBestPoints,
+        };
+      }
+      result.cup.cash = this.awardCash(`cup:${next.runId}`, cupEarnings(place, next.difficulty));
     } else saveCupRun(recordStore(), next);
   }
 
@@ -1194,7 +1218,19 @@ export class App {
         // an arena match has no lap times: no personal-best record
         if (!result.arena) result.record = submitResult(recordStore(), result);
         if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
-        this.payRace(result, setup.bots?.difficulty ?? null);
+        this.payRace(
+          result,
+          setup.bots?.difficulty ?? null,
+          result.arena
+            ? {
+                mode: result.arena.mode,
+                seconds:
+                  result.arena.mode === "koRace"
+                    ? (setup.arena?.durationS ?? TUNING.arena.defaultDurationS)
+                    : TUNING.arena.capS,
+              }
+            : undefined,
+        );
       }
       this.dispatch({ type: "finish", result });
     });
@@ -1233,11 +1269,34 @@ export class App {
     return awardCashTo(recordStore(), key, lines, refused);
   }
 
+  /**
+   * Races with upgrades (v37 WP6d)? The setup's own flag, else the setting while the feature is visible (debug until the preview
+   * flag is flipped, featurePreview.ts). Only offline single player: the tutorial and sandbox stay stock, online waits for WP6e.
+   */
+  upgradesOn(setup: RaceSetup): boolean {
+    if (setup.mode !== "singlePlayer") return false;
+    return setup.upgrades ?? (this._settings.upgrades && featureVisible("upgrades", this.debug));
+  }
+
+  /** Buys the next stage of `part` on `cls` with the wallet (v37 WP6c): instant, saved, or refused with what is missing. */
+  buyStage(cls: CarClassId, part: TunePart): BuyResult {
+    return buyStageIn(recordStore(), cls, part);
+  }
+
   /** Pays the own car's earnings for a finished race into `result.earnings`. */
-  private payRace(result: RaceResult, difficulty: RaceCashContext["difficulty"]): void {
-    const e = earningsForResult(result, { difficulty });
+  private payRace(
+    result: RaceResult,
+    difficulty: RaceCashContext["difficulty"],
+    arena?: { mode: "lastStanding" | "koRace"; seconds: number },
+  ): void {
+    // an arena pays the KO and damage lines plus a placement line by the arena standing, under its own key
+    const e = earningsForResult(
+      result,
+      arena ? { difficulty, gameMode: arena.mode, matchSeconds: arena.seconds } : { difficulty },
+    );
     if (!e) return;
-    result.earnings = this.awardCash(raceCashKey(result.mapId, this.raceStartedAt), e.lines);
+    const key = arena ? arenaCashKey(result.mapId, this.raceStartedAt) : raceCashKey(result.mapId, this.raceStartedAt);
+    result.earnings = this.awardCash(key, e.lines);
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
@@ -1421,16 +1480,28 @@ export class App {
     const color = setup.color;
     const look = setup.look;
     let field: readonly RacerSpec[] | undefined = this.racersOpt;
+    const upgrades = this.upgradesOn(setup);
     if (!field && setup.bots && setup.bots.count > 0) {
       // app code: Math.random is fine here (the sim never gets here); a Grand Prix passes `dealSeed`: the same field every race
-      field = [DEFAULT_RACERS[0]!, ...dealBots(setup.bots, color, () => Math.floor(Math.random() * 0x100000000))];
+      field = [
+        DEFAULT_RACERS[0]!,
+        ...dealBots(setup.bots, color, () => Math.floor(Math.random() * 0x100000000), upgrades),
+      ];
     }
     const avatar = this._settings.avatar;
-    return (field ?? DEFAULT_RACERS).map((r, i) =>
-      i === 0 && r.control === "local"
-        ? { ...r, carClass: carClass ?? r.carClass, color: color ?? r.color, ...(look ? { look } : {}), avatar }
-        : r,
-    );
+    return (field ?? DEFAULT_RACERS).map((r, i) => {
+      if (!(i === 0 && r.control === "local")) return r;
+      const cls = carClass ?? r.carClass ?? DEFAULT_CAR_CLASS;
+      const tune = upgrades ? tuneOf(this.progress, cls) : STOCK_TUNE;
+      return {
+        ...r,
+        carClass: carClass ?? r.carClass,
+        color: color ?? r.color,
+        ...(look ? { look } : {}),
+        avatar,
+        ...(isStockTune(tune) ? {} : { tune }),
+      };
+    });
   }
 
   pause(): void {

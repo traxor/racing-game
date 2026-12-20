@@ -6,6 +6,7 @@ import type { InputState } from "../types";
 import type { Car } from "../vehicle/Car";
 import { resolveCarSpec } from "../vehicle/CarClass";
 import type { CarAssist, CarClassId, CarSpec } from "../vehicle/CarClass";
+import type { CarTune } from "../vehicle/carTune";
 import { mulberry32 } from "../core/rng";
 import { drive, newControlMemory, resetControlMemory } from "./Controller";
 import { HumanModel } from "./HumanModel";
@@ -64,10 +65,10 @@ export class BotDriver {
      * plain car (a protocol test client on a human seat) passes IDENTITY_ASSIST so it plans with the car it has.
      */
     readonly assist: CarAssist = botAssist(difficulty),
+    /** Upgrades (ai/skill.ts `botTune`): the tune of the car this bot drives; it replaces the assist. Absent = stock / assisted. */
+    readonly tune?: CarTune,
   ) {
-    // TODO(upgrades WP6d / WP6e): a bot with upgrades on drives a tuned car (`botTune(difficulty)`); pass the tune here as the third
-    // argument, or the brain plans on a different spec than the car drives.
-    this.spec = resolveCarSpec(carClass, assist);
+    this.spec = resolveCarSpec(carClass, assist, tune);
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);
     this.humanModel = new HumanModel(this.rng, this.skillValue);

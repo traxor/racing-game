@@ -1,9 +1,11 @@
 // The AI opponents of an offline race: invented names, a spread of car classes and paints, all from one seed.
 // Pure and DOM-free (the menu / App picks the seed; the same seed always gives the same field).
+import { botTune } from "../ai/skill";
 import { isBotDifficulty } from "../ai/types";
 import type { BotDifficulty } from "../ai/types";
 import { mulberry32 } from "../core/rng";
 import { CAR_CLASSES } from "../vehicle/CarClass";
+import { isStockTune } from "../vehicle/carTune";
 import { PAINT_SWATCHES, sameColor } from "../vehicle/paintSwatches";
 import type { LinearColor } from "../vehicle/paintSwatches";
 import { botLookRng, randomCarLook } from "../vehicle/carLook";
@@ -45,8 +47,11 @@ export function buildBotRacers(
   playerColor?: LinearColor,
   /** Names fixed at setup (the App's bot names): bot i is `names[i]`. Without them the seeded pick below stands. */
   names?: readonly string[],
+  /** Upgrades on (the race setup toggle): every bot drives its difficulty's tune (`botTune`); off = the plain / assisted car. */
+  upgrades = false,
 ): RacerSpec[] {
   const n = sanitizeBotCount(count);
+  const tune = upgrades ? botTune(sanitizeBotDifficulty(difficulty)) : null;
   const rnd = mulberry32(seed >>> 0);
   const swatches = PAINT_SWATCHES.filter((s) => !playerColor || !sameColor(s.color, playerColor));
   const taken = new Set<string>([PLAYER_NAME]);
@@ -70,6 +75,7 @@ export function buildBotRacers(
       // v37 WP5: a seeded cosmetic look (its own rng per bot: the name / class / paint deals above keep their sequence)
       look: randomCarLook(botLookRng(seed, i), carClass, color),
       ai: { difficulty: sanitizeBotDifficulty(difficulty) },
+      ...(tune && !isStockTune(tune) ? { tune } : {}),
     });
   }
   return out;
@@ -83,7 +89,8 @@ export function dealBots(
   bots: { count: number; difficulty: BotDifficulty; names?: readonly string[]; dealSeed?: number },
   playerColor: LinearColor | undefined,
   freshSeed: () => number,
+  upgrades = false,
 ): RacerSpec[] {
   const seed = bots.dealSeed !== undefined ? bots.dealSeed : freshSeed();
-  return buildBotRacers(bots.count, bots.difficulty, seed, playerColor, bots.names);
+  return buildBotRacers(bots.count, bots.difficulty, seed, playerColor, bots.names, upgrades);
 }

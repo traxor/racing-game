@@ -12,7 +12,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   one 90 ms `dual-rumble` effect every 60 ms or at once on a change, `reset()` / zero effect on stop, never throws, gives up on a pad after 3 failures; the App builds it unless
   `?off=rumble` or no `navigator.getGamepads`), `race/rumbleFeed.ts` (`RumbleFeed`, read-only view of the own car). `RaceSession.setRumble(sink)` / `updateRumble` once per frame,
   one-shots from `showDamageNumber` (own car), `explosionAt` / the `explosion` event, and the feed's own crash / landing read of the view car (`Car.impactSeq` / `lastImpactDv`, air time
-  then touchdown; no audio needed). `App.syncRumble` is the only `setActive` caller (race state, tab visible and window focused; a kill cam adds its check there). Setting `UserSettings.vibration` off / low / high (default high),
+  then touchdown; no audio needed). `App.syncRumble` is the only `setActive` caller (race state, tab visible and window focused). Setting `UserSettings.vibration` off / low / high (default high),
   Settings > Controls row with a test pulse (hidden on a phone without a pad). Numbers: `TUNING.input.rumble`. Debug `__game.rumble()`. Checks: `unit:` rumble mix / driver / event mapping / setting.
 - **Race progress round the minimap (v0.50):** every round minimap (the radar: touch, grand maps, or the setting), and the square map on a one-lap grand
   map (`showsCourseProgress`; never in the tutorial), draws the race progress on its edge: a line round the rim (square: along the rounded border) from
@@ -352,7 +352,7 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   `vehicle/Damage.ts`) that changes handling and shows in a HUD diagram. Crashes are gentle (`TUNING.damage.crash`, `crashLimit`):
   bumps and scrapes cost little, one crash costs at most 55 HP (one budget per 0.4 s window), and only a hard crash (dv >= 20 m/s
   per tick, ~110 km/h head-on) can take a car below 15 HP or destroy the engine, so a crash wrecks only a car that was already low. 0 HP or a destroyed engine wrecks the car;
-  it respawns repaired after 3 s (v38: the kill cam replay fills the wait) **where it last was on the road** (v28, `docs/PLAN-v28-respawn.md`: a per-racer road anchor
+  it respawns repaired after 2 s **where it last was on the road** (v28, `docs/PLAN-v28-respawn.md`: a per-racer road anchor
   `track/roadAnchor.ts`, `CarState.anchor`, updated while upright on the route inside the edge, in gate order, outside ramp flights / ice holes;
   the spot is `TUNING.respawn.backM` behind it, clear of hazards and cars, never behind the last passed gate; no anchor = the last gate) with
   2 s of **spawn protection** (`CarHealth.protectLeft`, `car.isProtected`: no damage, no knock / wrap / tether / oil / spikes / ice fall-through,

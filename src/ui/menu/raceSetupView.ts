@@ -80,6 +80,8 @@ export interface SetupActions {
   /** Offline: removes the bot at this position among the bots (the others keep their names). Absent: setBots(count - 1). */
   removeBot?(pos: number): void;
   setDifficulty(d: BotDifficulty): void;
+  /** Offline: the Upgrades toggle (the row shows only when the model's `settings.upgrades` is not null). */
+  setUpgrades?(on: boolean): void;
   addBot(): void;
   carChange(classId: CarClassId): void;
   setDefault(): void;
@@ -626,6 +628,24 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
         }),
       ),
     );
+    if (s.upgrades !== null && actions.setUpgrades)
+      raceRows.push(
+        h(
+          "div",
+          { class: "rs-set-row" },
+          h("span", { class: "opt-label" }, "Upgrades"),
+          segmented({
+            fid: "upgrades",
+            label: "Upgrades",
+            options: [
+              { value: "on", label: "On" },
+              { value: "stock", label: "Stock" },
+            ],
+            value: s.upgrades ? "on" : "stock",
+            onPick: (v) => actions.setUpgrades?.(v === "on"),
+          }),
+        ),
+      );
   } else {
     raceRows.push(
       lockRow("Laps", String(s.laps)),

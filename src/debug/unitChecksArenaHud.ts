@@ -1,5 +1,7 @@
 // unit: arena HUD (docs/PLAN-v40-battle-arena.md WP4): the top-right block's words, the scoreboard cells, the results columns and
 // the Mode row of the setup model. Pure logic, no DOM.
+import { arenaCashKey, earningsForResult, raceCashKey } from "../app/raceCash";
+import type { RaceResult } from "../app/AppState";
 import { arenaBoardText, clockText } from "../ui/hud/arenaBoard";
 import { arenaLivesText, buildScoreboardRows } from "../ui/hud/scoreboardModel";
 import { arenaHeadline, arenaResultCells, arenaResultColumns } from "../ui/menu/arenaResultsModel";
@@ -172,6 +174,63 @@ function online(r: UnitRecorder): void {
   r.eq("the online lobby has no Mode row", m.settings.arena, null);
 }
 
+/** An arena match pays KO, damage and a placement line (no Finish / Clean race) under its own key. */
+function cash(r: UnitRecorder): void {
+  const res = {
+    mapId: "scrapyard",
+    laps: 1,
+    totalTime: 0,
+    lapTimes: [],
+    bestLap: null,
+    position: 1,
+    standings: [
+      {
+        name: "You",
+        isPlayer: true,
+        position: 1,
+        finished: true,
+        totalTime: null,
+        bestLap: null,
+        lapsCompleted: 0,
+        gap: "",
+      },
+      {
+        name: "B",
+        isPlayer: false,
+        position: 2,
+        finished: false,
+        totalTime: null,
+        bestLap: null,
+        lapsCompleted: 0,
+        gap: "",
+      },
+    ],
+    myStats: { dealt: 200, blocked: 0, hits: 5, wrecks: 4, taken: 30, selfDamage: 0, wrecked: 1, byWeapon: {} },
+  } as unknown as RaceResult;
+  const e = earningsForResult(res, { gameMode: "lastStanding", matchSeconds: 180 })!;
+  const ids = e.lines.map((l) => l.id);
+  r.ok(
+    "arena lines: position, damage, wrecks",
+    ids.includes("position") && ids.includes("damage") && ids.includes("ko"),
+  );
+  r.ok("no Finish or Clean race line in an arena", !ids.includes("finish") && !ids.includes("clean"));
+  const race = earningsForResult(res, {})!;
+  r.ok(
+    "the same result as a race pays a Finish line",
+    race.lines.some((l) => l.id === "finish"),
+  );
+  r.ok(
+    "a better arena standing pays more",
+    e.total >
+      earningsForResult({ ...res, position: 2 } as RaceResult, { gameMode: "lastStanding", matchSeconds: 180 })!.total,
+  );
+  r.eq(
+    "keys: its own prefix",
+    [arenaCashKey("scrapyard", 5), raceCashKey("scrapyard", 5)],
+    ["arena:scrapyard:5", "race:scrapyard:5"],
+  );
+}
+
 export function arenaHudSuites(): UnitSuite[] {
   return [
     { name: "unit: arena HUD board", run: board },
@@ -179,5 +238,6 @@ export function arenaHudSuites(): UnitSuite[] {
     { name: "unit: arena HUD results", run: results },
     { name: "unit: arena HUD setup", run: setup },
     { name: "unit: arena online stays closed", run: online },
+    { name: "unit: arena cash", run: cash },
   ];
 }

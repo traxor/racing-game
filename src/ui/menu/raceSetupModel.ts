@@ -124,6 +124,8 @@ export interface SetupInput {
     difficulty: BotDifficulty;
     /** offline: the bots' names (the App's); missing ones read "Bot N" */ names?: readonly string[];
   };
+  /** Offline: the Upgrades toggle ("on" = your bought stages and tuned bots, else stock). Absent / null: no toggle (hidden feature, online). */
+  upgrades?: boolean | null;
   /** Online lobby players (humans and bot seats). Ignored offline. */
   players: readonly SetupPlayer[];
   myId: number;
@@ -232,6 +234,8 @@ export interface SetupModel {
     botMax: number;
     botsEditable: boolean;
     botDifficulty: BotDifficulty;
+    /** The Upgrades toggle's value; null = no toggle. */
+    upgrades: boolean | null;
     /** Shown under read-only settings ("Chosen by the host"), else null. */
     lockedNote: string | null;
     /** v40: the Mode row and the arena options (offline, preview on); null = the plain race setup. */
@@ -455,6 +459,7 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       botMax,
       botsEditable,
       botDifficulty: input.bots.difficulty,
+      upgrades: online ? null : (input.upgrades ?? null),
       lockedNote: settingsEditable ? null : "Chosen by the host",
       arena: input.arena ?? null,
     },

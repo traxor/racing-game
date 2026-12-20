@@ -52,6 +52,8 @@ export interface RaceSetup {
     /** Grand Prix: the seed of the bots' class / paint / look deal, the same for every race of a cup; absent = a fresh random deal per race. */
     dealSeed?: number;
   };
+  /** Offline: race with upgrades (the player's bought stages, tuned bots). Absent = the setting (`UserSettings.upgrades`) while the upgrades feature is visible. */
+  upgrades?: boolean;
   /** Grand Prix (docs/PLAN-v39-grand-prix.md): the series this race belongs to (`raceIndex` = this race). Owned by the cup flow. */
   cup?: CupRun;
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
@@ -75,7 +77,7 @@ export type AppState =
   /** The tutorial was finished (crossed the line): the completion screen. `completed`: step ids done (not skipped). */
   | { kind: "tutorialDone"; setup: RaceSetup; completed: readonly string[] };
 
-export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage";
+export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage" | "cups";
 
 /** One row of the finish scoreboard. */
 export interface Standing {
@@ -145,6 +147,15 @@ export interface RaceResult {
   arena?: ArenaResult;
   /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
   earnings?: CashReceipt;
+  /** Grand Prix: the cup run after this race was scored and the run as the race started (the points panel's arrows). Absent outside a cup. */
+  cup?: {
+    run: CupRun;
+    before: CupRun;
+    /** The cup's own pay, set on the last race (`awardCash("cup:<runId>")`). */
+    cash?: CashReceipt;
+    /** The stored cup best after the last race: the record line of the podium. */
+    record?: { isBest: boolean; bestPoints: number; previousBestPoints: number | null };
+  };
 }
 
 export interface UserSettings {
@@ -169,6 +180,8 @@ export interface UserSettings {
   /** Single player: AI opponents (0..7) and their difficulty. Missing / invalid values fall back individually. */
   botCount: number;
   botDifficulty: BotDifficulty;
+  /** Single player: race with the upgrades you bought, against tuned bots (docs/PLAN-v37-wp6-upgrades.md). Default on; off = stock for everyone. */
+  upgrades: boolean;
   /** Touch controls (input/TouchControls.ts). Missing / invalid fields fall back individually (no version bump). */
   touch: TouchSettings;
   /** Render frame cap: 0 = uncapped (the cap itself is applied by the performance work package). */
@@ -197,8 +210,6 @@ export interface UserSettings {
   avatar: string;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
   damageNumbers: DamageNumbersSetting;
-  /** Replay of your own wreck from a good camera inside the 2 s wreck window (never delays the respawn). Missing / invalid: "auto". */
-  killCam: KillCamSetting;
   /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
   tutorialDone: boolean;
   /** The tutorial content version the player has seen or dismissed (script.ts `TUTORIAL_VERSION`). Missing: 1 for a player
@@ -215,8 +226,6 @@ export type MinimapSetting = "auto" | "rotating" | "fixed";
 /** How the race setup's track rail orders the maps: the menu order, by difficulty or by lap length. */
 export type TrackSort = "default" | "difficulty" | "length";
 export type DamageNumbersSetting = "all" | "dealt" | "off";
-/** The kill cam (v38): "auto" = on, except on phones. */
-export type KillCamSetting = "auto" | "on" | "off";
 
 export interface TouchSettings {
   mode: "auto" | "on" | "off";
@@ -263,6 +272,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   carLooks: {},
   botCount: 5,
   botDifficulty: "medium",
+  upgrades: true,
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
   steadyFrames: true,
@@ -276,7 +286,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   keyBindings: {},
   vibration: DEFAULT_VIBRATION,
   damageNumbers: "all",
-  killCam: "auto",
   tutorialDone: false,
   tutorialSeenVersion: 0,
   gpuWorkarounds: [],

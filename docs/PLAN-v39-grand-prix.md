@@ -169,3 +169,25 @@ New files: `src/race/cup.ts`, `src/race/cups.ts`, `src/ui/menu/cupModel.ts`, `cu
 3. Should a cup let the player change the car between races (class) or lock it?
 4. Online: is a cup worth the lobby / server cost, or stop after offline?
 5. Cup payout size and whether upgrades may be sold or changed during a cup.
+
+## WP5 results (tuning from simulated cups)
+`node scripts/run-ts.mjs scripts/probes/cupSim.ts [cups] [player=hard] [bots=medium] [count=5] [seed] [items=1]` runs whole cups headless: the
+"player" is an AI bot of the given difficulty (a human sits between medium and hard), the field is dealt like the App does (`cupSetupFor` +
+`dealBots`), races run to the end of every bot (`waitForBots`), scoring is the pure `applyRace`. One line per race and per cup (table, winner's
+margin, share of the points that are bonuses, whether the table without bonuses has another winner). A cup takes ~20 s of wall time per run.
+
+Measured: 4 cups x 3 seeds (777, 4242, 91) x player hard / medium, 5 medium bots (24 cups, 96 races):
+- **Bonus share of all points: 10-17.5%** (KOs 10-26 per cup over six rows; the most damage and the fastest lap are one point a race by
+  construction). The bonuses changed the cup winner in 2 of 24 cups, both with a margin of 0-1 point: they break ties, they do not decide cups.
+  Position points stay the story (12 for a win, a KO is 1 and capped at 3 a race).
+- **Table spread:** the winner's margin over 2nd is 0-16 points, median about 5; the player (hard) won 7 of 12 cups against medium bots, medium won 6 of 12.
+- **Decision: the numbers stay** (`positionPoints` 12/9/7/5/4/3/2/1, `koBonus` 1, `koCap` 3, `damageBonus` 1, `fastestLapBonus` 1). No bonus
+  dominates, no cup was decided by KO farming.
+- **Cup length** (clean racing, summed race times, full 6-row field): Rookie 18.3, City 18.9, Hazard 18.0, Endurance 20.9 minutes; all under
+  `maxCupMinutes` 22 and within 3 minutes of each other. The lap counts stay.
+- **Cup pay** (`TUNING.cup.cash`: 600 for finishing, 2000 / 1200 / 700 for the podium, x the difficulty multiplier) is still the first guess: with the per-race
+  pay of about 60-70% of that per race it makes the cup about a third of the cash of a whole cup. Re-tune with the upgrades prices once they are final.
+- **First-time hint** (`cupModel.cupHintLines`, shown on the picker until a first cup is started, then never): how a race scores, the bonuses
+  (read from `TUNING.cup`), the locked car and the saving. Flag in its own key (`racing-game.cup-hint`, `app/cupStore.ts`).
+- **Records** now show the class that set the best ("Best 41 pts · 1st · Striker · won 2 of 5").
+- `FEATURE_PREVIEW.grandPrix` is `false`: the offline Grand Prix is for everyone; the online cup (WP6) is still to do.

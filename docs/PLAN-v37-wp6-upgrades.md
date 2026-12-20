@@ -120,14 +120,17 @@ Race setup and lobby show "Stage 7/12" under the car when upgrades are on and a 
 
 ## Bots
 
-`botTune(difficulty): CarTune`: easy `0000`, medium `1111`, hard `2222`, expert `3333`, applied only when upgrades are on (offline
-race setup toggle, online lobby setting). With upgrades off nothing changes: expert keeps `TUNING.ai.difficulty.expert.assist`.
-With upgrades on, expert's assist is replaced by the tune (about the same strength: `3333` is 5 % / 6 % / 3 %-ish, tuned equal in
-`tuneMultipliers`), so a maxed human meets bots of equal means. Bot code needs nothing but the spec: `BotDriver` already resolves
-`resolveCarSpec(carClass, assist)` (line 65): pass the tune through `BotSpec`; `ai/skill.ts` `botAssist` gains a sibling `botTune`; the
-drift table (`ai/driftTable.ts`) is generated at stock grip: a `unit:` check asserts the stage-3 car's grip change stays inside the
-table's tolerance, else the table is rebuilt (`node scripts/tune-drift.mjs`, can need `--classes`). Offline `buildBotRacers` sets
-`RacerSpec.tune` when upgrades are on.
+`botTune(difficulty): CarTune` (`ai/skill.ts` `BOT_TUNES`), applied only when upgrades are on (offline race setup toggle, online lobby
+setting): easy `0000`, medium `1111`, hard `1111`, **expert stock** (it keeps its assist: 5 % top speed / 6 % engine / 3 % grip beats
+stage 3 everywhere, and assist and tune never stack, so the expert is never slower with upgrades on). Decided 2026-12-20 after
+measuring: with hard `2222` and expert `3333` the hard / expert gap closed to 1.020-1.037 (band 1.04..1.08) because the stage-3 expert
+lost 1.4-2.4 % against its assist; expert on its assist and hard on `1111` give (3 maps x 3 seeds, striker, mean best lap):
+hard / expert 1.063 (pinewood), 1.045 (canal), 1.053 (canyon); medium / expert 1.093-1.10; upgraded / stock lap: easy 1.000, medium
+0.993-0.995, hard 0.993-0.995, expert 1.000. Tried for hard: `2111` (passes, 1.044 on canal), `1211` (1.040, on the edge), `2211`
+(fails, 1.037). `1111` is the smallest change that passes every band. Scenario `ai: pace by difficulty with upgrades (striker)`
+uses the normal bands. `BotDriver` takes the tune (6th argument), `RaceSession` passes `spec.tune`; the drift table stays as it is
+(`unit: bot tunes` asserts each tier's grip stays within 0.03 of the grip it was tuned at); offline `buildBotRacers(..., upgrades)` sets
+`RacerSpec.tune`.
 
 ## Sub-steps (each its own PR, minor bump, release notes line)
 

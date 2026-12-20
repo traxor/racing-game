@@ -19,6 +19,8 @@ import { HornetSwarm } from "../weapons/HornetSwarm";
 import type { RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
+import { isStockTune } from "../vehicle/carTune";
+import { botTune } from "../ai/skill";
 import type { DamagePart } from "../vehicle/Damage";
 import { jamLines, RaceTrace } from "./raceTrace";
 import {
@@ -232,6 +234,14 @@ const PACE_BAND: Record<BotDifficulty, [number, number]> = {
   easy: [1.14, 1.2],
 };
 const BAND_TOL = 0.01;
+/** Upgrades on: each level's lap over its stock lap (expert: its assisted lap), [low, high]. Medium / hard a little faster; easy and expert the same car. */
+const UPGRADE_LAP_RATIO: Record<BotDifficulty, [number, number]> = {
+  easy: [0.999, 1.001],
+  medium: [0.96, 1.0],
+  hard: [0.94, 1.0],
+  expert: [0.999, 1.001], // the expert keeps its assist: the same car, the same lap
+};
+
 /** Straight: the line's |curvature| below this (1/m). Steer sign changes there are counted (hysteresis +-0.01). */
 const STRAIGHT_KAPPA = 0.0005;
 /** Only straight runs at least this long (m) count, and the steer side starts afresh on each: the sign change between a
@@ -379,6 +389,8 @@ async function runBot(
   laps_ = LAPS,
   damage: readonly DamageSpec[] = [],
   combat = false,
+  /** Upgrades: the bot's car is tuned (its difficulty's `botTune`). */
+  upgrades = false,
 ): Promise<Run> {
   const session = await RaceSession.create({
     engine: ctx.engine,
@@ -386,7 +398,15 @@ async function runBot(
     graphics: HEADLESS_GRAPHICS,
     headless: true,
     wasmBinary: ctx.wasmBinary,
-    racers: [{ name: `${cls}-${difficulty}`, control: "ai", carClass: cls, ai: { difficulty } }],
+    racers: [
+      {
+        name: `${cls}-${difficulty}`,
+        control: "ai",
+        carClass: cls,
+        ai: { difficulty },
+        ...(upgrades && !isStockTune(botTune(difficulty)) ? { tune: botTune(difficulty) } : {}),
+      },
+    ],
   });
   try {
     const d = session.debug;
@@ -1228,6 +1248,7 @@ export const AI_SCENARIO_NAMES = [
   "ai: pace (expert, every class and map)",
   "ai: pace by difficulty (striker)",
   "ai: difficulty order and bands (striker)",
+  "ai: pace by difficulty with upgrades (striker)",
   "ai: clean laps (hard and expert)",
   "ai: clean laps (medium and easy)",
   "ai: human-likeness (striker)",
@@ -1419,6 +1440,33 @@ export async function runAiScenarios(
       for (const d of ["hard", "medium", "easy"] as const) {
         const [lo, hi] = PACE_BAND[d];
         rec.range(`${map} ${d} / expert`, t[d] / t.expert, lo - BAND_TOL, hi + BAND_TOL);
+      }
+    }
+  });
+  // Upgrades on (v37 WP6d): the bots drive `botTune(difficulty)`. The levels keep their order and bands, and each level's lap stays
+  // within a few percent of its stock lap (medium / hard a little faster; the expert keeps its assist).
+  await guard("ai: pace by difficulty with upgrades (striker)", async (rec) => {
+    const maps = ["pinewood-ridge", "canal-quarter", "sunset-canyon"] as const;
+    for (const map of maps) {
+      const t: Record<BotDifficulty, number> = { expert: 0, hard: 0, medium: 0, easy: 0 };
+      for (const d of BOT_DIFFICULTIES) {
+        const laps: number[] = [];
+        for (const seed of SEEDS) laps.push(bestLap(await runBot(ctx, "striker", map, d, seed, LAPS, [], false, true)));
+        t[d] = laps.some((x) => x <= 0) ? -1 : mean(laps);
+        const stock = await meanLap(map, d);
+        rec.ok(`${map} ${d}: laps finished`, t[d] > 0 && stock > 0, f(t[d]));
+        const [lo, hi] = UPGRADE_LAP_RATIO[d];
+        rec.range(`${map} ${d}: upgraded lap / stock lap`, t[d] / stock, lo, hi);
+      }
+      rec.ok(
+        `${map}: strictly expert < hard < medium < easy`,
+        t.expert > 0 && t.expert < t.hard && t.hard < t.medium && t.medium < t.easy,
+        BOT_DIFFICULTIES.map((d) => f(t[d])).join(" < "),
+        "ascending",
+      );
+      for (const d of ["hard", "medium", "easy"] as const) {
+        const [lo, hi] = PACE_BAND[d];
+        rec.range(`${map} ${d} / expert (upgrades)`, t[d] / t.expert, lo - BAND_TOL, hi + BAND_TOL);
       }
     }
   });
