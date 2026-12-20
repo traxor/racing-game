@@ -28,6 +28,7 @@ import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
 import { runRaceEndScenarios } from "./raceEndScenarios";
+import { runCupScenarios } from "./cupScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -154,6 +155,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["race end", runRaceEndScenarios],
     // Kill cam: the wreck hook and the headless session without a recorder ("kill cam:").
     ["kill cam", runKillCamScenarios],
+    // Grand Prix: two races in sequence score one table with the same field ("cup:").
+    ["cup", runCupScenarios],
   ];
   for (const [name, fn] of suites) out.push({ name, run: (ctx, flt, verbose) => fn(ctx, flt, verbose) });
   // The tutorial on the Training Grounds, played by scripted students ("tutorial:"): every run is a whole lap of the map, so a

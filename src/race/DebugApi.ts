@@ -46,6 +46,7 @@ export interface DebugHost {
   killFeed(): ReturnType<DebugApi["killFeed"]>;
   killFeedTest(victim: number, killer: number, cause: string): void;
   replayState(): ReturnType<DebugApi["replayState"]>;
+  rumble(): unknown;
   /** Body damage update counts and costs (RaceSession.bodyDamageStats). */
   bodyDamageStats(reset: boolean): ReturnType<DebugApi["bodyDamageStats"]>;
   /** Racer cars in grid order (a prefix of `cars`). */
@@ -270,6 +271,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     giveItemTo: (i, item: ItemId | null) => host.grantItem(car(i), item),
     damageNumberTest: (spec) => host.damageNumberTest(spec),
     killFeed: () => host.killFeed(),
+    rumble: () => host.rumble(),
     killFeedTest: (victim, killer, cause) => host.killFeedTest(victim, killer, cause),
     replayState: () => host.replayState(),
     renderPoseCycle: (alpha) => {

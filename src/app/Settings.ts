@@ -17,6 +17,7 @@ import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
 import type { GpuProfile, GpuWorkaround, ResolvedQuirks } from "./gpuQuirks";
 import { sanitizeKeyBindings } from "../input/keymap";
+import { sanitizeVibration } from "../input/rumbleSetting";
 import { sanitizeBotCount, sanitizeBotDifficulty } from "../race/botField";
 import { CAR_CLASSES, DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
@@ -202,6 +203,7 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
     avatar: sanitizeAvatar(data.avatar, rnd),
     resetConfirm: data.resetConfirm !== false,
     keyBindings: sanitizeKeyBindings(data.keyBindings),
+    vibration: sanitizeVibration(data.vibration),
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
     killCam: sanitizeKillCam(data.killCam),
     tutorialDone: data.tutorialDone === true,

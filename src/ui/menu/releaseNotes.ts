@@ -25,12 +25,13 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.53.0",
+    version: "0.54.0",
     gameplay: [
       "Wrecked cars now respawn after 3 seconds instead of 2, for everyone, so there is time to see how it happened.",
     ],
     other: [
       "Kill cam: when you are wrecked, a replay of how it happened plays while you wait to respawn, slowing down at the hit. It lasts the whole wait and cannot be skipped. Turn it on or off in Settings, Kill cam; phones start with it off.",
+      "Gamepad vibration: with a controller in Chrome or Edge you feel hits, crashes, landings, wrecks, blasts, rough road, the Gatling, boost and incoming missiles. Set it to Off, Low or High in Settings > Controls; changing it plays a short test.",
       "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
     ],
   },
