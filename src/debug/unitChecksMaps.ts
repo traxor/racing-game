@@ -7,7 +7,8 @@ import { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { resolveDebugMode } from "../app/debugMode";
-import { ALL_MAPS, DEFAULT_MAP_ID, DEV_MAPS, MAPS, ROAD_SPECS, isDevMap, menuMaps } from "../maps";
+import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
+import { ALL_MAPS, ARENA_MAPS, DEFAULT_MAP_ID, DEV_MAPS, MAPS, ROAD_SPECS, isDevMap, menuMaps } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition, RampSpec } from "../maps/types";
@@ -808,7 +809,17 @@ function menuMapChecks(r: UnitRecorder): void {
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),
-    [...MAPS, ...DEV_MAPS].map((m) => m.id),
+    [...MAPS, ...ARENA_MAPS, ...DEV_MAPS].map((m) => m.id),
+  );
+  r.ok(
+    "menuMaps: no arena map for players while the arena preview is on",
+    !FEATURE_PREVIEW.arena || ARENA_MAPS.every((a) => !menuMaps(false).some((m) => m.id === a.id)),
+  );
+  r.ok(
+    "featureVisible: a preview feature shows only in debug",
+    featureVisible("arena", true) &&
+      featureVisible("grandPrix", true) &&
+      (!FEATURE_PREVIEW.arena || !featureVisible("arena", false)),
   );
   r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
   r.ok("isDevMap: oval and city maps", isDevMap("test-oval") && isDevMap("city-test") && isDevMap("city-test-night"));

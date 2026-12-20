@@ -1,4 +1,5 @@
 // Map registry. Add new maps here; ids are stable (used in URLs and saved settings).
+import { featureVisible } from "../app/featurePreview";
 import { ARENA_TEST } from "./arenaTest";
 import { SCRAPYARD } from "./scrapyardArena";
 import { BRANCH_TEST } from "./branchTest";
@@ -91,7 +92,8 @@ export const DEFAULT_MAP_ID = PINEWOOD_RIDGE.id;
 
 /** The maps a menu lists: the real tracks, plus the dev maps (after them) in debug mode. */
 export function menuMaps(debug: boolean): readonly MapDefinition[] {
-  return debug ? [...MAPS, ...DEV_MAPS] : MAPS;
+  const arena = featureVisible("arena", debug) ? ARENA_MAPS : [];
+  return debug ? [...MAPS, ...arena, ...DEV_MAPS] : [...MAPS, ...arena];
 }
 
 /** True for a dev map id (test oval, city test maps): playable only in debug mode. */

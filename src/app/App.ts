@@ -12,7 +12,7 @@ import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
 import { sharedPadGate } from "../input/padGate";
 import { selectionAfterStart } from "./mapSelection";
-import { ARENA_MAPS, DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
+import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { buildBotRacers } from "../race/botField";
 import type { AssetLibrary } from "../assets/AssetLibrary";
@@ -587,8 +587,7 @@ export class App {
       await this.startTutorial().catch((e: unknown) => console.error("[App] tutorial failed to start", e));
     } else if (opts.skipMenu ?? false) {
       const wanted = opts.initialMapId ?? this._settings.lastMapId;
-      const arena = this._debug ? ARENA_MAPS.find((m) => m.id === wanted) : undefined; // not in a menu until the arena setup (WP4)
-      const map = menuMaps(this._debug).find((m) => m.id === wanted) ?? arena ?? getMap(DEFAULT_MAP_ID)!;
+      const map = menuMaps(this._debug).find((m) => m.id === wanted) ?? getMap(DEFAULT_MAP_ID)!;
       if (map.id !== wanted) console.warn(`[App] unknown map "${wanted}", using "${map.id}"`);
       const carClass = isCarClassId(opts.initialCarClass) ? opts.initialCarClass : this._settings.carClass;
       if (opts.initialCarClass && !isCarClassId(opts.initialCarClass))

@@ -150,8 +150,7 @@ done in `endRacers`. Not done in WP1 (later WPs): the arena HUD block, the resul
 
 ## WP2 result: Scrapyard (v0.52.2)
 
-`maps/scrapyardArena.ts` (id `scrapyard`, `SCRAPYARD`, in `ARENA_MAPS` -> `ALL_MAPS`, in neither menu list until WP4; `?debug&map=scrapyard` boots it:
-`App` falls back to `ARENA_MAPS` for the skip-menu map and `isDevMap` counts arena maps, so without debug `?map=scrapyard` is ignored). The track code needs a
+`maps/scrapyardArena.ts` (id `scrapyard`, `SCRAPYARD`, in `ARENA_MAPS` -> `ALL_MAPS`; roadmap 3.7: `menuMaps` lists arena maps only through `featureVisible("arena", debug)`, `src/app/featurePreview.ts` `FEATURE_PREVIEW.arena = true` = debug only, flipped by the PR that finishes offline arena; `?debug&map=scrapyard` boots it and `isDevMap` counts arena maps, so without debug `?map=scrapyard` is ignored). The track code needs a
 road, so the arena is a closed ring (radius 66 m, half width 7 m) under a paved floor of 160 x 160 m inside four 6 m concrete walls; the ring is only the frame
 (`scrapyardAt(x, z)` converts a world point to the road frame that ramps, item rows and events are placed in). 12 spawns on the ring facing in.
 Cover is solid `setPieces` inside radius ~52 m: 6 containers (two L shapes plus singles), car stacks, 8 barriers, 8 oil drums. A table ramp through the middle
