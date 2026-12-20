@@ -45,6 +45,7 @@ export interface DebugHost {
   /** The kill feed (DebugApi.killFeed) and a fake line (DebugApi.killFeedTest). */
   killFeed(): ReturnType<DebugApi["killFeed"]>;
   killFeedTest(victim: number, killer: number, cause: string): void;
+  replayState(): ReturnType<DebugApi["replayState"]>;
   /** Body damage update counts and costs (RaceSession.bodyDamageStats). */
   bodyDamageStats(reset: boolean): ReturnType<DebugApi["bodyDamageStats"]>;
   /** Racer cars in grid order (a prefix of `cars`). */
@@ -270,6 +271,7 @@ export function createDebugApi(host: DebugHost): DebugApi {
     damageNumberTest: (spec) => host.damageNumberTest(spec),
     killFeed: () => host.killFeed(),
     killFeedTest: (victim, killer, cause) => host.killFeedTest(victim, killer, cause),
+    replayState: () => host.replayState(),
     renderPoseCycle: (alpha) => {
       for (const c of host.cars) {
         c.applyRenderPose(alpha);

@@ -7,6 +7,8 @@ export type ReplayPhase = "idle" | "armed" | "playing" | "ending";
 export type ReplayEvt =
   | { type: "wreck"; enabled: boolean; spectating: boolean; raceActive: boolean; sinceLastS: number }
   | { type: "clipReady" }
+  /** The clip played to its end. */
+  | { type: "clipEnded" }
   | { type: "respawned" }
   | { type: "raceEnded" }
   | { type: "spectateStarted" }
@@ -32,6 +34,8 @@ export function replayReduce(s: ReplayState, e: ReplayEvt): ReplayState {
       return { phase: "armed", t: 0, sinceLastS: s.sinceLastS };
     case "clipReady":
       return s.phase === "armed" ? { phase: "playing", t: 0, sinceLastS: 0 } : s;
+    case "clipEnded":
+      return s.phase === "playing" ? { ...s, phase: "ending", t: 0 } : s;
     case "respawned":
     case "raceEnded":
     case "spectateStarted":

@@ -467,6 +467,8 @@ export interface DebugApi {
   killFeed(): { kills: { victim: number; killer: number; cause: string }[]; lines: string[] };
   /** Debug: puts a line on the kill feed (HUD only; nothing is wrecked). `killer` -1 = nobody. */
   killFeedTest(victim: number, killer: number, cause: string): void;
+  /** Kill cam: its phase (idle / armed / playing / ending), the frames the recorder holds and the wrecks it saw; null without a recorder (headless, tutorial). */
+  replayState(): { phase: string; playing: boolean; frames: number; wrecks: number } | null;
   /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
    *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */
   renderPoseCycle(alpha: number): void;
