@@ -95,3 +95,78 @@ export function memoryStore(): KeyValueStore {
   const m = new Map<string, string>();
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) };
 }
+
+// ---- Grand Prix records (docs/PLAN-v39-grand-prix.md): their own key, per (cup id, difficulty)
+export const CUP_RECORDS_STORAGE_KEY = "racing-game.cups";
+const CUP_RECORDS_VERSION = 1;
+
+export interface CupRecord {
+  bestPoints: number;
+  /** Best final place (1 = won the cup). */
+  bestPlace: number;
+  /** Times the player won this cup. */
+  timesWon: number;
+  /** Cups finished. */
+  played: number;
+  /** Class of the run that set `bestPoints`. */
+  bestClass?: CarClassId;
+}
+
+export const cupRecordKey = (cupId: string, difficulty: string): string => `${cupId}:${difficulty}`;
+
+const nat = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
+
+function readCups(store: KeyValueStore): Record<string, CupRecord> {
+  try {
+    const raw = store.getItem(CUP_RECORDS_STORAGE_KEY);
+    if (!raw) return {};
+    const d = JSON.parse(raw) as { version?: unknown; records?: unknown };
+    if (!d || d.version !== CUP_RECORDS_VERSION || typeof d.records !== "object" || d.records === null) return {};
+    const out: Record<string, CupRecord> = {};
+    for (const [k, v] of Object.entries(d.records as Record<string, unknown>)) {
+      const r = v as Partial<CupRecord> | null;
+      if (r && nat(r.bestPoints) && nat(r.bestPlace) && r.bestPlace > 0 && nat(r.timesWon) && nat(r.played))
+        out[k] = {
+          bestPoints: r.bestPoints,
+          bestPlace: r.bestPlace,
+          timesWon: r.timesWon,
+          played: r.played,
+          ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
+        };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getCupRecord(store: KeyValueStore, cupId: string, difficulty: string): CupRecord | null {
+  return readCups(store)[cupRecordKey(cupId, difficulty)] ?? null;
+}
+
+/** Stores a finished cup (the player's final points and place). `isBest`: more points than the stored best (or the first run). */
+export function submitCup(
+  store: KeyValueStore,
+  run: { cupId: string; difficulty: string; carClass: CarClassId },
+  points: number,
+  place: number,
+): { isBest: boolean; previousBestPoints: number | null; record: CupRecord } {
+  const all = readCups(store);
+  const key = cupRecordKey(run.cupId, run.difficulty);
+  const prev = all[key] ?? null;
+  const isBest = !prev || points > prev.bestPoints;
+  const record: CupRecord = {
+    bestPoints: isBest ? points : prev!.bestPoints,
+    bestPlace: prev ? Math.min(prev.bestPlace, place) : place,
+    timesWon: (prev?.timesWon ?? 0) + (place === 1 ? 1 : 0),
+    played: (prev?.played ?? 0) + 1,
+    ...((isBest ? run.carClass : prev?.bestClass) ? { bestClass: isBest ? run.carClass : prev!.bestClass } : {}),
+  };
+  all[key] = record;
+  try {
+    store.setItem(CUP_RECORDS_STORAGE_KEY, JSON.stringify({ version: CUP_RECORDS_VERSION, records: all }));
+  } catch (e) {
+    console.warn("[Records] could not save cup record", e);
+  }
+  return { isBest, previousBestPoints: prev?.bestPoints ?? null, record };
+}

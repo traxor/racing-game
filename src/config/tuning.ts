@@ -2968,6 +2968,19 @@ export const TUNING = {
     },
   },
 
+  /** Grand Prix (src/race/cup.ts, docs/PLAN-v39-grand-prix.md). */
+  cup: {
+    /** Points by finishing position 1..8 (fewer racers use the top of the table). */
+    positionPoints: [12, 9, 7, 5, 4, 3, 2, 1] as readonly number[],
+    koBonus: 1, // per KO
+    koCap: 3, // KOs that score per race
+    damageBonus: 1, // the most damage dealt in a race
+    fastestLapBonus: 1, // the fastest lap of a finisher
+    tableSeconds: 20, // the standings screen counts this long before the next race may start by itself (WP3)
+    maxCupMinutes: 22, // budget for a cup's clean-lap racing time, checked by unit: cup map budget
+    maxGrandMaps: 1,
+  },
+
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
    *  (src/debug/budgetChecks.ts). Metric order: instances, groups, city meshes, buildings, terrain triangles, casters. */
   perfBudgetByMap: {
