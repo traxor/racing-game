@@ -77,6 +77,7 @@ import { ironGorgeSuites } from "./unitChecksIronGorge";
 import { mapCardSuites } from "./unitChecksMapCard";
 import { carLookSuites } from "./unitChecksCarLook";
 import { avatarSuites } from "./unitChecksAvatars";
+import { cupSuites } from "./unitChecksCup";
 import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
@@ -1243,6 +1244,7 @@ export function unitSuites(): UnitSuite[] {
     ...mapCardSuites(),
     ...carLookSuites(),
     ...avatarSuites(),
+    ...cupSuites(),
     ...sceneryBuildSuites(),
     ...garageSuites(),
     ...weaponModelSuites(),

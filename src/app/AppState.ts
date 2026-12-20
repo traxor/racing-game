@@ -14,6 +14,7 @@ import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 import { DEFAULT_AVATAR } from "../race/avatars";
+import type { CupRun } from "../race/cup";
 
 /** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
 export interface SandboxSetup {
@@ -39,7 +40,11 @@ export interface RaceSetup {
     count: number;
     difficulty: BotDifficulty;
     /** the bots' names (the App's order); absent = the race picks seeded ones */ names?: readonly string[];
+    /** Grand Prix: the seed of the bots' class / paint / look deal, the same for every race of a cup; absent = a fresh random deal per race. */
+    dealSeed?: number;
   };
+  /** Grand Prix (docs/PLAN-v39-grand-prix.md): the series this race belongs to (`raceIndex` = this race). Owned by the cup flow. */
+  cup?: CupRun;
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
   tutorialRun?: TutorialRun;
   /** "newItems" run: the tutorial version the player has seen; only steps added since are played (script.ts `newItemSteps`). */
