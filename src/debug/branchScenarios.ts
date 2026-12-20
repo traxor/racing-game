@@ -292,8 +292,14 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
       const used = new Set<number>();
       let wrongTicks = 0;
       // a blast can throw a car round to face back: its warning while it turns round says nothing about the road it picked
+      // The same goes for the other two things that put a car out of its own plan, and none of them is a damage event:
+      //  - a respawn: the car is set down on a live road, facing wherever the anchor says, and drives off from a standstill;
+      //  - a shove while spawn-protected: a protected car takes no damage (so no event) but a fast car still pushes it round.
+      // Each starts the same grace window as a damaging hit (the window and every limit stay as they were).
       const HIT_GRACE_S = 10;
+      const SHOVE_M = 5; // centre distance (m) at which two cars touch (a car is ~4.5 m long)
       const hitAt = racers.map(() => -Infinity);
+      const wasWrecked = racers.map(() => false);
       session.onDamageEvent = (target, e) => {
         // (hitCount misses splash and the harpoon that drags a car round; Gatling rounds do not turn a car)
         if (target < n && e.source >= 0 && e.source !== target && e.item !== "gatling") hitAt[target] = t;
@@ -314,6 +320,18 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
           const st = session.captureNet().raceStates;
           const racersNow = session.debug.snapshot().racers;
           for (let i = 0; i < n; i++) {
+            if (wasWrecked[i] && !racersNow[i]!.wrecked) hitAt[i] = t; // respawned
+            wasWrecked[i] = racersNow[i]!.wrecked;
+            if (session.racers[i]!.isProtected) {
+              const me = racersNow[i]!.pos;
+              for (let k = 0; k < n; k++)
+                if (
+                  k !== i &&
+                  !racersNow[k]!.wrecked &&
+                  Math.hypot(racersNow[k]!.pos[0] - me[0], racersNow[k]!.pos[2] - me[2]) < SHOVE_M
+                )
+                  hitAt[i] = t; // shoved while protected
+            }
             const next = racersNow[i]!.nextCheckpoint;
             const gate = session.track.checkpoints[next];
             if (gate && passed[i]!.gate !== next) {
@@ -358,7 +376,13 @@ export async function cityPackScenario(ctx: Ctx, rec: Pick<Rec, "ok" | "range">,
         `${n}`,
       );
       rec.range("city pack: wrong-way samples (0.1 s each) of a car not hit within 10 s", wrongTicks, 0, 0, 0);
-      rec.range("city pack: missed-gate samples (0.1 s each) of a car not carried past the gate by a hit", missedTicks, 0, 0, 0);
+      rec.range(
+        "city pack: missed-gate samples (0.1 s each) of a car not carried past the gate by a hit",
+        missedTicks,
+        0,
+        0,
+        0,
+      );
       rec.range("city pack: failed jumps (of 8 bots)", falls, 0, 1, 0);
       rec.ok("city pack: a branch road is used by someone", used.size > 0, [...used].join(","));
     },

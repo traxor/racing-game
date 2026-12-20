@@ -2497,7 +2497,7 @@ export const TUNING = {
       rocketGripMul: 0.55,
       rocketRecoverS: 0.35,
     },
-    wreckSeconds: 2.5, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5; v38: 3.0, the kill cam replay fills it)
+    wreckSeconds: 3.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5; v38: 3.0, the kill cam replay fills it)
     // v22: a wrecking car explodes (weapons/blast.ts detonate with the wreck as owner): a shove + splash HP on the cars
     // around it, credited to whoever got the KO. Chain reactions in packs.
     wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, fxScale: 0.8 },
