@@ -4817,7 +4817,8 @@ export class RaceSession implements GameContext {
     const w = zoneWarningText(z, outsideBy(z, car.position.x, car.position.z));
     if (!w) return false;
     if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
-    this.hazardWarning.set(w.text, w.urgent);
+    // the pause menu covers the middle of the screen: the plate waits (it would sit over the PAUSED title)
+    this.hazardWarning.set(this.paused ? null : w.text, !this.paused && w.urgent);
     return true;
   }
 
