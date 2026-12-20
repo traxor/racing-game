@@ -6,6 +6,7 @@ import { classDefaultLook, defaultCarLook } from "../../vehicle/carLook";
 import type { CarLook } from "../../vehicle/carLook";
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
 import type { MapDefinition } from "../../maps/types";
+import type { RaceResult } from "../../app/AppState";
 import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { MAX_BOTS } from "../../race/botField";
@@ -27,6 +28,7 @@ export const FIXTURE_NAMES = [
   "maps-20",
   "chat-busy",
   "chat-unsupported",
+  "results-cash",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -63,6 +65,8 @@ export class UiFixture {
   lobby: LobbyInfo | null = null;
   car: { classId: CarClassId; look: CarLook } = { ...DEFAULT_CAR };
   banner = false;
+  /** A results fixture (`results-cash`): the results screen over this fake result replaces the setup view. */
+  results: RaceResult | null = null;
   notice: string | null = null;
   chat: ChatBinding | null = null;
   private net: ChatLine[] = [];
@@ -294,6 +298,9 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     case "setup-offline-tutorialcard":
       fx.banner = true;
       break;
+    case "results-cash":
+      fx.results = fakeResult();
+      break;
     case "maps-20": {
       const real = [...menuMaps];
       const fake: SetupMap[] = Array.from({ length: 20 }, (_, i) => {
@@ -388,4 +395,57 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     }
   }
   return fx;
+}
+
+/** A finished race with a paid receipt: 3rd of 6 on Pinewood Ridge, 3 laps, two wrecks credited. */
+function fakeResult(): RaceResult {
+  const names = ["Kestrel", "Vega", "You", "Marek", "Juno", "Rook"];
+  return {
+    mapId: "pinewood-ridge",
+    laps: 3,
+    totalTime: 203.412,
+    lapTimes: [68.2, 67.1, 68.1],
+    bestLap: 67.1,
+    position: 3,
+    carClass: "striker",
+    standings: names.map((name, i) => ({
+      name,
+      isPlayer: name === "You",
+      position: i + 1,
+      finished: true,
+      totalTime: 199.2 + i * 2.1,
+      bestLap: 66.4 + i * 0.5,
+      lapsCompleted: 3,
+      gap: i === 0 ? "" : `+${(i * 2.1).toFixed(3)}`,
+      stats: { dealt: 60 - i * 8, wrecks: name === "You" ? 2 : i % 2, taken: 20 + i * 5, hits: 4 },
+    })),
+    myStats: {
+      dealt: 44,
+      blocked: 6,
+      hits: 5,
+      wrecks: 2,
+      taken: 35,
+      selfDamage: 0,
+      wrecked: 0,
+      byWeapon: { missile: 44 },
+    },
+    record: {
+      previousBest: 205.1,
+      previousBestLap: 68,
+      previousBestClass: "striker",
+      isNewRecord: true,
+      isNewBestLap: false,
+    },
+    earnings: {
+      key: "race:pinewood-ridge:1",
+      lines: [
+        { id: "finish", label: "Finish", amount: 240 },
+        { id: "position", label: "Position", amount: 168 },
+        { id: "damage", label: "Damage dealt", amount: 106 },
+        { id: "ko", label: "Wrecks", amount: 192 },
+      ],
+      total: 706,
+      balance: 5320,
+    },
+  };
 }
