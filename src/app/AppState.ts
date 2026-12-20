@@ -12,6 +12,7 @@ import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import type { GpuWorkaround } from "./gpuQuirks";
 import type { TutorialRun } from "../tutorial/script";
 import type { RacerDamageStats } from "../race/DamageLedger";
+import type { CashReceipt } from "../race/earnings";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
@@ -142,6 +143,8 @@ export interface RaceResult {
   spectator?: boolean;
   /** v40 arena modes: KOs, deaths, lives and damage per racer, best first (`standings` has the same order). Absent in a race. */
   arena?: ArenaResult;
+  /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
+  earnings?: CashReceipt;
 }
 
 export interface UserSettings {
@@ -194,6 +197,8 @@ export interface UserSettings {
   avatar: string;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
   damageNumbers: DamageNumbersSetting;
+  /** Replay of your own wreck from a good camera inside the 2 s wreck window (never delays the respawn). Missing / invalid: "auto". */
+  killCam: KillCamSetting;
   /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
   tutorialDone: boolean;
   /** The tutorial content version the player has seen or dismissed (script.ts `TUTORIAL_VERSION`). Missing: 1 for a player
@@ -210,6 +215,8 @@ export type MinimapSetting = "auto" | "rotating" | "fixed";
 /** How the race setup's track rail orders the maps: the menu order, by difficulty or by lap length. */
 export type TrackSort = "default" | "difficulty" | "length";
 export type DamageNumbersSetting = "all" | "dealt" | "off";
+/** The kill cam (v38): "auto" = on, except on phones. */
+export type KillCamSetting = "auto" | "on" | "off";
 
 export interface TouchSettings {
   mode: "auto" | "on" | "off";
@@ -269,6 +276,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   keyBindings: {},
   vibration: DEFAULT_VIBRATION,
   damageNumbers: "all",
+  killCam: "auto",
   tutorialDone: false,
   tutorialSeenVersion: 0,
   gpuWorkarounds: [],

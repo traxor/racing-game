@@ -4,6 +4,8 @@ import { TUNING } from "../config/tuning";
 import type { CarPerk, Tuning } from "../config/tuning";
 export type { CarPerk } from "../config/tuning";
 import type { GearboxSpec } from "./gearbox";
+import { isStockTune, sanitizeTune, tuneKey, tuneMultipliers } from "./carTune";
+import type { CarTune } from "./carTune";
 
 // v37 (docs/PLAN-v37-cars-and-customization.md): hauler (pickup), torque (muscle car), interceptor (sedan), courier
 // (panel van). New ids go at the end: menus and the bot deck keep the order.
@@ -58,6 +60,8 @@ export type CarSpec = Readonly<Tuning["car"]> & {
   readonly perk: CarPerk;
   /** Set on an assisted spec only. */
   readonly assist?: CarAssist;
+  /** Set on a tuned spec only (v37 WP6: vehicle/carTune.ts). Never together with `assist`. */
+  readonly tune?: CarTune;
 };
 
 export type DeepPartial<T> = T extends readonly unknown[]
@@ -115,19 +119,47 @@ function deepFreeze<T>(o: T): T {
 
 const cache = new Map<CarClassId, CarSpec>();
 const assistCache = new Map<string, CarSpec>();
+const tuneCache = new Map<string, CarSpec>();
+
+/** The assist and tune a racer really gets: they never stack, a (non-stock) tune replaces the assist. */
+export function effectiveMods(
+  assist?: CarAssist | null,
+  tune?: CarTune | null,
+): { assist?: CarAssist; tune?: CarTune } {
+  // a tune that never went through sanitizeTune (partial, a stage out of range, junk) is clamped here: no NaN specs, no junk cache keys
+  const clean = tune ? sanitizeTune(tune) : null;
+  if (clean && !isStockTune(clean)) return { tune: clean };
+  return assist && !isIdentityAssist(assist) ? { assist } : {};
+}
 
 /**
  * The resolved, frozen spec of a class (one cached instance per id). With a non-identity `assist` the scaled spec of
  * that (class, assist): top speed and boost cap x topSpeed, engine force x engine, tyre mu and grip x grip, and the
  * cosmetic final drive / topSpeed so the gearbox revs as it does on the plain car. One cached instance per pair, so
  * spec-keyed caches (gearbox, bot profiles, longitudinal models) stay bounded. An identity assist is the plain spec.
+ * A non-stock `tune` (upgrades, carTune.ts) gives the tuned spec of (class, tune) instead, also cached; it wins over an
+ * assist (they never stack, `effectiveMods`); a stock tune is no tune.
  */
-export function resolveCarSpec(id: CarClassId = DEFAULT_CAR_CLASS, assist?: CarAssist | null): CarSpec {
-  if (assist && !isIdentityAssist(assist)) {
-    const key = `${id}|${assist.topSpeed}|${assist.engine}|${assist.grip}`;
+export function resolveCarSpec(
+  id: CarClassId = DEFAULT_CAR_CLASS,
+  assist?: CarAssist | null,
+  tune?: CarTune | null,
+): CarSpec {
+  const mods = effectiveMods(assist, tune);
+  if (mods.tune) {
+    const key = `${id}|${tuneKey(mods.tune)}`;
+    let tuned = tuneCache.get(key);
+    if (!tuned) {
+      tuned = tunedSpec(resolveCarSpec(id), mods.tune);
+      tuneCache.set(key, tuned);
+    }
+    return tuned;
+  }
+  if (mods.assist) {
+    const key = `${id}|${mods.assist.topSpeed}|${mods.assist.engine}|${mods.assist.grip}`;
     let scaled = assistCache.get(key);
     if (!scaled) {
-      scaled = assistedSpec(resolveCarSpec(id), assist);
+      scaled = assistedSpec(resolveCarSpec(id), mods.assist);
       assistCache.set(key, scaled);
     }
     return scaled;
@@ -154,6 +186,8 @@ const plainCache = new WeakMap<CarSpec, CarSpec>();
 
 /** The same spec without its class perk (one cached instance per spec): the tutorial teaches the base item numbers. */
 export function withoutPerk(spec: CarSpec): CarSpec {
+  // the tutorial runs stock: a tuned spec drops its tune too (it has no assist: they never stack)
+  if (spec.tune) return withoutPerk(resolveCarSpec(spec.classId));
   if (Object.keys(spec.perk).length === 0) return spec;
   let p = plainCache.get(spec);
   if (!p) {
@@ -176,6 +210,38 @@ function assistedSpec(base: CarSpec, a: CarAssist): CarSpec {
     rearGrip: base.rearGrip * a.grip,
     gearbox: { ...base.gearbox, ratios: [...base.gearbox.ratios], finalDrive: base.gearbox.finalDrive / a.topSpeed },
     assist: { ...a },
+  }) as unknown as CarSpec;
+}
+
+function tunedSpec(base: CarSpec, t: CarTune): CarSpec {
+  const m = tuneMultipliers(t);
+  const copy = mergeDeep(base as object, {}) as unknown as Record<string, unknown> & CarSpec;
+  const perk: CarPerk =
+    m.boostFuel === 1
+      ? copy.perk
+      : {
+          ...copy.perk,
+          chargeScale: { ...copy.perk.chargeScale, boost: (copy.perk.chargeScale?.boost ?? 1) * m.boostFuel },
+        };
+  return deepFreeze({
+    ...copy,
+    maxSpeedKmh: base.maxSpeedKmh * m.topSpeed,
+    boostMaxSpeedKmh: base.boostMaxSpeedKmh * m.topSpeed,
+    engineForce: base.engineForce * m.engine,
+    frontMu: base.frontMu * m.grip,
+    rearMu: base.rearMu * m.grip,
+    frontGrip: base.frontGrip * m.grip,
+    rearGrip: base.rearGrip * m.grip,
+    boostForce: base.boostForce * m.boostForce,
+    springStiffness: base.springStiffness * m.spring,
+    springDamping: base.springDamping * m.damping,
+    offRoad: { ...base.offRoad, gripFactor: base.offRoad.gripFactor * m.offRoadGrip },
+    ice: { ...base.ice, gripFactor: base.ice.gripFactor * m.grip },
+    wet: { ...base.wet, gripFactor: base.wet.gripFactor * m.grip },
+    air: { ...base.air, landingGraceDv: base.air.landingGraceDv + m.landingGrace },
+    perk,
+    gearbox: { ...base.gearbox, ratios: [...base.gearbox.ratios], finalDrive: base.gearbox.finalDrive / m.topSpeed },
+    tune: { ...t },
   }) as unknown as CarSpec;
 }
 

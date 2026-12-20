@@ -1,0 +1,44 @@
+// What a finished race pays (v37 WP6b): the glue between a RaceResult, the map and `raceEarnings` (race/earnings.ts).
+// Pure: App calls it once per result and pays the lines through `awardCash`.
+import type { BotDifficulty } from "../ai/types";
+import { getMap } from "../maps";
+import { difficultyMultiplier, lengthMultiplier, raceEarnings } from "../race/earnings";
+import type { Earnings, EarningsMode } from "../race/earnings";
+import { approxLapSeconds } from "../ui/menu/mapCard";
+import { trackLength } from "../ui/menu/menuLogic";
+import type { RaceResult } from "./AppState";
+
+export interface RaceCashContext {
+  /** Offline: the setup's bot difficulty; online: the bots of the lobby; null / empty = no bots. */
+  difficulty?: BotDifficulty | readonly BotDifficulty[] | null;
+  /** `RaceSetup.gameMode` (absent = "race"). */
+  gameMode?: EarningsMode;
+}
+
+/** The own car's approximate race length in seconds (the map's lap estimate x laps); 0 for an unknown map. */
+export function raceSeconds(mapId: string, laps: number): number {
+  const m = getMap(mapId);
+  return m ? approxLapSeconds(trackLength(m.controlPoints)) * Math.max(1, laps) : 0;
+}
+
+/** The earnings of the own car in `result`; null for a spectator, an old result without damage stats or without an own row. */
+export function earningsForResult(result: RaceResult, ctx: RaceCashContext = {}): Earnings | null {
+  if (result.spectator) return null;
+  const me = result.standings.find((s) => s.isPlayer);
+  const stats = result.myStats;
+  if (!me || !stats) return null;
+  return raceEarnings({
+    ...(ctx.gameMode ? { gameMode: ctx.gameMode } : {}),
+    finished: me.finished,
+    position: result.position,
+    fieldSize: result.standings.length,
+    dealt: stats.dealt,
+    wrecks: stats.wrecks,
+    taken: stats.taken,
+    difficultyMult: difficultyMultiplier(ctx.difficulty ?? null),
+    lengthMult: lengthMultiplier(raceSeconds(result.mapId, result.laps)),
+  });
+}
+
+/** The key one race pays under (idempotent): `race:<mapId>:<startedAt>`. */
+export const raceCashKey = (mapId: string, startedAt: number): string => `race:${mapId}:${startedAt}`;

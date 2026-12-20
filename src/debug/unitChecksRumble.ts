@@ -5,6 +5,7 @@ import { impactCue, landingCue } from "../audio/mixLogic";
 import { RumbleDriver } from "../input/rumbleDriver";
 import type { RumbleEnv, RumblePad } from "../input/rumbleDriver";
 import { blastPulse, crashPulse, damagePulse, incomingLevel, landingPulse, surfaceLevel } from "../input/rumbleEvents";
+import { rumbleOn } from "../input/rumbleGate";
 import { RumbleMixer, softClip } from "../input/rumbleMix";
 import { DEFAULT_VIBRATION, sanitizeVibration, vibrationScale } from "../input/rumbleSetting";
 import { RumbleFeed } from "../race/rumbleFeed";
@@ -453,11 +454,19 @@ function setting(r: UnitRecorder): void {
   r.eq("scales", [vibrationScale("off"), vibrationScale("low"), vibrationScale("high")], [0, 0.45, 1]);
 }
 
+function gate(r: UnitRecorder): void {
+  r.ok("a live race in front rumbles", rumbleOn(true, true, false));
+  r.ok("silent while a kill cam replay plays", !rumbleOn(true, true, true));
+  r.ok("silent when no race is on screen", !rumbleOn(false, true, false));
+  r.ok("silent when the window is not in front", !rumbleOn(true, false, false));
+}
+
 export function rumbleSuites(): UnitSuite[] {
   return [
     { name: "unit: rumble mix", run: mixer },
     { name: "unit: rumble driver", run: driver },
     { name: "unit: rumble event mapping", run: mapping },
     { name: "unit: rumble setting", run: setting },
+    { name: "unit: rumble gate", run: gate },
   ];
 }

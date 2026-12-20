@@ -4,7 +4,7 @@
  * and adds the player release-note line.
  */
 export const FEATURE_PREVIEW = {
-  grandPrix: true,
+  upgrades: true,
   arena: true,
 } as const;
 

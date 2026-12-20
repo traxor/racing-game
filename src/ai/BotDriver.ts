@@ -62,6 +62,8 @@ export class BotDriver {
      */
     readonly assist: CarAssist = botAssist(difficulty),
   ) {
+    // TODO(upgrades WP6d / WP6e): a bot with upgrades on drives a tuned car (`botTune(difficulty)`); pass the tune here as the third
+    // argument, or the brain plans on a different spec than the car drives.
     this.spec = resolveCarSpec(carClass, assist);
     this.rng = mulberry32(this.seedFor());
     this.skillValue = resolveBotSkill(difficulty, this.rng);

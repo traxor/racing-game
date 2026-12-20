@@ -818,7 +818,7 @@ function menuMapChecks(r: UnitRecorder): void {
   r.ok(
     "featureVisible: a preview feature shows only in debug",
     featureVisible("arena", true) &&
-      featureVisible("grandPrix", true) &&
+      featureVisible("upgrades", true) &&
       (!FEATURE_PREVIEW.arena || !featureVisible("arena", false)),
   );
   r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
