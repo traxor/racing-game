@@ -10,7 +10,15 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { peakRoadWetness } from "../effects/rainMath";
-import type { ArcRange, ArenaSpec, MapDefinition, RoadSurfaceKind, SurfaceRange, TrackPlacement, TunnelSpec } from "../maps/types";
+import type {
+  ArcRange,
+  ArenaSpec,
+  MapDefinition,
+  RoadSurfaceKind,
+  SurfaceRange,
+  TrackPlacement,
+  TunnelSpec,
+} from "../maps/types";
 import { surfaceAtDistance, tunnelDepthAt } from "./arcRanges";
 import { makePause, runSliced, runSync, scaled } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
