@@ -83,7 +83,7 @@ export function pickTarget(s: ArenaSense, keep: number, range: number): ArenaEne
     const reach = e.i === keep ? range * A.huntKeep : range;
     if (e.dist > reach) continue;
     // a hurt car is worth a longer chase; the current target counts a little closer (no flipping between two)
-    const score = e.dist * (0.6 + 0.4 * e.hp) * (e.i === keep ? 0.8 : 1);
+    const score = e.dist * (1 - A.hurtWeight * (1 - e.hp)) * (e.i === keep ? 0.8 : 1);
     if (score < bestScore) {
       bestScore = score;
       best = e;
