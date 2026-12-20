@@ -32,3 +32,22 @@ export function clearCupRun(store: KeyValueStore): void {
     /* nothing to clear */
   }
 }
+
+export const CUP_HINT_STORAGE_KEY = "racing-game.cup-hint";
+
+/** Whether the first-time "how a cup scores" hint has been shown (a cup was started once). */
+export function cupHintSeen(store: KeyValueStore): boolean {
+  try {
+    return store.getItem(CUP_HINT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markCupHintSeen(store: KeyValueStore): void {
+  try {
+    store.setItem(CUP_HINT_STORAGE_KEY, "1");
+  } catch {
+    /* the hint shows once more */
+  }
+}

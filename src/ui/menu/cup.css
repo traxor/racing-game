@@ -1,0 +1,210 @@
+/* Grand Prix: the cup picker and the results points panel (docs/PLAN-v39-grand-prix.md WP3). */
+.screen--cups .cup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9em;
+  overflow-y: auto;
+  padding: 0 0.2em 1em;
+}
+.cup-intro {
+  margin: 0;
+  max-width: 62em;
+  color: var(--tf-ink-dim);
+}
+.cup-hint {
+  margin: 0;
+  padding: 0.6em 1em 0.6em 2em;
+  max-width: 62em;
+  border-left: 3px solid var(--tf-accent);
+  background: var(--tf-panel-2, rgba(255, 255, 255, 0.04));
+  color: var(--tf-ink);
+  display: grid;
+  gap: 0.3em;
+}
+.cup-continue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.7em 0.9em;
+  border: 1px solid var(--tf-accent);
+  border-radius: var(--tf-radius);
+  background: var(--tf-glass);
+}
+.cup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20em, 1fr));
+  gap: 0.9em;
+}
+.cup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.9em;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-radius);
+  background: var(--tf-glass);
+}
+.cup-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6em;
+}
+.cup-card-name {
+  margin: 0;
+  font-family: var(--tf-font-display);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.cup-card-meta,
+.cup-race-facts,
+.cup-best {
+  color: var(--tf-ink-dim);
+  font-size: 0.9em;
+}
+.cup-races {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25em;
+}
+.cup-race {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 0.6em;
+  padding: 0.25em 0;
+  border-top: 1px solid var(--tf-line);
+}
+.cup-race-hazards {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: 0.2em;
+  align-items: center;
+}
+.cup-race-hazards .hazard-icon {
+  width: 1.2em;
+  height: 1.2em;
+}
+.cup-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6em;
+  margin-top: auto;
+}
+.btn--danger {
+  border-color: var(--tf-danger, #e5484d);
+  color: var(--tf-danger, #e5484d);
+}
+.cup-panel-sub {
+  margin: 0 0 0.4em;
+  color: var(--tf-ink-dim);
+  font-size: 0.9em;
+}
+.cup-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.cup-table td {
+  padding: 0.18em 0.3em;
+  vertical-align: top;
+}
+.cup-row.stand-you {
+  background: color-mix(in srgb, var(--tf-accent) 18%, transparent);
+}
+.cup-move {
+  width: 2.6em;
+  font-size: 0.8em;
+}
+.cup-move.up {
+  color: var(--tf-ok);
+}
+.cup-move.down {
+  color: var(--tf-danger, #e5484d);
+}
+.cup-parts {
+  color: var(--tf-ink-dim);
+  font-size: 0.8em;
+}
+.cup-points {
+  font-weight: 800;
+}
+.cup-next {
+  margin-top: 0.6em;
+  padding-top: 0.5em;
+  border-top: 1px solid var(--tf-line-strong);
+  font-weight: 700;
+}
+
+.cup-podium {
+  margin: 0 0 0.6em;
+}
+.cup-podium-spots {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 0.5em;
+}
+.cup-podium-spot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 4.2em;
+  text-align: center;
+}
+.cup-podium-spot--1 {
+  order: 2;
+}
+.cup-podium-spot--2 {
+  order: 1;
+}
+.cup-podium-spot--3 {
+  order: 3;
+}
+.cup-podium-name {
+  font-weight: 700;
+  font-size: 0.9em;
+}
+.cup-podium-pts {
+  color: var(--tf-ink-dim);
+  font-size: 0.8em;
+}
+.cup-podium-step {
+  width: 100%;
+  margin-top: 0.2em;
+  padding: 0.2em 0;
+  border-radius: 3px 3px 0 0;
+  background: var(--tf-glass);
+  border: 1px solid var(--tf-line-strong);
+  font-family: var(--tf-font-display);
+}
+.cup-podium-spot--1 .cup-podium-step {
+  padding: 0.9em 0;
+  background: color-mix(in srgb, var(--tf-accent) 30%, transparent);
+}
+.cup-podium-spot--2 .cup-podium-step {
+  padding: 0.5em 0;
+}
+.cup-podium-spot.is-you .cup-podium-name {
+  color: var(--tf-accent-2);
+}
+.cup-podium-line,
+.cup-podium-record,
+.cup-podium-cash {
+  margin-top: 0.4em;
+  text-align: center;
+  font-size: 0.9em;
+}
+.cup-podium-record {
+  color: var(--tf-accent-2);
+  font-weight: 700;
+}
+.cup-podium-cash {
+  color: var(--tf-ok);
+}

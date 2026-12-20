@@ -6,6 +6,8 @@ import type { RaceResult, RaceSetup, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { isCarClassId } from "../vehicle/CarClass";
+import { cloneLook, sanitizeCarLook } from "../vehicle/carLook";
+import type { CarLook } from "../vehicle/carLook";
 import type { CarClassId } from "../vehicle/CarClass";
 import { PLAYER_NAME } from "./drivers";
 import { getCup } from "./cups";
@@ -58,6 +60,8 @@ export interface CupRun {
   difficulty: BotDifficulty;
   /** The player's car class, locked for the cup. */
   carClass: CarClassId;
+  /** The player's car look when the cup started, kept so a resumed cup races in the same paint (absent in a run saved before WP3). */
+  look?: CarLook;
   /** Races done; the next race is `mapIds[raceIndex]`. */
   raceIndex: number;
   rows: CupRow[];
@@ -76,6 +80,7 @@ export function newCupRun(
     botNames: readonly string[];
     difficulty: BotDifficulty;
     carClass: CarClassId;
+    look?: CarLook;
     playerAvatar?: string;
   },
 ): CupRun {
@@ -98,6 +103,7 @@ export function newCupRun(
     botCount: opts.botNames.length,
     difficulty: opts.difficulty,
     carClass: opts.carClass,
+    ...(opts.look ? { look: cloneLook(opts.look) } : {}),
     raceIndex: 0,
     rows: [row(PLAYER_NAME, true, opts.playerAvatar), ...opts.botNames.map((n) => row(n, false))],
     version: CUP_RUN_VERSION,
@@ -116,7 +122,8 @@ export function raceScore(standings: readonly Standing[]): Record<string, RaceSc
   const better = (a: Standing, b: Standing): boolean => a.position < b.position;
   for (const s of standings) {
     if (s.finished && s.bestLap !== null && s.bestLap > 0) {
-      if (!fastest || s.bestLap < fastest.bestLap! || (s.bestLap === fastest.bestLap && better(s, fastest))) fastest = s;
+      if (!fastest || s.bestLap < fastest.bestLap! || (s.bestLap === fastest.bestLap && better(s, fastest)))
+        fastest = s;
     }
     const d = s.stats?.dealt ?? 0;
     if (d > 0) {
@@ -255,7 +262,11 @@ export function sanitizeCupRun(raw: unknown): CupRun | null {
   if (!count(r.fieldSeed) || r.fieldSeed > 0xffffffff) return null;
   if (!count(r.raceIndex) || r.raceIndex > def.mapIds.length) return null;
   if (!isBotDifficulty(r.difficulty) || !isCarClassId(r.carClass)) return null;
-  if (!Array.isArray(r.botNames) || r.botNames.length > 7 || !r.botNames.every((n) => typeof n === "string" && n.length > 0 && n.length <= 40))
+  if (
+    !Array.isArray(r.botNames) ||
+    r.botNames.length > 7 ||
+    !r.botNames.every((n) => typeof n === "string" && n.length > 0 && n.length <= 40)
+  )
     return null;
   const botNames = r.botNames as string[];
   if (r.botCount !== botNames.length || new Set([PLAYER_NAME, ...botNames]).size !== botNames.length + 1) return null;
@@ -276,6 +287,7 @@ export function sanitizeCupRun(raw: unknown): CupRun | null {
     botCount: botNames.length,
     difficulty: r.difficulty,
     carClass: r.carClass,
+    ...(r.look !== undefined ? { look: sanitizeCarLook(r.look) } : {}),
     raceIndex: r.raceIndex,
     rows: rows.map((x) => ({ ...x, isPlayer: x.name === PLAYER_NAME })),
     version: CUP_RUN_VERSION,

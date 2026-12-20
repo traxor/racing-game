@@ -75,7 +75,7 @@ export type AppState =
   /** The tutorial was finished (crossed the line): the completion screen. `completed`: step ids done (not skipped). */
   | { kind: "tutorialDone"; setup: RaceSetup; completed: readonly string[] };
 
-export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage";
+export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage" | "cups";
 
 /** One row of the finish scoreboard. */
 export interface Standing {
@@ -145,6 +145,15 @@ export interface RaceResult {
   arena?: ArenaResult;
   /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
   earnings?: CashReceipt;
+  /** Grand Prix: the cup run after this race was scored and the run as the race started (the points panel's arrows). Absent outside a cup. */
+  cup?: {
+    run: CupRun;
+    before: CupRun;
+    /** The cup's own pay, set on the last race (`awardCash("cup:<runId>")`). */
+    cash?: CashReceipt;
+    /** The stored cup best after the last race: the record line of the podium. */
+    record?: { isBest: boolean; bestPoints: number; previousBestPoints: number | null };
+  };
 }
 
 export interface UserSettings {

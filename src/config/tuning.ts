@@ -3053,6 +3053,8 @@ export const TUNING = {
     tableSeconds: 20, // the standings screen counts this long before the next race may start by itself (WP3)
     maxCupMinutes: 22, // budget for a cup's clean-lap racing time, checked by unit: cup map budget
     maxGrandMaps: 1,
+    /** Cup cash (race/cupCash.ts), x the bots' difficulty multiplier: on top of each race's own pay. */
+    cash: { complete: 600, place: [2000, 1200, 700] as readonly number[] },
   },
 
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
