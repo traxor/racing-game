@@ -20,6 +20,7 @@ import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runPerkScenarios } from "./perkScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
+import { runKillCamScenarios } from "./killCamScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runMeridianScenarios } from "./meridianScenarios";
 import { runThamesScenarios } from "./thamesScenarios";
@@ -28,6 +29,7 @@ import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
 import { runArenaScenarios } from "./arenaScenarios";
 import { runRaceEndScenarios } from "./raceEndScenarios";
+import { runCupScenarios } from "./cupScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
 import { runTetherScenarios } from "./tetherScenarios";
 import { TUTORIAL_SCENARIO_NAMES, runTutorialScenarios } from "./tutorialScenarios";
@@ -154,6 +156,10 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["race end", runRaceEndScenarios],
     // Battle arena rules on the dev map arena-test ("arena:").
     ["arena", runArenaScenarios],
+    // Kill cam: the wreck hook and the headless session without a recorder ("kill cam:").
+    ["kill cam", runKillCamScenarios],
+    // Grand Prix: two races in sequence score one table with the same field ("cup:").
+    ["cup", runCupScenarios],
   ];
   for (const [name, fn] of suites) out.push({ name, run: (ctx, flt, verbose) => fn(ctx, flt, verbose) });
   // The tutorial on the Training Grounds, played by scripted students ("tutorial:"): every run is a whole lap of the map, so a

@@ -65,6 +65,7 @@ import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
 import { framePacerSuites } from "./unitChecksFramePacer";
 import { releaseNoteSuites } from "./unitChecksReleaseNotes";
+import { replaySuites } from "./unitChecksReplay";
 import { shadowCullingSuites } from "./unitChecksShadowCulling";
 import { viewCullingSuites } from "./unitChecksViewCulling";
 import { gpuSuites } from "./unitChecksGpu";
@@ -77,6 +78,7 @@ import { ironGorgeSuites } from "./unitChecksIronGorge";
 import { mapCardSuites } from "./unitChecksMapCard";
 import { carLookSuites } from "./unitChecksCarLook";
 import { avatarSuites } from "./unitChecksAvatars";
+import { cupSuites } from "./unitChecksCup";
 import { worldModelSuites } from "./unitChecksWorldModels";
 import { tetherSuites } from "./unitChecksTether";
 import { skyhammerSuites } from "./unitChecksSkyhammer";
@@ -94,6 +96,7 @@ import { damageOpeningSuites } from "./unitChecksDamageOpenings";
 import { deformSuites } from "./unitChecksDeform";
 import { damageWireSuites } from "./unitChecksDamageWire";
 import { killFeedSuites } from "./unitChecksKillFeed";
+import { rumbleSuites } from "./unitChecksRumble";
 import { damageSurfaceSuites } from "./unitChecksDamageSurface";
 import { sceneryBuildSuites } from "./unitChecksSceneryBuild";
 import { slicingSuites } from "./unitChecksSlicing";
@@ -1260,6 +1263,7 @@ export function unitSuites(): UnitSuite[] {
     ...dynResSuites(),
     ...framePacerSuites(),
     ...releaseNoteSuites(),
+    ...replaySuites(),
     ...shadowCullingSuites(),
     ...viewCullingSuites(),
     ...gpuSuites(),
@@ -1272,6 +1276,7 @@ export function unitSuites(): UnitSuite[] {
     ...mapCardSuites(),
     ...carLookSuites(),
     ...avatarSuites(),
+    ...cupSuites(),
     ...sceneryBuildSuites(),
     ...garageSuites(),
     ...weaponModelSuites(),
@@ -1280,6 +1285,7 @@ export function unitSuites(): UnitSuite[] {
     ...deformSuites(),
     ...damageWireSuites(),
     ...killFeedSuites(),
+    ...rumbleSuites(),
     ...damageSurfaceSuites(),
     ...worldModelSuites(),
     ...tetherSuites(),

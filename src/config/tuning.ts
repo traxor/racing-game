@@ -2890,6 +2890,65 @@ export const TUNING = {
       opacityRange: [0.3, 1],
       reconcileRadius: 120, // css px: a tracked pointer further than this from every live touch is stale (lost pointerup) and is dropped
     },
+    /** Gamepad rumble (v41: input/rumbleMix.ts, rumbleEvents.ts, rumbleDriver.ts). Presentation only: nothing here reaches the sim. */
+    rumble: {
+      levels: { off: 0, low: 0.45, high: 1 }, // UserSettings.vibration -> output scale
+      cap: 0.9, // no motor goes above this
+      knee: 0.6, // below this the sum of all sources is linear, above it eases into the cap
+      attackFloorS: 0.025, // no pulse rises faster than this (no click)
+      smoothS: 0.04, // continuous channels ease to their level with this time constant
+      quantise: 32, // output steps (the driver compares cheaply)
+      refreshMs: 60, // the driver sends a fresh short effect this often
+      durationMs: 90, // each effect lasts this long: a dead tab never leaves the pad buzzing
+      minGapMs: 30, // a changed value is sent at once, but not more often than this
+      changeEps: 0.03, // a motor must move more than this to be sent early
+      giveUpAfter: 3, // consecutive failed playEffect calls on a pad, then no more tries for retryAfterMs
+      retryAfterMs: 30000, // a pad that was given up on is tried again after this long
+      testMs: 200, // the pulse that plays when the setting changes
+      /** One-shot shapes. Strength 0..1 scales strong / weak. attack up, hold, then exponential decay (time constant decayS).
+       *  `muteS`: the continuous channels are silent for this long after the pulse starts. `echo`: a second, delayed pulse. */
+      kinds: {
+        hit: { strong: 1, weak: 0.5, attackS: 0.03, holdS: 0.05, decayS: 0.09, cooldownS: 0.06, muteS: 0.15 },
+        spikes: {
+          strong: 0.7,
+          weak: 0.7,
+          attackS: 0.025,
+          holdS: 0.03,
+          decayS: 0.04,
+          cooldownS: 0.1,
+          muteS: 0.1,
+          echoDelayS: 0.12,
+          echoScale: 0.8,
+        },
+        bullet: { strong: 0.3, weak: 0.5, attackS: 0.025, holdS: 0.0, decayS: 0.03, cooldownS: 0.07, muteS: 0 },
+        crash: { strong: 1, weak: 0.7, attackS: 0.025, holdS: 0.04, decayS: 0.1, cooldownS: 0.08, muteS: 0.2 },
+        landing: { strong: 0.9, weak: 0.3, attackS: 0.03, holdS: 0.05, decayS: 0.12, cooldownS: 0.2, muteS: 0.15 },
+        wreck: { strong: 1, weak: 0.8, attackS: 0.03, holdS: 0.25, decayS: 0.22, cooldownS: 1, muteS: 0.7 },
+        blast: { strong: 1, weak: 0.6, attackS: 0.03, holdS: 0.06, decayS: 0.18, cooldownS: 0.15, muteS: 0.3 },
+        kick: { strong: 0.8, weak: 0.2, attackS: 0.025, holdS: 0.03, decayS: 0.06, cooldownS: 0.4, muteS: 0 },
+        test: { strong: 0.7, weak: 0.7, attackS: 0.03, holdS: 0.12, decayS: 0.05, cooldownS: 0, muteS: 0 },
+      },
+      /** Continuous channels set every frame (level 0..1): strong / weak weights; `incoming` is a pulse train that rises in rate. */
+      channels: {
+        scrape: { strong: 0, weak: 0.45 },
+        surface: { strong: 0, weak: 0.22 },
+        gatling: { strong: 0, weak: 0.5 },
+        boost: { strong: 0, weak: 0.3 },
+        incoming: { strong: 0, weak: 0.6, hzMin: 2, hzMax: 7 },
+      },
+      events: {
+        damageFullHp: 45, // a hit this big (a Seeker) is full strength; smaller hits scale down to damageMin
+        damageMin: 0.25,
+        shieldFactor: 0.5, // absorbed HP counts this much
+        landingFullVy: 14, // downward m/s for a full-strength landing
+        blastReachM: 30, // a blast of scale 1 is felt this far (times its scale)
+        blastMin: 0.1,
+        scrapeMinSpeed: 4, // m/s, as the audio's scrape loop
+        surfaceFullSpeed: 40, // m/s for the full rough-road level
+        lockScale: 0.5, // a missile lock rumbles at this share of the Skyhammer warning
+        itemTick: false, // a tiny tick when the own item fires (off)
+      },
+    },
   },
 
   /** Headless render-cost budgets per preset (max over maps, the `budget:` suite in `npm run sim`, src/debug/budgetChecks.ts). */
@@ -2981,6 +3040,19 @@ export const TUNING = {
     resetCooldownS: 5, // R (reset to a spawn) is accepted once per this many seconds; no life is lost
   },
 
+  /** Grand Prix (src/race/cup.ts, docs/PLAN-v39-grand-prix.md). */
+  cup: {
+    /** Points by finishing position 1..8 (fewer racers use the top of the table). */
+    positionPoints: [12, 9, 7, 5, 4, 3, 2, 1] as readonly number[],
+    koBonus: 1, // per KO
+    koCap: 3, // KOs that score per race
+    damageBonus: 1, // the most damage dealt in a race
+    fastestLapBonus: 1, // the fastest lap of a finisher
+    tableSeconds: 20, // the standings screen counts this long before the next race may start by itself (WP3)
+    maxCupMinutes: 22, // budget for a cup's clean-lap racing time, checked by unit: cup map budget
+    maxGrandMaps: 1,
+  },
+
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
    *  (src/debug/budgetChecks.ts). Metric order: instances, groups, city meshes, buildings, terrain triangles, casters. */
   perfBudgetByMap: {
@@ -3000,6 +3072,46 @@ export const TUNING = {
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
+
+  /** Kill cam and highlight replays (v38, docs/PLAN-v38-kill-cam.md): presentation only, never read by the sim. */
+  replay: {
+    /** Recorder rate (Hz) and ring length (frames: 8 s at 30 Hz). */
+    sampleHz: 30,
+    frames: 240,
+    /** Car slots per frame (8 racers + 2 dummies) and projectile slots. */
+    carSlots: 10,
+    projectileSlots: 32,
+    /** Effect events kept. */
+    eventSlots: 128,
+    /** A damage event under this many HP is not recorded (gatling rounds would flush the ring of wrecks and big hits). */
+    hitMinHp: 10,
+    /**
+     * The replay fills the whole wreck wait (TUNING.damage.wreckSeconds): `replay/replayTiming.ts` derives the lead-up from it.
+     * Seconds of source kept after the impact, then the slow-motion span either side of the impact and its speed.
+     */
+    tailS: 0.4,
+    slowSpanS: 0.2,
+    slowSpeed: 0.5,
+    /** The hard cut at the end (s) and the white flash at the start (s). */
+    endCutS: 0.15,
+    flashS: 0.12,
+    /** At most one kill cam per this many seconds. */
+    minGapS: 5,
+    /** Ghost cars in the pool (touch: fewer). */
+    ghosts: 4,
+    ghostsTouch: 3,
+    /** Moment score weights (replay/momentScore.ts). */
+    score: {
+      wreck: 1.5,
+      skyhammer: 2,
+      multiKill: 0.6,
+      multiKillWindowS: 6,
+      leader: 1.5,
+      local: 1.3,
+      minGapS: 4,
+      keep: 3,
+    },
+  },
 };
 
 export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];
