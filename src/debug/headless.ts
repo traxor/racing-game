@@ -27,6 +27,7 @@ import { runThamesScenarios } from "./thamesScenarios";
 import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
+import { runArenaScenarios } from "./arenaScenarios";
 import { runRaceEndScenarios } from "./raceEndScenarios";
 import { runCupScenarios } from "./cupScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
@@ -153,6 +154,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["spectate", runSpectateScenarios],
     // Race end with bots: wait for them, End race, the botWaitS cap ("race end:").
     ["race end", runRaceEndScenarios],
+    // Battle arena rules on the dev map arena-test ("arena:").
+    ["arena", runArenaScenarios],
     // Kill cam: the wreck hook and the headless session without a recorder ("kill cam:").
     ["kill cam", runKillCamScenarios],
     // Grand Prix: two races in sequence score one table with the same field ("cup:").

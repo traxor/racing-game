@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.55.0",
+    version: "0.55.1",
     gameplay: [
       "Wrecked cars now respawn after 3 seconds instead of 2, for everyone, so there is time to see how it happened.",
     ],

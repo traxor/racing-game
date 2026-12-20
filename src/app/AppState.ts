@@ -17,6 +17,8 @@ import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 import { DEFAULT_AVATAR } from "../race/avatars";
+import type { ArenaOptions, GameMode } from "../arena/arenaSetup";
+import type { ArenaResult } from "../arena/arenaMatch";
 import type { CupRun } from "../race/cup";
 
 /** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
@@ -29,6 +31,10 @@ export interface SandboxSetup {
 export interface RaceSetup {
   mapId: string;
   laps: number;
+  /** v40 battle arena: "lastStanding" / "koRace" on an arena map; absent = "race" (owned by the arena, roadmap 3.1). */
+  gameMode?: GameMode;
+  /** Arena options (lives, KO race length); only with an arena `gameMode`. */
+  arena?: ArenaOptions;
   /** "sandbox": debug sandbox (never shows the results screen; `sandbox` is set). "tutorial": the tutorial on the
    *  Training Grounds map (docs/PLAN-v16-tutorial.md): offline, no records, ends on the `tutorialDone` screen. */
   mode: "singlePlayer" | "multiplayer" | "sandbox" | "tutorial";
@@ -135,6 +141,8 @@ export interface RaceResult {
   /** Online: the result of a race this client only watched (a late joiner's `spectate`): no `isPlayer` row, position
    *  0, no lap times, no `myStats`; `totalTime` is the winner's. The results screen shows the winner instead. */
   spectator?: boolean;
+  /** v40 arena modes: KOs, deaths, lives and damage per racer, best first (`standings` has the same order). Absent in a race. */
+  arena?: ArenaResult;
   /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
   earnings?: CashReceipt;
 }
