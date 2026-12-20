@@ -4648,6 +4648,7 @@ export class RaceSession implements GameContext {
         b.position = h.position;
         b.lap = Math.min(h.lap + 1, this.totalLaps);
         b.totalLaps = this.totalLaps;
+        b.arena = h.arena ?? null;
         b.stillRacing = this.spectator.candidates.length;
         b.note = this.ownRetiredNote;
         b.endRace = this.endRacePrompt;
