@@ -6,6 +6,8 @@ import { arenaHeadline, arenaResultCells, arenaResultColumns } from "../ui/menu/
 import { buildSetupModel, setupMapOf } from "../ui/menu/raceSetupModel";
 import type { SetupInput, SetupMap } from "../ui/menu/raceSetupModel";
 import { SCRAPYARD } from "../maps/scrapyardArena";
+import { ARENA_MAPS, MAPS, menuMaps } from "../maps";
+import { lobbyMapAllowed } from "../server/GameServer";
 import { defaultCarLook } from "../vehicle/carLook";
 import type { ArenaHud, ArenaResult } from "../arena/arenaMatch";
 import type { UnitSuite } from "./unitChecks";
@@ -133,11 +135,49 @@ function setup(r: UnitRecorder): void {
   r.eq("the mode and options pass through", m.settings.arena, { mode: "koRace", lives: 3, durationS: 180 });
 }
 
+/** Online stays free of the arena until WP5: the lobby rail, the server's accepted maps and the next-race rotation. */
+function online(r: UnitRecorder): void {
+  const ids = ARENA_MAPS.map((m) => m.id);
+  r.ok(
+    "the lobby / race rail (arena = false) lists no arena map, in debug or not",
+    [false, true].every((dbg) =>
+      menuMaps(dbg)
+        .filter((m) => !m.arena)
+        .every((m) => !ids.includes(m.id)),
+    ),
+  );
+  r.ok(
+    "the server refuses an arena map for setMap / vote, with or without --debug",
+    ids.every((id) => !lobbyMapAllowed(id, false) && !lobbyMapAllowed(id, true)),
+  );
+  r.ok(
+    "the server still accepts every race map",
+    MAPS.every((m) => lobbyMapAllowed(m.id, false)),
+  );
+  r.ok(
+    "the next-race rotation (MAPS order) has no arena",
+    MAPS.every((m) => !ids.includes(m.id)),
+  );
+  const m = buildSetupModel({
+    mode: "host",
+    maps: MAPS.slice(0, 2).map(setupMapOf),
+    selectedMapId: MAPS[0]!.id,
+    laps: 3,
+    bots: { count: 0, difficulty: "medium" },
+    players: [],
+    myId: 1,
+    hostId: 1,
+    car: { classId: "striker", look: defaultCarLook([0.1, 0.2, 0.3]), isDefault: true },
+  });
+  r.eq("the online lobby has no Mode row", m.settings.arena, null);
+}
+
 export function arenaHudSuites(): UnitSuite[] {
   return [
     { name: "unit: arena HUD board", run: board },
     { name: "unit: arena HUD scoreboard", run: scoreboard },
     { name: "unit: arena HUD results", run: results },
     { name: "unit: arena HUD setup", run: setup },
+    { name: "unit: arena online stays closed", run: online },
   ];
 }
