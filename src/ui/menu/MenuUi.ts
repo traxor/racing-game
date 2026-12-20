@@ -154,6 +154,8 @@ export class MenuUi {
   private sbUrl = "";
   /** The main menu's Credits panel is open (a view-local panel over the main screen, not an App state). */
   private creditsOpen = false;
+  /** The cup picker's Upgrades choice; null = follow the setting. */
+  private cupUpgradesPick: boolean | null = null;
   /** The main menu's What's new panel is open (view-local like the credits). */
   private releaseNotesOpen = false;
   /** Lobby: the player the host pressed "Make host" on, waiting for Yes / Cancel in that row (null: none). */
@@ -646,14 +648,22 @@ export class MenuUi {
   private cupsScreen(): HTMLElement {
     const sc = this.app.sessionCar;
     const { botCount, botDifficulty } = this.app.settings;
+    // the Upgrades choice of a new cup: the picker's own pick, else the setting; stock while the upgrades feature is hidden
+    const showUp = featureVisible("upgrades", this.app.debug);
+    const up = showUp ? (this.cupUpgradesPick ?? this.app.settings.upgrades) : false;
     return cupPickerScreen({
       saved: this.app.savedCupRun(),
       carClass: sc.carClass,
       botCount,
       difficulty: botDifficulty,
       hintSeen: this.app.cupHintSeen(),
-      bestText: (id) => cupBestText(this.app.cupRecord(id)),
-      onStart: (id) => void this.app.startCup(id).catch((e) => console.error("[menu] start cup failed", e)),
+      upgrades: showUp ? up : null,
+      onUpgrades: (on) => {
+        this.cupUpgradesPick = on;
+        this.rerender();
+      },
+      bestText: (id) => cupBestText(this.app.cupRecord(id, up), showUp ? up : undefined),
+      onStart: (id) => void this.app.startCup(id, up).catch((e) => console.error("[menu] start cup failed", e)),
       onContinue: () => void this.app.continueCup().catch((e) => console.error("[menu] continue cup failed", e)),
       onBack: () => this.app.showMenu("main"),
     });
@@ -1464,6 +1474,8 @@ export class MenuUi {
         botCount: 5,
         difficulty: "medium",
         bestText: (id) => (id === "rookie" ? "Best 41 pts \u00b7 1st \u00b7 won 2 of 5" : null),
+        upgrades: true,
+        onUpgrades: () => undefined,
         onStart: () => undefined,
         onContinue: () => undefined,
         onBack: () => undefined,

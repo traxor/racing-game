@@ -69,7 +69,7 @@ export function nextRaceLabel(run: CupRun, def?: CupDef): string | null {
 /** The saved run as the main menu's "Continue cup" line: "Rookie Cup · race 3 of 4". */
 export function continueLabel(run: CupRun, def?: CupDef): string {
   const d = def ?? CUPS.find((c) => c.id === run.cupId);
-  return `${d?.name ?? run.cupId} · race ${Math.min(run.raceIndex + 1, d?.mapIds.length ?? run.raceIndex + 1)} of ${d?.mapIds.length ?? "?"}`;
+  return `${d?.name ?? run.cupId} · race ${Math.min(run.raceIndex + 1, d?.mapIds.length ?? run.raceIndex + 1)} of ${d?.mapIds.length ?? "?"}${run.upgrades === false ? " · Stock" : ""}`;
 }
 
 export interface PanelRowModel {
@@ -150,10 +150,12 @@ export function standingsPanelModel(run: CupRun, before: CupRun, def?: CupDef): 
 /** "Best 41 pts \u00b7 1st \u00b7 won 2 of 5" for a stored cup record; null when the cup was never finished. */
 export function cupBestText(
   rec: { bestPoints: number; bestPlace: number; timesWon: number; played: number; bestClass?: CarClassId } | null,
+  upgrades?: boolean,
 ): string | null {
   if (!rec || rec.played <= 0) return null;
   const car = rec.bestClass ? ` \u00b7 ${CAR_CLASS_INFO[rec.bestClass].name}` : "";
-  return `Best ${rec.bestPoints} pts \u00b7 ${ordinal(rec.bestPlace)}${car} \u00b7 won ${rec.timesWon} of ${rec.played}`;
+  const mode = upgrades === undefined ? "" : upgrades ? " \u00b7 Upgraded" : " \u00b7 Stock";
+  return `Best ${rec.bestPoints} pts \u00b7 ${ordinal(rec.bestPlace)}${car} \u00b7 won ${rec.timesWon} of ${rec.played}${mode}`;
 }
 
 export interface CupResultsActions {

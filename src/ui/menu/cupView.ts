@@ -6,6 +6,7 @@ import type { CashReceipt } from "../../race/earnings";
 import { CAR_CLASS_INFO } from "./menuLogic";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { h } from "./dom";
+import { segmented } from "./widgets";
 import { cupCards, continueLabel, cupHintLines, podiumModel, standingsPanelModel } from "./cupModel";
 import type { CupCardModel, StandingsPanelModel } from "./cupModel";
 import { MAP_HAZARD_LABEL } from "./mapCard";
@@ -28,6 +29,9 @@ export interface CupPickerInput {
   hintSeen?: boolean;
   /** Best result per cup id ("Best 41 pts · 1st"), absent when never finished. */
   bestText: (cupId: string) => string | null;
+  /** The Upgrades choice of the next cup (On / Stock), null = the upgrades feature is not shown. */
+  upgrades: boolean | null;
+  onUpgrades: (on: boolean) => void;
   onStart: (cupId: string) => void;
   onContinue: () => void;
   onBack: () => void;
@@ -117,6 +121,28 @@ export function cupPickerScreen(input: CupPickerInput): HTMLElement {
         { class: "cup-intro" },
         `Race four maps back to back against the same ${input.botCount} bots (${input.difficulty}). Points for every finish, plus bonuses for knock-outs, damage and the fastest lap. You race your ${car}: it is locked for the whole cup.`,
       ),
+      input.upgrades === null
+        ? null
+        : h(
+            "div",
+            { class: "cup-upgrades" },
+            h("span", { class: "opt-label" }, "Upgrades"),
+            segmented({
+              fid: "cup-upgrades",
+              label: "Upgrades",
+              options: [
+                { value: "on", label: "On" },
+                { value: "stock", label: "Stock" },
+              ],
+              value: input.upgrades ? "on" : "stock",
+              onPick: (x) => input.onUpgrades(x === "on"),
+            }),
+            h(
+              "span",
+              { class: "cup-upgrades-note" },
+              "Chosen per cup and locked for it. Stock cups keep their own records.",
+            ),
+          ),
       input.hintSeen
         ? null
         : h(

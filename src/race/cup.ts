@@ -62,10 +62,17 @@ export interface CupRun {
   carClass: CarClassId;
   /** The player's car look when the cup started, kept so a resumed cup races in the same paint (absent in a run saved before WP3). */
   look?: CarLook;
+  /** Raced with upgrades (the bought stages, tuned bots) or stock, chosen at the start and locked for the cup. Absent (a run saved before) = on. */
+  upgrades?: boolean;
   /** Races done; the next race is `mapIds[raceIndex]`. */
   raceIndex: number;
   rows: CupRow[];
   version: number;
+}
+
+/** Whether the cup races with upgrades: the run's own choice, on for a run saved before the choice existed. */
+export function cupUpgrades(run: Pick<CupRun, "upgrades">): boolean {
+  return run.upgrades !== false;
 }
 
 export function cupDefOf(run: CupRun): CupDef | undefined {
@@ -82,6 +89,8 @@ export function newCupRun(
     carClass: CarClassId;
     look?: CarLook;
     playerAvatar?: string;
+    /** Absent = on. */
+    upgrades?: boolean;
   },
 ): CupRun {
   const row = (name: string, isPlayer: boolean, avatar?: string): CupRow => ({
@@ -104,6 +113,7 @@ export function newCupRun(
     difficulty: opts.difficulty,
     carClass: opts.carClass,
     ...(opts.look ? { look: cloneLook(opts.look) } : {}),
+    upgrades: opts.upgrades !== false,
     raceIndex: 0,
     rows: [row(PLAYER_NAME, true, opts.playerAvatar), ...opts.botNames.map((n) => row(n, false))],
     version: CUP_RUN_VERSION,
@@ -215,6 +225,7 @@ export function cupSetupFor(run: CupRun, base: RaceSetup, def?: CupDef): RaceSet
     laps: d.laps?.[run.raceIndex] ?? map.defaultLaps,
     mode: "singlePlayer",
     carClass: run.carClass,
+    upgrades: cupUpgrades(run),
     bots: { count: run.botCount, difficulty: run.difficulty, names: run.botNames, dealSeed: run.fieldSeed },
     cup: run,
   };
@@ -288,6 +299,7 @@ export function sanitizeCupRun(raw: unknown): CupRun | null {
     difficulty: r.difficulty,
     carClass: r.carClass,
     ...(r.look !== undefined ? { look: sanitizeCarLook(r.look) } : {}),
+    upgrades: r.upgrades !== false,
     raceIndex: r.raceIndex,
     rows: rows.map((x) => ({ ...x, isPlayer: x.name === PLAYER_NAME })),
     version: CUP_RUN_VERSION,

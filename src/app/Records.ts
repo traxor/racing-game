@@ -112,7 +112,9 @@ export interface CupRecord {
   bestClass?: CarClassId;
 }
 
-export const cupRecordKey = (cupId: string, difficulty: string): string => `${cupId}:${difficulty}`;
+/** Stock cups keep their own records; the plain key is the upgraded cup (a record stored before the choice existed counts as upgraded). */
+export const cupRecordKey = (cupId: string, difficulty: string, upgrades = true): string =>
+  upgrades ? `${cupId}:${difficulty}` : `${cupId}:${difficulty}:stock`;
 
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 
@@ -140,19 +142,24 @@ function readCups(store: KeyValueStore): Record<string, CupRecord> {
   }
 }
 
-export function getCupRecord(store: KeyValueStore, cupId: string, difficulty: string): CupRecord | null {
-  return readCups(store)[cupRecordKey(cupId, difficulty)] ?? null;
+export function getCupRecord(
+  store: KeyValueStore,
+  cupId: string,
+  difficulty: string,
+  upgrades = true,
+): CupRecord | null {
+  return readCups(store)[cupRecordKey(cupId, difficulty, upgrades)] ?? null;
 }
 
 /** Stores a finished cup (the player's final points and place). `isBest`: more points than the stored best (or the first run). */
 export function submitCup(
   store: KeyValueStore,
-  run: { cupId: string; difficulty: string; carClass: CarClassId },
+  run: { cupId: string; difficulty: string; carClass: CarClassId; upgrades?: boolean },
   points: number,
   place: number,
 ): { isBest: boolean; previousBestPoints: number | null; record: CupRecord } {
   const all = readCups(store);
-  const key = cupRecordKey(run.cupId, run.difficulty);
+  const key = cupRecordKey(run.cupId, run.difficulty, run.upgrades !== false);
   const prev = all[key] ?? null;
   const isBest = !prev || points > prev.bestPoints;
   const record: CupRecord = {

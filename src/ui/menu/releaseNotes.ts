@@ -25,10 +25,11 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.58.0",
+    version: "0.59.0",
     gameplay: [
       "Grand Prix: race four maps back to back against the same bots for points. Pick a cup under Grand Prix in the main menu: Rookie, City, Hazard or Endurance. Every finish scores, plus bonus points for knock-outs, the most damage and the fastest lap. Your car is locked for the whole cup, the cup is saved after each race, and a podium, a best-score record and cash for the cup wait at the end.",
       "Wrecked cars respawn after 2 seconds again, and the wreck replay is gone.",
+      "Grand Prix: choose Upgrades On or Stock when you pick a cup. It is fixed for that cup, and stock cups keep their own best scores.",
     ],
     other: [
       "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance.",
