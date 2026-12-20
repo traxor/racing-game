@@ -113,6 +113,15 @@ export class ArenaRules {
     return { victim, credited: k ? killer : -1, eliminated };
   }
 
+  /** A racer left or was retired (idle): out of the match without a death. Last car standing only; a KO race has no elimination. */
+  retire(i: number, tick: number): void {
+    const r = this.racers[i];
+    if (this.mode !== "lastStanding" || !r || r.out || this.endTick >= 0) return;
+    r.out = true;
+    r.outTick = tick;
+    r.lives = 0;
+  }
+
   /**
    * Is the match over at `tick`? Last car standing: at most one racer has a life (with 2+ racers), or the cap is reached.
    * KO race: the clock reached 0. The first tick it holds is remembered in `endTick`.

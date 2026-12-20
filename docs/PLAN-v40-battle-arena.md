@@ -148,6 +148,7 @@ since GO in sim ticks. Credit is the kill feed's (`resolveKill`): a wreck with n
 A protected car cannot be wrecked, so protection stops a KO credit with no extra rule. The end-race shortcut works in Last car standing because an out racer counts as
 done in `endRacers`. Not done in WP1 (later WPs): the arena HUD block, the results columns, the setup screen, bots (they run today's brain on the ring), online.
 
+<<<<<<< HEAD
 ## WP2 result: Scrapyard (v0.52.2)
 
 `maps/scrapyardArena.ts` (id `scrapyard`, `SCRAPYARD`, in `ARENA_MAPS` -> `ALL_MAPS`; roadmap 3.7: `menuMaps` lists arena maps only through `featureVisible("arena", debug)`, `src/app/featurePreview.ts` `FEATURE_PREVIEW.arena = true` = debug only, flipped by the PR that finishes offline arena; `?debug&map=scrapyard` boots it and `isDevMap` counts arena maps, so without debug `?map=scrapyard` is ignored). The track code needs a
@@ -165,3 +166,12 @@ class launches clean off each ramp, the crane wrecks a car under its drop, six A
 
 Browser check (WebGL and WebGPU, Apple M4 Pro): loads, crane, containers, ramps and item boxes draw, no console errors, no WebGPU validation warnings.
 Deviation: no scenery (an empty yard), menu listing is WP4.
+=======
+### WP1 review fixes
+- **R in an arena** costs no life but is no free escape: a racer that is out cannot reset, and a reset is accepted once per `TUNING.arena.resetCooldownS` (5 s;
+  `ArenaMatch.takeReset`). A cooldown was chosen over a cost: no life or HP is spent and the rule is one number.
+- **Idle retirement** feeds the rules (`ArenaRules.retire`: out without a death, Last car standing only), and an arena has no gates so the "stalled" clock never retires anyone.
+- **`noCourse` follows the map** (`!!map.arena`), also for a replica, whose track has an empty gate list too.
+- **Wreck hook:** the session's `onWreckResolved` is the same hook the kill cam PR (#60) adds; it is dropped in favour of #60's when that merges (the arena subscribes in `setupArena`).
+- Respawn timings read `TUNING` (`respawn.protectS`, the car's perk, `damage.wreckSeconds`); nothing in the arena assumes 2 s.
+>>>>>>> claude/feat-arena-792a17

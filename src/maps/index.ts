@@ -1,5 +1,5 @@
 // Map registry. Add new maps here; ids are stable (used in URLs and saved settings).
-import { featureVisible } from "../app/featurePreview";
+import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
 import { ARENA_TEST } from "./arenaTest";
 import { SCRAPYARD } from "./scrapyardArena";
 import { BRANCH_TEST } from "./branchTest";
@@ -96,9 +96,9 @@ export function menuMaps(debug: boolean): readonly MapDefinition[] {
   return debug ? [...MAPS, ...arena, ...DEV_MAPS] : [...MAPS, ...arena];
 }
 
-/** True for a dev map id (test oval, city test maps): playable only in debug mode. */
+/** True for a map id that `?map=` loads only in debug mode: the dev maps (test oval, city test maps) and, while `FEATURE_PREVIEW.arena` is on, the arena maps. */
 export function isDevMap(id: string): boolean {
-  return DEV_MAPS.some((m) => m.id === id) || ARENA_MAPS.some((m) => m.id === id);
+  return DEV_MAPS.some((m) => m.id === id) || (FEATURE_PREVIEW.arena && ARENA_MAPS.some((m) => m.id === id));
 }
 
 export function getMap(id: string): MapDefinition | undefined {
