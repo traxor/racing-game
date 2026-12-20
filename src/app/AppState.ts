@@ -189,6 +189,8 @@ export interface UserSettings {
   avatar: string;
   /** Floating damage numbers: all (dealt and taken), only the ones you deal, or off. Missing / invalid values fall back to "all". */
   damageNumbers: DamageNumbersSetting;
+  /** Replay of your own wreck from a good camera inside the 2 s wreck window (never delays the respawn). Missing / invalid: "auto". */
+  killCam: KillCamSetting;
   /** The tutorial was finished or skipped once (the Single Player "New here?" card stops showing). Missing: false. */
   tutorialDone: boolean;
   /** The tutorial content version the player has seen or dismissed (script.ts `TUTORIAL_VERSION`). Missing: 1 for a player
@@ -205,6 +207,8 @@ export type MinimapSetting = "auto" | "rotating" | "fixed";
 /** How the race setup's track rail orders the maps: the menu order, by difficulty or by lap length. */
 export type TrackSort = "default" | "difficulty" | "length";
 export type DamageNumbersSetting = "all" | "dealt" | "off";
+/** The kill cam (v38): "auto" = on, except on phones. */
+export type KillCamSetting = "auto" | "on" | "off";
 
 export interface TouchSettings {
   mode: "auto" | "on" | "off";
@@ -264,6 +268,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   keyBindings: {},
   vibration: DEFAULT_VIBRATION,
   damageNumbers: "all",
+  killCam: "auto",
   tutorialDone: false,
   tutorialSeenVersion: 0,
   gpuWorkarounds: [],

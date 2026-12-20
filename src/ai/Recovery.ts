@@ -608,6 +608,15 @@ export class RecoveryMachine {
 
 // ---------------------------------------------------------------- the geometry and the pedals
 
+/**
+ * The rejoin speed limit (m/s) after the far-from-the-line rule: past `farOffM` on paved ground the limit is at most `farSpeedMs`;
+ * inside it, or on the grass (which has its own, lower limit), unchanged.
+ */
+export function farRejoinCap(cap: number, distOff: number, onGrass: boolean): number {
+  const C = TUNING.ai.recovery;
+  return !onGrass && distOff > C.farOffM ? Math.min(cap, Math.max(C.farSpeedMs, C.minSpeedMs)) : cap;
+}
+
 /** A bot's recovery: senses the car, runs the machine, and writes either a scripted input or a rejoin aim. */
 export class Recovery {
   readonly machine = new RecoveryMachine();
@@ -1105,6 +1114,8 @@ export class Recovery {
     let cap = Math.max(Math.sqrt(aLat / Math.max(kappa, 1e-3)), C.minSpeedMs);
     if (Math.abs(alpha) > Math.PI / 2) cap = Math.min(cap, C.awaySpeedMs);
     if (offRoad) cap = Math.min(cap, Math.max((spec.offRoad.maxSpeedKmh / 3.6) * C.grassSpeedShare, C.minSpeedMs));
+    // far from the line the way is not known beyond the probe: drive at a sane speed, not at the speed the car arrived with
+    cap = farRejoinCap(cap, distOff, offRoad);
     mods.aimActive = true;
     mods.aimX = ax;
     mods.aimZ = az;

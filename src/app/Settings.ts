@@ -4,7 +4,14 @@ import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
 import { isAvatarId, sanitizeAvatar } from "../race/avatars";
 import { classDefaultLook, lookForClass, migrateCarColor, sameLook, sanitizeCarLook } from "../vehicle/carLook";
 import type { CarLook } from "../vehicle/carLook";
-import type { DamageNumbersSetting, MinimapSetting, TouchSettings, TrackSort, UserSettings } from "./AppState";
+import type {
+  DamageNumbersSetting,
+  KillCamSetting,
+  MinimapSetting,
+  TouchSettings,
+  TrackSort,
+  UserSettings,
+} from "./AppState";
 import { GRAPHICS_ENUMS, GRAPHICS_PRESETS, GRAPHICS_RANGES, applyOffFlags } from "./GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import { GPU_QUIRK_RULES, MAX_WORKAROUNDS, NO_QUIRKS, resolveQuirks } from "./gpuQuirks";
@@ -109,6 +116,10 @@ export function sanitizeTrackSort(v: unknown): TrackSort {
   return v === "difficulty" || v === "length" ? v : "default";
 }
 
+export function sanitizeKillCam(v: unknown): KillCamSetting {
+  return v === "on" || v === "off" ? v : "auto";
+}
+
 export function sanitizeDamageNumbers(v: unknown): DamageNumbersSetting {
   return v === "dealt" || v === "off" ? v : "all";
 }
@@ -194,6 +205,7 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
     keyBindings: sanitizeKeyBindings(data.keyBindings),
     vibration: sanitizeVibration(data.vibration),
     damageNumbers: sanitizeDamageNumbers(data.damageNumbers),
+    killCam: sanitizeKillCam(data.killCam),
     tutorialDone: data.tutorialDone === true,
     tutorialSeenVersion:
       typeof data.tutorialSeenVersion === "number" &&

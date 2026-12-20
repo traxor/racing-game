@@ -8,7 +8,7 @@ Every claim about existing code below was read in the code on 2026-12-20; the fe
 ## 1. Goal
 
 1. When the player's car is wrecked, a short replay of the kill plays from a good camera: a chase of the missile, or the killer's
-   view, slow motion at the impact, skippable. The normal respawn is **never delayed or moved** (about 2 s, `TUNING.damage.wreckSeconds`).
+   view, slow motion at the impact. It cannot be skipped and it **fills the whole wreck wait**: it ends on the respawn tick. The respawn is never delayed or moved by it (`TUNING.damage.wreckSeconds`, raised from 2 s to 3 s by the owner's call, 2026-12-20).
 2. After a race, the results screen shows the race's **top 3 moments** (biggest hit, multi-kill, Skyhammer hit, a leader taken
    out) as looping short clips.
 3. Works offline and online (no protocol change), is off in the tutorial and in sim / server, costs no draw call and no build while
@@ -33,11 +33,11 @@ effect events. Playback moves a small pool of **ghost cars** and one projectile 
 `rCurrLen`). A replica (`RaceSession.replica`) draws interpolated snapshots through the same call, so a clip is built from exactly
 what the player saw. It lags the server by the interpolation delay, which is fine for a replay.
 
-**D3. The kill cam plays *inside* the wreck window, as a full-screen camera swap, and never extends it.** The wreck window is 2.0 s
-today and the online race can not pause. The replay is 1.2 s lead-up at 1.0x plus 0.4 s of source around the impact at 0.5x =
-2.0 s of wall time; it ends at the respawn with a 0.15 s cut (a fade is a post-process: see Performance). Spawn protection (2 s)
-covers the player's first moments back. Offline does **not** get a longer wreck: one rule for both, fair when a bot or human is
-about to hit the respawn. (Open question 1: an offline-only "wait for the replay" option.)
+**D3. The kill cam plays *inside* the wreck window and fills it exactly.** Its length is `TUNING.damage.wreckSeconds` (3.0 s; was 2.0 s, raised so
+the lead-up reads: 2.2 s of it instead of 1.2 s). `replay/replayTiming.ts` derives the clip from that number: the slow-motion span (+-0.2 s of the impact at 0.5x)
+adds 0.4 s, the tail after the impact is `TUNING.replay.tailS` (0.4 s), and the lead-up at 1.0x is the rest (`lead = W - tail - 0.4`, never under 0.6 s). The last frame
+holds until the car respawns, so the cut back to the chase view is the respawn's own tick: no gap, no overlap. The wait is a **game rule, not a view setting**: the same
+with the kill cam on or off, on phones, offline and online, for bots too. The online race can not pause. Spawn protection (2 s) covers the player's first moments back.
 
 **D4. The live car, the live blast and the live world keep running** under the replay. The replay hides the live cars that the
 clip also shows (`Car.setShown(false)`, which already exists for the tutorial's far parked cars) so a ghost and its live twin never
@@ -48,8 +48,7 @@ blast is replayed from the event list. Accepted: the live smoke column is still 
 **D5. Only wrecks of the local player get a kill cam**, never while spectating (`viewCar !== ownCar`) and never for a wreck on
 the last second of the race / finished racer. A **highlight** is any racer's moment, scored (section 3.5).
 
-**D6. Skip:** Enter / pad A / touch tap / Esc after 0.4 s (so button mashing on Primary fire does not skip it); a new `UI_ACTIONS`
-entry `skipReplay` with those defaults, **not** a `KEY_ACTIONS` entry (no change to the remap screen or `UserSettings.keyBindings`).
+**D6. No skip.** The replay always plays to the respawn (owner's call, 2026-12-20): no `skipReplay` action, key, pad button, tap or prompt.
 
 ## 3. Design
 
@@ -99,17 +98,17 @@ and the own player's damage, see section 5).
 - **Camera:** `ReplayCamera` takes over the **same** Babylon camera that `CarCamera` drives (no second camera, no second render);
   `CarCamera` is told to hold its state (`hold(true)`) and snaps back on the first frame after (the existing `setViewCar` snap flag).
   Replay slow motion is playback time only: the race clock, the HUD timer and the sim never slow.
-- **HUD:** a thin letterbox, a small "REPLAY  [Enter] skip" strip (`Hud` DOM overlay next to the kill-feed layer; prompt glyph
-  from `ui/hud/promptGlyph.ts`; touch: tap anywhere), the kill feed line stays. The race HUD (speed, items) is dimmed. No new
+- **HUD:** a thin letterbox, a small "REPLAY" strip (`Hud` DOM overlay next to the kill-feed layer;
+  a DOM overlay, no input), the kill feed line stays. The race HUD (speed, items) is dimmed. No new
   texture.
 - **Audio:** `RaceAudio` ducks to 50% and plays the existing `wreck` cue at the impact; no sample files (all audio is synthesised).
 - **States (`replay/replayState.ts`, pure reducer):** `idle -> armed (wreck seen) -> playing -> ending (respawn, 0.15 s) -> idle`;
-  `skip`, `respawned`, `raceEnded`, `spectateStarted` all go to `ending`. A table-driven `unit:` suite covers every edge.
+  `respawned`, `raceEnded`, `spectateStarted` all go to `ending`. A table-driven `unit:` suite covers every edge.
 
 ### 3.4 Wreck window timing
 `armed` starts on the first frame the own car's `wrecked` flag is true (offline: the sim's wreck; online: the replica's flag, which
 can come before the `kill` event: the shot uses the event when it arrives within 0.25 s, else falls back to the last recorded
-`dmg` / projectile near the car, else the orbit shot). The clip window is `[t_wreck - 1.2 s, t_wreck + 0.8 s]` of source; the player
+`dmg` / projectile near the car, else the orbit shot). The clip window is `[t_wreck - lead, t_wreck + tail]` of source (`replayTiming()`); the player
 sees the first frame 1 frame after the wreck (the buffer already holds the lead-up, no waiting).
 
 ### 3.5 Highlights
@@ -150,14 +149,14 @@ profile). Not a `GraphicsConfig` key. Debug: `?off=killCam`, `__game.killCamTest
 ## 7. Work packages
 
 - **WP1 Pure core (M).** `src/replay/{frameRing,clip,clipMath,momentScore,killCamShot,replayState}.ts`. Checks `unit:` replay ring
-  (wrap, no allocation), clip slice, Hermite / slerp / teleport not blended, time warp monotonic and total = 2.0 s, moment score
+  (wrap, no allocation), clip slice, Hermite / slerp / teleport not blended, time warp monotonic and total = the wreck wait, moment score
   (Skyhammer > Seeker, multi-kill, leader bonus, self crash 0), shot planner (never under the terrain, never inside a box, cause ->
   shot table), state machine edges. No game code touched.
 - **WP2 Recorder and event taps (S).** `ReplayRecorder` in `RaceSession` (offline and replica), event taps at `drainPass`, damage drain
   and wreck blasts. Checks: `unit:` recorder samples what `applyRenderPose` drew; `perf:` recorder < 0.1 ms / frame and 0 allocations;
   lifecycle: nothing left after dispose; headless (sim, server) builds none (`unit:` + `cars:` untouched).
-- **WP3 Offline kill cam (L).** `GhostCars` (warm-up), `ReplayPlayer`, `ReplayCamera`, HUD strip + letterbox + flash, `skipReplay`
-  UI action, settings toggle, `CarCamera.hold`. Check `kill cam:` sim scenario (headless-safe parts: state machine and respawn timing with
+- **WP3 Offline kill cam (L).** `GhostCars` (warm-up), `ReplayPlayer`, `ReplayCamera`, HUD strip + letterbox + flash,
+  settings toggle, `CarCamera.hold`. Check `kill cam:` sim scenario (headless-safe parts: state machine and respawn timing with
   a scripted Seeker wreck: the respawn tick equals the tick without a kill cam; the sim hash is identical with the recorder on),
   `perf:` budget with a playing clip, browser check (dev server, screenshot at impact, console clean, WebGL and WebGPU).
 - **WP4 Online (M).** Replica recorder, `kill` event timing, the fall-back shot, `__game.killCamTest`. Netsim `killCamNet` (see section 4)
@@ -178,7 +177,7 @@ Order: WP1 -> WP2 -> WP3 -> WP4 and WP5 in parallel -> WP6. Each is one PR; WP3 
 4. **Ghost cost on phones:** off by default there until the probe says it is fine.
 5. **Respawn wrongly delayed** by a bug in the state machine: the check "respawn tick identical" is a sim check, and the reducer
    must go to `ending` on `respawned` from any state.
-6. **Nausea / annoyance:** skip works at 0.4 s, setting to turn it off, kill cam only for the own wreck, not for a wreck within 5 s of
+6. **Nausea / annoyance:** setting to turn it off, kill cam only for the own wreck, not for a wreck within 5 s of
    the previous kill cam (cap).
 
 ## 9. Interactions with the other four features
@@ -202,12 +201,12 @@ Order: WP1 -> WP2 -> WP3 -> WP4 and WP5 in parallel -> WP6. Each is one PR; WP3 
 New: `src/replay/*` (WP1-WP5), `src/debug/unitChecksReplay.ts`, scenarios `kill cam:`, netsim `killCamNet`.
 Existing, modified:
 - **`src/race/RaceSession.ts` (HOT: recorder, taps in `drainPass`, damage drain, wreck blasts, warm-up ghost pool, camera hold, dispose)**
-- **`src/app/App.ts` (HOT: hand highlights to the results, drop them at next race, skip action routing)**
+- **`src/app/App.ts` (HOT: hand highlights to the results, drop them at next race)**
 - **`src/ui/menu/MenuUi.ts` + the results view in `src/ui/menu/` (HOT: the reel; shared with upgrades earnings and GP podium)**
 - **`src/config/tuning.ts` (HOT: `TUNING.replay` block: frames, rate, clip lengths, slow-mo, ghosts, scores)**
 - **`src/app/Settings.ts` / `UserSettings` (HOT: two toggles; shared with rumble toggle and arena settings)**
 - **`src/ui/hud/Hud.ts` (HOT: replay strip, letterbox, flash)**
 - `src/net/protocol.ts`: **not touched** (no change; stays free of merge conflicts).
-- `src/input/bindings.ts` (`UI_ACTIONS` `skipReplay`), `src/vehicle/CarCamera.ts` (`hold`), `src/vehicle/Car.ts` (read-only getters at most),
+- `src/input/bindings.ts`, `src/vehicle/CarCamera.ts` (`hold`), `src/vehicle/Car.ts` (read-only getters at most),
   `src/audio/RaceAudio.ts` (duck), `src/app/mobilePerf.ts` (defaults), `src/ui/menu/releaseNotes.ts`, `CLAUDE.md`, `package.json`.
 - Debug: `src/types.ts` `DebugApi` (`killCamTest`, `replayState`) and `src/race/DebugApi.ts`.
