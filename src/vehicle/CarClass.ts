@@ -4,7 +4,7 @@ import { TUNING } from "../config/tuning";
 import type { CarPerk, Tuning } from "../config/tuning";
 export type { CarPerk } from "../config/tuning";
 import type { GearboxSpec } from "./gearbox";
-import { isStockTune, tuneKey, tuneMultipliers } from "./carTune";
+import { isStockTune, sanitizeTune, tuneKey, tuneMultipliers } from "./carTune";
 import type { CarTune } from "./carTune";
 
 // v37 (docs/PLAN-v37-cars-and-customization.md): hauler (pickup), torque (muscle car), interceptor (sedan), courier
@@ -126,7 +126,9 @@ export function effectiveMods(
   assist?: CarAssist | null,
   tune?: CarTune | null,
 ): { assist?: CarAssist; tune?: CarTune } {
-  if (tune && !isStockTune(tune)) return { tune };
+  // a tune that never went through sanitizeTune (partial, a stage out of range, junk) is clamped here: no NaN specs, no junk cache keys
+  const clean = tune ? sanitizeTune(tune) : null;
+  if (clean && !isStockTune(clean)) return { tune: clean };
   return assist && !isIdentityAssist(assist) ? { assist } : {};
 }
 

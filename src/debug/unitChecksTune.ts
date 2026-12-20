@@ -180,6 +180,37 @@ function exclusive(r: UnitRecorder): void {
   r.ok("... with no perk and no tune", withoutPerk(resolveCarSpec("lance", null, ALL3)).tune === undefined);
 }
 
+function untrusted(r: UnitRecorder): void {
+  const junk = (x: unknown) => x as CarTune;
+  const finite = (c: ReturnType<typeof resolveCarSpec>): boolean =>
+    [
+      c.maxSpeedKmh,
+      c.engineForce,
+      c.frontMu,
+      c.rearGrip,
+      c.boostForce,
+      c.springStiffness,
+      c.offRoad.gripFactor,
+      c.air.landingGraceDv,
+    ].every(Number.isFinite);
+  const stock = resolveCarSpec("striker");
+  r.same("{}: the stock spec", resolveCarSpec("striker", null, junk({})), stock);
+  r.same("junk values: the stock spec", resolveCarSpec("striker", null, junk({ tyres: "x", engine: NaN })), stock);
+  r.same("a non-object: the stock spec", resolveCarSpec("striker", null, junk(7)), stock);
+  const big = resolveCarSpec("striker", null, junk({ tyres: 5 }));
+  r.ok("a stage past 3 is clamped to 3, finite", finite(big) && big.tune?.tyres === 3 && big.tune?.engine === 0);
+  r.same("... the same instance as a clean stage 3", big, resolveCarSpec("striker", null, only("tyres", 3)));
+  const part = resolveCarSpec("lance", null, junk({ nitro: 2 }));
+  r.ok("a partial tune fills the rest with stock", finite(part) && part.tune?.nitro === 2 && part.tune?.tyres === 0);
+  r.ok("a negative stage is stock", resolveCarSpec("wasp", null, junk({ engine: -4 })) === resolveCarSpec("wasp"));
+  r.eq("effectiveMods clamps too", effectiveMods(null, junk({ suspension: 9 })).tune, only("suspension", 3));
+  r.ok("a junk tune keeps the assist", resolveCarSpec("wasp", EXPERT, junk({ tyres: "x" })).assist !== undefined);
+  const seen = new Set<unknown>();
+  for (const t of [{ tyres: 4 }, { tyres: 9 }, { tyres: 3 }, { tyres: 3.4 }])
+    seen.add(resolveCarSpec("hauler", null, junk(t)));
+  r.eq("junk stages do not grow the cache", seen.size, 1);
+}
+
 function bounded(r: UnitRecorder): void {
   // the same few tunes over and over resolve to the same few instances (spec-keyed caches stay small)
   const seen = new Set<unknown>();
@@ -198,6 +229,7 @@ export function tuneSuites(): UnitSuite[] {
         resolve(r);
         nitro(r);
         exclusive(r);
+        untrusted(r);
         bounded(r);
       },
     },

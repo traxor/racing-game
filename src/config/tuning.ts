@@ -2992,8 +2992,8 @@ export const TUNING = {
    * Upgrades (v37 WP6, docs/PLAN-v37-wp6-upgrades.md; src/vehicle/carTune.ts): per part, the value at stage 0 (stock), 1, 2, 3.
    * Multipliers on the class spec (deltas where named). Stage 3 of every part together stays inside the expert bots' assist (5 % top
    * speed, 6 % engine, 3 % grip), so a maxed car is still matched by the best bots. Engine is smaller than the plan's first guess
-   (+4 % force, +2.5 % top speed, was +6 / +5): with more, the light classes pulled away and the clean-lap spread at all stage 3
-   went over 5 % (`balance: all stage 3`, measured with variants 2026-12-20). Tuned specs never stack with the assist.
+   * (+4 % force, +2.5 % top speed, was +6 / +5): with more, the light classes pulled away and the clean-lap spread at all stage 3
+   * went over 5 % (`balance: all stage 3`, measured with variants 2026-12-20). Tuned specs never stack with the assist.
    */
   tune: {
     tyres: { grip: [1, 1.01, 1.02, 1.03] }, // x frontMu / rearMu / frontGrip / rearGrip and the wet / ice grip factors
