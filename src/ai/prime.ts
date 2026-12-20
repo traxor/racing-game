@@ -17,6 +17,7 @@ import { driftPlan } from "./DriftPlan";
 import { coverMap } from "./coverMap";
 import type { Sliced } from "../core/slicing";
 import { hasBranches, routeView } from "../track/routeViews";
+import { arenaGraph, hotspotFields } from "./arena/ArenaGraph";
 
 /** Primes the bot caches for `bots` on `track`; a generator that yields after each unit of work (core/slicing.ts). */
 export function* primeBotCaches(
@@ -26,6 +27,12 @@ export function* primeBotCaches(
   shared?: Map<string, unknown>,
   variants: readonly (readonly LaneClosure[])[] = [],
 ): Sliced<void> {
+  if (track.arena) {
+    // v40: an arena has no racing line, speed profile or drift plan: the bots' grid and the cost fields to every box and kit
+    hotspotFields(arenaGraph(track), track);
+    yield 0;
+    return;
+  }
   // v31 WP4b: a map with route branches primes the view of every route (a closed branch only leaves the main view)
   const pieces = hasBranches(track) ? track.branches!.length + 1 : 1;
   for (let p = 0; p < pieces; p++) yield* primeRoute(routeView(track, p), bots, shared);

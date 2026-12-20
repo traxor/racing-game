@@ -157,6 +157,7 @@ import { raceEndSuites } from "./unitChecksRaceEnd";
 import { spectateSuites } from "./unitChecksSpectate";
 import { arenaSuites } from "./unitChecksArena";
 import { scrapyardSuites } from "./unitChecksScrapyard";
+import { arenaBotSuites } from "./unitChecksArenaBots";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
 import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
@@ -1199,6 +1200,7 @@ export function unitSuites(): UnitSuite[] {
     ...spectateSuites(),
     ...arenaSuites(),
     ...scrapyardSuites(),
+    ...arenaBotSuites(),
     ...raceEndSuites(),
     ...bodyDamageSuites(),
     ...partDebrisSuites(),

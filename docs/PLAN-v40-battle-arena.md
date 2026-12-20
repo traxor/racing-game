@@ -175,3 +175,19 @@ Deviation: no scenery (an empty yard), menu listing is WP4.
 - **Wreck hook:** the session's `onWreckResolved` is the same hook the kill cam PR (#60) adds; it is dropped in favour of #60's when that merges (the arena subscribes in `setupArena`).
 - Respawn timings read `TUNING` (`respawn.protectS`, the car's perk, `damage.wreckSeconds`); nothing in the arena assumes 2 s.
 >>>>>>> claude/feat-arena-792a17
+
+## WP3 result: arena bots (v0.55.2)
+Debug-only (the arena stays behind `featureVisible("arena", debug)`), no player release-note line.
+- `src/ai/arena/ArenaGraph.ts` (pure, cached per track by `arenaGraph(track)`, primed by `primeBotCaches` for an arena track instead of the racing line / speed profiles / drift plan): a **2 m** grid over `ArenaSpec.bounds`
+  (the plan said 4 m: on 4 m cells no cell centre falls in the 5 m gap between two Scrapyard barriers, and the chicane was shut), cells blocked within `TUNING.ai.arena.clearM` (1.5 m) of a solid obstacle (set-piece boxes and cylinders, the wall),
+  the floor edge and every ramp footprint (the bots keep off ramps: they are for show and for the air box). `field(points, key?)` = Dijkstra cost field (8 neighbours, no corner cutting, typed-array heap), cached per key
+  (`box:<i>` / `kit:<i>`); `waypoint(field, x, z, lookM)` walks the cheapest neighbours and aims at the furthest cell in sight.
+- `arenaDecide.ts` (pure): Roam / Hunt / Fetch / Flee with hysteresis (`TUNING.ai.arena`: flee under 30% HP with an enemy within 45 m, kept to 40%; kit under 45%; hunt range 75 m, the current target kept to 1.3x; an armed bot hunts a
+  target within 45 m before it fetches a box; an unarmed bot chases a far one only when its difficulty rams; never a car under spawn protection).
+- `ArenaBrain.ts`: decides every 0.5 s, then pure pursuit toward the goal (a cost-field waypoint when the straight line is not clear), speed from grip / turn angle / distance, a push round oil / spikes / mines / barriers, and **Recover**
+  (standing 1.2 s while wanting to move: reverse 1 s with the opposite lock). The crane's drop zone is read from `race.world` (`eventZoneAt`): the bot waits (hold) and after 2.5 s takes another errand. `HumanModel.post` shapes the command.
+- `Combat.stepArena`: the Primary weapons fire by the race rules (the position-based "good shot" never holds in an arena, so the patience rule decides); rear items by situation (oil / spikes / mine / barrier behind a chaser, Boost on a long open run, Smoke when fleeing).
+  Front items are not used yet.
+- `BotDriver.input` switches on `track.arena` (new optional `TrackLayout.arena`); `explain` reports the brain's state. Probe: `node scripts/run-ts.mjs scripts/probes/arenaBots.ts [bots] [s] [difficulty] [mode] [every] [watchBot]`.
+- Checks: `unit: arena bots graph` / `decisions`, `arena: bots:` fetch, hunt, flee to a kit, drive off from a container, 8-bot pack (no jam, hurt, repeatable, under 1 ms a tick).
+- Known gaps (WP5 / later): the KO rate is low (an 8-bot hard pack scores about 3 KOs in 180 s: boxes are shared by 8, most shots miss, crashes are gentle); no Front items (Grapple, Ram plate); the powerslide is not used; the crane is avoided by waiting, not by routing.

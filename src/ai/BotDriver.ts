@@ -23,6 +23,7 @@ import { rampPlan } from "./Ramps";
 import { rampsOffMask } from "./jumpState";
 import { hasBranches, routeView } from "../track/routeViews";
 import type { ZoneSet } from "./DriftPlan";
+import { ArenaBrain } from "./arena/ArenaBrain";
 import type { BotDebug, BotDifficulty, BotRaceView, BotSkill, BotWhy } from "./types";
 
 /** Small integer hash (xorshift-multiply) so neighbouring racer indices give unrelated seeds. */
@@ -40,6 +41,8 @@ export class BotDriver {
   private readonly humanModel: HumanModel;
   private readonly tactics: Tactics;
   private readonly recovery = new Recovery();
+  /** v40: the brain of a bot in a battle arena (built on the first tick on an arena track; null on every other map). */
+  private arenaBrain: ArenaBrain | null = null;
   private routes: RouteChooser;
   /** The route piece the car physically stands on (0 = the main road), from the last `input`. */
   private physPiece = 0;
@@ -137,6 +140,12 @@ export class BotDriver {
     this.tactics.itemOffset = 0;
     this.tactics.rampTake = -1;
     this.tactics.itemSpeedCap = Infinity;
+    this.arenaBrain?.reset(this.rng);
+  }
+
+  /** The arena brain (tests read its counters); null until the bot has driven in an arena. */
+  get arena(): ArenaBrain | null {
+    return this.arenaBrain;
   }
 
   /** Test and tuning switch: slide with these per-zone parameters instead of the baked table's (null: the table's). */
@@ -183,6 +192,7 @@ export class BotDriver {
    */
   input(car: Car, track: TrackLayout, traffic: Traffic | null = null, race: BotRaceView | null = null): InputState {
     const dt = TUNING.sim.fixedDt;
+    if (track.arena) return this.arenaInput(car, track, traffic, race, dt);
     if (hasBranches(track)) {
       const n = track.nearest(car.position);
       const hp = car.health / car.spec.damage.maxHealth;
@@ -365,8 +375,42 @@ export class BotDriver {
     return out;
   }
 
+  /** v40: one tick in a battle arena (ai/arena/ArenaBrain): no racing line, no gates, no recovery by lap position. */
+  private arenaInput(car: Car, track: TrackLayout, traffic: Traffic | null, race: BotRaceView | null, dt: number): InputState {
+    const brain = (this.arenaBrain ??= new ArenaBrain(this.racerIndex, this.difficulty, this.rng, () => this.aLatBase));
+    if (car.wrecked) {
+      // a respawn comes back as a new life: no plan survives it
+      brain.forget();
+      this.humanModel.forget();
+      this.combatMind.forget();
+      resetControlMemory(this.mem);
+      return this.humanModel.post(brain.idleInput(), dt, false);
+    }
+    const countdown = race !== null && race.countdown;
+    return brain.step(car, track, this.mem, traffic, race, this.humanModel, this.combatMind, this.combatOff, countdown, dt);
+  }
+
   /** Why the bot does what it does this tick (the sim's race trace, debug/raceTrace). Reads only; nothing calls it in a real race. */
   explain(car: Car): BotWhy {
+    if (this.arenaBrain && this.arenaBrain.counts.decisions > 0) {
+      return {
+        state: this.arenaBrain.state,
+        holds: [],
+        lead: null,
+        leadGapM: Infinity,
+        offsetM: 0,
+        targetM: 0,
+        corridor: false,
+        shut: false,
+        leg: null,
+        planned: false,
+        stuckBy: "",
+        wantMs: this.mem.vStar,
+        throttle: 0,
+        brake: 0,
+        steer: this.mem.steer,
+      };
+    }
     const rec = this.recovery;
     const racing = rec.state === "racing" || rec.state === "rejoin";
     const out = racing ? this.mem.out : rec.out;
