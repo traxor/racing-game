@@ -2902,7 +2902,8 @@ export const TUNING = {
       durationMs: 90, // each effect lasts this long: a dead tab never leaves the pad buzzing
       minGapMs: 30, // a changed value is sent at once, but not more often than this
       changeEps: 0.03, // a motor must move more than this to be sent early
-      giveUpAfter: 3, // consecutive failed playEffect calls on a pad, then no more tries this session
+      giveUpAfter: 3, // consecutive failed playEffect calls on a pad, then no more tries for retryAfterMs
+      retryAfterMs: 30000, // a pad that was given up on is tried again after this long
       testMs: 200, // the pulse that plays when the setting changes
       /** One-shot shapes. Strength 0..1 scales strong / weak. attack up, hold, then exponential decay (time constant decayS).
        *  `muteS`: the continuous channels are silent for this long after the pulse starts. `echo`: a second, delayed pulse. */

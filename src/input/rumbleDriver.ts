@@ -48,6 +48,7 @@ export class RumbleDriver implements RumbleSink {
   private playing = false;
   private padKey = "";
   private readonly failures = new Map<string, number>();
+  private readonly failedAt = new Map<string, number>();
   private testUntilMs = 0;
   /** Debug counters. */
   sends = 0;
@@ -133,7 +134,12 @@ export class RumbleDriver implements RumbleSink {
       if (!p || !p.connected) continue;
       const act = p.vibrationActuator;
       if (!act || typeof act.playEffect !== "function") continue;
-      if ((this.failures.get(this.keyOf(p)) ?? 0) >= R.giveUpAfter) continue;
+      const key = this.keyOf(p);
+      if ((this.failures.get(key) ?? 0) >= R.giveUpAfter) {
+        // given up on: try again after a while (a pad that woke up or was re-plugged); one more failure gives up again
+        if (this.env.now() - (this.failedAt.get(key) ?? 0) < R.retryAfterMs) continue;
+        this.failures.set(key, R.giveUpAfter - 1);
+      }
       try {
         if (this.env.usable(p)) return p;
       } catch {
@@ -141,6 +147,17 @@ export class RumbleDriver implements RumbleSink {
       }
     }
     return null;
+  }
+
+  /** A connected pad that can rumble (feature check only: the game's own gate is not asked). For the Settings row. */
+  hasRumblePad(): boolean {
+    const pads = this.readPads();
+    if (!pads) return false;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p && p.connected && p.vibrationActuator && typeof p.vibrationActuator.playEffect === "function") return true;
+    }
+    return false;
   }
 
   private readPads(): ArrayLike<RumblePad | null | undefined> | null {
@@ -177,6 +194,7 @@ export class RumbleDriver implements RumbleSink {
   private play(pad: RumblePad, key: string, params: Record<string, number>): void {
     const fail = (): void => {
       this.failures.set(key, (this.failures.get(key) ?? 0) + 1);
+      this.failedAt.set(key, this.env.now());
     };
     try {
       const r = pad.vibrationActuator!.playEffect!("dual-rumble", params);

@@ -518,13 +518,17 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
   );
 }
 
-/** Settings > Controls: gamepad vibration (hidden without rumble support, and on a phone with no pad connected). A change plays a short test pulse. */
+/** Settings > Controls: gamepad vibration (the toggle only with a connected pad that can rumble; else a hint, nothing on a phone). A change plays a short test pulse. */
 function vibrationRow(ctx: SettingsCtx): HTMLElement | null {
   const app = ctx.app;
-  if (!app.rumbleAvailable()) return null;
-  if (app.touchMode) {
-    const pads = typeof navigator !== "undefined" && navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
-    if (!pads.some((p) => p && p.connected)) return null;
+  if (!app.rumbleAvailable()) {
+    // no pad that can rumble: no dead toggle (nothing at all on a phone)
+    if (app.touchMode || !app.rumbleSupported()) return null;
+    return row(
+      "Vibration",
+      h("span", { class: "hint" }, "Needs a controller in Chrome or Edge"),
+      "Connect a gamepad (press a button on it) to set gamepad rumble",
+    );
   }
   return row(
     "Vibration",

@@ -367,8 +367,12 @@ export class App {
   rumbleTest(): void {
     this.rumble?.test();
   }
-  /** Any pad that can be felt (the Vibration row hides on a phone without one). */
+  /** True when a connected pad can rumble (Settings shows the row then). */
   rumbleAvailable(): boolean {
+    return this.rumble !== null && this.rumble.hasRumblePad();
+  }
+  /** True when the browser has a gamepad API at all (Settings shows a hint instead of the row when no pad rumbles). */
+  rumbleSupported(): boolean {
     return this.rumble !== null;
   }
   private readonly onOrientation = (): void => {
@@ -661,7 +665,7 @@ export class App {
         this.pacerSession = session;
         this.pacer.reset();
       }
-      const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+      const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
       this.pacer.holdUp = session.dynamicResolutionEnabled && this.dynRes.adjusting;
       if (!this.pacer.shouldDraw(rawS, active)) return;
       elapsed = this.pacer.elapsed;
@@ -711,7 +715,7 @@ export class App {
     const r = this.rumble;
     if (!r) return;
     const session = this._session;
-    const on = this._state.kind === "race" && !!session && !(typeof document !== "undefined" && document.hidden);
+    const on = this._state.kind === "race" && !!session && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     if (session) session.setRumble(on ? r : null);
     r.setActive(on);
   }
@@ -727,7 +731,7 @@ export class App {
       this.dynRes.reset();
       return;
     }
-    const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+    const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     // Budget: the pacer's n refresh periods while it paces (the frame clock would estimate them too, but only
     // after a while), else the refresh period.
     const pacing = this._settings.steadyFrames && this._settings.frameCap === 0;

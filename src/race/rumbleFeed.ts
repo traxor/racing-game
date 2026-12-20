@@ -29,12 +29,28 @@ export interface RumbleCar {
   readonly gun: { readonly firing: boolean; readonly locked: boolean };
   readonly loadout: { readonly roof: { readonly id: string; readonly heat: number } | null };
   readonly position: { readonly x: number; readonly y: number; readonly z: number };
+  /** Crash read-outs the car keeps for the audio too (Car.impactSeq / lastImpactDv): the feed reads them itself, so no audio is needed. */
+  readonly impactSeq: number;
+  readonly lastImpactDv: number;
+  readonly velocity: { readonly y: number };
 }
+
+/** Air time (s) that makes a touchdown a landing, and the quiet time after one (the same numbers the audio uses). */
+const LANDING_AIR_S = 0.25;
+const LANDING_GAP_S = 0.3;
+/** A crash this big is a crash even right after air. */
+const AIR_CRASH_DV = 10;
 
 export class RumbleFeed {
   private wasBoosting = false;
   private wasLocked = false;
   private wasWrecked = false;
+  private seenImpact = 0;
+  private car: RumbleCar | null = null;
+  private clock = 0;
+  private airTime = 0;
+  private airVy = 0;
+  private landedAt = -10;
   /** Set by the session each frame: one-shots count only while true. */
   live = false;
 
@@ -49,18 +65,25 @@ export class RumbleFeed {
     view: RumbleCar | null,
     live: boolean,
     incoming: { side: string; distance: number; safe?: boolean } | null,
+    dt = 0,
   ): void {
     this.live = live && view !== null;
     const s = this.sink;
+    this.clock += dt;
+    if (view) this.watchAir(view, dt);
     if (!this.live || !view) {
       s.level("scrape", 0);
       s.level("surface", 0);
       s.level("gatling", 0);
       s.level("boost", 0);
       s.level("incoming", 0);
-      this.wasBoosting = false;
-      this.wasLocked = false;
-      this.wasWrecked = false;
+      // the edge memory follows the car while gated: a pause or a kill cam never turns a held boost into a new kick
+      if (view) {
+        const roof0 = view.loadout.roof;
+        this.wasBoosting = view.boosting;
+        this.wasLocked = roof0 !== null && roof0.id === "gatling" && view.gun.locked;
+        this.wasWrecked = view.wrecked;
+      }
       return;
     }
     const speed = view.speedKmh / 3.6;
@@ -81,12 +104,44 @@ export class RumbleFeed {
     this.wasWrecked = view.wrecked;
   }
 
+  /** Crashes and landings from the car's own read-outs (never from the audio): air time, then a touchdown or a bump. */
+  private watchAir(car: RumbleCar, dt: number): void {
+    if (this.car !== car) {
+      this.car = car;
+      this.seenImpact = car.impactSeq;
+      this.airTime = 0;
+      this.airVy = 0;
+    }
+    const airborne = car.wheelsGrounded < 2;
+    if (airborne) {
+      this.airTime += dt;
+      this.airVy = Math.min(this.airVy, car.velocity.y);
+    } else if (this.airTime > 0) {
+      if (this.airTime >= LANDING_AIR_S && this.clock - this.landedAt > LANDING_GAP_S) this.landing(-this.airVy);
+      this.airTime = 0;
+      this.airVy = 0;
+    }
+    if (car.impactSeq !== this.seenImpact) {
+      this.seenImpact = car.impactSeq;
+      const dv = car.lastImpactDv;
+      const afterAir = airborne || this.airTime > LANDING_AIR_S || this.clock - this.landedAt < LANDING_GAP_S;
+      if (afterAir && dv < AIR_CRASH_DV) {
+        if (this.clock - this.landedAt > LANDING_GAP_S) this.landing(Math.max(dv, -this.airVy));
+      } else this.impact("crash", dv);
+    }
+  }
+
+  private landing(vy: number): void {
+    this.landedAt = this.clock;
+    this.impact("landing", vy);
+  }
+
   /** The own car lost HP (the same call that shows the floating number). */
   damage(lost: number, absorbed: number, kind: string, wrecked: boolean, immune: boolean): void {
     this.fire(damagePulse(lost, absorbed, kind, wrecked, immune));
   }
 
-  /** The audio's crash / landing detector fired for the view car. */
+  /** A crash (dv m/s) or a landing (downward m/s) of the view car. */
   impact(kind: "crash" | "landing", v: number): void {
     this.fire(kind === "crash" ? crashPulse(v) : landingPulse(v));
   }

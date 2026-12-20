@@ -234,6 +234,29 @@ async function driver(r: UnitRecorder): Promise<void> {
     if (mode === "none") r.eq("no actuator: nothing sent", log.effects.length, 0);
     if (mode === "throw" || mode === "reject")
       r.eq(`${mode}: gives up after ${R.giveUpAfter} failures`, log.effects.length, R.giveUpAfter);
+    if (mode === "throw") {
+      const n = log.effects.length;
+      clock.ms += R.retryAfterMs + 100;
+      d.setActive(true);
+      d.level("scrape", 1);
+      for (let i = 0; i < 20; i++) {
+        frames(d, clock, 16);
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      r.ok(
+        "a pad given up on is tried again after a while",
+        log.effects.length > n,
+        String(log.effects.length),
+        `> ${n}`,
+      );
+      r.ok(
+        "and given up on again after one more failure",
+        log.effects.length <= n + 1,
+        String(log.effects.length),
+        `<= ${n + 1}`,
+      );
+    }
     if (mode === "noreset")
       r.ok(
         "no reset(): a zero effect stops it",
@@ -289,6 +312,9 @@ const car = (p: Partial<RumbleCar> = {}): RumbleCar => ({
   gun: { firing: false, locked: false },
   loadout: { roof: null },
   position: { x: 0, y: 0, z: 0 },
+  impactSeq: 0,
+  lastImpactDv: 0,
+  velocity: { y: 0 },
   ...p,
 });
 
@@ -370,6 +396,53 @@ function mapping(r: UnitRecorder): void {
     Object.values(sink.levels).every((v) => v === 0),
     true,
   );
+  // crashes and landings come from the car's own read-outs: no audio anywhere in this test
+  {
+    const s2 = new Sink();
+    const f2 = new RumbleFeed(s2);
+    const c = car() as { -readonly [K in keyof RumbleCar]: RumbleCar[K] };
+    f2.frame(c, true, null, 1 / 60);
+    c.impactSeq = 1;
+    c.lastImpactDv = 12;
+    f2.frame(c, true, null, 1 / 60);
+    r.eq(
+      "a crash of the view car rumbles without audio",
+      s2.pulses.map((x) => x.kind),
+      ["crash"],
+    );
+    f2.frame(c, true, null, 1 / 60);
+    r.eq("the same crash is not felt twice", s2.pulses.length, 1);
+    c.wheelsGrounded = 0;
+    c.velocity = { y: -9 };
+    for (let i = 0; i < 40; i++) f2.frame(c, true, null, 1 / 60);
+    c.wheelsGrounded = 4;
+    f2.frame(c, true, null, 1 / 60);
+    r.eq(
+      "a touchdown after air time is a landing",
+      s2.pulses.map((x) => x.kind),
+      ["crash", "landing"],
+    );
+    c.wheelsGrounded = 0;
+    for (let i = 0; i < 5; i++) f2.frame(c, true, null, 1 / 60);
+    c.wheelsGrounded = 4;
+    f2.frame(c, true, null, 1 / 60);
+    r.eq("a short hop is no landing", s2.pulses.length, 2);
+    // a held boost is no new kick after a gate (pause, kill cam)
+    c.boosting = true;
+    f2.frame(c, true, null, 1 / 60);
+    const kicks = s2.pulses.filter((x) => x.kind === "kick").length;
+    f2.frame(c, false, null, 1 / 60);
+    f2.frame(c, true, null, 1 / 60);
+    r.eq("a held boost does not kick again after a pause", s2.pulses.filter((x) => x.kind === "kick").length, kicks);
+    // an impact that happens while gated is not felt on resume
+    f2.frame(c, false, null, 1 / 60);
+    c.impactSeq = 2;
+    c.lastImpactDv = 15;
+    f2.frame(c, false, null, 1 / 60);
+    const n = s2.pulses.length;
+    f2.frame(c, true, null, 1 / 60);
+    r.eq("an impact while gated is dropped", s2.pulses.length, n);
+  }
 }
 
 function setting(r: UnitRecorder): void {

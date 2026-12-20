@@ -2950,7 +2950,7 @@ export class RaceSession implements GameContext {
     wrecked: boolean,
     immune = false,
   ): void {
-    if (target === this.localRacer()) this.rumbleFeed?.damage(lost, absorbed, kind, wrecked, immune);
+    if (target === this.localRacer()) this.rumbleFeed.damage(lost, absorbed, kind, wrecked, immune);
     const hud = this.hud;
     if (!hud) return;
     const local = this.localRacer();
@@ -6901,9 +6901,6 @@ export class RaceSession implements GameContext {
       boostPads: this.track.boostPadSpots.map((p) => ({ x: p.position.x, z: p.position.z })),
       waypoints: this.track.waypoints,
       heightAt: (x, z) => this.track.heightAt(x, z),
-      impact: (car, kind, v) => {
-        if (car === this.viewCar) this.rumbleFeed?.impact(kind, v);
-      },
       projectiles(out) {
         if (replica) {
           for (const v of visuals.values())
@@ -6925,28 +6922,34 @@ export class RaceSession implements GameContext {
   }
 
   /** Gamepad rumble (v41; input/rumbleDriver.ts, race/rumbleFeed.ts): presentation only, never writes the sim. The App hands in its driver (null = none). */
-  private rumbleFeed: RumbleFeed | null = null;
   private rumbleSink: RumbleSink | null = null;
   setRumble(sink: RumbleSink | null): void {
-    if (sink === this.rumbleSink) return;
     this.rumbleSink = sink;
-    this.rumbleFeed = sink ? new RumbleFeed(sink) : null;
   }
+  /** One feed for the whole session; it talks to whatever sink is set now (none = silent) so a pause keeps its edge memory. */
+  private readonly rumbleOut: RumbleSink = {
+    pulse: (k, s) => this.rumbleSink?.pulse(k, s),
+    level: (c, v) => this.rumbleSink?.level(c, v),
+  };
+  private readonly rumbleFeed = new RumbleFeed(this.rumbleOut);
   /** Once per rendered frame: the view car's continuous levels. Only the own car, racing, not paused or frozen. */
   private rumbleBlast(at: Vector3, scale: number): void {
     const v = this.viewCar;
-    if (!this.rumbleFeed || !v) return;
+    if (!v) return;
     this.rumbleFeed.blast(Math.hypot(at.x - v.position.x, at.y - v.position.y, at.z - v.position.z), scale);
   }
-  private updateRumble(hs: {
-    phase: string;
-    incoming: { side: string; distance: number; safe?: boolean } | null;
-  }): void {
+  private updateRumble(
+    hs: {
+      phase: string;
+      incoming: { side: string; distance: number; safe?: boolean } | null;
+    },
+    dt: number,
+  ): void {
     const f = this.rumbleFeed;
-    if (!f) return;
     const view = this.viewCar;
-    const live = !!view && view === this.ownCar && !this.paused && !this.frozen && hs.phase === "racing";
-    f.frame(live ? view : null, live, hs.incoming);
+    const live =
+      !!view && !!this.rumbleSink && view === this.ownCar && !this.paused && !this.frozen && hs.phase === "racing";
+    f.frame(view === this.ownCar ? view : null, live, hs.incoming, dt);
   }
 
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
@@ -7052,7 +7055,7 @@ export class RaceSession implements GameContext {
         this.audio.setRain(ri, roadWetness(ri));
       }
       this.audio?.update(dt, hs);
-      this.updateRumble(hs);
+      this.updateRumble(hs, dt);
     }
     this.scene.render();
     for (const car of this.cars) car.restorePhysicsPose();
@@ -7628,7 +7631,6 @@ export class RaceSession implements GameContext {
     this.smokeVeil = null;
     this.audio?.dispose();
     this.audio = null;
-    this.rumbleFeed = null;
     this.rumbleSink = null;
     this.particles?.dispose();
     this.gunFx?.dispose();

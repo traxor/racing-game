@@ -100,7 +100,7 @@ New or cold: `src/input/rumbleMix.ts`, `src/input/rumbleDriver.ts`, a `src/debug
 WP1-WP4 landed in one PR. Deviations from the plan:
 - The mixer lives in the driver's hands: `RaceSession` talks to a `RumbleSink` (`pulse`, `level`) and the App owns the `RumbleDriver`; `setRumble(sink)` is
   called each frame by `App.syncRumble` (sink null while not in a live race), so the session never needs to know about the pad or the setting.
-- Crash and landing come from `RaceAudio` through `RaceAudioHost.impact`, so with `?off=audio` there is no crash / landing rumble (hits, wrecks, blasts, channels still work).
+- Crash and landing come from the car itself (`RumbleFeed` watches `Car.impactSeq` / `lastImpactDv` and air time), not from `RaceAudio`: they work with `?off=audio`. Review round: the feed lives for the whole session (a pause keeps its edge memory), a pad given up on is retried after 30 s, rumble stops when the window loses focus, and the Settings row shows only with a pad that can rumble (else a hint).
 - Wrecks come from the own car's wrecking damage event (`showDamageNumber`), with an edge on `car.wrecked` as a backup (1 s cooldown dedupes).
 - The browser spike (WP1) could not be done: there was no pad on the build machine. The driver does not depend on the answer; feel numbers are first guesses in `TUNING.input.rumble`
   and need a pass on a real pad (WP4).
