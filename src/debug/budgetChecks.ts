@@ -12,6 +12,7 @@ import { NYC_LANDMARKS } from "../maps/nycLandmarks";
 import { TEST_OVAL } from "../maps/testOval";
 import { LONG_TEST } from "../maps/longTest";
 import { TRAINING_GROUNDS } from "../maps/trainingGrounds";
+import { SCRAPYARD } from "../maps/scrapyardArena";
 import { isGrand } from "../maps/scale";
 import { visibleTileTriangles } from "../track/TerrainTiles";
 import type { MapDefinition } from "../maps/types";
@@ -272,8 +273,5 @@ function helperSuite(): UnitSuite {
 }
 
 export function budgetSuites(): UnitSuite[] {
-  return [
-    helperSuite(),
-    ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, TRAINING_GROUNDS, LONG_TEST].map(mapSuite),
-  ];
+  return [helperSuite(), ...[TEST_OVAL, ...MAPS, NYC_LANDMARKS, TRAINING_GROUNDS, LONG_TEST, SCRAPYARD].map(mapSuite)];
 }

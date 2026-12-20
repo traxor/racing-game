@@ -1,5 +1,6 @@
 // Map registry. Add new maps here; ids are stable (used in URLs and saved settings).
 import { ARENA_TEST } from "./arenaTest";
+import { SCRAPYARD } from "./scrapyardArena";
 import { BRANCH_TEST } from "./branchTest";
 import { CANAL_QUARTER, CANAL_QUARTER_ROAD_SPEC } from "./canalQuarter";
 import { CITY_TEST } from "./cityTest";
@@ -60,14 +61,28 @@ export const ROAD_SPECS: Readonly<Record<string, RoadSpec>> = {
   [FIVE_BOROUGHS.id]: NYC_ROAD_SPEC,
 };
 
+/** Battle arenas (v40): no laps. In ALL_MAPS (getMap finds them) but in neither menu list until the arena setup UI (WP4) lists them. */
+export const ARENA_MAPS: readonly MapDefinition[] = [SCRAPYARD];
+
 /** Development maps: loadable (`?map=<id>` with debug, tests, sandbox files) but only listed in the menus in debug mode. */
-export const DEV_MAPS: readonly MapDefinition[] = [TEST_OVAL, CITY_TEST, CITY_TEST_NIGHT, NYC_LANDMARKS, JUMP_TEST, RAIN_TEST, LONG_TEST, EVENTS_TEST, BRANCH_TEST, ARENA_TEST];
+export const DEV_MAPS: readonly MapDefinition[] = [
+  TEST_OVAL,
+  CITY_TEST,
+  CITY_TEST_NIGHT,
+  NYC_LANDMARKS,
+  JUMP_TEST,
+  RAIN_TEST,
+  LONG_TEST,
+  EVENTS_TEST,
+  BRANCH_TEST,
+  ARENA_TEST,
+];
 
 /** Hidden maps: the tutorial's Training Grounds. In ALL_MAPS (getMap and the caches find it), in neither menu list. */
 export const TUTORIAL_MAPS: readonly MapDefinition[] = [TRAINING_GROUNDS];
 
 /** Every registered map, menu, dev and tutorial. Lookups by id search this; menus list MAPS (plus DEV_MAPS in debug) only. */
-export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...DEV_MAPS, ...TUTORIAL_MAPS];
+export const ALL_MAPS: readonly MapDefinition[] = [...MAPS, ...ARENA_MAPS, ...DEV_MAPS, ...TUTORIAL_MAPS];
 
 /** The tutorial's map id (src/maps/trainingGrounds.ts). */
 export const TUTORIAL_MAP_ID = TRAINING_GROUNDS.id;
@@ -81,7 +96,7 @@ export function menuMaps(debug: boolean): readonly MapDefinition[] {
 
 /** True for a dev map id (test oval, city test maps): playable only in debug mode. */
 export function isDevMap(id: string): boolean {
-  return DEV_MAPS.some((m) => m.id === id);
+  return DEV_MAPS.some((m) => m.id === id) || ARENA_MAPS.some((m) => m.id === id);
 }
 
 export function getMap(id: string): MapDefinition | undefined {

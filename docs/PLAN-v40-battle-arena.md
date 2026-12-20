@@ -147,3 +147,22 @@ Choices to know: an arena map with no `gameMode` (or "race") runs as a KO race; 
 since GO in sim ticks. Credit is the kill feed's (`resolveKill`): a wreck with no credited car (the world, an own goal) takes the life or counts a death and scores no KO.
 A protected car cannot be wrecked, so protection stops a KO credit with no extra rule. The end-race shortcut works in Last car standing because an out racer counts as
 done in `endRacers`. Not done in WP1 (later WPs): the arena HUD block, the results columns, the setup screen, bots (they run today's brain on the ring), online.
+
+## WP2 result: Scrapyard (v0.52.2)
+
+`maps/scrapyardArena.ts` (id `scrapyard`, `SCRAPYARD`, in `ARENA_MAPS` -> `ALL_MAPS`, in neither menu list until WP4; `?debug&map=scrapyard` boots it:
+`App` falls back to `ARENA_MAPS` for the skip-menu map and `isDevMap` counts arena maps, so without debug `?map=scrapyard` is ignored). The track code needs a
+road, so the arena is a closed ring (radius 66 m, half width 7 m) under a paved floor of 160 x 160 m inside four 6 m concrete walls; the ring is only the frame
+(`scrapyardAt(x, z)` converts a world point to the road frame that ramps, item rows and events are placed in). 12 spawns on the ring facing in.
+Cover is solid `setPieces` inside radius ~52 m: 6 containers (two L shapes plus singles), car stacks, 8 barriers, 8 oil drums. A table ramp through the middle
+(distance 0, run along +x) and two kickers; a crane (`crane-yard` event: two drop slots, 28 s period, lethal) over the middle; 2 item rows of 3 and 8 single
+boxes; 4 repair kits in the corners.
+
+Ramps are owned by the `arena:` suite, not by the generic road-lap checks: those assume a straight road approach, so `repairKitSpacing`, `rampZones` and the
+`ramps:` scenarios skip arena maps (`isJumpKicker` is true for them) and `rampHeights` allows 7 cm off the side (the floor is 6 cm under the frame). The arena
+equivalents: `unit: scrapyard` (listing, spawns clear of cover, items / ramps / floor, cover reachable, crane drops clear) and `arena:` scenarios 8-10 (every
+class launches clean off each ramp, the crane wrecks a car under its drop, six AI bots fight 40 s without NaN and stay inside the walls).
+`perfBudgetByMap.scrapyard` (3 extra draws; the budget model does not count `setPieces`) and `EXPECTED_PLACEMENT.scrapyard` are set.
+
+Browser check (WebGL and WebGPU, Apple M4 Pro): loads, crane, containers, ramps and item boxes draw, no console errors, no WebGPU validation warnings.
+Deviation: no scenery (an empty yard), menu listing is WP4.

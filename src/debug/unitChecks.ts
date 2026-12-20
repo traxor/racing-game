@@ -151,6 +151,7 @@ import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { raceEndSuites } from "./unitChecksRaceEnd";
 import { spectateSuites } from "./unitChecksSpectate";
 import { arenaSuites } from "./unitChecksArena";
+import { scrapyardSuites } from "./unitChecksScrapyard";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
 import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
@@ -831,6 +832,7 @@ const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instanc
   {
     "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "arena-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "82f71bd3" }, // v40: the test oval's floor as a battle arena (cover is set pieces)
+    scrapyard: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "8797f43a" }, // v40: the Scrapyard arena (cover is set pieces)
     "jump-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "pinewood-ridge": { n: 562, obstacles: "8fd265b4", instances: "16e429a0", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
@@ -1191,6 +1193,7 @@ export function unitSuites(): UnitSuite[] {
     ...scoreboardSuites(),
     ...spectateSuites(),
     ...arenaSuites(),
+    ...scrapyardSuites(),
     ...raceEndSuites(),
     ...bodyDamageSuites(),
     ...partDebrisSuites(),

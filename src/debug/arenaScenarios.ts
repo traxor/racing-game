@@ -7,6 +7,8 @@ import type { GameMode, ArenaOptions } from "../arena/arenaSetup";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
+import { rampExtent } from "../track/rampFlight";
+import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
@@ -25,6 +27,9 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: KO race: spawn protection stops a KO credit, and R costs no life",
   "arena: no course: no WRONG WAY, no missed gate, no laps, no progress",
   "arena: a race on a normal map ignores the arena mode",
+  "arena: scrapyard: every class launches clean off each ramp from a straight run",
+  "arena: scrapyard: the crane wrecks a car parked under its drop",
+  "arena: scrapyard: six bots fight for 40 s with no error, KOs happen, the wall holds",
 ];
 
 class Rec {
@@ -265,5 +270,164 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     r.ok("the wreck respawns on the road as before", waitRespawn(s, 1));
   });
 
+  // --------------------------------------------------------------------------------------------------------------
+  // The Scrapyard (WP2). The generic `ramps:` scenarios drive a straight road onto a ramp; an arena's ramps stand on an open floor, so
+  // they are flown here from a straight run along each ramp's own axis.
+  if (want(ARENA_SCENARIO_NAMES[8]!)) {
+    const rec = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap("scrapyard")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      gameMode: "koRace",
+      racers: CAR_CLASSES.map((c) => ({ name: c, control: "external" as const, carClass: c })),
+    });
+    try {
+      const d = session.debug;
+      d.reset();
+      while (d.snapshot().phase !== "racing") d.advance(DT);
+      const frames = session.track.rampFrames;
+      rec.eq("three ramps", frames.length, 3);
+      frames.forEach((fr, k) => {
+        const [a0] = rampExtent(fr.spec);
+        CAR_CLASSES.forEach((cls, ci) => {
+          const car = session.cars[ci]!;
+          const heading = Math.atan2(fr.tx, fr.tz);
+          const back = 40 - a0; // 40 m of straight run before the run-up starts
+          const hp = car.spec.damage.maxHealth;
+          d.setCarHealth(ci, hp);
+          d.setCarDamage(ci, "all", 0);
+          d.teleportCar(ci, fr.x - fr.tx * back, fr.z - fr.tz * back, heading, TUNING.ramps.designSpeed, true);
+          d.setRacerInput(ci, { throttle: 1 });
+          let air = 0;
+          let longest = 0;
+          let minUp = 1;
+          const [, a1] = rampExtent(fr.spec);
+          for (let t = 0; t < 8; t += DT) {
+            d.advance(DT);
+            const airborne = car.wheelsGrounded === 0;
+            air = airborne ? air + DT : 0;
+            longest = Math.max(longest, air);
+            minUp = Math.min(minUp, car.up.y);
+            // the run ends 30 m past the ramp's far end (and after the landing): the wall is 80 m away
+            const along = (car.position.x - fr.x) * fr.tx + (car.position.z - fr.z) * fr.tz;
+            if (along > a1 + 30 && air === 0) break;
+          }
+          d.setRacerInput(ci, null);
+          const tag = `${cls} on ramp ${k} (${fr.spec.kind})`;
+          rec.ok(`${tag}: not wrecked`, !car.wrecked);
+          rec.ok(`${tag}: no damage`, car.health >= hp - 0.01, `${car.health} of ${hp}`);
+          rec.ok(`${tag}: never on its side`, minUp > 0.4, minUp.toFixed(2));
+          if (fr.spec.kind === "kicker") rec.range(`${tag}: airborne (s)`, longest, 0.3, 3);
+          // parked far out of the way for the next run
+          d.teleportCar(ci, SPARK[ci]![0], SPARK[ci]![1], 0, 0, true);
+        });
+      });
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({
+      name: ARENA_SCENARIO_NAMES[8]!,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  }
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[9]!, { map: "scrapyard", racers: 1, gameMode: "koRace" }, (r, s) => {
+    const d = s.debug;
+    const ev = getMap("scrapyard")!.events![0]!;
+    if (ev.kind !== "crane") throw new Error("no crane");
+    const slot = ev.slots[0]!;
+    const sp = s.track.spotAt(slot.distance, slot.lateral);
+    const other = ev.slots[1]!;
+    const sp2 = s.track.spotAt(other.distance, other.lateral);
+    // park in the middle of the container's slot on either side; the drop lands on one of them every cycle
+    d.setRacerInput(0, null);
+    let wrecked = false;
+    for (let side = 0; side < 2 && !wrecked; side++) {
+      const at = side === 0 ? sp : sp2;
+      d.teleportCar(0, at.position.x, at.position.z, at.heading, 0, true);
+      for (let t = 0; t < 70 && !wrecked; t += DT) {
+        d.advance(DT);
+        if (s.cars[0]!.wrecked) wrecked = true;
+        if (t % 1 < DT && s.cars[0]!.isProtected && !wrecked) d.advance(0);
+      }
+    }
+    r.ok("a car left in a drop slot is wrecked by the container", wrecked);
+    r.ok(
+      "the wreck is credited to nobody (the world)",
+      rules(s).racers[0]!.deaths >= 1 && rules(s).racers[0]!.kos === 0,
+    );
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  if (want(ARENA_SCENARIO_NAMES[10]!)) {
+    const rec = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap("scrapyard")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      gameMode: "koRace",
+      racers: Array.from({ length: 6 }, (_, i) => ({
+        name: `B${i}`,
+        control: "ai" as const,
+        carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+        ai: { difficulty: "medium" as const },
+      })),
+    });
+    try {
+      const d = session.debug;
+      d.reset();
+      let outside = 0;
+      let nan = false;
+      const b = getMap("scrapyard")!.arena!.bounds;
+      for (let t = 0; t < 40; t += DT) {
+        d.advance(DT);
+        for (const c of session.cars) {
+          const p = c.position;
+          if (!Number.isFinite(p.x + p.y + p.z)) nan = true;
+          if (p.x < b.minX - 3 || p.x > b.maxX + 3 || p.z < b.minZ - 3 || p.z > b.maxZ + 3) outside++;
+        }
+      }
+      rec.ok("no NaN position", !nan);
+      rec.eq("nobody leaves the walled floor", outside, 0);
+      rec.ok("the match is still running (a KO race lasts its clock)", d.snapshot().phase === "racing");
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({
+      name: ARENA_SCENARIO_NAMES[10]!,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  }
+
   return results;
 }
+
+/** Where each class waits while another one is flown (the Scrapyard's far corners, off every ramp's path). */
+const SPARK: [number, number][] = [
+  [-70, 70],
+  [-70, 60],
+  [-70, 50],
+  [-70, 40],
+  [70, 70],
+  [70, 60],
+  [70, 50],
+  [70, 40],
+];
