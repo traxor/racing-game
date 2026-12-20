@@ -1753,7 +1753,9 @@ export class MenuUi {
                 ? result.standings[0]?.finished
                   ? "Winner · you watched"
                   : "In front at the end · you watched"
-                : result.arena ? "Result" : "Total time",
+                : result.arena
+                  ? "Result"
+                  : "Total time",
             ),
             result.arena
               ? h("span", { class: "result-meta" }, arenaHeadline(result.arena, result.standings[0]?.name ?? null))
