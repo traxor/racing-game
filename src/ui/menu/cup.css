@@ -21,6 +21,15 @@
   display: grid;
   gap: 0.3em;
 }
+.cup-upgrades {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  flex-wrap: wrap;
+}
+.cup-upgrades-note {
+  color: var(--tf-ink-dim);
+}
 .cup-continue {
   display: flex;
   align-items: center;

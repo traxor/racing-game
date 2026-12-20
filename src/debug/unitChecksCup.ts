@@ -1,6 +1,6 @@
 // Unit suites: the Grand Prix model (race/cup.ts, cups.ts), its saved run and records, and the same field across races.
 import { cupSetupFor } from "../race/cup";
-import { memoryStore, getCupRecord, submitCup, CUP_RECORDS_STORAGE_KEY } from "../app/Records";
+import { memoryStore, getCupRecord, submitCup, cupRecordKey, CUP_RECORDS_STORAGE_KEY } from "../app/Records";
 import {
   clearCupRun,
   CUP_RUN_STORAGE_KEY,
@@ -19,6 +19,7 @@ import { dealBots } from "../race/botField";
 import {
   applyRace,
   cupTable,
+  cupUpgrades,
   isCupDone,
   newCupRun,
   nextCupMap,
@@ -534,6 +535,75 @@ function lookInRun(r: UnitRecorder): void {
   );
 }
 
+function upgradesChoice(r: UnitRecorder): void {
+  const on = fresh();
+  r.eq("a new run is upgraded by default", [on.upgrades, cupUpgrades(on)], [true, true]);
+  const stock = newCupRun(getCup("rookie")!, {
+    runId: "r2",
+    fieldSeed: 7,
+    botNames: NAMES,
+    difficulty: "medium",
+    carClass: "wasp",
+    upgrades: false,
+  });
+  r.eq("a stock run keeps its choice", [stock.upgrades, cupUpgrades(stock)], [false, false]);
+  r.eq("the choice survives a save and load", sanitizeCupRun(JSON.parse(JSON.stringify(stock)))?.upgrades, false);
+  const old = JSON.parse(JSON.stringify(on)) as Record<string, unknown>;
+  delete old.upgrades;
+  const loaded = sanitizeCupRun(old);
+  r.eq(
+    "a run saved before the choice loads as on",
+    [loaded?.upgrades, loaded ? cupUpgrades(loaded) : null],
+    [true, true],
+  );
+  r.eq("... and the saved store keeps stock stock", loadCupRun(saveAndStore(stock))?.upgrades, false);
+  // the setup follows the run, whatever the setting is later
+  const base = { mapId: "", laps: 1, mode: "singlePlayer" as const, upgrades: !cupUpgrades(stock) };
+  r.eq("cupSetupFor applies a stock run over a setup that says on", cupSetupFor(stock, base, DEF)?.upgrades, false);
+  r.eq(
+    "cupSetupFor applies an upgraded run over a setup that says stock",
+    cupSetupFor(on, { ...base, upgrades: false }, DEF)?.upgrades,
+    true,
+  );
+  r.eq(
+    "... for every race of the cup",
+    [0, 1].map((i) => cupSetupFor({ ...stock, raceIndex: i }, base, DEF)?.upgrades),
+    [false, false],
+  );
+  // records: stock and upgraded are separate per cup, old records are upgraded
+  const s = memoryStore();
+  submitCup(s, { cupId: "rookie", difficulty: "medium", carClass: "wasp" }, 40, 2);
+  r.eq(
+    "an upgraded cup is the plain record (old records count as upgraded)",
+    getCupRecord(s, "rookie", "medium", true)?.bestPoints,
+    40,
+  );
+  r.eq("stock has none yet", getCupRecord(s, "rookie", "medium", false), null);
+  const st = submitCup(s, { cupId: "rookie", difficulty: "medium", carClass: "lance", upgrades: false }, 25, 3);
+  r.eq("the first stock cup is a best of its own", [st.isBest, st.previousBestPoints], [true, null]);
+  r.eq(
+    "the two records stay apart",
+    [getCupRecord(s, "rookie", "medium", true)?.bestPoints, getCupRecord(s, "rookie", "medium", false)?.bestPoints],
+    [40, 25],
+  );
+  r.eq("a record made with no field is upgraded", cupRecordKey("rookie", "medium"), "rookie:medium");
+  r.eq(
+    "the records line says which one",
+    [
+      cupBestText({ bestPoints: 9, bestPlace: 2, timesWon: 0, played: 1 }, false),
+      cupBestText({ bestPoints: 9, bestPlace: 2, timesWon: 0, played: 1 }, true),
+    ],
+    ["Best 9 pts \u00b7 2nd \u00b7 won 0 of 1 \u00b7 Stock", "Best 9 pts \u00b7 2nd \u00b7 won 0 of 1 \u00b7 Upgraded"],
+  );
+  r.eq("the continue line names a stock cup", continueLabel(stock).endsWith("\u00b7 Stock"), true);
+}
+
+function saveAndStore(run: CupRun): ReturnType<typeof memoryStore> {
+  const s = memoryStore();
+  saveCupRun(s, run);
+  return s;
+}
+
 function gating(r: UnitRecorder): void {
   r.eq("grandPrix is shown to players", featureVisible("grandPrix", false), !FEATURE_PREVIEW.grandPrix);
   r.ok("... and in debug", featureVisible("grandPrix", true));
@@ -553,6 +623,7 @@ export function cupSuites(): UnitSuite[] {
     { name: "unit: cup look in the run", run: lookInRun },
     { name: "unit: cup podium and pay", run: podiumAndCash },
     { name: "unit: cup first-time hint", run: hint },
+    { name: "unit: cup upgrades choice", run: upgradesChoice },
     { name: "unit: cup feature gating", run: gating },
   ];
 }

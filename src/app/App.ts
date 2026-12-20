@@ -1013,11 +1013,11 @@ export class App {
     return cupHintSeen(recordStore());
   }
   /** The stored best of a cup at the current bot difficulty (for the picker), or null. */
-  cupRecord(cupId: string): CupRecord | null {
-    return getCupRecord(recordStore(), cupId, this._settings.botDifficulty);
+  cupRecord(cupId: string, upgrades = true): CupRecord | null {
+    return getCupRecord(recordStore(), cupId, this._settings.botDifficulty, upgrades);
   }
   /** Starts a cup (offline): the same field for every race, the car class locked to the session car's class. */
-  async startCup(cupId: string): Promise<void> {
+  async startCup(cupId: string, upgrades: boolean = this._settings.upgrades): Promise<void> {
     const def = getCup(cupId);
     if (!def) throw new Error(`Unknown cup "${cupId}"`);
     const car = this.sessionCar;
@@ -1030,6 +1030,7 @@ export class App {
       carClass: car.carClass,
       look: car.look,
       playerAvatar: this._settings.avatar,
+      upgrades,
     });
     this._cupRun = run;
     saveCupRun(recordStore(), run);
