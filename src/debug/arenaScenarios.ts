@@ -6,6 +6,8 @@ import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import type { GameMode, ArenaOptions } from "../arena/arenaSetup";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
+import type { IdleRetireLimits } from "../race/activity";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { RaceSession } from "../race/RaceSession";
 import type { Check, ScenarioResult } from "./scenarios";
 
@@ -25,6 +27,8 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: KO race: spawn protection stops a KO credit, and R costs no life",
   "arena: no course: no WRONG WAY, no missed gate, no laps, no progress",
   "arena: a race on a normal map ignores the arena mode",
+  "arena: an idle human is retired out of Last car standing, and no gate stall retires anyone",
+  "arena: R has a cooldown and does nothing for a racer that is out",
 ];
 
 class Rec {
@@ -53,7 +57,13 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
 
   const withSession = async (
     name: string,
-    opts: { map?: string; racers: number; gameMode?: GameMode; arena?: Partial<ArenaOptions> },
+    opts: {
+      map?: string;
+      racers: number;
+      gameMode?: GameMode;
+      arena?: Partial<ArenaOptions>;
+      idleRetire?: IdleRetireLimits;
+    },
     fn: Run,
   ): Promise<void> => {
     if (!want(name)) return;
@@ -68,6 +78,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       dummies: false,
       ...(opts.gameMode ? { gameMode: opts.gameMode } : {}),
       ...(opts.arena ? { arena: opts.arena } : {}),
+      ...(opts.idleRetire ? { idleRetire: opts.idleRetire } : {}),
       racers: Array.from({ length: opts.racers }, (_, i) => ({
         name: `R${i}`,
         control: "external" as const,
@@ -263,6 +274,65 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     r.eq("the mode is a race", s.gameMode, "race");
     knockOut(s, 1, 0);
     r.ok("the wreck respawns on the road as before", waitRespawn(s, 1));
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(
+    ARENA_SCENARIO_NAMES[8]!,
+    { racers: 3, gameMode: "lastStanding", idleRetire: { idleS: 3, noProgressS: 4, graceAfterGoS: 1 } },
+    (r, s) => {
+      const d = s.debug;
+      // racers 1 and 2 keep driving, racer 0 never touches a key; no gates exist, so "stalled" must not retire anyone
+      for (let t = 0; t < 4.5; t += DT) {
+        d.setRacerInput(1, { throttle: 1 });
+        d.setRacerInput(2, { throttle: 1 });
+        d.advance(DT);
+      }
+      r.eq("the idle human is retired", s.idleRetiredFor(0), "idle");
+      r.ok("... and is out of the match without a death", rules(s).isOut(0) && rules(s).racers[0]!.deaths === 0);
+      r.ok(
+        "a human that drives is not retired (no gate stall)",
+        s.idleRetiredFor(1) === null && s.idleRetiredFor(2) === null,
+      );
+      r.eq("two racers still have a life", rules(s).aliveCount(), 2);
+      d.setRacerInput(1, null);
+      d.setRacerInput(2, null);
+    },
+  );
+  await withSession(ARENA_SCENARIO_NAMES[9]!, { racers: 2, gameMode: "lastStanding" }, (r, s) => {
+    const car = s.cars[0]!;
+    const press = (): void => {
+      s.debug.setRacerInput(0, { reset: true });
+      s.debug.advance(DT);
+      s.debug.setRacerInput(0, { reset: false });
+      s.debug.advance(DT);
+    };
+    car.teleport({ position: new Vector3(0, 1, 0), heading: 0 }, 0);
+    s.debug.advance(DT);
+    const home = { x: car.position.x, z: car.position.z };
+    press();
+    const first = Math.hypot(car.position.x - home.x, car.position.z - home.z);
+    r.ok("the first R moves the car to a spawn", first > 3, first.toFixed(1), "> 3");
+    car.teleport({ position: new Vector3(0, 1, 0), heading: 0 }, 0);
+    s.debug.advance(DT);
+    press();
+    r.ok("a second R inside the cooldown does nothing", Math.hypot(car.position.x, car.position.z) < 2);
+    for (let t = 0; t < TUNING.arena.resetCooldownS; t += DT) s.debug.advance(DT);
+    press();
+    r.ok("after the cooldown R works again", Math.hypot(car.position.x, car.position.z) > 3);
+    // out of lives: R does nothing
+    for (let n = 0; n < TUNING.arena.defaultLives; n++) {
+      knockOut(s, 0, 1);
+      if (n < TUNING.arena.defaultLives - 1) {
+        waitRespawn(s, 0);
+        waitUnprotected(s, 0);
+      }
+    }
+    r.ok("the racer is out", rules(s).isOut(0));
+    const at = { x: car.position.x, z: car.position.z };
+    for (let t = 0; t < TUNING.arena.resetCooldownS + 1; t += DT) s.debug.advance(DT);
+    press();
+    r.ok("R does nothing for a racer that is out", Math.hypot(car.position.x - at.x, car.position.z - at.z) < 0.5);
   });
 
   return results;

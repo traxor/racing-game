@@ -1384,7 +1384,7 @@ export class RaceSession implements GameContext {
       this.buildNightLights(g, true);
     }
     this.setupArena();
-    this.raceManager = new RaceManager(this.track, this.cars, this.laps, !!this.arena);
+    this.raceManager = new RaceManager(this.track, this.cars, this.laps, !!this.map.arena);
     // same state as reset({ countdown: !headless })
     this.clock.reset(this.headless || this.tutorialOpt ? 0 : TUNING.race.countdownSeconds);
     if (this.tutorialOpt) this.startTutorial();
@@ -4091,6 +4091,7 @@ export class RaceSession implements GameContext {
     const clock = this.clock;
     if (clock.phase === "racing" && this.arena) {
       // an arena match ends by its own rules (lives gone, the clock, the Last car standing cap)
+      if (this.idleRetire) this.retireIdleHumans(this.idleRetire); // online: an idle human is out of the match
       if (this.arena.rules.done(this.matchTick())) clock.finish(clock.raceTime);
     } else if (clock.phase === "racing") {
       let nonBots = 0;
@@ -4182,12 +4183,14 @@ export class RaceSession implements GameContext {
       const car = this.racers[i]!;
       if (rm.finishTime(car) !== null) continue;
       const serial = rm.lastGateEvent(car)?.serial ?? 0;
-      const progressed = serial !== c.gateSerial;
+      // an arena has no gates: nobody can "stall" on them (only the idle rule applies)
+      const progressed = serial !== c.gateSerial || !!this.map.arena;
       c.gateSerial = serial;
       const state = c.activity.step(dt, raceTime, { drove: c.drove, progressed, hold: car.wrecked }, limits);
       if (state !== "active") {
         c.retired = true;
         c.retiredFor = state;
+        this.arena?.rules.retire(i, this.matchTick()); // Last car standing: a retired human is out, not a life-holder
       }
     }
   }
@@ -4491,7 +4494,7 @@ export class RaceSession implements GameContext {
     h.damage = view.damage;
     h.maxHealth = view.spec.damage.maxHealth;
     h.wrecked = view.wrecked;
-    h.wreckRespawnIn = view.wrecked ? Math.max(0, view.hp.wreckLeft) : 0;
+    h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
     h.arena = this.arena
       ? this.arena.hud(this.racers.indexOf(view), this.matchTick(), (i) => this.arenaHealth(i))
       : undefined;
@@ -4953,12 +4956,18 @@ export class RaceSession implements GameContext {
   }
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). A reset ends any spawn protection. */
   private resetToTrack(car: Car): void {
-    car.clearProtect();
-    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     if (this.arena && car.role === "racer") {
-      this.arenaTeleport(car); // R in an arena: a spawn, no gate; no life is lost
+      // R in an arena: a spawn, no gate, no life lost; not for a racer that is out, and one press per cooldown
+      // (`TUNING.arena.resetCooldownS`) so it is no free escape
+      const idx = this.cars.indexOf(car);
+      if (!this.arena.takeReset(idx, this.matchTick(), TUNING.sim.fixedDt)) return;
+      car.clearProtect();
+      this.tethers.releaseCar(idx, "reset");
+      this.arenaTeleport(car);
       return;
     }
+    car.clearProtect();
+    this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     let gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
     // on a map with route branches the reset goes to the gate on the route the car was on (its twin on that branch)
     const piece = car.anchor?.piece ?? 0;

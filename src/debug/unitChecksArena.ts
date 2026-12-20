@@ -322,6 +322,33 @@ function mapChecks(r: UnitRecorder): void {
   r.eq("arena-test: no dummies", ARENA_TEST.dummies.length, 0);
 }
 
+function resetRetireChecks(r: UnitRecorder): void {
+  const spec = ARENA_TEST_SPEC;
+  const m = new ArenaMatch("lastStanding", OPTS, spec, 3);
+  const cd = TUNING.arena.resetCooldownS;
+  const t = (s: number): number => Math.round(s / DT);
+  r.ok("reset: the first R is taken", m.takeReset(0, t(1), DT));
+  r.ok("reset: a second R inside the cooldown is refused", !m.takeReset(0, t(1 + cd / 2), DT));
+  r.ok("reset: another racer has its own cooldown", m.takeReset(1, t(1 + cd / 2), DT));
+  r.ok("reset: after the cooldown it is taken again", m.takeReset(0, t(1 + cd + 0.1), DT));
+  m.rules.onWreck(2, 0, 10);
+  m.rules.onWreck(2, 0, 20);
+  m.rules.onWreck(2, 0, 30);
+  r.ok("reset: a racer that is out cannot reset", m.rules.isOut(2) && !m.takeReset(2, t(100), DT));
+  const a = new ArenaRules("lastStanding", OPTS, 3);
+  a.retire(1, 50);
+  r.eq(
+    "retire: a retired racer is out, no death",
+    [a.racers[1]!.out, a.racers[1]!.deaths, a.aliveCount()],
+    [true, 0, 2],
+  );
+  a.retire(2, 60);
+  r.ok("retire: the last one standing ends the match", a.done(70) && a.aliveCount() === 1);
+  const k = new ArenaRules("koRace", OPTS, 3);
+  k.retire(1, 50);
+  r.ok("retire: a KO race has no elimination", k.hasLife(1) && !k.done(60));
+}
+
 export function arenaSuites(): UnitSuite[] {
   return [
     { name: "unit: arena rules (Last car standing: lives, KO credit, own goal, cap)", run: lcsChecks },
@@ -332,5 +359,6 @@ export function arenaSuites(): UnitSuite[] {
     { name: "unit: arena setup sanitizer", run: setupChecks },
     { name: "unit: arena match views (hud, result, spawn)", run: matchChecks },
     { name: "unit: arena-test map spec", run: mapChecks },
+    { name: "unit: arena reset cooldown and retire", run: resetRetireChecks },
   ];
 }

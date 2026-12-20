@@ -2978,6 +2978,7 @@ export const TUNING = {
     durationMaxS: 600,
     capS: 360, // Last car standing: the match ends here, the tie-break decides
     spawnClearM: 8, // m a spawn keeps from any car (centre to centre)
+    resetCooldownS: 5, // R (reset to a spawn) is accepted once per this many seconds; no life is lost
   },
 
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry

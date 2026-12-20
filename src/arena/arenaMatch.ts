@@ -1,5 +1,6 @@
 // One arena match as the session sees it (docs/PLAN-v40-battle-arena.md): the rules plus the pure views built from them
 // (HUD numbers, result rows, spawn choice). DOM-free; RaceSession owns one when the race runs an arena mode.
+import { TUNING } from "../config/tuning";
 import type { ArenaSpec } from "../maps/types";
 import { ArenaRules } from "./arenaRules";
 import type { ArenaMode, ArenaOptions } from "./arenaSetup";
@@ -55,6 +56,20 @@ export class ArenaMatch {
     tickDt?: number,
   ) {
     this.rules = new ArenaRules(mode, options, racerCount, tickDt);
+  }
+
+  private readonly lastReset: number[] = [];
+
+  /**
+   * R (reset to a spawn) in an arena: false for a racer that is out and within `TUNING.arena.resetCooldownS` of the last
+   * accepted reset; else records it and returns true. A reset costs no life, so the cooldown is what keeps it from a free escape.
+   */
+  takeReset(racer: number, tick: number, tickDt: number): boolean {
+    if (this.rules.isOut(racer)) return false;
+    const last = this.lastReset[racer];
+    if (last !== undefined && (tick - last) * tickDt < TUNING.arena.resetCooldownS) return false;
+    this.lastReset[racer] = tick;
+    return true;
   }
 
   get mode(): ArenaMode {

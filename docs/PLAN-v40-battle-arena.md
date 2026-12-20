@@ -147,3 +147,11 @@ Choices to know: an arena map with no `gameMode` (or "race") runs as a KO race; 
 since GO in sim ticks. Credit is the kill feed's (`resolveKill`): a wreck with no credited car (the world, an own goal) takes the life or counts a death and scores no KO.
 A protected car cannot be wrecked, so protection stops a KO credit with no extra rule. The end-race shortcut works in Last car standing because an out racer counts as
 done in `endRacers`. Not done in WP1 (later WPs): the arena HUD block, the results columns, the setup screen, bots (they run today's brain on the ring), online.
+
+### WP1 review fixes
+- **R in an arena** costs no life but is no free escape: a racer that is out cannot reset, and a reset is accepted once per `TUNING.arena.resetCooldownS` (5 s;
+  `ArenaMatch.takeReset`). A cooldown was chosen over a cost: no life or HP is spent and the rule is one number.
+- **Idle retirement** feeds the rules (`ArenaRules.retire`: out without a death, Last car standing only), and an arena has no gates so the "stalled" clock never retires anyone.
+- **`noCourse` follows the map** (`!!map.arena`), also for a replica, whose track has an empty gate list too.
+- **Wreck hook:** the session's `onWreckResolved` is the same hook the kill cam PR (#60) adds; it is dropped in favour of #60's when that merges (the arena subscribes in `setupArena`).
+- Respawn timings read `TUNING` (`respawn.protectS`, the car's perk, `damage.wreckSeconds`); nothing in the arena assumes 2 s.
