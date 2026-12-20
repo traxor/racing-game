@@ -7,7 +7,8 @@ import { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { initPhysics } from "../core/Physics";
 import { resolveDebugMode } from "../app/debugMode";
-import { ALL_MAPS, DEFAULT_MAP_ID, DEV_MAPS, MAPS, ROAD_SPECS, isDevMap, menuMaps } from "../maps";
+import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
+import { ALL_MAPS, ARENA_MAPS, DEFAULT_MAP_ID, DEV_MAPS, MAPS, ROAD_SPECS, isDevMap, menuMaps } from "../maps";
 import { buildRoad, halfWidthAt, roadLength, WIDTH_TAPER, widthProblems } from "../maps/roadDsl";
 import type { RoadSpec } from "../maps/roadDsl";
 import type { MapDefinition, RampSpec } from "../maps/types";
@@ -265,6 +266,7 @@ const KIT_MIN_BOX_M = 25;
 const KIT_MIN_PAD_M = 20;
 
 function repairKitSpacing(r: UnitRecorder, map: MapDefinition): void {
+  if (map.arena) return; // lap spacing: an arena's kits are spaced in metres by `unit: scrapyard`
   const kits = map.repairKits ?? [];
   const sp = new TrackSpline(map.controlPoints, map.halfWidth);
   const L = sp.length;
@@ -511,7 +513,7 @@ function gatesOffForks(r: UnitRecorder, map: MapDefinition): void {
 /** Per map with ramps: flight zones clear (gates, pads, boxes, other ramps), straight, flat or downhill. */
 function rampZones(r: UnitRecorder, map: MapDefinition): void {
   const ramps = map.ramps ?? [];
-  if (ramps.length === 0) return;
+  if (ramps.length === 0 || map.arena) return; // an arena's ramps stand on an open floor, not a lap: `unit: scrapyard` clears their flight zones
   const sp = new TrackSpline(map.controlPoints, map.halfWidth);
   const L = sp.length;
   const gates = generateCheckpoints(sp, map);
@@ -630,7 +632,14 @@ async function rampHeights(r: UnitRecorder, ctx: UnitContext): Promise<void> {
           Number.isNaN(rayErr) ? "no hit" : `${(rayErr * 100).toFixed(2)} cm`,
           "< 2 cm",
         );
-        r.ok(`${tag}: heightAt just off the side = road`, offErr < 0.03, `${(offErr * 100).toFixed(2)} cm`, "< 3 cm");
+        // an arena's floor lies 6 cm under the road frame the ramps are placed in (as the terrain does under a road): a 7 cm limit there
+        const offMax = map.arena ? 0.07 : 0.03;
+        r.ok(
+          `${tag}: heightAt just off the side = road`,
+          offErr < offMax,
+          `${(offErr * 100).toFixed(2)} cm`,
+          `< ${offMax * 100} cm`,
+        );
         const lipTop = rampLocalToWorld(fr, -0.05, 0, rampProfile(spec, -0.05)!);
         r.near(`${tag}: rampTopHeight at the lip`, rampTopHeight(fr, lipTop[0], lipTop[2])!, lipTop[1], 1e-6);
         const gap = rampGap(spec);
@@ -800,7 +809,17 @@ function menuMapChecks(r: UnitRecorder): void {
   r.eq(
     "menuMaps: debug adds the dev maps after them",
     menuMaps(true).map((m) => m.id),
-    [...MAPS, ...DEV_MAPS].map((m) => m.id),
+    [...MAPS, ...ARENA_MAPS, ...DEV_MAPS].map((m) => m.id),
+  );
+  r.ok(
+    "menuMaps: no arena map for players while the arena preview is on",
+    !FEATURE_PREVIEW.arena || ARENA_MAPS.every((a) => !menuMaps(false).some((m) => m.id === a.id)),
+  );
+  r.ok(
+    "featureVisible: a preview feature shows only in debug",
+    featureVisible("arena", true) &&
+      featureVisible("upgrades", true) &&
+      (!FEATURE_PREVIEW.arena || !featureVisible("arena", false)),
   );
   r.eq("menuMaps: the test oval is the first dev map", DEV_MAPS[0]?.id, "test-oval");
   r.ok("isDevMap: oval and city maps", isDevMap("test-oval") && isDevMap("city-test") && isDevMap("city-test-night"));

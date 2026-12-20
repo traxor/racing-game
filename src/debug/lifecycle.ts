@@ -10,6 +10,7 @@ import { ALL_MAPS, DEFAULT_MAP_ID } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { SliceCancelled } from "../core/slicing";
 import { Track } from "../track/Track";
+import { arenaReplicaLifecycle } from "./arenaLifecycle";
 import { ME_DIGITS, roundDeep, toNetInput } from "../net/protocol";
 import type { NetRacer, NetSnapshot } from "../net/protocol";
 import type { SampledInput } from "../net/replica";
@@ -683,5 +684,6 @@ export async function checkLifecycle(engine: NullEngine, wasmBinary: ArrayBuffer
   await spectatorReplicaLifecycle(engine, wasmBinary, out);
   await predictedReplicaLifecycle(engine, wasmBinary, out);
   await predictedReplicaLifecycle(engine, wasmBinary, out, true);
+  await arenaReplicaLifecycle(engine, wasmBinary, out);
   return out;
 }

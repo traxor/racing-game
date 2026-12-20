@@ -1064,6 +1064,19 @@ export interface AirportSpec {
 
 export type MapScale = "sprint" | "circuit" | "grand";
 
+/**
+ * A battle arena (docs/PLAN-v40-battle-arena.md): the map has no laps and no gates (`Track.checkpoints` is empty, `RaceManager`
+ * runs `noCourse`). The road is a closed ring round the rim (spawn, boundary and terrain builder read it), the inside is paved.
+ */
+export interface ArenaSpec {
+  /** Where the racers start and respawn: world x / z and the heading the car faces. At least as many as the largest field (12 in the Scrapyard). */
+  spawns: { x: number; z: number; heading: number }[];
+  /** The playable rectangle (minimap, bot grid, the drivable floor). */
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  defaultLives?: number;
+  defaultDurationS?: number;
+}
+
 export interface MapDefinition {
   id: string;
   name: string;
@@ -1085,6 +1098,8 @@ export interface MapDefinition {
   /** Player spawn and dummy cars. */
   spawn: TrackPlacement;
   dummies: TrackPlacement[];
+  /** Battle arena (v40): no laps, no gates; see `ArenaSpec`. Arena maps are listed by arena modes only. */
+  arena?: ArenaSpec;
   /** Single item boxes. */
   pickups: TrackPlacement[];
   /** Rows of item boxes across the road (expanded after `pickups` in pickupSpots order). */

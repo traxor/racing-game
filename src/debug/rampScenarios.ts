@@ -246,8 +246,11 @@ function launch(
   };
 }
 
-/** A mandatory jump's kicker (MapDefinition.jumps): the `jump:` suite owns it (flying it short is a wreck by design). */
-const isJumpKicker = (map: MapDefinition, i: number): boolean => (map.jumps ?? []).some((j) => j.kicker === i);
+/** A mandatory jump's kicker (MapDefinition.jumps): the `jump:` suite owns it (flying it short is a wreck by design). An arena's
+ *  ramps are owned by the `arena:` suite too: they stand on an open floor along the ring's tangent, and these scenarios drive a
+ *  straight road onto them. */
+const isJumpKicker = (map: MapDefinition, i: number): boolean =>
+  !!map.arena || (map.jumps ?? []).some((j) => j.kicker === i);
 
 const rampName = (map: MapDefinition, i: number): string => `${map.id} ramp ${i} (${map.ramps![i]!.kind})`;
 
