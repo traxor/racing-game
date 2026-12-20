@@ -11,6 +11,16 @@
   max-width: 62em;
   color: var(--tf-ink-dim);
 }
+.cup-hint {
+  margin: 0;
+  padding: 0.6em 1em 0.6em 2em;
+  max-width: 62em;
+  border-left: 3px solid var(--tf-accent);
+  background: var(--tf-panel-2, rgba(255, 255, 255, 0.04));
+  color: var(--tf-ink);
+  display: grid;
+  gap: 0.3em;
+}
 .cup-continue {
   display: flex;
   align-items: center;

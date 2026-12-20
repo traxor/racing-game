@@ -5,8 +5,8 @@
  */
 export const FEATURE_PREVIEW = {
   upgrades: true,
-  /** Grand Prix (docs/PLAN-v39-grand-prix.md): WP5 flips this to false with the player release-note line. */
-  grandPrix: true,
+  /** Grand Prix (docs/PLAN-v39-grand-prix.md): finished in WP5, shown to everyone (the offline cups; the online cup is WP6). */
+  grandPrix: false,
 } as const;
 
 export type FeatureId = keyof typeof FEATURE_PREVIEW;

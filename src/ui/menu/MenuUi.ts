@@ -649,6 +649,7 @@ export class MenuUi {
       carClass: sc.carClass,
       botCount,
       difficulty: botDifficulty,
+      hintSeen: this.app.cupHintSeen(),
       bestText: (id) => cupBestText(this.app.cupRecord(id)),
       onStart: (id) => void this.app.startCup(id).catch((e) => console.error("[menu] start cup failed", e)),
       onContinue: () => void this.app.continueCup().catch((e) => console.error("[menu] continue cup failed", e)),

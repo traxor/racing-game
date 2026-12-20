@@ -6,7 +6,7 @@ import type { CashReceipt } from "../../race/earnings";
 import { CAR_CLASS_INFO } from "./menuLogic";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { h } from "./dom";
-import { cupCards, continueLabel, podiumModel, standingsPanelModel } from "./cupModel";
+import { cupCards, continueLabel, cupHintLines, podiumModel, standingsPanelModel } from "./cupModel";
 import type { CupCardModel, StandingsPanelModel } from "./cupModel";
 import { MAP_HAZARD_LABEL } from "./mapCard";
 import { hazardIconSvg } from "./hazardIcons";
@@ -24,6 +24,8 @@ export interface CupPickerInput {
   carClass: CarClassId;
   botCount: number;
   difficulty: string;
+  /** The first-time scoring hint was shown before (a cup was started once): no hint. */
+  hintSeen?: boolean;
   /** Best result per cup id ("Best 41 pts · 1st"), absent when never finished. */
   bestText: (cupId: string) => string | null;
   onStart: (cupId: string) => void;
@@ -115,6 +117,13 @@ export function cupPickerScreen(input: CupPickerInput): HTMLElement {
         { class: "cup-intro" },
         `Race four maps back to back against the same ${input.botCount} bots (${input.difficulty}). Points for every finish, plus bonuses for knock-outs, damage and the fastest lap. You race your ${car}: it is locked for the whole cup.`,
       ),
+      input.hintSeen
+        ? null
+        : h(
+            "ul",
+            { class: "cup-hint", role: "note", "aria-label": "How a cup scores" },
+            ...cupHintLines().map((l) => h("li", {}, l)),
+          ),
       saved
         ? h(
             "div",

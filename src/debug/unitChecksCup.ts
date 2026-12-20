@@ -1,7 +1,14 @@
 // Unit suites: the Grand Prix model (race/cup.ts, cups.ts), its saved run and records, and the same field across races.
 import { cupSetupFor } from "../race/cup";
 import { memoryStore, getCupRecord, submitCup, CUP_RECORDS_STORAGE_KEY } from "../app/Records";
-import { clearCupRun, CUP_RUN_STORAGE_KEY, loadCupRun, saveCupRun } from "../app/cupStore";
+import {
+  clearCupRun,
+  CUP_RUN_STORAGE_KEY,
+  cupHintSeen,
+  loadCupRun,
+  markCupHintSeen,
+  saveCupRun,
+} from "../app/cupStore";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
@@ -33,7 +40,7 @@ import {
 } from "../ui/menu/cupModel";
 import { cupEarnings } from "../race/cupCash";
 import { ordinalWord } from "../race/cupText";
-import { podiumModel } from "../ui/menu/cupModel";
+import { cupHintLines, podiumModel } from "../ui/menu/cupModel";
 import { awardCash } from "../app/Progress";
 import { classDefaultLook } from "../vehicle/carLook";
 import type { UnitSuite } from "./unitChecks";
@@ -406,6 +413,28 @@ function viewModel(r: UnitRecorder): void {
     cupBestText({ bestPoints: 41, bestPlace: 1, timesWon: 2, played: 5 }),
     "Best 41 pts \u00b7 1st \u00b7 won 2 of 5",
   );
+  r.eq(
+    "the best text names the class that set it",
+    cupBestText({ bestPoints: 41, bestPlace: 1, timesWon: 2, played: 5, bestClass: "striker" }),
+    "Best 41 pts \u00b7 1st \u00b7 Striker \u00b7 won 2 of 5",
+  );
+}
+
+function hint(r: UnitRecorder): void {
+  const store = memoryStore();
+  r.eq("the hint is unseen on a fresh profile", cupHintSeen(store), false);
+  markCupHintSeen(store);
+  r.eq("... seen once a cup was started", cupHintSeen(store), true);
+  const lines = cupHintLines();
+  r.eq("three hint lines", lines.length, 3);
+  const t = TUNING.cup;
+  r.ok(
+    "the hint quotes the tuning numbers",
+    lines[0]!.includes(`${t.positionPoints[0]}, ${t.positionPoints[1]}`) &&
+      lines[1]!.includes(`+${t.koBonus}`) &&
+      lines[1]!.includes(`${t.koCap} a race`),
+    lines.join(" | "),
+  );
 }
 
 function podiumAndCash(r: UnitRecorder): void {
@@ -506,12 +535,9 @@ function lookInRun(r: UnitRecorder): void {
 }
 
 function gating(r: UnitRecorder): void {
-  r.eq(
-    "grandPrix is a preview entry until WP5 flips it",
-    featureVisible("grandPrix", false),
-    !FEATURE_PREVIEW.grandPrix,
-  );
-  r.ok("... and always visible in debug", featureVisible("grandPrix", true));
+  r.eq("grandPrix is shown to players", featureVisible("grandPrix", false), !FEATURE_PREVIEW.grandPrix);
+  r.ok("... and in debug", featureVisible("grandPrix", true));
+  r.eq("the Grand Prix preview flag is off since WP5", FEATURE_PREVIEW.grandPrix, false);
 }
 
 export function cupSuites(): UnitSuite[] {
@@ -526,6 +552,7 @@ export function cupSuites(): UnitSuite[] {
     { name: "unit: cup view model", run: viewModel },
     { name: "unit: cup look in the run", run: lookInRun },
     { name: "unit: cup podium and pay", run: podiumAndCash },
+    { name: "unit: cup first-time hint", run: hint },
     { name: "unit: cup feature gating", run: gating },
   ];
 }

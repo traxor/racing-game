@@ -1,10 +1,12 @@
 // Grand Prix screens' view model (docs/PLAN-v39-grand-prix.md WP3): pure, DOM-free, `unit: cup view model`.
 // The cup picker's cards and the results points panel's rows, place changes and labels come from here.
+import { TUNING } from "../../config/tuning";
 import { cupTable, nextCupMap, podium } from "../../race/cup";
 import type { CupDef, CupRow, CupRun } from "../../race/cup";
 import { CUPS } from "../../race/cups";
 import { getMap } from "../../maps";
-import { ordinal, trackLength } from "./menuLogic";
+import { CAR_CLASS_INFO, ordinal, trackLength } from "./menuLogic";
+import type { CarClassId } from "../../vehicle/CarClass";
 import { approxLapSeconds, formatApproxLap, mapCardFacts } from "./mapCard";
 import type { MapHazard } from "./mapCard";
 
@@ -147,10 +149,11 @@ export function standingsPanelModel(run: CupRun, before: CupRun, def?: CupDef): 
 
 /** "Best 41 pts \u00b7 1st \u00b7 won 2 of 5" for a stored cup record; null when the cup was never finished. */
 export function cupBestText(
-  rec: { bestPoints: number; bestPlace: number; timesWon: number; played: number } | null,
+  rec: { bestPoints: number; bestPlace: number; timesWon: number; played: number; bestClass?: CarClassId } | null,
 ): string | null {
   if (!rec || rec.played <= 0) return null;
-  return `Best ${rec.bestPoints} pts \u00b7 ${ordinal(rec.bestPlace)} \u00b7 won ${rec.timesWon} of ${rec.played}`;
+  const car = rec.bestClass ? ` \u00b7 ${CAR_CLASS_INFO[rec.bestClass].name}` : "";
+  return `Best ${rec.bestPoints} pts \u00b7 ${ordinal(rec.bestPlace)}${car} \u00b7 won ${rec.timesWon} of ${rec.played}`;
 }
 
 export interface CupResultsActions {
@@ -219,4 +222,15 @@ export function podiumModel(
       : `Cup best: ${record.bestPoints} pts`;
   }
   return { spots, playerLine, recordLine };
+}
+
+/** The first-time hint of the cup picker: how a cup scores, from the tuning numbers (so it follows them). */
+export function cupHintLines(): string[] {
+  const t = TUNING.cup;
+  const pts = t.positionPoints;
+  return [
+    `Every race scores by place: ${pts.slice(0, 4).join(", ")} points for 1st to 4th, down to ${pts[pts.length - 1] ?? 0} for ${ordinal(pts.length)}.`,
+    `Bonus points: +${t.koBonus} for each knock-out (up to ${t.koCap} a race), +${t.damageBonus} for the most damage dealt, +${t.fastestLapBonus} for the fastest lap.`,
+    "Your car is locked for the whole cup and the same bots race every map. The cup is saved after each race, so you can leave and Continue later.",
+  ];
 }

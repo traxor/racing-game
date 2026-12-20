@@ -20,7 +20,7 @@ import { dealBots } from "../race/botField";
 import { applyRace, cupDefOf, cupSetupFor, isCupDone, newCupRun, playerPlace } from "../race/cup";
 import type { CupRun } from "../race/cup";
 import { getCup } from "../race/cups";
-import { clearCupRun, loadCupRun, saveCupRun } from "./cupStore";
+import { clearCupRun, cupHintSeen, loadCupRun, markCupHintSeen, saveCupRun } from "./cupStore";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { commonAssets, mapAssets } from "../assets/mapAssets";
 import { Prefetcher } from "../assets/Prefetcher";
@@ -1002,6 +1002,10 @@ export class App {
   savedCupRun(): CupRun | null {
     return loadCupRun(recordStore());
   }
+  /** Whether the picker's first-time scoring hint was already shown (a cup was started once). */
+  cupHintSeen(): boolean {
+    return cupHintSeen(recordStore());
+  }
   /** The stored best of a cup at the current bot difficulty (for the picker), or null. */
   cupRecord(cupId: string): CupRecord | null {
     return getCupRecord(recordStore(), cupId, this._settings.botDifficulty);
@@ -1023,6 +1027,7 @@ export class App {
     });
     this._cupRun = run;
     saveCupRun(recordStore(), run);
+    markCupHintSeen(recordStore());
     await this.startCupRace(run, { color: car.color, look: car.look });
   }
   /** Resumes the saved cup at its next race. */
