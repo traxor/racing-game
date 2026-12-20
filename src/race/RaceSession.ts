@@ -1,6 +1,8 @@
 // RaceSession: one race = one Scene. Wires all systems together and implements GameContext.
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
+import { devLog } from "../app/devLog";
+import { resolvedWreckItem, resolvedWreckLost } from "./wreckHook";
 import { detonate } from "../weapons/blast";
 import { lookFromWire } from "../vehicle/carLook";
 import type { HudSpot } from "../tutorial/script";
@@ -2835,7 +2837,7 @@ export class RaceSession implements GameContext {
         }
         this.ledger.record(i, e);
         this.onDamageEvent?.(i, e);
-        this.recorder?.note("hit", car.position.x, car.position.y, car.position.z, e.lost, i, e.source);
+        this.recorder?.noteHit(car.position.x, car.position.y, car.position.z, e.lost, i, e.source);
         if (this.tut) this.tutorialDamage(i, e);
         // headless = the authoritative server / sim: the `dmg` net event (the server filters it per slot, server/dmgEvents.ts)
         if (this.headless) {
@@ -2862,7 +2864,9 @@ export class RaceSession implements GameContext {
         if (!this.replica && !this.predictingNow && car.wreckCause === null) {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
-        // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all)
+        // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all).
+        // `onWreckResolved` fires here too, so a replica (an online client) never fires it and the replay recorder learns of no
+        // wreck online: the online kill cam (v38 WP4) taps the replica's own wreck events instead.
         if (!this.replica && !this.predictingNow) {
           const kill = resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
             wreckCause: car.wreckCause,
@@ -2871,7 +2875,11 @@ export class RaceSession implements GameContext {
           });
           this.emitKill(kill);
           this.applyTakedown(kill);
-          this.fireWreckResolved(kill, koItem);
+          // the item comes from the held wrecking event when that came a tick earlier (koItem only knows this tick's)
+          this.fireWreckResolved(
+            kill,
+            resolvedWreckItem(this.wreckingHeld[i] ? this.wreckingEv[i] : undefined, koItem),
+          );
         }
         this.wreckingHeld[i] = false;
         this.worldKillCause[i] = null;
@@ -2908,7 +2916,14 @@ export class RaceSession implements GameContext {
     if (this.wreckListeners.size === 0) return;
     const e: ResolvedWreck = { tick: this.tickCount, victim: kill.victim, killer: kill.killer, cause: kill.cause };
     if (item) e.item = item;
-    for (const l of this.wreckListeners) l(e);
+    for (const l of this.wreckListeners) {
+      try {
+        l(e);
+      } catch (err) {
+        // a listener must never abort drainPass: that would break the sim or the server's tick
+        devLog("onWreckResolved listener threw", err);
+      }
+    }
   }
   /** One wreck for the kill feed: the `kill` net event on the server, a feed line in the browser. */
   private emitKill(k: KillEvent): void {
@@ -6954,7 +6969,7 @@ export class RaceSession implements GameContext {
   private recordWreck(w: ResolvedWreck): void {
     const car = this.cars[w.victim];
     if (!car || !this.recorder) return;
-    const hp = this.wreckingEv[w.victim]?.lost ?? 0;
+    const hp = resolvedWreckLost(this.wreckingHeld[w.victim] ? this.wreckingEv[w.victim] : undefined);
     this.recorder.noteWreck(
       { victim: w.victim, killer: w.killer, cause: w.cause, item: w.item, hp },
       car.position.x,
@@ -7803,6 +7818,7 @@ export class RaceSession implements GameContext {
     this.kills.length = 0;
     this.worldKillCause.fill(null);
     this.wreckingHeld.fill(false);
+    this.recorder?.reset(); // a restarted race records from nothing
     this.clock.reset(opts.countdown && !this.tutorialOpt ? TUNING.race.countdownSeconds : 0);
     this.result = null;
     this.stopSpectating(); // a restarted race watches the own car again

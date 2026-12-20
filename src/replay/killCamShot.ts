@@ -84,20 +84,42 @@ export function pushOut(p: V3, blockers: readonly ShotBlocker[]): number {
   return n;
 }
 
+// scratch vectors: planShot runs every playback frame and allocates nothing
+const NORM: V3 = { x: 0, y: 0, z: 1 };
+const POS: V3 = { x: 0, y: 0, z: 0 };
 const norm = (x: number, y: number, z: number): V3 => {
   const l = Math.hypot(x, y, z);
-  return l < 1e-6 ? { x: 0, y: 0, z: 1 } : { x: x / l, y: y / l, z: z / l };
+  if (l < 1e-6) {
+    NORM.x = 0;
+    NORM.y = 0;
+    NORM.z = 1;
+  } else {
+    NORM.x = x / l;
+    NORM.y = y / l;
+    NORM.z = z / l;
+  }
+  return NORM;
 };
+
+/** The missile chase ends this long before the impact (then the low wide shot takes the hit). */
+export const CHASE_END_S = 0.15;
+/** Is the chase shot on at `rel` seconds from the impact? It lasts `SHOT.chaseS` seconds, ending `CHASE_END_S` before the hit. */
+export function inChase(kind: ShotKind, hasProjectile: boolean, rel: number): boolean {
+  return kind === "missile" && hasProjectile && rel < -CHASE_END_S && rel >= -(SHOT.chaseS + CHASE_END_S);
+}
 
 /** The camera at `s.rel`. `blocked` (out) counts blocker pushes, for the caller's fall-back to the orbit. */
 export function planShot(s: ShotInput, out: ShotCamera, stats?: { blocked: number }): ShotCamera {
   const v = s.victim;
-  const p: V3 = { x: 0, y: 0, z: 0 };
+  const p = POS;
+  p.x = 0;
+  p.y = 0;
+  p.z = 0;
   let tx = v.x;
   let ty = v.y + 0.6;
   let tz = v.z;
   let fov = SHOT.fov;
-  if (s.kind === "missile" && s.proj && s.rel < -(SHOT.chaseS > 0 ? 0.15 : 0)) {
+  if (s.proj && inChase(s.kind, true, s.rel)) {
     const d = s.projDir ?? norm(v.x - s.proj.x, v.y - s.proj.y, v.z - s.proj.z);
     p.x = s.proj.x - d.x * SHOT.chaseBehindM;
     p.y = s.proj.y - d.y * SHOT.chaseBehindM + SHOT.chaseUpM;
@@ -106,7 +128,7 @@ export function planShot(s: ShotInput, out: ShotCamera, stats?: { blocked: numbe
     ty = s.proj.y + d.y * 12;
     tz = s.proj.z + d.z * 12;
   } else if (s.kind === "missile") {
-    const d = s.projDir ?? (s.proj ? norm(v.x - s.proj.x, 0, v.z - s.proj.z) : { x: 0, y: 0, z: 1 });
+    const d = s.projDir ?? (s.proj ? norm(v.x - s.proj.x, 0, v.z - s.proj.z) : norm(0, 0, 0));
     // a low wide shot from the side the missile came from
     p.x = v.x - d.x * SHOT.wideM * 0.7 - d.z * SHOT.wideM * 0.7;
     p.z = v.z - d.z * SHOT.wideM * 0.7 + d.x * SHOT.wideM * 0.7;

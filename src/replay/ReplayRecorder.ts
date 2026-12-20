@@ -4,6 +4,7 @@
 // Nothing here changes sim state or reads physics: presentation only.
 import { TUNING } from "../config/tuning";
 import type { Car } from "../vehicle/Car";
+import { replayTiming } from "./replayTiming";
 import { cutClip } from "./clip";
 import type { ClipMeta, ReplayClip } from "./clip";
 import { CF, EventRing, FLAG_OWN, FLAG_PROTECTED, FLAG_WRECKED, FrameRing, PF } from "./frameRing";
@@ -60,7 +61,7 @@ export class ReplayRecorder {
     this.now += dt;
     this.acc += dt;
     const period = 1 / TUNING.replay.sampleHz;
-    if (this.acc < period) return;
+    if (this.acc < period - 1e-9) return; // epsilon: float drift must not drop every other frame (30 Hz -> 15 Hz)
     this.acc = this.acc >= 2 * period ? 0 : this.acc - period;
     const ring = this.ring;
     ring.begin(this.now);
@@ -106,7 +107,13 @@ export class ReplayRecorder {
     return i;
   }
 
-  /** An effect event at the current recorder time (a hit, a wreck blast, a launch). */
+  /** A damage event: only hits of `hitMinHp` or more are kept (a gatling's rounds would flush the ring of wrecks and big hits). */
+  noteHit(x: number, y: number, z: number, lost: number, victim: number, source: number): void {
+    if (lost < TUNING.replay.hitMinHp) return;
+    this.events.push(this.now, "hit", x, y, z, lost, victim, source);
+  }
+
+  /** An effect event at the current recorder time (a wreck blast, a launch). */
   note(kind: ReplayEventKind, x: number, y: number, z: number, scale: number, a = -1, b = -1): void {
     this.events.push(this.now, kind, x, y, z, scale, a, b);
   }
@@ -121,11 +128,11 @@ export class ReplayRecorder {
   }
 
   /**
-   * Cuts a clip round a wreck: [t - leadS, t + tailS] (frames not yet recorded are simply absent: the caller cuts again when
+   * Cuts a clip round a wreck: [t - lead, t + tail] (`replayTiming()`) (frames not yet recorded are simply absent: the caller cuts again when
    * more has come). `keep` = the racers in the clip (victim, killer, the nearest others).
    */
   cut(w: RecorderWreck, keep: readonly number[], extra?: Partial<ClipMeta>): ReplayClip | null {
-    const R = TUNING.replay;
+    const tm = replayTiming();
     const meta: ClipMeta = {
       victim: w.victim,
       killer: w.killer,
@@ -133,9 +140,10 @@ export class ReplayRecorder {
       item: w.item,
       tImpact: w.t,
       hp: w.hp,
+      kinds: this.kinds.slice(),
       ...extra,
     };
-    return cutClip(this.ring, this.events, w.t - R.leadS, w.t + R.tailS, meta, keep);
+    return cutClip(this.ring, this.events, w.t - tm.lead, w.t + tm.tail, meta, keep);
   }
 
   reset(): void {

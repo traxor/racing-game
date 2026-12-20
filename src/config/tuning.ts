@@ -2997,15 +2997,16 @@ export const TUNING = {
     carSlots: 10,
     projectileSlots: 32,
     /** Effect events kept. */
-    eventSlots: 64,
-    /** Clip window round a wreck: seconds of lead-up and of source after it. */
-    leadS: 1.2,
+    eventSlots: 128,
+    /** A damage event under this many HP is not recorded (gatling rounds would flush the ring of wrecks and big hits). */
+    hitMinHp: 10,
+    /**
+     * The replay fills the whole wreck wait (TUNING.damage.wreckSeconds): `replay/replayTiming.ts` derives the lead-up from it.
+     * Seconds of source kept after the impact, then the slow-motion span either side of the impact and its speed.
+     */
     tailS: 0.4,
-    /** Playback: seconds at 1.0x before the impact, the slow-motion span either side of it and its speed. */
     slowSpanS: 0.2,
     slowSpeed: 0.5,
-    /** Skip works after this many seconds (button mashing does not skip). */
-    skipAfterS: 0.4,
     /** The hard cut at the end (s) and the white flash at the start (s). */
     endCutS: 0.15,
     flashS: 0.12,

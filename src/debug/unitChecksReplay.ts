@@ -4,13 +4,15 @@ import { TUNING } from "../config/tuning";
 import { cutClip } from "../replay/clip";
 import { newCarPose, sampleCar, sourceAt, warpedLength, projectileTrack, segmentAt } from "../replay/clipMath";
 import { CAR_FLOATS, CF, EventRing, FLAG_OWN, FLAG_WRECKED, FrameRing, PF, PROJ_FLOATS } from "../replay/frameRing";
-import { SHOT, planShot, pushOut, shotKindFor } from "../replay/killCamShot";
+import { CHASE_END_S, SHOT, inChase, planShot, pushOut, shotKindFor } from "../replay/killCamShot";
 import type { ShotBlocker, ShotCamera } from "../replay/killCamShot";
 import { keepTop, momentTitle, scoreMoment } from "../replay/momentScore";
 import type { MomentInput } from "../replay/momentScore";
+import { replayTiming } from "../replay/replayTiming";
 import { REPLAY_IDLE, replayReduce } from "../replay/replayState";
 import type { ReplayEvt, ReplayState } from "../replay/replayState";
 import { ReplayRecorder } from "../replay/ReplayRecorder";
+import { resolvedWreckItem, resolvedWreckLost } from "../race/wreckHook";
 import type { Car } from "../vehicle/Car";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -169,24 +171,39 @@ function sampleSuite(r: UnitRecorder): void {
 
 function warpSuite(r: UnitRecorder): void {
   const R = TUNING.replay;
-  const dur = R.leadS + R.tailS;
-  const total = warpedLength(dur, R.leadS, R.slowSpanS, R.slowSpeed);
-  r.near("playback is 2.0 s in all", total, 2.0, 1e-9);
+  const tm = replayTiming();
+  const dur = tm.duration;
+  const lead = tm.lead;
+  const total = warpedLength(dur, lead, R.slowSpanS, R.slowSpeed);
+  r.near("playback is as long as the wreck wait", total, TUNING.damage.wreckSeconds, 1e-9);
+  r.near("the shot plan's length is the wreck wait", tm.total, TUNING.damage.wreckSeconds, 1e-9);
+  for (const w of [1.5, 2, 2.5, 3, 4]) {
+    const t = replayTiming(w);
+    r.near(
+      `a ${w} s wait: the warped clip fills it`,
+      warpedLength(t.duration, t.lead, R.slowSpanS, R.slowSpeed),
+      w,
+      1e-9,
+    );
+    r.ok(`a ${w} s wait: lead-up and tail are positive`, t.lead >= 0.6 - 1e-9 && t.tail >= R.slowSpanS);
+  }
+  const slowStart = lead - R.slowSpanS;
+  const impactAt = slowStart + R.slowSpanS / R.slowSpeed;
   let prev = -1;
   let mono = true;
   for (let p = 0; p <= total; p += 0.01) {
-    const s = sourceAt(p, dur, R.leadS, R.slowSpanS, R.slowSpeed);
+    const s = sourceAt(p, dur, lead, R.slowSpanS, R.slowSpeed);
     if (s < prev) mono = false;
     prev = s;
   }
   r.ok("the warp is monotonic", mono);
-  r.near("it starts at the clip start", sourceAt(0, dur, R.leadS, R.slowSpanS, R.slowSpeed), 0, 1e-9);
-  r.near("it ends at the clip end", sourceAt(total, dur, R.leadS, R.slowSpanS, R.slowSpeed), dur, 1e-9);
-  r.near("1.0x before the slow part", sourceAt(0.5, dur, R.leadS, R.slowSpanS, R.slowSpeed), 0.5, 1e-9);
-  const a = sourceAt(1.2, dur, R.leadS, R.slowSpanS, R.slowSpeed);
-  const b = sourceAt(1.3, dur, R.leadS, R.slowSpanS, R.slowSpeed);
+  r.near("it starts at the clip start", sourceAt(0, dur, lead, R.slowSpanS, R.slowSpeed), 0, 1e-9);
+  r.near("it ends at the clip end", sourceAt(total, dur, lead, R.slowSpanS, R.slowSpeed), dur, 1e-9);
+  r.near("1.0x before the slow part", sourceAt(0.5, dur, lead, R.slowSpanS, R.slowSpeed), 0.5, 1e-9);
+  const a = sourceAt(slowStart + 0.1, dur, lead, R.slowSpanS, R.slowSpeed);
+  const b = sourceAt(slowStart + 0.2, dur, lead, R.slowSpanS, R.slowSpeed);
   r.near("half speed round the impact", (b - a) / 0.1, R.slowSpeed, 1e-9);
-  r.near("the impact is reached at 1.0 + 0.4 s", sourceAt(1.4, dur, R.leadS, R.slowSpanS, R.slowSpeed), R.leadS, 1e-9);
+  r.near("the impact is reached mid slow-motion", sourceAt(impactAt, dur, lead, R.slowSpanS, R.slowSpeed), lead, 1e-9);
 }
 
 const M = (p: Partial<MomentInput>): MomentInput => ({
@@ -334,8 +351,6 @@ function stateSuite(r: UnitRecorder): void {
   r.eq("... within the 5 s cap", run(REPLAY_IDLE, wreck({ sinceLastS: 4.9 })).phase, "idle");
   r.eq("a clip with nothing armed is ignored", run(REPLAY_IDLE, { type: "clipReady" }).phase, "idle");
   r.eq("a wreck while playing is ignored", run(playing, wreck()).phase, "playing");
-  r.eq("skip before 0.4 s is ignored", run(playing, { type: "tick", dt: 0.3 }, { type: "skip" }).phase, "playing");
-  r.eq("skip after 0.4 s ends it", run(playing, { type: "tick", dt: 0.45 }, { type: "skip" }).phase, "ending");
   for (const phase of ["idle", "armed", "playing", "ending"] as const) {
     const s: ReplayState = { phase, t: 0.1, sinceLastS: 1 };
     for (const e of ["respawned", "raceEnded", "spectateStarted", "disabled"] as const) {
@@ -403,6 +418,57 @@ function recorderSuite(r: UnitRecorder): void {
   r.eq("a car with no drawn pose is skipped", rec.ring.carCount[rec.ring.indexOf(0)], 0);
 }
 
+function reviewSuite(r: UnitRecorder): void {
+  // the wrecking event can come a tick before the car counts as wrecked: its item and HP are read from the held event
+  r.eq("a held wrecking event names the item", resolvedWreckItem({ item: "seeker" }, undefined), "seeker");
+  r.eq("this tick's item is used when nothing is held", resolvedWreckItem(undefined, "mine"), "mine");
+  r.eq("the held item wins over a later event's", resolvedWreckItem({ item: "seeker" }, "mine"), "seeker");
+  r.eq("no item at all stays none", resolvedWreckItem(undefined, undefined), undefined);
+  r.eq("a wreck with no held event cost 0 HP (no stale value)", resolvedWreckLost(undefined), 0);
+  r.eq("a held event's HP is used", resolvedWreckLost({ lost: 45 }), 45);
+
+  // eight bots shooting gatlings for 2 s must not flush the wreck (or a big hit) out of the event ring
+  const rec = new ReplayRecorder();
+  const cars = [fakeCar(0), fakeCar(1), fakeCar(2)];
+  const each = (): void => {};
+  for (let i = 0; i < 60; i++) rec.sample(1 / 30, cars, 0, each);
+  rec.noteHit(1, 1, 1, 45, 2, 1); // a Seeker
+  for (let i = 0; i < 8 * 20 * 2; i++) rec.noteHit(1, 1, 1, 3, 2, 1); // 8 bots x 20 rounds/s x 2 s
+  r.eq("small hits are not recorded", rec.events.size, 1);
+  const w = rec.noteWreck({ victim: 2, killer: 1, cause: "gatling", hp: 3 }, 1, 1, 1);
+  const clip = rec.cut(w, [2, 1, 0]);
+  r.ok(
+    "the wreck and the big hit are in the clip",
+    !!clip && clip.events.some((e) => e.kind === "wreck") && clip.events.some((e) => e.kind === "hit"),
+  );
+
+  // 30 Hz must survive float drift in the frame time
+  const drift = new ReplayRecorder();
+  for (let i = 0; i < 300; i++) drift.sample((1 / 30) * 0.9999999, cars, 0, each);
+  r.ok(
+    "a frame time a hair under 1/30 s still records every frame",
+    drift.written >= 295,
+    String(drift.written),
+    ">= 295",
+  );
+
+  // the clip carries the projectile kind table
+  const rk = new ReplayRecorder();
+  const projs = [{ kind: "darts", position: { x: 1, y: 1, z: 1 } }];
+  for (let i = 0; i < 40; i++) rk.sample(1 / 30, cars, 0, (cb) => projs.forEach(cb));
+  const wk = rk.noteWreck({ victim: 2, killer: 1, cause: "darts", hp: 40 }, 1, 1, 1);
+  r.ok("the clip keeps the projectile kinds", rk.cut(wk, [2, 1])?.kinds?.includes("darts") === true);
+
+  // the missile chase lasts SHOT.chaseS, ending CHASE_END_S before the impact
+  r.ok("no chase before its window", !inChase("missile", true, -(SHOT.chaseS + CHASE_END_S) - 0.01));
+  r.ok("chase at the start of its window", inChase("missile", true, -(SHOT.chaseS + CHASE_END_S) + 0.01));
+  r.ok("no chase right at the impact", !inChase("missile", true, -CHASE_END_S + 0.01));
+  r.ok(
+    "no chase without a projectile or for another shot",
+    !inChase("missile", false, -0.5) && !inChase("orbit", true, -0.5),
+  );
+}
+
 export function replaySuites(): UnitSuite[] {
   return [
     { name: "unit: replay frame ring and event ring", run: ringSuite },
@@ -413,5 +479,6 @@ export function replaySuites(): UnitSuite[] {
     { name: "unit: replay shot planner", run: shotSuite },
     { name: "unit: replay state machine", run: stateSuite },
     { name: "unit: replay recorder", run: recorderSuite },
+    { name: "unit: replay review fixes (held wreck item, event flush, clock drift, chase window)", run: reviewSuite },
   ];
 }

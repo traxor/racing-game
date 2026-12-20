@@ -1,6 +1,6 @@
 // A replay clip (v38): a copied slice of the frame ring plus its events and what the ghosts need (looks, body damage). Plain
 // data, no scene reference: a clip can outlive the race. Pure.
-import { CAR_FLOATS, PROJ_FLOATS } from "./frameRing";
+import { CAR_FLOATS, CF, PROJ_FLOATS } from "./frameRing";
 import type { EventRing, FrameRing, ReplayEvent } from "./frameRing";
 
 export interface ClipCar {
@@ -22,6 +22,8 @@ export interface ClipMeta {
   /** Body damage levels per racer at the clip start (CarHealth.body), looks by racer index. */
   body?: Record<number, readonly number[]>;
   looks?: Record<number, unknown>;
+  /** Projectile kind names by `PF.kind` index (the recorder's table when the clip was cut). */
+  kinds?: readonly string[];
   /** HP the hit cost (for titles). */
   hp?: number;
 }
@@ -71,7 +73,7 @@ export function cutClip(
     const cc = ring.carCount[f]!;
     for (let s = 0; s < cc; s++) {
       const o = (f * ring.carSlots + s) * CAR_FLOATS;
-      const id = ring.cars[o + 11]!;
+      const id = ring.cars[o + CF.car]!;
       const ci = keep.indexOf(id);
       if (ci < 0) continue;
       const dst = cars[ci]!;

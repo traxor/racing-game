@@ -222,11 +222,12 @@ export function projectileTrack(
 
 /**
  * Playback time -> source time. Playback runs `total` seconds: the source from 0 to `impact` and on to `duration`, at 1.0x,
- * eased to `slow` x across +- `span` seconds of the impact (source) and back. Returns the source time for playback time p.
+ * switching to `slow` x across +- `span` seconds of the impact (source) and back (a hard step: the speed change is felt as the
+ * impact's beat, and a smooth ramp would make the length depend on its shape). Returns the source time for playback time p.
  * The map is monotonic and its total playback length is `warpTotal`.
  */
 export function warpedLength(duration: number, impact: number, span: number, slow: number): number {
-  // slow section: source [impact-span, impact+span] plays at `slow` x (the eased edges are folded into the same constant)
+  // slow section: source [impact-span, impact+span] plays at `slow` x (a hard step at both edges)
   const a = Math.max(0, impact - span);
   const b = Math.min(duration, impact + span);
   return a + (b - a) / slow + (duration - b);
