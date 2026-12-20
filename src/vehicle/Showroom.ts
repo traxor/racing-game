@@ -22,8 +22,6 @@ export interface ShowroomCar {
   /** Once per frame after moving / turning `root`: keeps the contact shadow (soft blob under the car) under it. The
    *  car's meshes still have to be added to the scene's shadow generator by the owner. */
   update(): void;
-  /** Hides (true) or allows (false) the contact shadow blob: a car that is switched off must not leave its blob behind. */
-  suppressShadow(on: boolean): void;
   /** removes every mesh, node and material of the car */
   dispose(): void;
 }
@@ -71,9 +69,6 @@ export function buildShowroomCar(scene: Scene, classId: CarClassId, color: Color
     root,
     model,
     spec,
-    suppressShadow(on: boolean): void {
-      if (!disposed) shadow?.setSuppressed(on);
-    },
     update(): void {
       if (disposed || !shadow) return;
       root.computeWorldMatrix(true);

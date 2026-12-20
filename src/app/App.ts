@@ -1,6 +1,5 @@
 // App: owns the engine render loop, the AppState machine (pure reducer in appStateMachine.ts),
 // user settings and the window.__game debug wiring. One RaceSession exists at a time.
-import { rumbleOn } from "../input/rumbleGate";
 import { removeBotNameAt, shuffleDriverNames, syncBotNames } from "../race/botNames";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { sanitizeAvatar } from "../race/avatars";
@@ -720,13 +719,13 @@ export class App {
     }
   }
 
-  /** Rumble gate (v41): a live race on screen and no kill cam replay playing (`input/rumbleGate.ts`). The session decides the rest (own car, racing, not frozen). */
+  /** Rumble gate (v41): a live race on screen, the window in front. The session decides the rest (own car, racing, not frozen). */
   private syncRumble(): void {
     const r = this.rumble;
     if (!r) return;
     const session = this._session;
     const front = !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
-    const on = rumbleOn(this._state.kind === "race" && !!session, front, !!session?.killCamPlaying);
+    const on = this._state.kind === "race" && !!session && front;
     if (session) session.setRumble(on ? r : null);
     r.setActive(on);
   }
