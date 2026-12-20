@@ -1683,6 +1683,8 @@ export const TUNING = {
       dartConeDeg: 6, // degrees: the cone Darts are fired in (arena only; the race value is `combat.dartConeDeg`)
       hurtWeight: 0.7, // how much a target's missing health shortens its hunt score: score = dist x (1 - hurtWeight x (1 - hp))
       holdMaxS: 2.5, // s a bot waits at the crane's drop zone before it picks another errand
+      circleLeadS: 3, // s: a bot treats the safe zone (arena/zone.ts) as the radius it will have this far ahead
+      circleMarginM: 6, // m: a bot keeps this far inside that radius, and goes back in when it is outside it
       huntKeep: 1.3, // x huntRangeM: a hunted target is kept until it is this far (hysteresis)
       fetchMaxM: 90, // m: a box / kit further than this (path) is not worth the trip
       kitHp: 0.45, // below this HP share the bot goes for a repair kit
@@ -3073,6 +3075,10 @@ export const TUNING = {
     capS: 360, // Last car standing: the match ends here, the tie-break decides
     spawnClearM: 8, // m a spawn keeps from any car (centre to centre)
     resetCooldownS: 5, // R (reset to a spawn) is accepted once per this many seconds; no life is lost
+    /** v0.61.0: the Last car standing safe zone (`arena/zone.ts`): a circle round the middle of the floor that closes in so the last cars meet.
+     *  Whole floor until `startS` (warned `warnS` before), then it shrinks linearly from `startR` (covers the corners) to `endR` over
+     *  `shrinkS`; a car outside loses `dps` HP a second (before `damageScale`). The match cap is `capS`. KO races have no zone. */
+    zone: { startS: 90, warnS: 15, shrinkS: 150, startR: 114, endR: 34, dps: 6 },
     damageScale: 1.5, // v0.60.1: every hit and crash costs this many times the hit points in an arena (a match is 1-3 minutes: a car must go down in a few hits)
     /** v0.60.1: item weights of an arena box (flat, `ctx.arenaRoll`): the race table is by position, which means nothing in an
      *  arena. Primary weapons that kill are common; items a bot cannot use in a fight (the front items: `Combat.stepArena` leaves

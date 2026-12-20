@@ -41,6 +41,8 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: bots: a bot nosed into a container drives away",
   "arena: bots: an 8-bot pack: no error, no jam, the fight is on, the run repeats exactly",
   "arena: KO rate: a 1 minute KO race of six medium bots gets several KOs, the first inside 30 s (fixed seeds, pinned band)",
+  "arena: zone: Last car standing: six medium bots end it well before the 6:00 cap (fixed seeds, pinned band)",
+  "arena: zone: it costs nothing before it closes in, then a car left outside loses health and a wreck costs a life but credits nobody",
 ];
 
 class Rec {
@@ -774,6 +776,76 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       error,
     });
   }
+
+  // ------------------------------------------------------------------------------------------------------ the zone (v0.61.0)
+  // Four fixed seeds of Last car standing, six medium bots (probe: scripts/probes/arenaKoRate.ts lastStanding medium 6 360 4). Measured
+  // ends 291 / 293 / 264 / 295 s, 15 / 14 / 14 / 15 KOs, 7 wrecks by the zone (before the zone: 4 of 8 seeds ran to the 360 s cap).
+  if (want(ARENA_SCENARIO_NAMES[19]!)) {
+    const rec = new Rec();
+    let error: string | undefined;
+    try {
+      let slowest = 0;
+      let kos = 0;
+      let zoneDeaths = 0;
+      for (let seed = 0; seed < 4; seed++) {
+        const m = await runKoMatch(ctx.wasmBinary, ctx.engine, {
+          mode: "lastStanding",
+          difficulty: "medium",
+          bots: 6,
+          seconds: 60,
+          lives: 3,
+          seed,
+        });
+        slowest = Math.max(slowest, m.endS);
+        kos += m.kos;
+        zoneDeaths += m.zoneDeaths;
+      }
+      rec.range("the slowest match (s): none reaches the cap", slowest, 0, 320);
+      rec.range("KOs over the four matches", kos, 54, 62);
+      rec.range("wrecks the zone caused (bots go back in)", zoneDeaths, 4, 10);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    }
+    results.push({
+      name: ARENA_SCENARIO_NAMES[19]!,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  }
+
+  await withSession(ARENA_SCENARIO_NAMES[20]!, { map: "scrapyard", racers: 2, gameMode: "lastStanding" }, (r, s) => {
+    const Z = TUNING.arena.zone;
+    const rules = s.arenaMatch!.rules;
+    const full = (): boolean => s.cars.slice(0, 2).every((c) => c.health >= c.spec.damage.maxHealth - 1e-6);
+    const runTo = (t: number): void => {
+      while (s.debug.snapshot().phase === "racing" && s.arenaMatch!.zone(s.debug.snapshot().raceTime) !== null) {
+        if (s.debug.snapshot().raceTime >= t) break;
+        s.debug.advance(DT);
+      }
+    };
+    runTo(Z.startS - 1);
+    r.ok("before the zone starts nobody has lost anything", full());
+    runTo(Z.startS + 55);
+    r.ok("while it is wider than the ring road nobody has lost anything", full());
+    r.eq("... and the plate says it is closing", s.arenaZoneNow()?.phase, "closing");
+    runTo(Z.startS + Z.shrinkS - 1);
+    const lost =
+      s.cars.slice(0, 2).some((c) => c.health < c.spec.damage.maxHealth || c.wrecked) ||
+      rules.racers.some((x) => x.deaths > 0);
+    r.ok("cars left on the ring road outside the shrunk zone are hurt or wrecked", lost);
+    runTo(Z.startS + Z.shrinkS + 30);
+    r.ok(
+      "every idle car has lost a life to the zone by then",
+      rules.racers.every((x) => x.deaths >= 1),
+    );
+    r.eq(
+      "nobody is credited with those wrecks",
+      rules.racers.reduce((n, x) => n + x.kos, 0),
+      0,
+    );
+    r.ok("the cap has not ended the match yet", s.debug.snapshot().phase === "racing" || rules.aliveCount() <= 1);
+  });
 
   return results;
 }

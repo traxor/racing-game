@@ -247,3 +247,26 @@ Last car standing (6 bots, 3 lives, 4 seeds): medium 8.5 KOs and never over befo
 A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 13..17 KOs, quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
 
 **Still open:** Last car standing with 6 bots and 3 lives still runs to the 6:00 cap in about half the matches (average end 338 s of 360): the last two or three cars fetch and flee more than they hunt. The front items and the powerslide are still unused by the bots. Online arena (WP5) waits.
+
+## Endgame zone (v0.61.0)
+
+**Why.** After the KO tuning, Last car standing (6 bots, 3 lives) still ran to the 6:00 cap in 4 of 8 seeds at medium and at hard: the last cars fetched, fled and wandered rather than met.
+
+**Measured (probe `arenaKoRate.ts lastStanding <medium|hard> 6 360 8 3`, 8 seeds; ends in seconds):**
+
+| | at the cap | median end | ends |
+|---|---|---|---|
+| medium, before | 4 / 8 | 360 s (270..360) | 270, 360, 360, 360, 222, 265, 360, 277 |
+| hard, before | 4 / 8 | 316 s | 360, 273, 263, 360, 273, 223, 360, 360 |
+| medium, zone | 0 / 8 | 251 s | 291, 293, 264, 295, 217, 195, 238, 233 |
+| hard, zone | 1 / 8 | 261 s | 217, 205, 297, 360, 265, 238, 258, 265 |
+
+(The one hard seed at the cap is a real duel of two cars with a life each. Wrecks by the zone: 1-2 a match at medium, 2 at hard, of about 17.)
+
+**Design.** `src/arena/zone.ts` (pure): a circle round the middle of the arena. The whole floor is safe (radius 114, past the corners) until 90 s, warned 15 s before; then it shrinks linearly to radius 34 over 150 s (closed at 4:00, 2:00 before the cap). `TUNING.arena.zone` `{ startS, warnS, shrinkS, startR, endR, dps }`. A car outside loses `dps` 6 HP a second (times `damageScale` 1.5: a full car lasts 11 s), recorded as a "world" hit nobody is credited with (`CarHealth.outsideZone`, `RaceSession.stepArenaZone`): a wreck costs a life, no KO, a "world" kill-feed line; spawn protection saves a respawn. Last car standing only; a KO race has a clock.
+
+- **Tried and dropped.** End radius 24 and 18: the last cars sit in a circle with no item boxes and only the blocked table, unarmed bots cannot hurt each other and the match stalls (hard seeds 3 and 5 at the cap). 34 holds the two item rows (radius 30). Starting at 75 s with a 135 s shrink was no better than 90 / 150.
+- **Bots** (`ArenaBrain.decideNow`, `BotRaceView.arenaZone`, told from `startS` on): enemies, boxes and kits outside the radius the zone will have in `TUNING.ai.arena.circleLeadS` (3 s) minus `circleMarginM` (6 m) are not worth a trip; a bot outside that radius drops its errand and drives to a free spot well inside (`retreatIntoZone`). A respawn is on the ring road, outside a closed zone: 2 s of protection and a spawn that faces in.
+- **HUD:** the minimap (round radar and square map) tints the outside red and draws the ring (`Minimap.setZone`, from `ArenaHud.zone`); the hazard plate under the top bar says ZONE CLOSING IN 12 / ZONE CLOSING 90s / OUTSIDE THE ZONE (red pulse) (`zoneWarningText`, `RaceSession.arenaZoneFrame`). No new sound.
+- **Checks:** `unit: arena zone maths / words / in the match`, `arena: zone ... end well before the cap` (four fixed medium seeds: slowest end under 320 s, 54..62 KOs, 4..10 zone wrecks) and `arena: zone ... costs nothing before it closes in` (idle externals lose nothing before the zone reaches the ring road, then lose a life each, no KO credit). The probe takes `ARENA_END=1` (end state) and `ARENA_TRACE=<s>` (every 10 s).
+- **WP5 (online arena) note:** the zone is computed from the match clock alone, so the server can run it and a replica can draw it from `raceTime`; the only wire needs are the zone numbers (or the tuning) in the arena snapshot block and the "world" kill cause, which already exists. `ArenaHud.zone` is data a client can rebuild.

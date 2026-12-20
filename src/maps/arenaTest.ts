@@ -25,6 +25,7 @@ export const ARENA_TEST_SPEC: ArenaSpec = {
   bounds: { minX: -52, maxX: 52, minZ: -150, maxZ: 150 },
   defaultLives: 3,
   defaultDurationS: 180,
+  noZone: true, // a 104 x 300 strip: the rules checks (the cap, idle cars) run without the zone
 };
 
 export const ARENA_TEST: MapDefinition = {
