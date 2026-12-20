@@ -2564,3 +2564,105 @@ html[data-form-factor="phone"] .results-side {
   right: 1.2em;
   z-index: 2;
 }
+
+/* Garage Upgrades tab (v37 WP6c) */
+.garage-bar {
+  position: relative;
+}
+.garage-bar-ghost {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ink);
+  opacity: 0.8;
+}
+.garage-car-stages {
+  position: absolute;
+  top: 0.4em;
+  right: 0.6em;
+  font-size: 0.75em;
+  font-weight: 700;
+  color: var(--accent);
+}
+.garage-car {
+  position: relative;
+}
+.garage-upgrades {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7em;
+}
+.upgrade-wallet {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-family: var(--tf-font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.upgrade-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+}
+.upgrade-row {
+  display: grid;
+  gap: 0.35em;
+  padding: 0.6em 0.7em;
+  border: 2px solid var(--line);
+  border-radius: 0.5em;
+}
+.upgrade-row--maxed {
+  border-color: var(--accent);
+}
+.upgrade-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.upgrade-name {
+  font-family: var(--tf-font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.upgrade-pips {
+  display: inline-flex;
+  gap: 0.3em;
+}
+.upgrade-pip {
+  width: 1.1em;
+  height: 0.55em;
+  border-radius: 99em;
+  background: rgba(0, 0, 0, 0.4);
+  border: 1px solid var(--line);
+}
+.upgrade-pip--on {
+  background: linear-gradient(95deg, var(--accent), var(--accent2));
+  border-color: transparent;
+}
+.upgrade-effect {
+  color: var(--ink-dim);
+  font-size: 0.85em;
+}
+.upgrade-buy[aria-disabled="true"] {
+  opacity: 0.6;
+}
+.upgrade-note {
+  margin: 0;
+  color: var(--accent);
+  font-weight: 700;
+}
+.cash-upgrades {
+  margin-top: 0.6em;
+  width: 100%;
+}
+.garage-tabs .seg-btn {
+  padding-inline: 0.4em;
+  font-size: 0.8em;
+  letter-spacing: 0;
+  white-space: nowrap;
+}

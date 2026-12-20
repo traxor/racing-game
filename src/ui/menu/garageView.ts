@@ -24,6 +24,11 @@ import { slider, stepper } from "./widgets";
 import { TURNTABLE_DRAG_RAD_PER_PX } from "./turntable";
 import { CAR_CLASS_INFO, STAT_KEYS, carClassStats, listScrollHints } from "./menuLogic";
 import type { CarStats, StatKey } from "./menuLogic";
+import { upgradesPanel } from "./upgradesView";
+import type { UpgradesOpts } from "./upgradesView";
+import { isStockTune, tuneTotal } from "../../vehicle/carTune";
+import type { CarTune } from "../../vehicle/carTune";
+import { tuneOf } from "../../app/Progress";
 
 export interface GarageOpts {
   classId: CarClassId;
@@ -38,6 +43,8 @@ export interface GarageOpts {
   fidPrefix?: string;
   /** Drag on the stage (the empty middle where the 3D turntable shows): car yaw delta in radians (0 on pointer down). */
   onDrag?: (deltaRad: number) => void;
+  /** The Upgrades tab (v37 WP6c): absent = no tab, no stage totals, stock stats (the online lobby until WP6e, and while the feature is hidden). */
+  upgrades?: UpgradesOpts;
 }
 
 const STAT_LABELS: Record<StatKey, string> = {
@@ -152,6 +159,13 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
       },
       h("span", { class: "garage-car-name" }, info.name),
       h("span", { class: "garage-car-role" }, info.tagline),
+      o.upgrades && tuneTotal(tuneOf(o.upgrades.progress, id)) > 0
+        ? h(
+            "span",
+            { class: "garage-car-stages", title: "Upgrade stages bought" },
+            `${tuneTotal(tuneOf(o.upgrades.progress, id))}/12`,
+          )
+        : null,
     );
     b.addEventListener("click", () => o.onChange(id, cloneLook(o.look)));
     return b;
@@ -175,8 +189,16 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
     });
     return b;
   };
-  const tabs = h("div", { class: "seg garage-tabs", role: "tablist" }, tab("car", "Car"), tab("style", "Style"));
+  if (garageTab === "upgrades" && !o.upgrades) garageTab = "car";
+  const tabs = h(
+    "div",
+    { class: "seg garage-tabs", role: "tablist" },
+    tab("car", "Car"),
+    tab("style", "Style"),
+    o.upgrades ? tab("upgrades", "Upgrades") : null,
+  );
   if (garageTab === "style") return [tabs, garageStyle(o)];
+  if (garageTab === "upgrades" && o.upgrades) return [tabs, scrollingList(upgradesPanel(o.classId, o.upgrades), false)];
   return [
     tabs,
     // the paint is on the Style tab with the rest of the look
@@ -184,7 +206,7 @@ export function garagePicker(o: GarageOpts): HTMLElement[] {
   ];
 }
 
-type GarageTab = "car" | "style";
+type GarageTab = "car" | "style" | "upgrades";
 /** Opens the garage's left panel on a tab (the customize link from the setup screens opens it on Style). */
 export function setGarageTab(tab: GarageTab): void {
   garageTab = tab;
@@ -364,8 +386,10 @@ function garageStyle(o: GarageOpts): HTMLElement {
 }
 
 /** The stat bars alone (label, bar, raw number as the title); the setup screen's car column and the garage use it. */
-export function garageStatRows(classId: CarClassId): HTMLElement {
-  const stats = carClassStats(classId);
+export function garageStatRows(classId: CarClassId, tune?: CarTune | null): HTMLElement {
+  const tuned = !!tune && !isStockTune(tune);
+  const stats = carClassStats(classId, tune);
+  const stock = tuned ? carClassStats(classId) : null; // the ghost: where the bar stood before the upgrades
   const rows = STAT_KEYS.map((k) =>
     h(
       "li",
@@ -382,6 +406,9 @@ export function garageStatRows(classId: CarClassId): HTMLElement {
           "aria-valuenow": stats.rating[k].toFixed(2),
         },
         h("span", { class: "garage-bar-fill", style: `width:${Math.round(stats.rating[k] * 100)}%` }),
+        stock && stock.rating[k] < stats.rating[k]
+          ? h("span", { class: "garage-bar-ghost", style: `left:${Math.round(stock.rating[k] * 100)}%` })
+          : null,
       ),
       h("span", { class: "garage-stat-raw" }, statDetail(k, stats)),
     ),
@@ -395,12 +422,12 @@ export function garageStatRows(classId: CarClassId): HTMLElement {
 }
 
 /** The class's name, tagline and stat bars (the garage's right panel content); the numbers come from carClassStats. */
-export function garageStats(classId: CarClassId): HTMLElement[] {
+export function garageStats(classId: CarClassId, tune?: CarTune | null): HTMLElement[] {
   const info = CAR_CLASS_INFO[classId];
   return [
     h("div", { class: "garage-title" }, info.name),
     h("div", { class: "garage-role" }, info.tagline),
-    garageStatRows(classId),
+    garageStatRows(classId, tune),
   ];
 }
 
@@ -411,7 +438,11 @@ export function buildGarage(o: GarageOpts): HTMLElement {
     { class: "garage" },
     h("div", { class: "garage-side garage-side--left panel" }, ...garagePicker(o)),
     garageStage(o.onDrag),
-    h("div", { class: "garage-side garage-side--right panel" }, ...garageStats(o.classId)),
+    h(
+      "div",
+      { class: "garage-side garage-side--right panel" },
+      ...garageStats(o.classId, o.upgrades ? tuneOf(o.upgrades.progress, o.classId) : null),
+    ),
   );
 }
 

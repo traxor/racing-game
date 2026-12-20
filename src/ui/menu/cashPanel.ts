@@ -4,6 +4,7 @@ import type { RaceResult } from "../../app/AppState";
 import type { CashReceipt } from "../../race/earnings";
 import { h } from "./dom";
 import { registerResultsPanel } from "./resultsPanels";
+import type { ResultsPanelContext } from "./resultsPanels";
 
 export interface CashPanelModel {
   lines: { id: string; label: string; text: string }[];
@@ -47,7 +48,13 @@ function countUp(el: HTMLElement, total: number): void {
   requestAnimationFrame(step);
 }
 
-export function cashPanel(result: RaceResult): HTMLElement | null {
+function upgradesButton(open: () => void): HTMLElement {
+  const b = h("button", { class: "btn cash-upgrades", type: "button", "data-fid": "cash-upgrades" }, "Upgrades");
+  b.addEventListener("click", open);
+  return b;
+}
+
+export function cashPanel(result: RaceResult, ctx?: ResultsPanelContext): HTMLElement | null {
   const m = cashPanelModel(result.earnings);
   if (!m) return null;
   const total = h("span", { class: "cash-total-value" }, m.totalText);
@@ -71,13 +78,14 @@ export function cashPanel(result: RaceResult): HTMLElement | null {
         ),
     h("div", { class: "cash-total" }, h("span", {}, "Earned"), total),
     h("div", { class: "cash-balance" }, h("span", {}, "Balance"), h("span", { class: "num" }, m.balanceText)),
+    ctx?.openUpgrades ? upgradesButton(ctx.openUpgrades) : null,
   );
   // the count-up starts once the panel is on the page
   queueMicrotask(() => countUp(total, m.total));
   return el;
 }
 
-registerResultsPanel({ id: "cash", order: 30, render: (result) => cashPanel(result) });
+registerResultsPanel({ id: "cash", order: 30, render: (result, ctx) => cashPanel(result, ctx) });
 
 /** The wallet as a small coin chip (main menu, garage). */
 export function balanceChip(cash: number): HTMLElement {
