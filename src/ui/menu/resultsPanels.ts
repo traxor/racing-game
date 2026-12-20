@@ -1,9 +1,9 @@
 // The results screen's side column (docs/PLAN-top5-roadmap.md 3.2): an ordered list of small panels beside the standings.
 //
-// HOW TO ADD A PANEL (kill cam reel, Grand Prix points, ...):
+// HOW TO ADD A PANEL (Grand Prix points, ...):
 //   1. In your own file, `registerResultsPanel({ id: "reel", order: 10, render: (result, ctx) => element | null })`.
 //   2. Add one `import "./yourPanel";` line to `resultsPanelsAll.ts` (the only shared file; it is just imports).
-// `order` sorts the column top to bottom: kill cam reel 10, Grand Prix cup points 20, Cash 30. `render` returns the panel's root
+// `order` sorts the column top to bottom: Grand Prix cup points 20, Cash 30. `render` returns the panel's root
 // element (give it class `results-panel` for the common frame) or null for "nothing to show for this result"; it runs on every
 // render of the results screen, so keep it cheap and put timers / animations inside the element it returns. The screen shows
 // no column at all when every panel returns null. Panels are plain DOM (no framework); never throw from `render`.

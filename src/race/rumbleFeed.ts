@@ -77,7 +77,7 @@ export class RumbleFeed {
       s.level("gatling", 0);
       s.level("boost", 0);
       s.level("incoming", 0);
-      // the edge memory follows the car while gated: a pause or a kill cam never turns a held boost into a new kick
+      // the edge memory follows the car while gated: a pause never turns a held boost into a new kick
       if (view) {
         const roof0 = view.loadout.roof;
         this.wasBoosting = view.boosting;

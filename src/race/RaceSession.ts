@@ -2,7 +2,7 @@
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
 import { devLog } from "../app/devLog";
-import { resolvedWreckItem, resolvedWreckLost } from "./wreckHook";
+import { resolvedWreckItem } from "./wreckHook";
 import { detonate } from "../weapons/blast";
 import { lookFromWire } from "../vehicle/carLook";
 import type { HudSpot } from "../tutorial/script";
@@ -164,11 +164,6 @@ import {
   worldHitCause,
 } from "./killFeed";
 import type { EnvKillCause, KillCause, KillEvent } from "./killFeed";
-import { ReplayRecorder } from "../replay/ReplayRecorder";
-import { GhostCars } from "../replay/GhostCars";
-import { KillCam } from "../replay/KillCam";
-import { killCamOn } from "../replay/killCamSetting";
-import { ReplayOverlay } from "../ui/hud/ReplayOverlay";
 import { sharedInputDevice } from "../input/InputDevice";
 import { ViewCulling } from "../effects/viewCulling";
 import { WorldEventFx } from "../effects/WorldEventFx";
@@ -623,12 +618,6 @@ export class RaceSession implements GameContext {
 
   private readonly engine: AbstractEngine;
   private readonly headless: boolean;
-  /** v38: the replay recorder (browser only: null headless, in the tutorial, with the kill cam off for good). */
-  private recorder: ReplayRecorder | null = null;
-  /** v38 WP3: the offline kill cam (null headless, in the tutorial, online, and with the setting off at the start). */
-  private killCam: KillCam | null = null;
-  private ghosts: GhostCars | null = null;
-  private replayOverlay: ReplayOverlay | null = null;
   private readonly yieldMs: number;
   private graphics: GraphicsConfig;
   private readonly sim: SimLoop;
@@ -1033,10 +1022,6 @@ export class RaceSession implements GameContext {
     this.waitForBots = !!opts.waitForBots && !opts.tutorial;
     this.spectateMode = opts.replica || this.waitForBots ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
-    if (!this.headless && !this.tutorialOpt) {
-      this.recorder = new ReplayRecorder();
-      this.onWreckResolved((w) => this.recordWreck(w));
-    }
     this.tutorialRun = opts.tutorialRun;
     this.tutorialSince = opts.tutorialSince ?? 0;
     if (this.tutorialOpt && !opts.map.tutorialZones)
@@ -1693,7 +1678,6 @@ export class RaceSession implements GameContext {
     const temps: { dispose(): void }[] = [];
     setWaterDepthWarm(scene, true);
     try {
-      this.buildKillCam(); // before anything compiles: the ghost cars' materials are compiled with the rest
       // the weapon models (every item at both detail levels): shared geometry, built here and never in a race
       for (const [id, detail] of WEAPON_PREFILL) {
         prefillWeaponModel(scene, id, detail);
@@ -2850,7 +2834,6 @@ export class RaceSession implements GameContext {
         }
         this.ledger.record(i, e);
         this.onDamageEvent?.(i, e);
-        this.recorder?.noteHit(car.position.x, car.position.y, car.position.z, e.lost, i, e.source);
         if (this.tut) this.tutorialDamage(i, e);
         // headless = the authoritative server / sim: the `dmg` net event (the server filters it per slot, server/dmgEvents.ts)
         if (this.headless) {
@@ -2878,8 +2861,7 @@ export class RaceSession implements GameContext {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
         // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all).
-        // `onWreckResolved` fires here too, so a replica (an online client) never fires it and the replay recorder learns of no
-        // wreck online: the online kill cam (v38 WP4) taps the replica's own wreck events instead.
+        // `onWreckResolved` fires here too, so a replica (an online client) never fires it.
         if (!this.replica && !this.predictingNow) {
           const kill = resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
             wreckCause: car.wreckCause,
@@ -2918,7 +2900,7 @@ export class RaceSession implements GameContext {
   private readonly wreckListeners = new Set<(e: ResolvedWreck) => void>();
   /**
    * Called once per resolved wreck, in drainPass right after resolveKill (sim side, deterministic: offline and the server, not
-   * a replica). Listeners observe: the kill cam only records presentation, the arena's rules act on the sim side.
+   * a replica). The arena's rules act on the sim side.
    * Returns the unsubscribe function.
    */
   onWreckResolved(listener: (e: ResolvedWreck) => void): () => void {
@@ -2982,7 +2964,6 @@ export class RaceSession implements GameContext {
     const W = TUNING.damage.wreckBlast;
     const at = this.wreckAt.copyFrom(car.position);
     at.y += 0.5;
-    this.recorder?.note("blast", at.x, at.y, at.z, 1, this.cars.indexOf(car), source);
     const dir = this.wreckDir.copyFrom(car.velocity);
     if (dir.lengthSquared() < 1e-4) dir.copyFrom(car.forward);
     detonate(this, car, at, dir, null, {
@@ -6976,102 +6957,6 @@ export class RaceSession implements GameContext {
     };
   }
 
-  /** v38 WP3: ghost cars and the kill cam, built once at warm-up (offline, kill cam on, desktop / tablet). */
-  private buildKillCam(): void {
-    const rec = this.recorder;
-    const chase = this.chase;
-    if (!rec || !chase || this.replica || this.killCam || !killCamOn()) return;
-    this.ghosts = new GhostCars(
-      this.scene,
-      this.specs.map((sp, i) => {
-        const c = this.carColors[i]!;
-        return {
-          classId: sp.carClass ?? "striker",
-          color: c,
-          ...(sp.look ? { look: { ...sp.look, paint: [c.r, c.g, c.b] as [number, number, number] } } : {}),
-        };
-      }),
-    );
-    this.replayOverlay = new ReplayOverlay();
-    const track = this.track;
-    this.killCam = new KillCam({
-      scene: this.scene,
-      recorder: rec,
-      chase,
-      ghosts: this.ghosts,
-      overlay: this.replayOverlay,
-      cars: this.cars,
-      racerCount: this.racers.length,
-      ownIndex: () => (this.ownCar ? this.cars.indexOf(this.ownCar) : -1),
-      viewingOwn: () => this.viewCar === this.ownCar && !this.spectating,
-      raceActive: () =>
-        this.clock.phase === "racing" && !!this.ownCar && this.raceManager.finishTime(this.ownCar) === null,
-      paused: () => this.paused,
-      heightAt: (x, z, y) => track.heightAt(x, z, y),
-      blockersNear: (x, z, r) => {
-        const out = [];
-        for (const o of track.obstacles) {
-          if (Math.abs(o.x - x) > r || Math.abs(o.z - z) > r) continue;
-          out.push({
-            x: o.x,
-            z: o.z,
-            radius: Math.max(o.radius, o.halfAlong ?? 0, (o.length ?? 0) / 2),
-            y: o.y,
-            height: o.height,
-          });
-        }
-        return out;
-      },
-      blast: (x, y, z, scale) => {
-        const at = new Vector3(x, y, z);
-        this.particles?.explosion(at, scale, null);
-        this.gunFx?.blast(at, scale);
-      },
-    });
-    this.onWreckResolved((w) => {
-      this.killCam?.setEnabled(killCamOn());
-      this.killCam?.onWreck(w.victim, w.killer);
-    });
-  }
-  /** True while the kill cam replay is on screen (the App mutes rumble while it plays). */
-  get killCamPlaying(): boolean {
-    return this.killCam?.playing ?? false;
-  }
-
-  /** The replay recorder (debug, tests); null headless and in the tutorial. */
-  get replayRecorder(): ReplayRecorder | null {
-    return this.recorder;
-  }
-  /** v38: books a resolved wreck into the recorder (clip window source). */
-  private recordWreck(w: ResolvedWreck): void {
-    const car = this.cars[w.victim];
-    if (!car || !this.recorder) return;
-    const hp = resolvedWreckLost(this.wreckingHeld[w.victim] ? this.wreckingEv[w.victim] : undefined);
-    this.recorder.noteWreck(
-      { victim: w.victim, killer: w.killer, cause: w.cause, item: w.item, hp },
-      car.position.x,
-      car.position.y,
-      car.position.z,
-    );
-  }
-  /** What the recorder reads of the projectiles in flight (the weapons offline, the replica's visuals online): one stable function, no allocation. */
-  private readonly eachProjectile = (
-    cb: (p: { kind: string; position: { x: number; y: number; z: number } }) => void,
-  ): void => {
-    if (this.replica) {
-      this.projectileCb = cb;
-      this.missileVisuals.forEach(this.eachVisual); // forEach: no iterator object per frame
-      return;
-    }
-    const ws = this.weapons;
-    for (let i = 0; i < ws.length; i++) {
-      const w = ws[i]!;
-      if (!w.done && w instanceof Projectile) cb(w);
-    }
-  };
-  private projectileCb: ((p: { kind: string; position: { x: number; y: number; z: number } }) => void) | null = null;
-  private readonly eachVisual = (v: MissileVisual): void => this.projectileCb?.(v);
-
   /** The HUD's FPS readout, measured by the App over the frames it draws (app/fpsMeter.ts). */
   private shownFps = 0;
   setFps(fps: number): void {
@@ -7132,8 +7017,6 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers) b.applyRenderPose(alpha);
     }
     if (!this.replica) this.offlineHazards(dt);
-    if (this.recorder && !this.paused)
-      this.recorder.sample(dt, this.cars, this.cars.indexOf(this.ownCar!), this.eachProjectile);
     this.worldFrame(dt);
     if (this.iceFx && this.iceHoles) {
       const t = this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha);
@@ -7166,7 +7049,6 @@ export class RaceSession implements GameContext {
       this.chase?.snap();
     }
     this.chase?.setLookBack(this.lookBackHeld && !this.paused && !this.spectating); // spectating: never
-    this.killCam?.update(dt); // the kill cam holds the camera while it plays: chase.update leaves it alone
     this.chase?.update(dt);
     if (this.parkedCull && this.chase && !this.headless) this.updateParkedVisibility(this.chase.camera.position);
     // trees/rocks between the chase camera and the car fade out (camera only: colliders and shadows stay)
@@ -7770,13 +7652,6 @@ export class RaceSession implements GameContext {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.killCam?.dispose();
-    this.killCam = null;
-    this.ghosts?.dispose();
-    this.ghosts = null;
-    this.replayOverlay?.dispose();
-    this.replayOverlay = null;
-    this.recorder = null;
     this.wreckListeners.clear();
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
@@ -7931,13 +7806,10 @@ export class RaceSession implements GameContext {
     this.raceManager.reset();
     this.ledger.reset();
     this.wreckSeen.fill(false);
-    this.killCam?.reset();
-    this.recorder?.reset();
     this.killModel.clear();
     this.kills.length = 0;
     this.worldKillCause.fill(null);
     this.wreckingHeld.fill(false);
-    this.recorder?.reset(); // a restarted race records from nothing
     this.clock.reset(opts.countdown && !this.tutorialOpt ? TUNING.race.countdownSeconds : 0);
     this.result = null;
     this.stopSpectating(); // a restarted race watches the own car again
@@ -7998,15 +7870,6 @@ export class RaceSession implements GameContext {
         return s.tethers;
       },
       killFeed: () => ({ kills: s.kills.map((k) => ({ ...k })), lines: s.killFeedView?.text ?? [] }),
-      replayState: () =>
-        s.recorder
-          ? {
-              phase: s.killCam?.phase ?? "off",
-              playing: s.killCamPlaying,
-              frames: s.recorder.ring.size,
-              wrecks: s.recorder.wrecks.length,
-            }
-          : null,
       rumble: () => (s.rumbleSink as { debug?: () => unknown } | null)?.debug?.() ?? null,
       killFeedTest: (victim, killer, cause) => {
         const c = killCauseFromCode(

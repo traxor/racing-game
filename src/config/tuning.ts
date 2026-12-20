@@ -2497,7 +2497,7 @@ export const TUNING = {
       rocketGripMul: 0.55,
       rocketRecoverS: 0.35,
     },
-    wreckSeconds: 3.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5; v38: 3.0, the kill cam replay fills it)
+    wreckSeconds: 2.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5)
     // v22: a wrecking car explodes (weapons/blast.ts detonate with the wreck as owner): a shove + splash HP on the cars
     // around it, credited to whoever got the KO. Chain reactions in packs.
     wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, fxScale: 0.8 },
@@ -3102,46 +3102,6 @@ export const TUNING = {
     stageCost: [1200, 2600, 4400], // cash for stage 1 / 2 / 3 of any part of any class
     maxPerAward: 20000, // most one `awardCash` call pays
     keepReceipts: 64, // keys remembered for idempotence
-  },
-
-  /** Kill cam and highlight replays (v38, docs/PLAN-v38-kill-cam.md): presentation only, never read by the sim. */
-  replay: {
-    /** Recorder rate (Hz) and ring length (frames: 8 s at 30 Hz). */
-    sampleHz: 30,
-    frames: 240,
-    /** Car slots per frame (8 racers + 2 dummies) and projectile slots. */
-    carSlots: 10,
-    projectileSlots: 32,
-    /** Effect events kept. */
-    eventSlots: 128,
-    /** A damage event under this many HP is not recorded (gatling rounds would flush the ring of wrecks and big hits). */
-    hitMinHp: 10,
-    /**
-     * The replay fills the whole wreck wait (TUNING.damage.wreckSeconds): `replay/replayTiming.ts` derives the lead-up from it.
-     * Seconds of source kept after the impact, then the slow-motion span either side of the impact and its speed.
-     */
-    tailS: 0.4,
-    slowSpanS: 0.2,
-    slowSpeed: 0.5,
-    /** The hard cut at the end (s) and the white flash at the start (s). */
-    endCutS: 0.15,
-    flashS: 0.12,
-    /** At most one kill cam per this many seconds. */
-    minGapS: 5,
-    /** Ghost cars in the pool (touch: fewer). */
-    ghosts: 4,
-    ghostsTouch: 3,
-    /** Moment score weights (replay/momentScore.ts). */
-    score: {
-      wreck: 1.5,
-      skyhammer: 2,
-      multiKill: 0.6,
-      multiKillWindowS: 6,
-      leader: 1.5,
-      local: 1.3,
-      minGapS: 4,
-      keep: 3,
-    },
   },
 };
 

@@ -1,5 +1,7 @@
 # PLAN v38: Kill cam and highlight replays
 
+> **Cancelled 2026-12-20 by the owner; code removed in this PR.** The wreck wait is 2 s again. `RaceSession.onWreckResolved` stays for the arena. Kept as a record only.
+
 > **Reviewed 2026-12-20:** `docs/PLAN-top5-roadmap.md` answers this plan's open questions, sets the order and the shared contracts (RaceSetup fields, results side column, `onWreckResolved`, rumble mute, cash hook). Where they differ, the roadmap wins.
 
 Status: **plan**. One of five plans written at the same time (upgrades v37 WP6, kill cam (this), Grand Prix, battle arena, rumble).

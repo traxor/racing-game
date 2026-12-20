@@ -25,19 +25,14 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.55.0",
-    gameplay: [
-      "Wrecked cars now respawn after 3 seconds instead of 2, for everyone, so there is time to see how it happened.",
-    ],
+    version: "0.56.0",
+    gameplay: ["Wrecked cars respawn after 2 seconds again, and the wreck replay is gone."],
     other: [
-      "Kill cam: when you are wrecked, a replay of how it happened plays while you wait to respawn, slowing down at the hit. It lasts the whole wait and cannot be skipped. Turn it on or off in Settings, Kill cam; phones start with it off.",
       "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance. Upgrades to spend it on are coming.",
       "Gamepad vibration: with a controller in Chrome or Edge you feel hits, crashes, landings, wrecks, blasts, rough road, the Gatling, boost and incoming missiles. Set it to Off, Low or High in Settings > Controls; changing it plays a short test.",
       "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
     ],
-    fixes: [
-      "Bots no longer race across the scenery at full speed to rejoin the road.",
-    ],
+    fixes: ["Bots no longer race across the scenery at full speed to rejoin the road."],
   },
   {
     date: "2026-12-19",
