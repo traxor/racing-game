@@ -1679,7 +1679,9 @@ export const TUNING = {
       clearM: 1.5, // m: a cell this close to a solid (wall, cover, ramp side) is blocked (car half width + margin)
       decideS: 0.5, // s between state decisions
       huntRangeM: 75, // m: a target further than this is not hunted
-      huntNearM: 45, // m: an armed bot hunts a target this close before it fetches a box
+      huntNearM: 70, // m: an armed bot hunts a target this close before it fetches a box
+      dartConeDeg: 6, // degrees: the cone Darts are fired in (arena only; the race value is `combat.dartConeDeg`)
+      hurtWeight: 0.7, // how much a target's missing health shortens its hunt score: score = dist x (1 - hurtWeight x (1 - hp))
       holdMaxS: 2.5, // s a bot waits at the crane's drop zone before it picks another errand
       huntKeep: 1.3, // x huntRangeM: a hunted target is kept until it is this far (hysteresis)
       fetchMaxM: 90, // m: a box / kit further than this (path) is not worth the trip
@@ -3071,6 +3073,29 @@ export const TUNING = {
     capS: 360, // Last car standing: the match ends here, the tie-break decides
     spawnClearM: 8, // m a spawn keeps from any car (centre to centre)
     resetCooldownS: 5, // R (reset to a spawn) is accepted once per this many seconds; no life is lost
+    damageScale: 1.5, // v0.60.1: every hit and crash costs this many times the hit points in an arena (a match is 1-3 minutes: a car must go down in a few hits)
+    /** v0.60.1: item weights of an arena box (flat, `ctx.arenaRoll`): the race table is by position, which means nothing in an
+     *  arena. Primary weapons that kill are common; items a bot cannot use in a fight (the front items: `Combat.stepArena` leaves
+     *  them alone, and one that sits in the front mount blocks a better box) and the shields are rare. Not listed = 1. */
+    roll: {
+      missile: 1.6,
+      darts: 1.4,
+      hornet: 1.2,
+      gatling: 1.8,
+      tailgunner: 0.7,
+      skyhammer: 0.9,
+      chainshot: 0.5,
+      ramplate: 0.25,
+      grapple: 0.12,
+      flares: 0.5,
+      rearguard: 0.45,
+      smoke: 0.3,
+      boost: 0.55,
+      oil: 0.55,
+      spikes: 0.55,
+      barrier: 0.3,
+      mine: 0.55,
+    } as Record<string, number>,
   },
 
   /** Grand Prix (src/race/cup.ts, docs/PLAN-v39-grand-prix.md). */

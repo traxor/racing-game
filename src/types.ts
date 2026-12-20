@@ -174,6 +174,8 @@ export interface GameContext {
   /** Seconds left of the Skyhammer supply cooldown: after any launch no box rolls one for TUNING.weapons.skyhammer.rollCooldownS
    *  (the whole field shares it; items already mounted are not affected). Absent = 0. */
   readonly skyhammerLockS?: number;
+  /** Battle arena (v0.60.1): the box rolls from `TUNING.arena.roll` (flat weights: race positions mean nothing there). Absent = a race. */
+  readonly arenaRoll?: boolean;
   /** A Skyhammer was launched (sim event, weapons/Skyhammer.ts): starts the supply cooldown. Optional: unit-check contexts omit it. */
   skyhammerLaunched?(): void;
   /** Tutorial only: the item a box gives `car` instead of rolling (null / absent = a normal roll; item rows still give one item per pass). */

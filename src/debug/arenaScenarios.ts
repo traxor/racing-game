@@ -10,6 +10,7 @@ import type { IdleRetireLimits } from "../race/activity";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { RaceSession } from "../race/RaceSession";
 import { rampExtent } from "../track/rampFlight";
+import { runKoMatch } from "./arenaKoMeasure";
 import { CAR_CLASSES } from "../vehicle/CarClass";
 import type { Check, ScenarioResult } from "./scenarios";
 
@@ -39,6 +40,7 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: bots: a hurt bot flees and takes a repair kit",
   "arena: bots: a bot nosed into a container drives away",
   "arena: bots: an 8-bot pack: no error, no jam, the fight is on, the run repeats exactly",
+  "arena: KO rate: a 1 minute KO race of six medium bots gets several KOs, the first inside 30 s (fixed seeds, pinned band)",
 ];
 
 class Rec {
@@ -530,7 +532,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       for (let t = 0; t < 4; t += DT) s.debug.advance(DT); // spawn protection (the first one) is over by now? the hit below ignores nothing
       for (let t = 0; t < 6 && bot.isProtected; t += DT) s.debug.advance(DT);
       bot.applyHit({
-        hp: bot.spec.damage.maxHealth * 0.75,
+        hp: (bot.spec.damage.maxHealth * 0.75) / TUNING.arena.damageScale, // the arena scales every hit: this one costs 75% of the health
         fromAngleDeg: 180,
         kind: "missile",
         partGain: 0,
@@ -734,6 +736,44 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     press();
     r.ok("R does nothing for a racer that is out", Math.hypot(car.position.x - at.x, car.position.z - at.z) < 0.5);
   });
+
+  // ------------------------------------------------------------------------------------------------------ KO rate (v0.60.1)
+  // Four fixed seeds of a 1 minute KO race on the Scrapyard, six medium bots (probe: scripts/probes/arenaKoRate.ts). Measured
+  // 5, 5, 2, 3 KOs, the first at 7.5 / 13.2 / 17.6 / 28.8 s (before the arena tuning: 0.9 KOs a match, the first near 40 s).
+  // The run is deterministic: the band is a guard against a tuning or AI change that makes matches quiet again, not a tolerance.
+  if (want(ARENA_SCENARIO_NAMES[18]!)) {
+    const rec = new Rec();
+    let error: string | undefined;
+    try {
+      let total = 0;
+      let slowestFirst = 0;
+      let quietest = Infinity;
+      for (let seed = 0; seed < 4; seed++) {
+        const m = await runKoMatch(ctx.wasmBinary, ctx.engine, {
+          mode: "koRace",
+          difficulty: "medium",
+          bots: 6,
+          seconds: 60,
+          lives: 3,
+          seed,
+        });
+        total += m.kos;
+        quietest = Math.min(quietest, m.kos);
+        slowestFirst = Math.max(slowestFirst, m.firstKoS < 0 ? 999 : m.firstKoS);
+      }
+      rec.range("KOs over the four matches", total, 13, 17);
+      rec.range("the quietest match still has KOs", quietest, 2, 99);
+      rec.range("the slowest first KO (s)", slowestFirst, 0, 30);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    }
+    results.push({
+      name: ARENA_SCENARIO_NAMES[18]!,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  }
 
   return results;
 }

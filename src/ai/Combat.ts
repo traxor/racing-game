@@ -533,6 +533,7 @@ export class Combat {
       return;
     }
     const C = TUNING.ai.combat;
+    this.inArena = true;
     this.skyAimedTicks = traffic.world.skyOn(this.selfIndex) ? this.skyAimedTicks + 1 : 0;
     this.flares(car, traffic);
     this.towedFree(car, traffic);
@@ -677,7 +678,13 @@ export class Combat {
   /** Darts: a car on the nose line (the dart flies straight), one shot per cooldown. */
   private fireDarts(car: Car, traffic: Traffic): void {
     const C = TUNING.ai.combat;
-    const t = lockTarget(car, traffic.world.cars, "front", C.dartRangeM, C.dartConeDeg);
+    const t = lockTarget(
+      car,
+      traffic.world.cars,
+      "front",
+      C.dartRangeM,
+      this.inArena ? TUNING.ai.arena.dartConeDeg : C.dartConeDeg,
+    );
     if (!t || !Combat.shootable(t)) {
       this.lockTicks = 0;
       return;
@@ -690,6 +697,8 @@ export class Combat {
     this.lockTicks = this.delay; // the next shot needs no new reaction while the car stays on the nose
   }
 
+  /** Set by `stepArena` (a bot in an arena match never steps the race brain): the arena numbers apply. */
+  private inArena = false;
   private readonly chainCand: Car[] = [];
 
   /**

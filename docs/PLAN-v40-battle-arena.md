@@ -210,3 +210,40 @@ Offline arena is now playable end to end in the debug preview (Single Player > M
 - `FEATURE_PREVIEW.arena` is false: Scrapyard and the Mode row show for everyone (offline); the release-note line is added. `unit: menu maps` expects the arena map for players.
 - The minimap already draws every racer as a dot (round radar); no separate arena minimap was needed.
 - **Not done:** online arena (WP5), item-weight tuning by arena rank and the pack-data match-length tuning, a tutorial mention, `docs/AI.md` section (bots are described in the WP3 section here), the low bot KO rate.
+
+## KO rate tuning (v0.60.1)
+
+The owner asked for the low KO rate to be fixed. Probe: `node scripts/run-ts.mjs scripts/probes/arenaKoRate.ts <koRace|lastStanding> <difficulty> <bots> <seconds> <seeds> [lives]` (code `src/debug/arenaKoMeasure.ts`; `ARENA_END=1` prints each racer at the end). Scrapyard, seeds 0..7, classes rotate with the seed, rng / grid seeds fixed.
+
+**Baseline (0.60.0), 1 minute KO race, 8 seeds:**
+
+| bots | difficulty | KOs / match | matches with a KO | median first KO |
+|---|---|---|---|---|
+| 5 | medium | 0.75 | 3 / 8 | 32.5 s |
+| 7 | medium | 1.00 | 5 / 8 | 33.3 s |
+| 5 | hard | 1.00 | 5 / 8 | 44.9 s |
+| 7 | hard | 1.38 | 6 / 8 | 36.6 s |
+
+Last car standing (6 bots, 3 lives, 4 seeds): medium 8.5 KOs and never over before the 6:00 cap; hard 11.3.
+
+**Causes found** (bots were not the problem: they are within 30 m of another car 60-78 % of the time and within 60 m 90-97 %, and armed 75-90 % of the time):
+
+1. **Not enough damage for the HP.** All bots together dealt only 250-400 HP a minute against 100+ HP cars with repair kits, and the damage is spread over many cars. A car rarely drops before a kit or a wreck of its own heals the field. Crashes are gentle by design.
+2. **Item rolls by race position.** `TUNING.weapons.roll` is by position; in an arena there is no position. The bots sat on items they cannot use (the front mount: Grapple / Ram plate were mounted 36 % of the time, and a full front mount blocks a better box), on Boost and shields, and held Darts for a long time.
+3. **Darts' 2.5 degree lock cone** is too narrow for a hunting bot (the gun rarely lines up); with a 6 degree cone Darts were fired about 10 times a match (2.6 before).
+4. Not the cause: item density (14 boxes, 4 s respawn: the bots are armed most of the time), hunt range, the arena size.
+
+**Tuning (arena only, nothing in a race changes):** `TUNING.arena.damageScale` 1.5 (every hit and crash costs 1.5 times the hit points: `CarHealth.scaleDamage`, once at match setup); `TUNING.arena.roll` (flat item weights through `GameContext.arenaRoll` in `rollItem`: Gatling, Seeker, Darts, Hornet up, Ram plate / Grapple / shields / Smoke down); `TUNING.ai.arena.dartConeDeg` 6, `hurtWeight` 0.7 (a hurt car is finished off), `huntNearM` 70.
+
+**After, 1 minute KO race, 8 seeds:**
+
+| bots | difficulty | KOs / match | matches with a KO | median first KO |
+|---|---|---|---|---|
+| 5 | medium | 3.25 | 8 / 8 | 22.1 s |
+| 7 | medium | 4.00 | 8 / 8 | 17.9 s |
+| 5 | hard | 3.13 | 8 / 8 | 22.4 s |
+| 7 | hard | 3.88 | 8 / 8 | 19.6 s |
+
+A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 13..17 KOs, quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
+
+**Still open:** Last car standing with 6 bots and 3 lives still runs to the 6:00 cap in about half the matches (average end 338 s of 360): the last two or three cars fetch and flee more than they hunt. The front items and the powerslide are still unused by the bots. Online arena (WP5) waits.

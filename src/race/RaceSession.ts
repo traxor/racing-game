@@ -3375,6 +3375,11 @@ export class RaceSession implements GameContext {
     return this.raceManager.position(car);
   }
 
+  /** GameContext.arenaRoll: an arena match rolls its items from the arena table. */
+  get arenaRoll(): boolean {
+    return this.arena !== null;
+  }
+
   /** Seconds left of the Skyhammer supply cooldown (GameContext.skyhammerLockS): after a launch no box gives one. */
   skyhammerLockS = 0;
 
@@ -4775,6 +4780,7 @@ export class RaceSession implements GameContext {
       durationS: spec.defaultDurationS,
     });
     this.arena = new ArenaMatch(mode, options, spec, this.racers.length);
+    for (const c of this.cars) c.hp.scaleDamage(TUNING.arena.damageScale);
     const rules = this.arena.rules;
     // the rules score the wrecks the kill feed decided: one source of truth (roadmap 3.3)
     this.onWreckResolved((e) => {

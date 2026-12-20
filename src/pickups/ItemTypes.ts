@@ -204,6 +204,11 @@ export const ITEMS: Record<ItemId, ItemDef> = {
  * full weight, a different item in that mount TUNING.weapons.replaceWeight, the same item at its cap 0 (pickupFactor). The last two items the car rolled (`car.recentRolls`) are
  * penalised (TUNING.weapons.repeatPenalty). Consumes one rng draw when it rolls.
  */
+/** v0.60.1: an arena box's weight of `id` (`TUNING.arena.roll`, flat: nobody is "leading"). Items not listed weigh 1. */
+function arenaRollWeight(id: ItemId): number {
+  return (TUNING.arena.roll as Record<string, number>)[id] ?? 1;
+}
+
 export function rollItem(ctx: GameContext, car: Car): ItemId | null {
   const pos = ctx.racePosition(car);
   let total = 0; // racers only: parked dummies take no race position
@@ -216,7 +221,8 @@ export function rollItem(ctx: GameContext, car: Car): ItemId | null {
     if (d.id === "skyhammer" && (ctx.skyhammerLockS ?? 0) > 0) return 0; // supply cooldown after a launch (anyone's)
     const recent = car.recentRolls.indexOf(d.id);
     const rep = recent >= 0 && recent < penalty.length ? penalty[recent]! : 1;
-    return Math.max(0, d.weight(pos, total, car.loadout)) * f * rep;
+    const w = ctx.arenaRoll ? arenaRollWeight(d.id) : d.weight(pos, total, car.loadout);
+    return Math.max(0, w) * f * rep;
   });
   const sum = weights.reduce((a, b) => a + b, 0);
   if (sum <= 0) return null;

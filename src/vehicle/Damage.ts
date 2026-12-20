@@ -345,7 +345,7 @@ export class CarHealth implements RampGraceState {
    */
   absorb: ((fromAngleDeg: number, hp: number) => number) | null = null;
   private readonly maxHealth: number;
-  private readonly armor: number;
+  private armor: number;
   private readonly partResist: number;
   wrecked = false;
   /** Spawn protection (v28): seconds left after a wreck respawn (TUNING.respawn.protectS), 0 = none. While > 0 nothing removes HP or parts. */
@@ -407,6 +407,11 @@ export class CarHealth implements RampGraceState {
     this.armor = spec.armor;
     this.partResist = spec.partResist;
     this.health = spec.maxHealth;
+  }
+
+  /** Arena (`TUNING.arena.damageScale`): every hit and crash costs `k` times the hit points (the class armour stays). Once, at setup. */
+  scaleDamage(k: number): void {
+    this.armor *= k;
   }
 
   getState(): HealthState {
