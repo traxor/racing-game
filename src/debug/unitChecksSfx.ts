@@ -476,6 +476,7 @@ function ambienceChecks(r: UnitRecorder): void {
       ["events-test", "test"],
       ["branch-test", "test"],
       ["training-grounds", "test"],
+      ["arena-test", "test"],
     ]
       .filter(([id]) => ALL_MAPS.some((m) => m.id === id))
       .sort((a, b) => a[0]!.localeCompare(b[0]!)), // by id: the check is the theme per map, not the menu order
