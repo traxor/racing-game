@@ -36,6 +36,9 @@ const FIXTURES = [
   "chat-unsupported",
   "results-cash",
   "garage-upgrades",
+  "cup-standings",
+  "cup-picker",
+  "cup-podium",
 ];
 // [w, h, dsf, touch, mobile]
 const SIZES = [

@@ -2,7 +2,7 @@
 // Fixed-timestep sim (see docs/PLAN.md "Sim architecture"); presentation is browser-only.
 // The App owns the render loop and calls frame(dt); headless callers drive debug.advance().
 import { devLog } from "../app/devLog";
-import { resolvedWreckItem, resolvedWreckLost } from "./wreckHook";
+import { resolvedWreckItem } from "./wreckHook";
 import { detonate } from "../weapons/blast";
 import { lookFromWire } from "../vehicle/carLook";
 import type { HudSpot } from "../tutorial/script";
@@ -16,7 +16,6 @@ import { lapDistance, zoneTable } from "../tutorial/zones";
 import { PARKED_POOL_SIZE, ParkedPool, parkedShown } from "../tutorial/parkedPool";
 import { FUEL_PER_S } from "../weapons/boostItem";
 import { partIndex } from "../vehicle/Damage";
-import { sharedInputDevice } from "../input/InputDevice";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Observable } from "@babylonjs/core/Misc/observable";
 import { Scene } from "@babylonjs/core/scene";
@@ -63,6 +62,9 @@ import { effectiveRenderScale } from "../app/dynamicResolution";
 import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { isGrand, mapScale, sectorCount, sectorFractions } from "../maps/scale";
 import { courseFraction, courseLeftM, courseTickFractions } from "../ui/hud/courseProgress";
+import { ArenaMatch } from "../arena/arenaMatch";
+import { resolveGameMode, sanitizeArenaOptions } from "../arena/arenaSetup";
+import type { ArenaOptions, GameMode } from "../arena/arenaSetup";
 import { nightLevelAt } from "../effects/nightBlend";
 import { Input } from "../input/Input";
 import { sharedTouchControls } from "../input/TouchControls";
@@ -165,7 +167,7 @@ import {
   worldHitCause,
 } from "./killFeed";
 import type { EnvKillCause, KillCause, KillEvent } from "./killFeed";
-import { ReplayRecorder } from "../replay/ReplayRecorder";
+import { sharedInputDevice } from "../input/InputDevice";
 import { ViewCulling } from "../effects/viewCulling";
 import { WorldEventFx } from "../effects/WorldEventFx";
 import { RockfallFx } from "../effects/RockfallFx";
@@ -405,6 +407,10 @@ export interface RaceSessionOptions {
    *  or `TUNING.race.botWaitS` after the last human was done; `endRace()` ends it once only bots are left. Default
    *  false: the old rule (the race ends with the last human), kept by the sim scenarios. Spectating then defaults to "auto". */
   waitForBots?: boolean;
+  /** v40 battle arena (src/arena/): the game mode and its options. An arena mode runs only on a map with `arena` (else a normal
+   *  race); an arena map with no mode set is a KO race. Offline and the server's race; a replica takes the numbers from snapshots (WP5). */
+  gameMode?: GameMode;
+  arena?: Partial<ArenaOptions>;
   /** Online client only (with `replica`; the App passes TUNING.race.idle for a multiplayer race, never for the online
    *  sandbox, whose server runs without the rule): the idle warning, the client's own estimate of the server's activity
    *  clocks for the own racer (src/race/idleWarning.ts). Feed it with `noteNetInput`. Absent: no warning. */
@@ -619,8 +625,6 @@ export class RaceSession implements GameContext {
 
   private readonly engine: AbstractEngine;
   private readonly headless: boolean;
-  /** v38: the replay recorder (browser only: null headless, in the tutorial, with the kill cam off for good). */
-  private recorder: ReplayRecorder | null = null;
   private readonly yieldMs: number;
   private graphics: GraphicsConfig;
   private readonly sim: SimLoop;
@@ -715,6 +719,9 @@ export class RaceSession implements GameContext {
   private carColors: Color3[] = [];
   /** Spectator mode (v19 WP3, race/spectate.ts): who a finished / retired player watches. See `setSpectate`. */
   private readonly spectator = new Spectator(TUNING.hud.spectate);
+  /** v40: the arena match (rules, spawns, HUD numbers) of an arena mode, else null. */
+  private arena: ArenaMatch | null = null;
+  private readonly modeOpts: { gameMode?: GameMode; arena?: Partial<ArenaOptions> };
   /** "auto": spectator mode starts by itself once the own racer is done (online default); "off" (offline default):
    *  only `setSpectate(true)` starts it (an offline race ends when the player finishes). */
   private spectateMode: "auto" | "off" = "off";
@@ -1023,12 +1030,9 @@ export class RaceSession implements GameContext {
     this.predictOpt = !!opts.replica && (opts.predict ?? opts.replica.predict === true) && opts.replica.myIndex >= 0;
     this.nearMax = Math.max(0, Math.floor(opts.nearCars ?? TUNING.net.prediction.near.count));
     this.waitForBots = !!opts.waitForBots && !opts.tutorial;
+    this.modeOpts = { gameMode: opts.tutorial ? "race" : opts.gameMode, arena: opts.arena };
     this.spectateMode = opts.replica || this.waitForBots ? "auto" : "off";
     this.tutorialOpt = !!opts.tutorial && !opts.replica;
-    if (!this.headless && !this.tutorialOpt) {
-      this.recorder = new ReplayRecorder();
-      this.onWreckResolved((w) => this.recordWreck(w));
-    }
     this.tutorialRun = opts.tutorialRun;
     this.tutorialSince = opts.tutorialSince ?? 0;
     if (this.tutorialOpt && !opts.map.tutorialZones)
@@ -1390,7 +1394,8 @@ export class RaceSession implements GameContext {
       this.tunnelLights = true;
       this.buildNightLights(g, true);
     }
-    this.raceManager = new RaceManager(this.track, this.cars, this.laps);
+    this.setupArena();
+    this.raceManager = new RaceManager(this.track, this.cars, this.laps, !!this.map.arena);
     // same state as reset({ countdown: !headless })
     this.clock.reset(this.headless || this.tutorialOpt ? 0 : TUNING.race.countdownSeconds);
     if (this.tutorialOpt) this.startTutorial();
@@ -2848,7 +2853,6 @@ export class RaceSession implements GameContext {
         }
         this.ledger.record(i, e);
         this.onDamageEvent?.(i, e);
-        this.recorder?.noteHit(car.position.x, car.position.y, car.position.z, e.lost, i, e.source);
         if (this.tut) this.tutorialDamage(i, e);
         // headless = the authoritative server / sim: the `dmg` net event (the server filters it per slot, server/dmgEvents.ts)
         if (this.headless) {
@@ -2876,8 +2880,7 @@ export class RaceSession implements GameContext {
           this.wreckBlasts.push({ car, source: koSource, item: koItem });
         }
         // the kill feed: decided once per wreck where the sim is authoritative (offline, the server: a `kill` event to all).
-        // `onWreckResolved` fires here too, so a replica (an online client) never fires it and the replay recorder learns of no
-        // wreck online: the online kill cam (v38 WP4) taps the replica's own wreck events instead.
+        // `onWreckResolved` fires here too, so a replica (an online client) never fires it.
         if (!this.replica && !this.predictingNow) {
           const kill = resolveKill(i, this.wreckingHeld[i] ? this.wreckingEv[i]! : null, {
             wreckCause: car.wreckCause,
@@ -2916,7 +2919,7 @@ export class RaceSession implements GameContext {
   private readonly wreckListeners = new Set<(e: ResolvedWreck) => void>();
   /**
    * Called once per resolved wreck, in drainPass right after resolveKill (sim side, deterministic: offline and the server, not
-   * a replica). Listeners observe: the kill cam only records presentation, the arena's rules act on the sim side.
+   * a replica). The arena's rules act on the sim side.
    * Returns the unsubscribe function.
    */
   onWreckResolved(listener: (e: ResolvedWreck) => void): () => void {
@@ -2980,7 +2983,6 @@ export class RaceSession implements GameContext {
     const W = TUNING.damage.wreckBlast;
     const at = this.wreckAt.copyFrom(car.position);
     at.y += 0.5;
-    this.recorder?.note("blast", at.x, at.y, at.z, 1, this.cars.indexOf(car), source);
     const dir = this.wreckDir.copyFrom(car.velocity);
     if (dir.lengthSquared() < 1e-4) dir.copyFrom(car.forward);
     detonate(this, car, at, dir, null, {
@@ -3337,6 +3339,7 @@ export class RaceSession implements GameContext {
       r.position = rm.position(car);
       r.finished = rm.finishTime(car) !== null;
       r.retired = this.racerRetired(i);
+      r.eliminated = this.arena?.rules.isOut(i) ?? false;
     }
     buf.length = n;
     return buf;
@@ -3367,6 +3370,7 @@ export class RaceSession implements GameContext {
 
   racerActive(car: Car): boolean {
     if (car.role !== "racer") return false;
+    if (this.arena?.rules.isOut(this.racers.indexOf(car))) return false;
     if (this.raceManager.finished(car)) return false;
     const i = this.racers.indexOf(car);
     return i < 0 || !this.racerRetired(i);
@@ -4106,7 +4110,7 @@ export class RaceSession implements GameContext {
     for (let i = 0; i < n; i++) {
       const r = (rows[i] ??= { finished: false, retired: false, bot: false });
       r.finished = this.raceManager.finishTime(this.racers[i]!) !== null;
-      r.retired = this.racerRetired(i);
+      r.retired = this.racerRetired(i) || (this.arena?.rules.isOut(i) ?? false);
       const c = this.controls[i];
       r.bot = this.replica
         ? !!this.replicaBots[i]
@@ -4120,7 +4124,11 @@ export class RaceSession implements GameContext {
    *  `waitForBots`: when every racer has, or `TUNING.race.botWaitS` after the last human was done. */
   private checkFinish(): void {
     const clock = this.clock;
-    if (clock.phase === "racing") {
+    if (clock.phase === "racing" && this.arena) {
+      // an arena match ends by its own rules (lives gone, the clock, the Last car standing cap)
+      if (this.idleRetire) this.retireIdleHumans(this.idleRetire); // online: an idle human is out of the match
+      if (this.arena.rules.done(this.matchTick())) clock.finish(clock.raceTime);
+    } else if (clock.phase === "racing") {
       let nonBots = 0;
       for (let i = 0; i < this.controls.length; i++) {
         const c = this.controls[i]!;
@@ -4210,12 +4218,14 @@ export class RaceSession implements GameContext {
       const car = this.racers[i]!;
       if (rm.finishTime(car) !== null) continue;
       const serial = rm.lastGateEvent(car)?.serial ?? 0;
-      const progressed = serial !== c.gateSerial;
+      // an arena has no gates: nobody can "stall" on them (only the idle rule applies)
+      const progressed = serial !== c.gateSerial || !!this.map.arena;
       c.gateSerial = serial;
       const state = c.activity.step(dt, raceTime, { drove: c.drove, progressed, hold: car.wrecked }, limits);
       if (state !== "active") {
         c.retired = true;
         c.retiredFor = state;
+        this.arena?.rules.retire(i, this.matchTick()); // Last car standing: a retired human is out, not a life-holder
       }
     }
   }
@@ -4260,11 +4270,21 @@ export class RaceSession implements GameContext {
       if (b.finishTime !== null) return 1;
       return b.progress - a.progress || a.index - b.index;
     });
+    const arena = this.arena;
+    if (arena) {
+      // the arena's order (dummies last); no lap, finish or progress
+      const ord = arena.order((i) => this.arenaHealth(i));
+      const at = (i: number): number => (ord.indexOf(i) < 0 ? 1e9 + i : ord.indexOf(i));
+      entries.sort((a, b) => at(a.index) - at(b.index));
+    }
     const winnerTime = entries[0]?.finishTime ?? null;
     const standings: Standing[] = entries.map((e, i) => {
-      const finished = e.finishTime !== null;
+      const finished = arena ? true : e.finishTime !== null;
       let gap = "DNF";
-      if (finished) gap = i === 0 || winnerTime === null ? "" : `+${(e.finishTime! - winnerTime).toFixed(3)}`;
+      if (arena) {
+        const r = arena.rules.racers[e.index];
+        gap = r ? (r.out ? "OUT" : `${r.kos} KO`) : "";
+      } else if (finished) gap = i === 0 || winnerTime === null ? "" : `+${(e.finishTime! - winnerTime).toFixed(3)}`;
       // still racing when the humans finished (bots): show where they were rather than DNF
       else if (this.isRacingBot(e.index))
         gap = `Lap ${Math.min(this.totalLaps, Math.max(0, Math.floor(e.progress)) + 1)}/${this.totalLaps}`;
@@ -4288,10 +4308,23 @@ export class RaceSession implements GameContext {
     return { standings, order: entries.map((e) => e.index) };
   }
 
+  /** A racer's health as a fraction of its maximum (the arena's tie-break at the cap). */
+  private arenaHealth(i: number): number {
+    const c = this.racers[i];
+    return c ? c.health / c.spec.damage.maxHealth : 0;
+  }
+
   /** The result from `ref`'s point of view (its lap times and position; its standing has isPlayer). */
   private buildResult(ref: Car): RaceResult {
     const rm = this.raceManager;
     const { standings, order } = this.buildStandings(ref);
+    const arena = this.arena
+      ? this.arena.result(
+          order.filter((i) => i < this.racers.length),
+          (i) => this.ledger.stats(i).dealt,
+          TUNING.sim.fixedDt,
+        )
+      : undefined;
     const lapTimes = [...rm.lapTimes(ref)];
     return {
       mapId: this.map.id,
@@ -4303,6 +4336,7 @@ export class RaceSession implements GameContext {
       standings,
       myStats: roundedStats(this.ledger.stats(this.racers.indexOf(ref))),
       mostDamage: this.mostDamage(order),
+      ...(arena ? { arena } : {}),
     };
   }
 
@@ -4484,7 +4518,7 @@ export class RaceSession implements GameContext {
     h.grandText = this.grandHudText(view);
     // the race progress round the minimap (the Hud decides whether its minimap shows it); not in the tutorial, a lesson
     // is no race to the line
-    if (!this.tut) {
+    if (!this.tut && !this.arena) {
       h.courseFraction = courseFraction(rm.progress(view), this.totalLaps);
       h.courseLeftM = courseLeftM(h.courseFraction, this.track.length * this.totalLaps);
     } else h.courseFraction = -1;
@@ -4496,6 +4530,9 @@ export class RaceSession implements GameContext {
     h.maxHealth = view.spec.damage.maxHealth;
     h.wrecked = view.wrecked;
     h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
+    h.arena = this.arena
+      ? this.arena.hud(this.racers.indexOf(view), this.matchTick(), (i) => this.arenaHealth(i))
+      : undefined;
     h.lookBack = this.lookBackHeld;
     // the reset belongs to the own car (R / pad Y / the touch RESET reset it, whichever car is watched); none once the
     // own car is done (finished, retired, spectating)
@@ -4706,15 +4743,65 @@ export class RaceSession implements GameContext {
     else this.audio.tetherSnap(e);
   };
 
+  // ------------------------------------------------------------------ battle arena (v40, src/arena/)
+
+  /** Builds the arena match when the race runs an arena mode on an arena map (offline and the server; not a replica). */
+  private setupArena(): void {
+    const spec = this.map.arena;
+    const mode = resolveGameMode(this.modeOpts.gameMode, !!spec);
+    if (!spec || mode === "race" || this.replica) return;
+    const options = sanitizeArenaOptions(this.modeOpts.arena, {
+      lives: spec.defaultLives,
+      durationS: spec.defaultDurationS,
+    });
+    this.arena = new ArenaMatch(mode, options, spec, this.racers.length);
+    const rules = this.arena.rules;
+    // the rules score the wrecks the kill feed decided: one source of truth (roadmap 3.3)
+    this.onWreckResolved((e) => {
+      if (e.victim < this.racers.length) rules.onWreck(e.victim, e.killer, this.matchTick());
+    });
+    if (mode === "lastStanding") this.spectateMode = "auto"; // a racer out of lives watches the others
+  }
+
+  /** The arena clock in sim ticks since GO. */
+  private matchTick(): number {
+    return Math.round(this.clock.raceTime / TUNING.sim.fixedDt);
+  }
+
+  /** The game mode this race runs ("race" unless an arena mode is on). */
+  get gameMode(): GameMode {
+    return this.arena?.mode ?? "race";
+  }
+
+  /** The arena match (rules and numbers), or null in a race. Read-only for tests and the HUD. */
+  get arenaMatch(): ArenaMatch | null {
+    return this.arena;
+  }
+
+  /** Puts a racer on the arena spawn farthest from the live enemies (a wreck respawn, or R). */
+  private arenaTeleport(car: Car): void {
+    const arena = this.arena!;
+    const idx = this.cars.indexOf(car);
+    const positions = this.cars.map((c) => ({ x: c.position.x, z: c.position.z }));
+    const s = arena.spawnFor(idx, this.tickCount, positions);
+    car.teleport({ position: new Vector3(s.x, this.track.heightAt(s.x, s.z), s.z), heading: s.heading }, 0);
+    this.raceManager.respawned(car);
+    if (car === this.viewCar && !this.predReplaying) this.chase?.snap();
+  }
+
   /**
    * A wreck is over: back on the road with full health and TUNING.respawn.protectS seconds of spawn protection. Racers come back
    * where they last were on the road (their road anchor, `respawnOnRoad`; no anchor or no free spot: their last passed
    * checkpoint), dummies at their spot.
    */
   private respawnWrecked(car: Car): void {
+    // Last car standing: a racer out of lives stays wrecked (the wreck stays as cover, the player spectates)
+    if (this.arena?.rules.holdsWreck(this.cars.indexOf(car))) return;
     this.tethers.releaseCar(this.cars.indexOf(car), "reset");
-    if (car.role === "racer") this.respawnOnRoad(car);
-    else car.teleport(car.spot, 0);
+    if (car.role === "racer") {
+      if (this.arena) this.arenaTeleport(car);
+      else this.respawnOnRoad(car);
+    } else car.teleport(car.spot, 0);
     car.restore();
     if (car.role === "racer") car.startProtect(car.spec.perk.protectS ?? TUNING.respawn.protectS);
     this.hazards.clearOily(this.cars.indexOf(car));
@@ -4892,6 +4979,16 @@ export class RaceSession implements GameContext {
   }
   /** Puts a racer back onto the road at the last gate it passed in order (its start grid slot before the first gate). A reset ends any spawn protection. */
   private resetToTrack(car: Car): void {
+    if (this.arena && car.role === "racer") {
+      // R in an arena: a spawn, no gate, no life lost; not for a racer that is out, and one press per cooldown
+      // (`TUNING.arena.resetCooldownS`) so it is no free escape
+      const idx = this.cars.indexOf(car);
+      if (!this.arena.takeReset(idx, this.matchTick(), TUNING.sim.fixedDt)) return;
+      car.clearProtect();
+      this.tethers.releaseCar(idx, "reset");
+      this.arenaTeleport(car);
+      return;
+    }
     car.clearProtect();
     this.tethers.releaseCar(this.cars.indexOf(car), "reset");
     let gate = this.track.checkpoints[this.raceManager.lastPassedCheckpoint(car)];
@@ -6974,40 +7071,6 @@ export class RaceSession implements GameContext {
     };
   }
 
-  /** The replay recorder (debug, tests); null headless and in the tutorial. */
-  get replayRecorder(): ReplayRecorder | null {
-    return this.recorder;
-  }
-  /** v38: books a resolved wreck into the recorder (clip window source). */
-  private recordWreck(w: ResolvedWreck): void {
-    const car = this.cars[w.victim];
-    if (!car || !this.recorder) return;
-    const hp = resolvedWreckLost(this.wreckingHeld[w.victim] ? this.wreckingEv[w.victim] : undefined);
-    this.recorder.noteWreck(
-      { victim: w.victim, killer: w.killer, cause: w.cause, item: w.item, hp },
-      car.position.x,
-      car.position.y,
-      car.position.z,
-    );
-  }
-  /** What the recorder reads of the projectiles in flight (the weapons offline, the replica's visuals online): one stable function, no allocation. */
-  private readonly eachProjectile = (
-    cb: (p: { kind: string; position: { x: number; y: number; z: number } }) => void,
-  ): void => {
-    if (this.replica) {
-      this.projectileCb = cb;
-      this.missileVisuals.forEach(this.eachVisual); // forEach: no iterator object per frame
-      return;
-    }
-    const ws = this.weapons;
-    for (let i = 0; i < ws.length; i++) {
-      const w = ws[i]!;
-      if (!w.done && w instanceof Projectile) cb(w);
-    }
-  };
-  private projectileCb: ((p: { kind: string; position: { x: number; y: number; z: number } }) => void) | null = null;
-  private readonly eachVisual = (v: MissileVisual): void => this.projectileCb?.(v);
-
   /** The HUD's FPS readout, measured by the App over the frames it draws (app/fpsMeter.ts). */
   private shownFps = 0;
   setFps(fps: number): void {
@@ -7068,8 +7131,6 @@ export class RaceSession implements GameContext {
       for (const b of this.barriers) b.applyRenderPose(alpha);
     }
     if (!this.replica) this.offlineHazards(dt);
-    if (this.recorder && !this.paused)
-      this.recorder.sample(dt, this.cars, this.cars.indexOf(this.ownCar!), this.eachProjectile);
     this.worldFrame(dt);
     if (this.iceFx && this.iceHoles) {
       const t = this.replica ? this.iceDisplayTick : this.tickCount + (this.paused ? 0 : this.sim.alpha);
@@ -7705,7 +7766,6 @@ export class RaceSession implements GameContext {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.recorder = null;
     this.wreckListeners.clear();
     for (const w of this.weapons) w.dispose();
     this.weapons = [];
@@ -7864,7 +7924,6 @@ export class RaceSession implements GameContext {
     this.kills.length = 0;
     this.worldKillCause.fill(null);
     this.wreckingHeld.fill(false);
-    this.recorder?.reset(); // a restarted race records from nothing
     this.clock.reset(opts.countdown && !this.tutorialOpt ? TUNING.race.countdownSeconds : 0);
     this.result = null;
     this.stopSpectating(); // a restarted race watches the own car again

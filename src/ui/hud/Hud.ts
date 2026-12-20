@@ -63,6 +63,7 @@ import type { ItemId, RacePhase, Spot } from "../../types";
 import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
+import type { ArenaHud } from "../../arena/arenaMatch";
 
 export interface HudState {
   /** Last-used input device and the connected pad's style (button prompts). */
@@ -112,6 +113,8 @@ export interface HudState {
   totalCars: number;
   /** Grand maps: the sector time line and the gaps, newline separated; absent / empty = nothing shown. */
   grandText?: string;
+  /** v40 battle arena: lives, KOs, rank and the clock of the viewed racer (data only; the HUD block comes with WP4). Absent in a race. */
+  arena?: ArenaHud;
   /** One-lap grand maps (ui/hud/courseProgress.ts): the view car's share of the race driven (0..1) and the metres left, for
    *  the progress line round the minimap and the km label next to it. Absent / negative: not drawn. */
   courseFraction?: number;

@@ -20,13 +20,14 @@ import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runPerkScenarios } from "./perkScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
-import { runKillCamScenarios } from "./killCamScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runMeridianScenarios } from "./meridianScenarios";
 import { runThamesScenarios } from "./thamesScenarios";
 import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
+import { runWreckHookScenarios } from "./wreckHookScenarios";
+import { runArenaScenarios } from "./arenaScenarios";
 import { runRaceEndScenarios } from "./raceEndScenarios";
 import { runCupScenarios } from "./cupScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
@@ -153,10 +154,12 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["spectate", runSpectateScenarios],
     // Race end with bots: wait for them, End race, the botWaitS cap ("race end:").
     ["race end", runRaceEndScenarios],
-    // Kill cam: the wreck hook and the headless session without a recorder ("kill cam:").
-    ["kill cam", runKillCamScenarios],
+    // Battle arena rules on the dev map arena-test ("arena:").
+    ["arena", runArenaScenarios],
     // Grand Prix: two races in sequence score one table with the same field ("cup:").
     ["cup", runCupScenarios],
+    // RaceSession.onWreckResolved (the arena's hook): once per wreck, unsubscribes ("wreck hook:").
+    ["wreck hook", runWreckHookScenarios],
   ];
   for (const [name, fn] of suites) out.push({ name, run: (ctx, flt, verbose) => fn(ctx, flt, verbose) });
   // The tutorial on the Training Grounds, played by scripted students ("tutorial:"): every run is a whole lap of the map, so a

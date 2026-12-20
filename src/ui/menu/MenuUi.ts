@@ -27,6 +27,8 @@ import { balanceChip, formatCash } from "./cashPanel";
 import { PART_LABELS } from "./upgradesView";
 import type { UpgradesOpts } from "./upgradesView";
 import { renderResultsPanels } from "./resultsPanels";
+import { cupPickerScreen } from "./cupView";
+import { continueLabel, cupBestText, cupResultsActions } from "./cupModel";
 import "./resultsPanelsAll";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
 import type { Dir, PadAction, PadSnapshot } from "./menuLogic";
@@ -570,6 +572,8 @@ export class MenuUi {
         return this.app.debug ? this.sandboxScreen() : this.mainScreen(notice);
       case "garage":
         return this.garageScreen();
+      case "cups":
+        return featureVisible("grandPrix", this.app.debug) ? this.cupsScreen() : this.mainScreen(notice);
       default:
         if (this.creditsOpen) return this.creditsScreen();
         return this.releaseNotesOpen ? this.releaseNotesScreen() : this.mainScreen(notice);
@@ -621,6 +625,40 @@ export class MenuUi {
     );
   }
 
+  /** Main menu entries of the Grand Prix (debug-only until WP5, featurePreview.ts): Continue cup when a run is saved, then the cup picker. */
+  private grandPrixButtons(): HTMLButtonElement[] {
+    if (!featureVisible("grandPrix", this.app.debug)) return [];
+    const saved = this.app.savedCupRun();
+    const out: HTMLButtonElement[] = [];
+    if (saved)
+      out.push(
+        this.bigButton(
+          "Continue cup",
+          () => void this.app.continueCup().catch((e) => console.error("[menu] continue cup failed", e)),
+          { sub: continueLabel(saved), fid: "continue-cup" },
+        ),
+      );
+    out.push(this.bigButton("Grand Prix", () => this.app.showMenu("cups"), { sub: "Four races, one points table" }));
+    return out;
+  }
+
+  /** The Grand Prix cup picker. */
+  private cupsScreen(): HTMLElement {
+    const sc = this.app.sessionCar;
+    const { botCount, botDifficulty } = this.app.settings;
+    return cupPickerScreen({
+      saved: this.app.savedCupRun(),
+      carClass: sc.carClass,
+      botCount,
+      difficulty: botDifficulty,
+      hintSeen: this.app.cupHintSeen(),
+      bestText: (id) => cupBestText(this.app.cupRecord(id)),
+      onStart: (id) => void this.app.startCup(id).catch((e) => console.error("[menu] start cup failed", e)),
+      onContinue: () => void this.app.continueCup().catch((e) => console.error("[menu] continue cup failed", e)),
+      onBack: () => this.app.showMenu("main"),
+    });
+  }
+
   /** The cash balance chip: part of the upgrades feature, so debug-only until the shop exists (featurePreview.ts). */
   private cashChip(): HTMLElement | null {
     return featureVisible("upgrades", this.app.debug) ? balanceChip(this.app.progress.cash) : null;
@@ -648,6 +686,7 @@ export class MenuUi {
           primary: true,
           autofocus: true,
         }),
+        ...this.grandPrixButtons(),
         this.bigButton("Garage", () => this.app.showMenu("garage"), { sub: "Your default car" }),
         this.tutorialButton(),
         this.bigButton(
@@ -1418,6 +1457,17 @@ export class MenuUi {
       setGarageTab("upgrades");
       return this.garageScreen();
     }
+    if (fx.cupPicker)
+      return cupPickerScreen({
+        saved: null,
+        carClass: fx.car.classId,
+        botCount: 5,
+        difficulty: "medium",
+        bestText: (id) => (id === "rookie" ? "Best 41 pts \u00b7 1st \u00b7 won 2 of 5" : null),
+        onStart: () => undefined,
+        onContinue: () => undefined,
+        onBack: () => undefined,
+      });
     this.lobbyShowroom = { classId: fx.car.classId, look: fx.car.look };
     const input = fx.input();
     return this.mountSetup({
@@ -1608,14 +1658,23 @@ export class MenuUi {
                 fid: "lobby",
                 sub: "Stop watching",
               })
-            : this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
+            : this.app.state.kind === "paused" && this.app.state.setup.cup
+              ? // Grand Prix: the run is saved after every scored race; the race in progress is not kept
+                this.bigButton("Leave cup", () => this.app.quitToMenu(), {
+                  fid: "leave-cup",
+                  sub: "Continue it from the main menu",
+                })
+              : this.bigButton(online ? "Leave Race" : "Quit to Menu", () => this.app.quitToMenu()),
         ),
       ),
     );
   }
 
   private resultsScreen(result: RaceResult, online: boolean): HTMLElement {
-    const next = online ? null : this.app.nextRaceSetup();
+    // Grand Prix: a cup's results have no automatic next race, no Restart (the race is already scored: it would not count) and
+    // "Leave cup" instead of Back to Menu while races are left. The run is saved after every race.
+    const cupActions = !online && result.cup ? cupResultsActions(result.cup.run) : null;
+    const next = online ? null : cupActions ? (cupActions.next ? {} : null) : this.app.nextRaceSetup();
     const best = bestLapIndex(result.lapTimes);
     const rec = result.record;
     const lapRows = result.lapTimes.map((t, i) =>
@@ -1783,8 +1842,23 @@ export class MenuUi {
                 "stay",
               )
             : null,
-          online ? null : this.button("Restart", () => this.restart(), next ? "" : "btn--primary", "restart"),
-          this.button(online ? "Leave" : "Back to Menu", () => this.app.quitToMenu(), "", "menu"),
+          cupActions?.playAgain && result.cup
+            ? this.button(
+                "Play again",
+                () => void this.app.startCup(result.cup!.run.cupId).catch((e) => console.error("[menu] cup failed to start", e)),
+                "btn--primary",
+                "play-again",
+              )
+            : null,
+          online || cupActions
+            ? null
+            : this.button("Restart", () => this.restart(), next ? "" : "btn--primary", "restart"),
+          this.button(
+            online ? "Leave" : (cupActions?.leaveLabel ?? "Back to Menu"),
+            () => this.app.quitToMenu(),
+            cupActions?.leavePrimary && !cupActions.playAgain ? "btn--primary" : "",
+            "menu",
+          ),
         ),
       ),
     );

@@ -67,7 +67,7 @@ import { snowSuites } from "./unitChecksSnow";
 import { dynResSuites } from "./unitChecksDynRes";
 import { framePacerSuites } from "./unitChecksFramePacer";
 import { releaseNoteSuites } from "./unitChecksReleaseNotes";
-import { replaySuites } from "./unitChecksReplay";
+import { wreckHookSuites } from "./unitChecksWreckHook";
 import { shadowCullingSuites } from "./unitChecksShadowCulling";
 import { viewCullingSuites } from "./unitChecksViewCulling";
 import { gpuSuites } from "./unitChecksGpu";
@@ -155,6 +155,8 @@ import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { raceEndSuites } from "./unitChecksRaceEnd";
 import { spectateSuites } from "./unitChecksSpectate";
+import { arenaSuites } from "./unitChecksArena";
+import { scrapyardSuites } from "./unitChecksScrapyard";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
 import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
@@ -834,6 +836,8 @@ function rttFilter(r: UnitRecorder): void {
 const EXPECTED_PLACEMENT: Record<string, { n: number; obstacles: string; instances: string; trackObstacles: string }> =
   {
     "test-oval": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
+    "arena-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "82f71bd3" }, // v40: the test oval's floor as a battle arena (cover is set pieces)
+    scrapyard: { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "8797f43a" }, // v40: the Scrapyard arena (cover is set pieces)
     "jump-test": { n: 0, obstacles: "811c9dc5", instances: "811c9dc5", trackObstacles: "811c9dc5" },
     "pinewood-ridge": { n: 562, obstacles: "8fd265b4", instances: "16e429a0", trackObstacles: "b862aab0" },
     "sunset-canyon": { n: 75, obstacles: "f80eb7ec", instances: "3f192dd8", trackObstacles: "763bf298" },
@@ -950,6 +954,32 @@ async function startGridGeometry(r: UnitRecorder, ctx: UnitContext): Promise<voi
     try {
       await initPhysics(scene, ctx.wasmBinary);
       const track = new Track(scene, map, { lite: true });
+      if (map.arena) {
+        // a battle arena (v40): the grid is the arena's spawns; every slot is inside the playable bounds and clear of the others
+        const a = map.arena;
+        const s0 = track.gridSpot(0, 1);
+        r.ok(
+          `${map.id}: a single racer starts at the first arena spawn`,
+          s0.position.x === a.spawns[0]!.x && s0.position.z === a.spawns[0]!.z,
+        );
+        let gap = Infinity;
+        let edge = Infinity;
+        for (const cls of CAR_CLASSES) {
+          const c = resolveCarSpec(cls);
+          const rects = Array.from({ length: 8 }, (_, slot) => {
+            const s = track.gridSpot(slot, 8);
+            return footprint(s.position.x, s.position.z, s.heading, c.width, c.length);
+          });
+          for (let i = 0; i < 8; i++) {
+            for (let j = i + 1; j < 8; j++) gap = Math.min(gap, rectGap(rects[i]!, rects[j]!));
+            for (const [x, z] of rects[i]!)
+              edge = Math.min(edge, x - a.bounds.minX, a.bounds.maxX - x, z - a.bounds.minZ, a.bounds.maxZ - z);
+          }
+        }
+        r.range(`${map.id}: min gap between car footprints (m)`, gap, 0.5, Infinity);
+        r.range(`${map.id}: min footprint corner clearance inside the arena bounds (m)`, edge, 0.5, Infinity);
+        continue;
+      }
       r.eq(`${map.id}: a single racer starts at the spawn`, track.gridSpot(0, 1).position, track.spawn.position);
       let minGap = Infinity;
       let minEdge = Infinity;
@@ -1167,6 +1197,8 @@ export function unitSuites(): UnitSuite[] {
     ...hostLoadSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
+    ...arenaSuites(),
+    ...scrapyardSuites(),
     ...raceEndSuites(),
     ...bodyDamageSuites(),
     ...partDebrisSuites(),
@@ -1238,7 +1270,7 @@ export function unitSuites(): UnitSuite[] {
     ...dynResSuites(),
     ...framePacerSuites(),
     ...releaseNoteSuites(),
-    ...replaySuites(),
+    ...wreckHookSuites(),
     ...shadowCullingSuites(),
     ...viewCullingSuites(),
     ...gpuSuites(),

@@ -427,7 +427,7 @@ function mapping(r: UnitRecorder): void {
     c.wheelsGrounded = 4;
     f2.frame(c, true, null, 1 / 60);
     r.eq("a short hop is no landing", s2.pulses.length, 2);
-    // a held boost is no new kick after a gate (pause, kill cam)
+    // a held boost is no new kick after a gate (pause)
     c.boosting = true;
     f2.frame(c, true, null, 1 / 60);
     const kicks = s2.pulses.filter((x) => x.kind === "kick").length;

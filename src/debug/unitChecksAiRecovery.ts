@@ -10,6 +10,7 @@ import {
   uTurnSide,
   uTurnWidth,
   NO_MISSED_GATE,
+  farRejoinCap,
 } from "../ai/Recovery";
 import type { RecoverySense } from "../ai/Recovery";
 import type { BotWhy } from "../ai/types";
@@ -454,6 +455,17 @@ function raceTraceChecks(r: UnitRecorder): void {
   r.eq("trace: the tally, longest first", tallyLines(new Map([["a", 1], ["b", 2.5], ["c", 1]]), 2), ["2.5 s b", "1.0 s a"]);
 }
 
+/** A rejoin far from the line is slow (the probe sees 24 m); a rejoin near it is as before. */
+function farRejoinChecks(r: UnitRecorder): void {
+  const far = C.farSpeedMs;
+  r.eq("far rejoin: past farOffM a 44 m/s limit drops to the far limit", farRejoinCap(44, C.farOffM + 0.1, false), far);
+  r.eq("far rejoin: far and already slow stays slow", farRejoinCap(6, C.farOffM + 30, false), 6);
+  r.eq("far rejoin: inside farOffM the limit is unchanged", farRejoinCap(44, C.farOffM - 0.1, false), 44);
+  r.eq("far rejoin: exactly at farOffM is still inside", farRejoinCap(44, C.farOffM, false), 44);
+  r.eq("far rejoin: on the grass the limit is unchanged (the grass speed rules there)", farRejoinCap(44, C.farOffM + 30, true), 44);
+  r.ok("far rejoin: the far limit is a sane speed (>= the rejoin floor, <= 80 km/h)", far >= C.minSpeedMs && far * 3.6 <= 80);
+}
+
 export function aiRecoverySuites(): UnitSuite[] {
   return [
     { name: "unit: pack jam metric", run: jamChecks },
@@ -462,5 +474,6 @@ export function aiRecoverySuites(): UnitSuite[] {
     { name: "unit: ai hazard grid", run: hazardChecks },
     { name: "unit: ai recovery state machine", run: machineChecks },
     { name: "unit: ai recovery give-up", run: giveUpChecks },
+    { name: "unit: ai far rejoin", run: farRejoinChecks },
   ];
 }

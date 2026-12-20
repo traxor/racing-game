@@ -25,13 +25,18 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.54.2",
+    version: "0.58.0",
+    gameplay: [
+      "Grand Prix: race four maps back to back against the same bots for points. Pick a cup under Grand Prix in the main menu: Rookie, City, Hazard or Endurance. Every finish scores, plus bonus points for knock-outs, the most damage and the fastest lap. Your car is locked for the whole cup, the cup is saved after each race, and a podium, a best-score record and cash for the cup wait at the end.",
+      "Wrecked cars respawn after 2 seconds again, and the wreck replay is gone.",
+    ],
     other: [
       "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance.",
       "Upgrades: spend your cash in the garage on four parts per car (tyres, engine, nitro, suspension, three stages each) and race with them. Bots get upgrades too, scaled to their difficulty. Single player race setup has an Upgrades On / Stock option.",
       "Gamepad vibration: with a controller in Chrome or Edge you feel hits, crashes, landings, wrecks, blasts, rough road, the Gatling, boost and incoming missiles. Set it to Off, Low or High in Settings > Controls; changing it plays a short test.",
       "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
     ],
+    fixes: ["Bots no longer race across the scenery at full speed to rejoin the road."],
   },
   {
     date: "2026-12-19",

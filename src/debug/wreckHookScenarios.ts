@@ -1,12 +1,10 @@
-// Kill cam scenarios ("kill cam:" in npm run sim, docs/PLAN-v38-kill-cam.md). Headless and deterministic. The pure maths are in
-// `unit: replay ...` (unitChecksReplay.ts); these drive a real session: the wreck hook (roadmap 3.3) fires once per wreck with
-// the right facts, and a headless session builds no recorder.
+// Wreck hook scenario ("wreck hook:" in npm run sim). Headless and deterministic: `RaceSession.onWreckResolved` (roadmap 3.3, used by the
+// battle arena) fires once per wreck with the right facts, and unsubscribes.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { RaceSession } from "../race/RaceSession";
-import { ReplayRecorder } from "../replay/ReplayRecorder";
 import type { ResolvedWreck } from "../race/RaceSession";
 import type { Check, ScenarioResult } from "./scenarios";
 
@@ -17,10 +15,8 @@ interface Ctx {
   wasmBinary: ArrayBuffer;
 }
 
-export const KILL_CAM_SCENARIO_NAMES = [
-  "kill cam: the wreck hook fires once per wreck, after the kill is resolved, and unsubscribes",
-  "kill cam: a headless session builds no recorder",
-  "perf: replay recorder cost (< 0.1 ms per frame, 8 cars + 8 projectiles) and no allocation",
+export const WRECK_HOOK_SCENARIO_NAMES = [
+  "wreck hook: fires once per wreck, after the kill is resolved, and unsubscribes",
 ];
 
 class Rec {
@@ -30,7 +26,7 @@ class Rec {
   }
 }
 
-export async function runKillCamScenarios(ctx: Ctx, filter?: string): Promise<ScenarioResult[]> {
+export async function runWreckHookScenarios(ctx: Ctx, filter?: string): Promise<ScenarioResult[]> {
   const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
   const results: ScenarioResult[] = [];
 
@@ -68,7 +64,7 @@ export async function runKillCamScenarios(ctx: Ctx, filter?: string): Promise<Sc
     });
   };
 
-  await withSession(KILL_CAM_SCENARIO_NAMES[0]!, 2, (r, session) => {
+  await withSession(WRECK_HOOK_SCENARIO_NAMES[0]!, 2, (r, session) => {
     const d = session.debug;
     const seen: ResolvedWreck[] = [];
     const off = session.onWreckResolved((e) => seen.push({ ...e }));
@@ -89,36 +85,6 @@ export async function runKillCamScenarios(ctx: Ctx, filter?: string): Promise<Sc
     d.setCarHealth(0, 0);
     for (let t = 0; t < 0.5; t += DT) d.advance(DT);
     r.ok("no call after unsubscribe", seen.length === 2, String(seen.length), "2");
-  });
-
-  await withSession(KILL_CAM_SCENARIO_NAMES[1]!, 1, (r, session) => {
-    r.ok("replayRecorder is null headless", session.replayRecorder === null);
-  });
-
-  await withSession(KILL_CAM_SCENARIO_NAMES[2]!, 8, (r, session) => {
-    for (const car of session.cars) car.applyRenderPose(0.5);
-    const rec = new ReplayRecorder();
-    const projs = Array.from({ length: 8 }, (_, i) => ({ kind: "missile", position: { x: i, y: 1, z: 2 } }));
-    const each = (cb: (p: (typeof projs)[number]) => void): void => {
-      for (let i = 0; i < projs.length; i++) cb(projs[i]!);
-    };
-    const frame = 1 / 60;
-    for (let i = 0; i < 2000; i++) rec.sample(frame, session.cars, 0, each); // warm up the JIT
-    const n = 20000;
-    const heap0 = process.memoryUsage().heapUsed;
-    const t0 = performance.now();
-    for (let i = 0; i < n; i++) rec.sample(frame, session.cars, 0, each);
-    const ms = (performance.now() - t0) / n;
-    const grown = process.memoryUsage().heapUsed - heap0;
-    r.ok("the recorder wrote frames", rec.written > 10000, String(rec.written), "> 10000");
-    r.ok("< 0.1 ms per rendered frame", ms < 0.1, ms.toFixed(4) + " ms", "< 0.1 ms");
-    // 20000 frames: a per-frame allocation of even 64 bytes would grow the heap by over a megabyte
-    r.ok(
-      "no allocation per frame (heap growth over 20000 frames < 400 KB)",
-      grown < 400_000,
-      `${(grown / 1000).toFixed(0)} KB`,
-      "< 400 KB",
-    );
   });
 
   return results;

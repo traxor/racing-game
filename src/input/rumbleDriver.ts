@@ -3,7 +3,7 @@
 // stops trying for the session. No pad / no support = a silent no-op. Presentation only: it never reads or writes the sim.
 //   * `playEffect` replaces the running effect, so one short effect (durationMs) goes out every refreshMs while anything is felt,
 //     and a changed value goes out at once (not more often than minGapMs). Never one long effect: a dead tab stops within 90 ms.
-//   * `setActive(false)` (menu, pause, results, hidden tab, spectating, a kill cam) stops the pad at once.
+//   * `setActive(false)` (menu, pause, results, hidden tab, spectating) stops the pad at once.
 import { TUNING } from "../config/tuning";
 import { RumbleMixer } from "./rumbleMix";
 import type { RumbleChannel, RumbleKind } from "./rumbleMix";
