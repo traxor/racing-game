@@ -22,6 +22,7 @@ import { buildSettings } from "./settingsView";
 import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
+import { featureVisible } from "../../app/featurePreview";
 import { balanceChip } from "./cashPanel";
 import { renderResultsPanels } from "./resultsPanels";
 import "./resultsPanelsAll";
@@ -618,6 +619,11 @@ export class MenuUi {
     );
   }
 
+  /** The cash balance chip: part of the upgrades feature, so debug-only until the shop exists (featurePreview.ts). */
+  private cashChip(): HTMLElement | null {
+    return featureVisible("upgrades", this.app.debug) ? balanceChip(this.app.progress.cash) : null;
+  }
+
   private mainScreen(notice?: string): HTMLElement {
     return h(
       "main",
@@ -628,7 +634,7 @@ export class MenuUi {
         this.wordmark(),
         h("p", { class: "tagline" }, GAME_TAGLINE),
         this.releaseNotesButton(),
-        balanceChip(this.app.progress.cash),
+        this.cashChip(),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
         this.newItemsCard(),
       ),
@@ -1456,7 +1462,7 @@ export class MenuUi {
       "main",
       { class: "screen screen--garage" },
       this.header(custom ? "Customize" : "Garage"),
-      balanceChip(this.app.progress.cash),
+      this.cashChip(),
       buildGarage({
         classId: draft.classId,
         look: draft.look,

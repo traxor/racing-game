@@ -9,6 +9,8 @@ import {
   stageTotal,
   tuneOf,
 } from "../app/Progress";
+import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
+import type { FeatureId } from "../app/featurePreview";
 import { memoryStore } from "../app/Records";
 import { earningsForResult, raceCashKey } from "../app/raceCash";
 import type { RaceResult } from "../app/AppState";
@@ -324,6 +326,19 @@ function panel(r: UnitRecorder): void {
     [["+300", "+240"], "+540", "12 340", false],
   );
   r.eq("an empty receipt says so", cashPanelModel({ key: "k", lines: [], total: 0, balance: 5 })!.empty, true);
+  // the balance chip (and every upgrades menu entry) is debug-only while FEATURE_PREVIEW.upgrades is true
+  for (const id of Object.keys(FEATURE_PREVIEW) as FeatureId[]) {
+    r.ok(`feature ${id}: always visible in debug`, featureVisible(id, true));
+    r.eq(
+      `feature ${id}: outside debug it is visible only once finished`,
+      featureVisible(id, false),
+      !FEATURE_PREVIEW[id],
+    );
+  }
+  r.ok(
+    "upgrades: a true preview entry hides the chip outside debug",
+    !FEATURE_PREVIEW.upgrades || !featureVisible("upgrades", false),
+  );
   const ids = resultsPanels().map((p) => p.id);
   r.ok(
     "the registry is sorted by order",
