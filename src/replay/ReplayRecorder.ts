@@ -3,8 +3,8 @@
 // the sim, the server and the tutorial never build it. It allocates nothing per frame (typed arrays and indices).
 // Nothing here changes sim state or reads physics: presentation only.
 import { TUNING } from "../config/tuning";
-import type { Car } from "../vehicle/Car";
 import { replayTiming } from "./replayTiming";
+import type { Car } from "../vehicle/Car";
 import { cutClip } from "./clip";
 import type { ClipMeta, ReplayClip } from "./clip";
 import { CF, EventRing, FLAG_OWN, FLAG_PROTECTED, FLAG_WRECKED, FrameRing, PF } from "./frameRing";
@@ -100,6 +100,11 @@ export class ReplayRecorder {
     d[o + PF.py] = p.position.y;
     d[o + PF.pz] = p.position.z;
   };
+
+  /** The projectile kind name of a recorded kind index. */
+  kindOf(i: number): string {
+    return this.kinds[i] ?? "missile";
+  }
 
   private kindIndex(k: string): number {
     let i = this.kinds.indexOf(k);

@@ -192,13 +192,19 @@ export function projectileTrack(
   z: number,
   maxStepM: number,
   out: Float32Array,
+  from = clip.frames - 1,
 ): number {
   let found = 0;
+  for (let k = clip.frames - 1; k > from; k--) {
+    out[k * 3] = NaN;
+    out[k * 3 + 1] = NaN;
+    out[k * 3 + 2] = NaN;
+  }
   let cx = x;
   let cy = y;
   let cz = z;
   let kind = -1;
-  for (let k = clip.frames - 1; k >= 0; k--) {
+  for (let k = Math.min(from, clip.frames - 1); k >= 0; k--) {
     const s = nearestProjectile(clip, k, cx, cy, cz);
     let ok = false;
     if (s >= 0) {
