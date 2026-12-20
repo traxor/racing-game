@@ -1,5 +1,7 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
+import { DEFAULT_VIBRATION } from "../input/rumbleSetting";
+import type { VibrationSetting } from "../input/rumbleSetting";
 import type { KeyBindingOverrides } from "../input/keymap";
 import type { BotDifficulty } from "../ai/types";
 import { defaultCarLook } from "../vehicle/carLook";
@@ -176,6 +178,8 @@ export interface UserSettings {
   /** The player's own keyboard keys (input/keymap.ts): only the actions they changed, each with its whole slot list.
    *  Missing / malformed entries are dropped individually (no version bump); {} = the defaults. */
   keyBindings: KeyBindingOverrides;
+  /** Gamepad rumble: off, low or high (input/rumbleSetting.ts). Missing / invalid values fall back to "high". */
+  vibration: VibrationSetting;
   /** Nametags above other cars in the race HUD (position + name). Missing / invalid values fall back to true. */
   nametags: boolean;
   /** Driver avatar id (race/avatars.ts; sanitised on load). */
@@ -255,6 +259,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   avatar: DEFAULT_AVATAR,
   resetConfirm: true,
   keyBindings: {},
+  vibration: DEFAULT_VIBRATION,
   damageNumbers: "all",
   tutorialDone: false,
   tutorialSeenVersion: 0,
