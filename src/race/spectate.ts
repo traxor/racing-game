@@ -10,10 +10,12 @@ export interface SpectateRacer {
   finished: boolean;
   /** Retired or left the race (DNF). */
   retired: boolean;
+  /** Battle arena (Last car standing): out of lives, so not a car to watch (the "has a life" rule). Absent = false. */
+  eliminated?: boolean;
 }
 
-/** Still racing: no finish time and not retired / left. */
-export const stillRacing = (r: SpectateRacer): boolean => !r.finished && !r.retired;
+/** Still racing: no finish time, not retired / left and (arena) not out of lives. */
+export const stillRacing = (r: SpectateRacer): boolean => !r.finished && !r.retired && !r.eliminated;
 
 /**
  * The cars a spectator can watch: every racer still racing except the own one, by race position (ties by index).

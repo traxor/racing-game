@@ -27,6 +27,7 @@ import { runBranchScenarios, runPhaseScenarios } from "./branchScenarios";
 import { runJumpScenarios } from "./jumpScenarios";
 import { runGorgeScenarios } from "./gorgeScenarios";
 import { runWreckHookScenarios } from "./wreckHookScenarios";
+import { runArenaScenarios } from "./arenaScenarios";
 import { runRaceEndScenarios } from "./raceEndScenarios";
 import { runCupScenarios } from "./cupScenarios";
 import { runSpectateScenarios } from "./spectateScenarios";
@@ -153,6 +154,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["spectate", runSpectateScenarios],
     // Race end with bots: wait for them, End race, the botWaitS cap ("race end:").
     ["race end", runRaceEndScenarios],
+    // Battle arena rules on the dev map arena-test ("arena:").
+    ["arena", runArenaScenarios],
     // Grand Prix: two races in sequence score one table with the same field ("cup:").
     ["cup", runCupScenarios],
     // RaceSession.onWreckResolved (the arena's hook): once per wreck, unsubscribes ("wreck hook:").

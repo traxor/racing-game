@@ -3029,6 +3029,19 @@ export const TUNING = {
     },
   },
 
+  /** Battle arena (docs/PLAN-v40-battle-arena.md): lives, match length and spawn rules. */
+  arena: {
+    defaultLives: 3,
+    livesMin: 1,
+    livesMax: 9,
+    defaultDurationS: 180, // KO race length
+    durationMinS: 60,
+    durationMaxS: 600,
+    capS: 360, // Last car standing: the match ends here, the tie-break decides
+    spawnClearM: 8, // m a spawn keeps from any car (centre to centre)
+    resetCooldownS: 5, // R (reset to a spawn) is accepted once per this many seconds; no life is lost
+  },
+
   /** Grand Prix (src/race/cup.ts, docs/PLAN-v39-grand-prix.md). */
   cup: {
     /** Points by finishing position 1..8 (fewer racers use the top of the table). */
@@ -3045,6 +3058,7 @@ export const TUNING = {
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
    *  (src/debug/budgetChecks.ts). Metric order: instances, groups, city meshes, buildings, terrain triangles, casters. */
   perfBudgetByMap: {
+    scrapyard: { medium: [0, 0, 0, 0, 3, 0], high: [0, 0, 0, 0, 3, 0] }, // v40 arena: no scenery or city (the walled yard's set pieces are outside this model: see the draw-call probe in the plan)
     "test-oval": { medium: [4278, 60, 0, 0, 3, 68], high: [10108, 70, 0, 0, 3, 125] },
     "pinewood-ridge": { medium: [7601, 147, 0, 0, 189000, 846], high: [16707, 181, 0, 0, 189000, 1126] },
     "sunset-canyon": { medium: [1699, 110, 0, 0, 215040, 72], high: [3480, 137, 0, 0, 215040, 113] },
