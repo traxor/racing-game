@@ -2987,6 +2987,45 @@ export const TUNING = {
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
+
+  /** Kill cam and highlight replays (v38, docs/PLAN-v38-kill-cam.md): presentation only, never read by the sim. */
+  replay: {
+    /** Recorder rate (Hz) and ring length (frames: 8 s at 30 Hz). */
+    sampleHz: 30,
+    frames: 240,
+    /** Car slots per frame (8 racers + 2 dummies) and projectile slots. */
+    carSlots: 10,
+    projectileSlots: 32,
+    /** Effect events kept. */
+    eventSlots: 64,
+    /** Clip window round a wreck: seconds of lead-up and of source after it. */
+    leadS: 1.2,
+    tailS: 0.4,
+    /** Playback: seconds at 1.0x before the impact, the slow-motion span either side of it and its speed. */
+    slowSpanS: 0.2,
+    slowSpeed: 0.5,
+    /** Skip works after this many seconds (button mashing does not skip). */
+    skipAfterS: 0.4,
+    /** The hard cut at the end (s) and the white flash at the start (s). */
+    endCutS: 0.15,
+    flashS: 0.12,
+    /** At most one kill cam per this many seconds. */
+    minGapS: 5,
+    /** Ghost cars in the pool (touch: fewer). */
+    ghosts: 4,
+    ghostsTouch: 3,
+    /** Moment score weights (replay/momentScore.ts). */
+    score: {
+      wreck: 1.5,
+      skyhammer: 2,
+      multiKill: 0.6,
+      multiKillWindowS: 6,
+      leader: 1.5,
+      local: 1.3,
+      minGapS: 4,
+      keep: 3,
+    },
+  },
 };
 
 export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];
