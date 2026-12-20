@@ -55,6 +55,7 @@ import { escapeSuites } from "./unitChecksEscape";
 import { botFieldSuite, lockSuite } from "./unitChecksBots";
 import { carClassSuite } from "./unitChecksCars";
 import { perkSuites } from "./unitChecksPerks";
+import { cashSuites } from "./unitChecksCash";
 import { tuneSuites } from "./unitChecksTune";
 import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
@@ -1195,6 +1196,7 @@ export function unitSuites(): UnitSuite[] {
     { name: "unit: start grid order", run: gridOrderSuite },
     carClassSuite(),
     ...perkSuites(),
+    ...cashSuites(),
     ...tuneSuites(),
     handlingSuite(),
     aiSuite(),

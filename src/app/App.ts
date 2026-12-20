@@ -42,7 +42,7 @@ import { DEFAULT_RACERS } from "../types";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_SETTINGS } from "./AppState";
-import type { AppState, MenuScreen, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
+import type { AppState, MenuScreen, RaceResult, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, setupOf, transition } from "./appStateMachine";
 import type { SandboxController } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
@@ -63,6 +63,11 @@ import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { getRecord, memoryStore, submitResult } from "./Records";
+import { awardCash as awardCashTo, readProgress } from "./Progress";
+import type { Progress } from "./Progress";
+import { earningsForResult, raceCashKey } from "./raceCash";
+import type { RaceCashContext } from "./raceCash";
+import type { CashReceipt, EarningLine } from "../race/earnings";
 import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
@@ -960,6 +965,7 @@ export class App {
 
   async startRace(setup: RaceSetup): Promise<void> {
     const token = ++this.raceToken;
+    this.raceStartedAt = Date.now();
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     this._selectedMapId = selectionAfterStart(
@@ -1067,6 +1073,7 @@ export class App {
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
         result.record = submitResult(recordStore(), result);
+        this.payRace(result, setup.bots?.difficulty ?? null);
       }
       this.dispatch({ type: "finish", result });
     });
@@ -1084,6 +1091,32 @@ export class App {
     this.dispatch({ type: "raceReady" });
     this.startPerfCounters(session);
     void this.loadProfiler.finish(); // the next frames are recorded as the first race frames
+  }
+
+  /** When the current race was started (ms since epoch): half of the key its cash is paid under. */
+  private raceStartedAt = 0;
+
+  /** The wallet and the parts bought (app/Progress.ts); read from the store each time, so it is never stale. */
+  get progress(): Progress {
+    return readProgress(recordStore());
+  }
+
+  /**
+   * Pays cash into the wallet (v37 WP6b; the hook of docs/PLAN-top5-roadmap.md 3.5). Idempotent per `key`
+   * (`race:<mapId>:<startedAt>`, `cup:<runId>`, `arena:<runId>`): the same key again returns the first receipt and pays
+   * nothing. Pays nothing in the tutorial and the sandbox (`refused` on the receipt). Local only.
+   */
+  awardCash(key: string, lines: readonly EarningLine[]): CashReceipt {
+    const mode = this._state.kind === "race" || this._state.kind === "results" ? this._state.setup.mode : null;
+    const refused = mode === "tutorial" || mode === "sandbox" ? mode : undefined;
+    return awardCashTo(recordStore(), key, lines, refused);
+  }
+
+  /** Pays the own car's earnings for a finished race into `result.earnings`. */
+  private payRace(result: RaceResult, difficulty: RaceCashContext["difficulty"]): void {
+    const e = earningsForResult(result, { difficulty });
+    if (!e) return;
+    result.earnings = this.awardCash(raceCashKey(result.mapId, this.raceStartedAt), e.lines);
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
@@ -1414,6 +1447,8 @@ export class App {
           this._sandbox?.serverRaceOver();
           return;
         }
+        const bots = net.lobby?.players.flatMap((p) => (p.bot ? [p.bot] : [])) ?? [];
+        this.payRace(result, bots);
         this.dispatch({ type: "finish", result });
       }),
       net.on("chat", () => {
@@ -1624,6 +1659,7 @@ export class App {
     if (spectator && sb) return; // the online sandbox's viewer races; it never asks to watch
     if (spectator && this._state.kind !== "lobby") return; // asked from the lobby only (a stale answer: ignore)
     const token = ++this.raceToken;
+    this.raceStartedAt = Date.now();
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     const setup: RaceSetup = sb

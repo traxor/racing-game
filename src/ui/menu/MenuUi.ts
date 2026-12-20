@@ -22,6 +22,9 @@ import { buildSettings } from "./settingsView";
 import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
+import { balanceChip } from "./cashPanel";
+import { renderResultsPanels } from "./resultsPanels";
+import "./resultsPanelsAll";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
 import type { Dir, PadAction, PadSnapshot } from "./menuLogic";
 import { chapterMarks, newItemNames, newItemsDue } from "./menuLogic";
@@ -625,6 +628,7 @@ export class MenuUi {
         this.wordmark(),
         h("p", { class: "tagline" }, GAME_TAGLINE),
         this.releaseNotesButton(),
+        balanceChip(this.app.progress.cash),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
         this.newItemsCard(),
       ),
@@ -1396,6 +1400,7 @@ export class MenuUi {
 
   /** `?uifixture=<name>` (debug mode): the setup view over fake data, no server and no real settings. */
   private fixtureScreen(fx: UiFixture): HTMLElement {
+    if (fx.results) return this.resultsScreen(fx.results, false);
     this.lobbyShowroom = { classId: fx.car.classId, look: fx.car.look };
     const input = fx.input();
     return this.mountSetup({
@@ -1451,6 +1456,7 @@ export class MenuUi {
       "main",
       { class: "screen screen--garage" },
       this.header(custom ? "Customize" : "Garage"),
+      balanceChip(this.app.progress.cash),
       buildGarage({
         classId: draft.classId,
         look: draft.look,
@@ -1625,12 +1631,18 @@ export class MenuUi {
       badges.push(h("span", { class: "result-delta" }, `${formatDelta(result.totalTime - rec.previousBest)} vs best`));
     if (rec?.isNewBestLap) badges.push(h("span", { class: "badge badge--record" }, "Best lap record"));
     const map = getMap(result.mapId);
+    const side = renderResultsPanels(result, { online });
     return h(
       "main",
       { class: "screen screen--center" },
       h(
         "div",
-        { class: "panel panel--results", role: "dialog", "aria-modal": "true", "aria-labelledby": "results-title" },
+        {
+          class: side.length ? "panel panel--results panel--results-side" : "panel panel--results",
+          role: "dialog",
+          "aria-modal": "true",
+          "aria-labelledby": "results-title",
+        },
         h("h2", { class: "dialog-title", id: "results-title" }, "Race complete"),
         h(
           "div",
@@ -1672,30 +1684,35 @@ export class MenuUi {
         ),
         h(
           "div",
-          { class: "results-tables" },
+          { class: side.length ? "results-body has-side" : "results-body" },
           h(
-            "table",
-            { class: "standings" },
+            "div",
+            { class: "results-tables" },
             h(
-              "thead",
-              {},
+              "table",
+              { class: "standings" },
               h(
-                "tr",
+                "thead",
                 {},
-                h("th", {}, "Pos"),
-                h("th", {}, "Driver"),
-                h("th", {}, "Time"),
-                h("th", {}, "Best lap"),
-                h("th", {}, "Gap"),
-                h("th", { class: "col-dmg" }, "DMG"),
-                h("th", { class: "col-ko" }, "KO"),
+                h(
+                  "tr",
+                  {},
+                  h("th", {}, "Pos"),
+                  h("th", {}, "Driver"),
+                  h("th", {}, "Time"),
+                  h("th", {}, "Best lap"),
+                  h("th", {}, "Gap"),
+                  h("th", { class: "col-dmg" }, "DMG"),
+                  h("th", { class: "col-ko" }, "KO"),
+                ),
               ),
+              h("tbody", {}, ...standRows),
             ),
-            h("tbody", {}, ...standRows),
+            myLine,
+            lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
+            lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
           ),
-          myLine,
-          lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
-          lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
+          side.length ? h("aside", { class: "results-side", "aria-label": "Rewards" }, ...side) : null,
         ),
         h(
           "div",

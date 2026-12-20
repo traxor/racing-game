@@ -3011,6 +3011,24 @@ export const TUNING = {
       landingGrace: [0, 1, 2, 3], // + air.landingGraceDv (m/s per tick)
     },
   },
+
+  /**
+   * Cash (v37 WP6b, docs/PLAN-v37-wp6-upgrades.md; src/race/earnings.ts, src/app/Progress.ts): what a race pays and what a
+   * part stage costs. A first guess, tuned after playtests: about 4 races per stage (~650 a race), 50 races to max a class.
+   */
+  cash: {
+    finish: 300, // for crossing the line
+    dnf: 100, // for a race left unfinished
+    position: { max: 700, exponent: 1.3 }, // round(max * ((n - pos) / (n - 1)) ^ exponent): 1st of a full grid = max, last 0
+    damage: { perHp: 3, cap: 400 }, // per HP dealt (myStats.dealt), at most `cap`
+    ko: { each: 120, maxCount: 5 }, // per wreck credited, at most `maxCount` of them
+    clean: { bonus: 100, takenUnder: 25 }, // a finished race with under 25 HP taken
+    difficulty: { easy: 0.6, medium: 0.8, hard: 1, expert: 1.2 }, // x every line (bots' difficulty; no bots = 1)
+    length: { refS: 60, min: 0.6, max: 2.0 }, // x (race length / refS), clamped
+    stageCost: [1200, 2600, 4400], // cash for stage 1 / 2 / 3 of any part of any class
+    maxPerAward: 20000, // most one `awardCash` call pays
+    keepReceipts: 64, // keys remembered for idempotence
+  },
 };
 
 export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];
