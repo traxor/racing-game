@@ -30,7 +30,15 @@ export interface KoMatch {
 export async function runKoMatch(
   wasmBinary: ArrayBuffer,
   engine: NullEngine,
-  o: { mode: "koRace" | "lastStanding"; difficulty: BotDifficulty; bots: number; seconds: number; lives: number; seed: number; endReport?: boolean },
+  o: {
+    mode: "koRace" | "lastStanding";
+    difficulty: BotDifficulty;
+    bots: number;
+    seconds: number;
+    lives: number;
+    seed: number;
+    endReport?: boolean;
+  },
 ): Promise<KoMatch> {
   const DT = TUNING.sim.fixedDt;
   const session = await RaceSession.create({
@@ -74,7 +82,10 @@ export async function runKoMatch(
         let best = Infinity;
         for (let j = 0; j < o.bots; j++) {
           if (j === i || session.cars[j]!.wrecked) continue;
-          best = Math.min(best, Math.hypot(c.position.x - session.cars[j]!.position.x, c.position.z - session.cars[j]!.position.z));
+          best = Math.min(
+            best,
+            Math.hypot(c.position.x - session.cars[j]!.position.x, c.position.z - session.cars[j]!.position.z),
+          );
         }
         samples++;
         if (best < 30) n30++;
@@ -110,7 +121,8 @@ export async function runKoMatch(
     taken += s.taken;
     dealtSum += s.dealt;
     self += s.selfDamage;
-    for (const k of Object.keys(s.byWeapon)) dealt[k] = (dealt[k] ?? 0) + s.byWeapon[k as keyof typeof s.byWeapon]! / mins;
+    for (const k of Object.keys(s.byWeapon))
+      dealt[k] = (dealt[k] ?? 0) + s.byWeapon[k as keyof typeof s.byWeapon]! / mins;
     fired += session.botOf(i)?.combat.counts.fired ?? 0;
     const bi = session.botOf(i)?.combat.counts.byItem ?? {};
     for (const k of Object.keys(bi)) firedBy[k] = (firedBy[k] ?? 0) + bi[k]!;
@@ -134,4 +146,3 @@ export async function runKoMatch(
   session.dispose();
   return out;
 }
-

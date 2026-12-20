@@ -217,17 +217,32 @@ function decisions(r: UnitRecorder): void {
 function koTuning(r: UnitRecorder): void {
   const roll = TUNING.arena.roll;
   const ids = new Set<string>(ITEM_IDS);
-  r.ok("every arena roll entry names an item", Object.keys(roll).every((k) => ids.has(k)));
-  r.ok("every weight is positive", Object.values(roll).every((w) => w > 0));
+  r.ok(
+    "every arena roll entry names an item",
+    Object.keys(roll).every((k) => ids.has(k)),
+  );
+  r.ok(
+    "every weight is positive",
+    Object.values(roll).every((w) => w > 0),
+  );
   const w = (id: string): number => roll[id] ?? 1;
   r.ok("the front items the bots never use are rare", w("ramplate") <= 0.3 && w("grapple") <= 0.2);
   const killers = ["missile", "darts", "hornet", "gatling"].map(w);
-  r.ok("the roof weapons that kill are the common ones", killers.every((k) => k >= 1.2));
-  r.ok("the shields and countermeasures are below one", ["flares", "rearguard", "smoke"].every((k) => w(k) < 1));
+  r.ok(
+    "the roof weapons that kill are the common ones",
+    killers.every((k) => k >= 1.2),
+  );
+  r.ok(
+    "the shields and countermeasures are below one",
+    ["flares", "rearguard", "smoke"].every((k) => w(k) < 1),
+  );
   const hp = new CarHealth({ maxHealth: 100, armor: 1, partResist: 1 });
   hp.scaleDamage(TUNING.arena.damageScale);
   const lost = hp.damage(20);
-  r.ok("a hit costs the arena damage scale times its hit points", Math.abs(lost - 20 * TUNING.arena.damageScale) < 1e-9);
+  r.ok(
+    "a hit costs the arena damage scale times its hit points",
+    Math.abs(lost - 20 * TUNING.arena.damageScale) < 1e-9,
+  );
   r.ok("the scale is a lift, not a one-shot", TUNING.arena.damageScale > 1 && TUNING.arena.damageScale <= 2);
 }
 
