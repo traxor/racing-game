@@ -20,6 +20,7 @@ import { checkLifecycle } from "./lifecycle";
 import { runRepairScenarios } from "./repairScenarios";
 import { runPerkScenarios } from "./perkScenarios";
 import { runRespawnScenarios } from "./respawnScenarios";
+import { runKillCamScenarios } from "./killCamScenarios";
 import { runEventsScenarios, runRockfallScenarios } from "./worldScenarios";
 import { runMeridianScenarios } from "./meridianScenarios";
 import { runThamesScenarios } from "./thamesScenarios";
@@ -152,6 +153,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["spectate", runSpectateScenarios],
     // Race end with bots: wait for them, End race, the botWaitS cap ("race end:").
     ["race end", runRaceEndScenarios],
+    // Kill cam: the wreck hook and the headless session without a recorder ("kill cam:").
+    ["kill cam", runKillCamScenarios],
     // Grand Prix: two races in sequence score one table with the same field ("cup:").
     ["cup", runCupScenarios],
   ];
