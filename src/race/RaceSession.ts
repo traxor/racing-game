@@ -30,6 +30,8 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import type { LoadSink } from "../app/LoadProfiler";
 import type { AppAudio } from "../audio/AppAudio";
 import type { RaceAudio, RaceAudioHost } from "../audio/RaceAudio";
+import { RumbleFeed } from "./rumbleFeed";
+import type { RumbleSink } from "../input/rumbleDriver";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { PhysicsBody } from "@babylonjs/core/Physics/v2/physicsBody";
 import { CAR_PROBE_SETTINGS, GRAPHICS_RANGES } from "../app/GraphicsConfig";
@@ -2362,6 +2364,7 @@ export class RaceSession implements GameContext {
     this.netEvents.push(e);
     this.shakeFor(at, scale, struck !== null && struck === this.viewCar);
     this.audio?.explosion(at, scale);
+    this.rumbleBlast(at, scale);
     this.gunFx?.blast(at, scale);
     if (scale >= SKY_DUST_FX_MIN) this.particles?.dustRing(at, 1.7, 70); // the Skyhammer's blast (v26): a ring of dust over the ground
   }
@@ -3007,6 +3010,7 @@ export class RaceSession implements GameContext {
     wrecked: boolean,
     immune = false,
   ): void {
+    if (target === this.localRacer()) this.rumbleFeed.damage(lost, absorbed, kind, wrecked, immune);
     const hud = this.hud;
     if (!hud) return;
     const local = this.localRacer();
@@ -6933,6 +6937,7 @@ export class RaceSession implements GameContext {
       const at = new Vector3(e.at[0], e.at[1], e.at[2]);
       this.particles?.explosion(at, e.s ?? 1, e.car !== null ? (this.cars[e.car]?.velocity ?? null) : null);
       this.audio?.explosion(at, e.s ?? 1);
+      this.rumbleBlast(at, e.s ?? 1);
       this.gunFx?.blast(at, e.s ?? 1);
       if ((e.s ?? 1) >= SKY_DUST_FX_MIN) this.particles?.dustRing(at, 1.7, 70);
       this.shakeFor(at, e.s ?? 1, e.car !== null && this.viewCar !== null && this.cars.indexOf(this.viewCar) === e.car);
@@ -7072,6 +7077,37 @@ export class RaceSession implements GameContext {
     this.shownFps = fps;
   }
 
+  /** Gamepad rumble (v41; input/rumbleDriver.ts, race/rumbleFeed.ts): presentation only, never writes the sim. The App hands in its driver (null = none). */
+  private rumbleSink: RumbleSink | null = null;
+  setRumble(sink: RumbleSink | null): void {
+    this.rumbleSink = sink;
+  }
+  /** One feed for the whole session; it talks to whatever sink is set now (none = silent) so a pause keeps its edge memory. */
+  private readonly rumbleOut: RumbleSink = {
+    pulse: (k, s) => this.rumbleSink?.pulse(k, s),
+    level: (c, v) => this.rumbleSink?.level(c, v),
+  };
+  private readonly rumbleFeed = new RumbleFeed(this.rumbleOut);
+  /** Once per rendered frame: the view car's continuous levels. Only the own car, racing, not paused or frozen. */
+  private rumbleBlast(at: Vector3, scale: number): void {
+    const v = this.viewCar;
+    if (!v) return;
+    this.rumbleFeed.blast(Math.hypot(at.x - v.position.x, at.y - v.position.y, at.z - v.position.z), scale);
+  }
+  private updateRumble(
+    hs: {
+      phase: string;
+      incoming: { side: string; distance: number; safe?: boolean } | null;
+    },
+    dt: number,
+  ): void {
+    const f = this.rumbleFeed;
+    const view = this.viewCar;
+    const live =
+      !!view && !!this.rumbleSink && view === this.ownCar && !this.paused && !this.frozen && hs.phase === "racing";
+    f.frame(view === this.ownCar ? view : null, live, hs.incoming, dt);
+  }
+
   /** Called by the App's render loop: sim ticks (unless paused), visuals, render. */
   frame(dt: number): void {
     if (this.disposed) return;
@@ -7178,6 +7214,7 @@ export class RaceSession implements GameContext {
         this.audio.setRain(ri, roadWetness(ri));
       }
       this.audio?.update(dt, hs);
+      this.updateRumble(hs, dt);
     }
     this.scene.render();
     for (const car of this.cars) car.restorePhysicsPose();
@@ -7761,6 +7798,7 @@ export class RaceSession implements GameContext {
     this.smokeVeil = null;
     this.audio?.dispose();
     this.audio = null;
+    this.rumbleSink = null;
     this.particles?.dispose();
     this.gunFx?.dispose();
     this.gunFx = null;
@@ -7968,6 +8006,7 @@ export class RaceSession implements GameContext {
               wrecks: s.recorder.wrecks.length,
             }
           : null,
+      rumble: () => (s.rumbleSink as { debug?: () => unknown } | null)?.debug?.() ?? null,
       killFeedTest: (victim, killer, cause) => {
         const c = killCauseFromCode(
           (ITEM_IDS as readonly string[]).includes(cause)

@@ -469,6 +469,8 @@ export interface DebugApi {
   killFeedTest(victim: number, killer: number, cause: string): void;
   /** Kill cam: its phase (idle / armed / playing / ending), the frames the recorder holds and the wrecks it saw; null without a recorder (headless, tutorial). */
   replayState(): { phase: string; playing: boolean; frames: number; wrecks: number } | null;
+  /** Gamepad rumble (v41): the driver's state (active, vibration, strong / weak now, sends, pad, recent pulses); null without a driver. */
+  rumble(): unknown;
   /** Render-pose round trip on every car (applyRenderPose(alpha) then restorePhysicsPose()): what a rendered frame
    *  does to the cars. Must never change the sim (scenario renderPoseNoSimEffect). */
   renderPoseCycle(alpha: number): void;
