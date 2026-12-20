@@ -2019,6 +2019,8 @@ export const TUNING = {
       turnGripShare: 0.5, // share of the cornering budget a rejoin turn uses (the ground is not known)
       minSpeedMs: 5, // m/s: the rejoin speed limit never goes below this
       awaySpeedMs: 7, // m/s: limit while the aim is more than 90 degrees to one side
+      farOffM: 12, // v0.53.1: a rejoin on paved ground (the grass has its own limit) this far from the line (a fast exit, a tumble, a hit that threw the car) drives at most farSpeedMs: the probe only sees probeLengthM ahead
+      farSpeedMs: 20, // m/s (72 km/h): the speed limit of a far rejoin (150+ km/h into a city block stopped dead against a wall and U-turned for 25 s)
       probeStepM: 3, // m between the points checked along the planned path
       probeLengthM: 24, // m of path checked for trees, rocks, the boundary and water
       clearanceM: 0.8, // m kept from a hazard beyond the car's half width
@@ -2495,7 +2497,7 @@ export const TUNING = {
       rocketGripMul: 0.55,
       rocketRecoverS: 0.35,
     },
-    wreckSeconds: 2.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5)
+    wreckSeconds: 3.0, // [spec] wrecked -> respawn (player: last passed checkpoint, dummies: their spot; v22: was 2.5; v38: 3.0, the kill cam replay fills it)
     // v22: a wrecking car explodes (weapons/blast.ts detonate with the wreck as owner): a shove + splash HP on the cars
     // around it, credited to whoever got the KO. Chain reactions in packs.
     wreckBlast: { impulse: 7000, upFraction: 0.5, radius: 7, splashFactor: 1, hp: 12, fxScale: 0.8 },

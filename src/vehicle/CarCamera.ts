@@ -67,6 +67,8 @@ export class CarCamera {
   target: Car;
   /** true: update() leaves the camera where it is (the sandbox's free-fly camera moves it). */
   frozen = false;
+  /** v38: the kill cam drives the camera (replay/ReplayCamera.ts): update() leaves it alone; releasing the hold snaps back. */
+  private held = false;
   /** Maps with tunnels: the chase camera is soft-clamped into the tube while it is inside a tunnel's range, so it never
    *  clips through a wall or the arch on the curve (RaceSession sets it). The springs keep their own unclamped state. */
   tunnel: TunnelShape | null = null;
@@ -168,8 +170,19 @@ export class CarCamera {
     this.shakeAmount = Math.max(this.shakeAmount, clamp(amount, 0, 1));
   }
 
+  /** The kill cam takes the camera (true) or gives it back (false: a camera cut back behind the target). */
+  hold(on: boolean): void {
+    if (on === this.held) return;
+    this.held = on;
+    if (!on) this.snap();
+    else this.cuts++;
+  }
+  get isHeld(): boolean {
+    return this.held;
+  }
+
   update(dt: number): void {
-    if (this.frozen) return;
+    if (this.frozen || this.held) return;
     const c = TUNING.camera;
     const t = this.target;
     dt = Math.min(dt, 0.1);

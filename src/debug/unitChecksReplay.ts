@@ -1,5 +1,6 @@
 // Unit suites for the kill cam core (src/replay/, docs/PLAN-v38-kill-cam.md): the frame ring, clips, sampling, the playback
 // time warp, moment scores, the shot planner, the state machine and the recorder (on stand-in cars).
+import { replayTiming } from "../replay/replayTiming";
 import { TUNING } from "../config/tuning";
 import { cutClip } from "../replay/clip";
 import { newCarPose, sampleCar, sourceAt, warpedLength, projectileTrack, segmentAt } from "../replay/clipMath";
@@ -8,12 +9,15 @@ import { CHASE_END_S, SHOT, inChase, planShot, pushOut, shotKindFor } from "../r
 import type { ShotBlocker, ShotCamera } from "../replay/killCamShot";
 import { keepTop, momentTitle, scoreMoment } from "../replay/momentScore";
 import type { MomentInput } from "../replay/momentScore";
-import { replayTiming } from "../replay/replayTiming";
 import { REPLAY_IDLE, replayReduce } from "../replay/replayState";
 import type { ReplayEvt, ReplayState } from "../replay/replayState";
 import { ReplayRecorder } from "../replay/ReplayRecorder";
 import { resolvedWreckItem, resolvedWreckLost } from "../race/wreckHook";
 import type { Car } from "../vehicle/Car";
+import { pickClipCars } from "../replay/clipCars";
+import { killCamEnabled } from "../replay/killCamSetting";
+import { DEFAULT_SETTINGS } from "../app/AppState";
+import { parseSettings, sanitizeKillCam } from "../app/Settings";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -351,6 +355,9 @@ function stateSuite(r: UnitRecorder): void {
   r.eq("... within the 5 s cap", run(REPLAY_IDLE, wreck({ sinceLastS: 4.9 })).phase, "idle");
   r.eq("a clip with nothing armed is ignored", run(REPLAY_IDLE, { type: "clipReady" }).phase, "idle");
   r.eq("a wreck while playing is ignored", run(playing, wreck()).phase, "playing");
+
+  r.eq("the clip ending goes to ending", run(playing, { type: "clipEnded" }).phase, "ending");
+  r.eq("clipEnded is ignored when not playing", run(armed, { type: "clipEnded" }).phase, "armed");
   for (const phase of ["idle", "armed", "playing", "ending"] as const) {
     const s: ReplayState = { phase, t: 0.1, sinceLastS: 1 };
     for (const e of ["respawned", "raceEnded", "spectateStarted", "disabled"] as const) {
@@ -469,8 +476,45 @@ function reviewSuite(r: UnitRecorder): void {
   );
 }
 
+function settingSuite(r: UnitRecorder): void {
+  r.eq(
+    "killCam sanitizer",
+    [
+      sanitizeKillCam("on"),
+      sanitizeKillCam("off"),
+      sanitizeKillCam("auto"),
+      sanitizeKillCam(5),
+      sanitizeKillCam(undefined),
+    ],
+    ["on", "off", "auto", "auto", "auto"],
+  );
+  r.eq(
+    "auto: on for desktop and tablet, off on a phone",
+    [killCamEnabled("auto", "desktop"), killCamEnabled("auto", "tablet"), killCamEnabled("auto", "phone")],
+    [true, true, false],
+  );
+  r.eq("on / off are absolute", [killCamEnabled("on", "phone"), killCamEnabled("off", "desktop")], [true, false]);
+  r.eq("?off=killCam wins", killCamEnabled("on", "desktop", true), false);
+  r.eq("saved settings keep it", parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, killCam: "off" })).killCam, "off");
+  r.eq("a settings file without it reads auto", parseSettings("{}").killCam, "auto");
+}
+
+function clipCarsSuite(r: UnitRecorder): void {
+  const ring = new FrameRing(4, 6, 1);
+  ring.begin(0);
+  const at = [0, 10, 3, 50, 7, 90];
+  at.forEach((x, id) => writeCar(ring, id, x, 0));
+  r.eq("victim, killer, then the nearest others", pickClipCars(ring, 1, 5, 6, 4), [1, 5, 4, 2]);
+  r.eq("no killer", pickClipCars(ring, 1, -1, 4, 3), [1, 2, 0]);
+  r.eq("only racers (index < racers)", pickClipCars(ring, 0, -1, 2, 4), [0, 1]);
+  r.eq("a killer that is the victim is not twice", pickClipCars(ring, 2, 2, 6, 2), [2, 0]);
+  r.eq("an empty ring still names the victim", pickClipCars(new FrameRing(2, 2, 1), 3, 1, 4, 4), [3, 1]);
+}
+
 export function replaySuites(): UnitSuite[] {
   return [
+    { name: "unit: replay settings", run: settingSuite },
+    { name: "unit: replay clip cars", run: clipCarsSuite },
     { name: "unit: replay frame ring and event ring", run: ringSuite },
     { name: "unit: replay clip slice", run: clipSuite },
     { name: "unit: replay sampling (spline, slerp, teleport)", run: sampleSuite },

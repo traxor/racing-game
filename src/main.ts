@@ -31,6 +31,7 @@ import { setDamageNumbersForcedOff } from "./ui/hud/damageNumberMode";
 import { sharedResetConfirm } from "./input/resetConfirm";
 import { setKeyBindings } from "./input/keymap";
 import { setNametagsForcedOff } from "./ui/hud/nametagMode";
+import { setKillCamForcedOff } from "./replay/killCamSetting";
 import { browserDefaultServerUrl } from "./net/defaultServerUrl";
 import type { SandboxSetup } from "./app/AppState";
 import type { RacerSpec } from "./types";
@@ -258,6 +259,7 @@ async function main(): Promise<void> {
   setKeyBindings(settings.keyBindings);
   setNametagsForcedOff(offFlags.includes("nametags"));
   setDamageNumbersForcedOff(offFlags.includes("damageNumbers"));
+  setKillCamForcedOff(offFlags.includes("killCam"));
   // GPU profile (app/gpuQuirks.ts): the WebGPU adapter is read before the engine so a learned "WebGPU is broken on this
   // GPU" workaround can still pick WebGL for the "auto" renderer.
   const gpuFlag = params.get("gpu");
