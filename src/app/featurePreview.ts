@@ -5,7 +5,7 @@
  */
 export const FEATURE_PREVIEW = {
   upgrades: true,
-  arena: true,
+  arena: false,
 } as const;
 
 export type FeatureId = keyof typeof FEATURE_PREVIEW;

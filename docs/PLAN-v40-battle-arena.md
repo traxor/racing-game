@@ -203,3 +203,10 @@ Offline arena is now playable end to end in the debug preview (Single Player > M
 - **Results:** "Match over", headline (winner, KOs or time cap), KO / Deaths / Survived / DMG columns (`ui/menu/arenaResultsModel.ts`), Most-damage badge kept.
 - **Checks:** `unit: arena HUD board / scoreboard / results / setup`.
 - **Known gaps (WP6 / later):** the lap and best-lap readouts under the race clock still show in an arena; square arena minimap with racer dots; the pause menu has no arena text; no `ui-shots` fixtures; the feature preview stays on (debug only) and the player release-note line is left to the finishing PR.
+
+## WP6 result: polish and release (v0.55.4)
+
+- The lap time, best lap and lap toast hide in an arena; the pause menu states the mode's rule; `FINAL TWO` plays the final-lap sting and being eliminated the missed-gate buzz (`RaceFlowState.arena`); ui-shots fixture `results-arena`.
+- `FEATURE_PREVIEW.arena` is false: Scrapyard and the Mode row show for everyone (offline); the release-note line is added. `unit: menu maps` expects the arena map for players.
+- The minimap already draws every racer as a dot (round radar); no separate arena minimap was needed.
+- **Not done:** online arena (WP5), item-weight tuning by arena rank and the pack-data match-length tuning, a tutorial mention, `docs/AI.md` section (bots are described in the WP3 section here), the low bot KO rate.

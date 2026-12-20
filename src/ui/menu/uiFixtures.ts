@@ -29,6 +29,7 @@ export const FIXTURE_NAMES = [
   "chat-busy",
   "chat-unsupported",
   "results-cash",
+  "results-arena",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -301,6 +302,9 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     case "results-cash":
       fx.results = fakeResult();
       break;
+    case "results-arena":
+      fx.results = fakeArenaResult();
+      break;
     case "maps-20": {
       const real = [...menuMaps];
       const fake: SetupMap[] = Array.from({ length: 20 }, (_, i) => {
@@ -398,6 +402,44 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
 }
 
 /** A finished race with a paid receipt: 3rd of 6 on Pinewood Ridge, 3 laps, two wrecks credited. */
+/** A Last car standing result (`results-arena`): the arena table in place of the lap-time one. */
+function fakeArenaResult(): RaceResult {
+  const base = fakeResult();
+  const names = ["Kestrel", "You", "Vega", "Marek", "Juno", "Rook"];
+  return {
+    ...base,
+    mapId: "scrapyard",
+    laps: 1,
+    lapTimes: [],
+    bestLap: 0,
+    position: 2,
+    record: undefined,
+    standings: names.map((name, i) => ({
+      name,
+      isPlayer: name === "You",
+      position: i + 1,
+      finished: i === 0,
+      totalTime: null,
+      bestLap: null,
+      lapsCompleted: 0,
+      gap: "",
+      stats: { dealt: 300 - i * 45, wrecks: Math.max(0, 5 - i), taken: 20 + i * 5, hits: 4 },
+    })),
+    arena: {
+      mode: "lastStanding",
+      byCap: false,
+      rows: names.map((_, i) => ({
+        racer: i,
+        kos: Math.max(0, 5 - i),
+        deaths: i === 0 ? 1 : 3,
+        lives: i === 0 ? 2 : 0,
+        outAtS: i === 0 ? null : 200 - i * 25,
+        dmg: 300 - i * 45,
+      })),
+    },
+  };
+}
+
 function fakeResult(): RaceResult {
   const names = ["Kestrel", "Vega", "You", "Marek", "Juno", "Rook"];
   return {

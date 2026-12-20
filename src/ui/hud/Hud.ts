@@ -398,6 +398,7 @@ export class Hud {
   /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
   private scoreboardOpen = false;
   private tutorial = false;
+  private lapLineShown = true;
   private lastOfText = "";
   private lastTagMs = 0;
   private readonly slot: Rectangle;
@@ -2345,6 +2346,14 @@ export class Hud {
     // timers
     const total = s.phase === "finished" && s.finishTime !== null ? s.finishTime : countdown ? 0 : s.raceTime;
     this.timerCells.set(formatTime(total));
+    // an arena has no laps: the lap time, best lap and lap toast hide
+    const lapLine = !s.arena && !this.tutorial;
+    if (lapLine !== this.lapLineShown) {
+      this.lapLineShown = lapLine;
+      this.lapCells.setVisible(lapLine);
+      this.lapLabel.isVisible = lapLine;
+      this.bestText.isVisible = lapLine;
+    }
     const lapT = countdown ? 0 : s.lapTime;
     this.lapCells.set(formatTime(lapT));
     const best = `BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
@@ -2359,7 +2368,7 @@ export class Hud {
     const age = ll ? s.raceTime - ll.completedAt : Infinity;
     const showToast =
       ll !== null && s.phase !== "finished" && age >= 0 && age < TUNING.hud.lapToastSeconds && s.lap < s.totalLaps;
-    if (showToast && ll && !this.tutorial) {
+    if (showToast && ll && !this.tutorial && !s.arena) {
       const key = `${ll.index}|${ll.time}|${ll.deltaToBest}`;
       if (key !== this.lastToastKey) {
         this.lastToastKey = key;
@@ -2407,6 +2416,7 @@ export class Hud {
     this.lapCells.setVisible(!on);
     this.lapLabel.isVisible = !on;
     this.bestText.isVisible = !on;
+    this.lapLineShown = !on;
     if (on) this.toast.isVisible = false;
     this.nametags?.setShowPosition(!on);
   }

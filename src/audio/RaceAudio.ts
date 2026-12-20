@@ -121,6 +121,8 @@ export interface RaceFlowState {
   idleWarning?: { reason: string } | null;
   incoming: { side: string; distance: number; safe?: boolean } | null;
   health: number;
+  /** v40 battle arena (absent in a race): the final-two and eliminated cues. */
+  arena?: { mode: string; aliveCount: number; out: boolean };
 }
 
 /** A continuous sound that exists only while it is audible. */
@@ -326,6 +328,8 @@ export class RaceAudio {
   private prevPosition = 0;
   private prevWrongWay = false;
   private prevMissed = false;
+  private prevAlive = -1;
+  private prevOut = false;
   private prevStuck = false;
   private prevResetArmed = false;
   private prevIdleWarn = false;
@@ -1285,7 +1289,10 @@ export class RaceAudio {
   }
 
   /** A world-hazard cue (v31: train horn, crossing bell, jet, rockfall rumble / thud / shatter) at `at`. */
-  worldCue(id: "trainHorn" | "crossingBell" | "jetPass" | "rockRumble" | "rockThud" | "rockShatter", at: Vec3Like): void {
+  worldCue(
+    id: "trainHorn" | "crossingBell" | "jetPass" | "rockRumble" | "rockThud" | "rockShatter",
+    at: Vec3Like,
+  ): void {
     if (this.disposed) return;
     this.sfx.play(id, { position: { x: at.x, y: at.y, z: at.z } });
   }
@@ -1375,6 +1382,14 @@ export class RaceAudio {
     this.prevPosition = f.position;
     if (f.wrongWay && !this.prevWrongWay) sfx.play("wrongWay");
     if (f.missedCheckpoint && !this.prevMissed) sfx.play("missedGate");
+    const arena = f.arena;
+    if (arena) {
+      // the last two cars: the final-lap sting; out of lives: the missed-gate buzz
+      if (arena.mode === "lastStanding" && arena.aliveCount === 2 && this.prevAlive > 2) sfx.play("finalLap");
+      if (arena.out && !this.prevOut) sfx.play("missedGate");
+      this.prevAlive = arena.aliveCount;
+      this.prevOut = arena.out;
+    }
     if (f.stuckHint && !this.prevStuck) sfx.play("stuckPing");
     const resetArmed = (f.resetArmLeft ?? 0) > 0;
     if (resetArmed && !this.prevResetArmed) sfx.play("resetArm");

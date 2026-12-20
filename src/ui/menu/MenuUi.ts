@@ -1602,6 +1602,8 @@ export class MenuUi {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
     const playground = tutorial && this.app.tutorialPlayground;
+    const gm = this.app.state.kind === "paused" ? this.app.state.setup.gameMode : undefined;
+    const arenaPause = gm === "lastStanding" || gm === "koRace" ? gm : null;
     // a spectator leaves the race it watches for the lobby (still connected), never the server
     const watching = this.app.state.kind === "paused" && !!this.app.state.setup.spectator;
     return h(
@@ -1611,6 +1613,15 @@ export class MenuUi {
         "div",
         { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "pause-title" },
         h("h2", { class: "dialog-title", id: "pause-title" }, online ? "Menu" : "Paused"),
+        arenaPause
+          ? h(
+              "p",
+              { class: "hint hint--top" },
+              arenaPause === "koRace"
+                ? "KO race: most KOs when the clock runs out wins."
+                : "Last car standing: lose all your lives and you are out.",
+            )
+          : null,
         online
           ? h(
               "p",
@@ -1742,7 +1753,7 @@ export class MenuUi {
                 ? result.standings[0]?.finished
                   ? "Winner · you watched"
                   : "In front at the end · you watched"
-                : "Total time",
+                : result.arena ? "Result" : "Total time",
             ),
             result.arena
               ? h("span", { class: "result-meta" }, arenaHeadline(result.arena, result.standings[0]?.name ?? null))
