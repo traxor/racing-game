@@ -1,5 +1,7 @@
 // App-level contracts: the state machine states, race setup and user settings. Pure data/logic;
 // the DOM menu (src/ui/menu) is a view that renders these and calls App methods.
+import { DEFAULT_VIBRATION } from "../input/rumbleSetting";
+import type { VibrationSetting } from "../input/rumbleSetting";
 import type { KeyBindingOverrides } from "../input/keymap";
 import type { BotDifficulty } from "../ai/types";
 import { defaultCarLook } from "../vehicle/carLook";
@@ -14,6 +16,7 @@ import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
 import { DEFAULT_AVATAR } from "../race/avatars";
+import type { CupRun } from "../race/cup";
 
 /** A debug sandbox race (src/app/SandboxController.ts): the scenario being built/played and, online, the server. */
 export interface SandboxSetup {
@@ -39,7 +42,11 @@ export interface RaceSetup {
     count: number;
     difficulty: BotDifficulty;
     /** the bots' names (the App's order); absent = the race picks seeded ones */ names?: readonly string[];
+    /** Grand Prix: the seed of the bots' class / paint / look deal, the same for every race of a cup; absent = a fresh random deal per race. */
+    dealSeed?: number;
   };
+  /** Grand Prix (docs/PLAN-v39-grand-prix.md): the series this race belongs to (`raceIndex` = this race). Owned by the cup flow. */
+  cup?: CupRun;
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
   tutorialRun?: TutorialRun;
   /** "newItems" run: the tutorial version the player has seen; only steps added since are played (script.ts `newItemSteps`). */
@@ -171,6 +178,8 @@ export interface UserSettings {
   /** The player's own keyboard keys (input/keymap.ts): only the actions they changed, each with its whole slot list.
    *  Missing / malformed entries are dropped individually (no version bump); {} = the defaults. */
   keyBindings: KeyBindingOverrides;
+  /** Gamepad rumble: off, low or high (input/rumbleSetting.ts). Missing / invalid values fall back to "high". */
+  vibration: VibrationSetting;
   /** Nametags above other cars in the race HUD (position + name). Missing / invalid values fall back to true. */
   nametags: boolean;
   /** Driver avatar id (race/avatars.ts; sanitised on load). */
@@ -250,6 +259,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   avatar: DEFAULT_AVATAR,
   resetConfirm: true,
   keyBindings: {},
+  vibration: DEFAULT_VIBRATION,
   damageNumbers: "all",
   tutorialDone: false,
   tutorialSeenVersion: 0,

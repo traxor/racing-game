@@ -1013,7 +1013,9 @@ export class RaceAudio {
   private landing(car: Car, vy: number): void {
     const cue = landingCue(vy);
     this.watch[this.racers.indexOf(car)]!.landedAt = this.time;
-    if (cue) this.playAt(car, cue, clamp01(0.6 + vy / 20));
+    if (cue) {
+      this.playAt(car, cue, clamp01(0.6 + vy / 20));
+    }
   }
 
   private crash(car: Car, dv: number, afterAir: boolean, idx: number): void {
