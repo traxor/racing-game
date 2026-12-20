@@ -5,6 +5,8 @@
  */
 export const FEATURE_PREVIEW = {
   upgrades: true,
+  /** Grand Prix (docs/PLAN-v39-grand-prix.md): WP5 flips this to false with the player release-note line. */
+  grandPrix: true,
 } as const;
 
 export type FeatureId = keyof typeof FEATURE_PREVIEW;

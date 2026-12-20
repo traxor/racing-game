@@ -22,6 +22,16 @@ import {
 } from "../race/cup";
 import type { CupDef, CupRun } from "../race/cup";
 import { CUPS, getCup } from "../race/cups";
+import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
+import {
+  cupCards,
+  cupBestText,
+  cupResultsActions,
+  continueLabel,
+  nextRaceLabel,
+  standingsPanelModel,
+} from "../ui/menu/cupModel";
+import { classDefaultLook } from "../vehicle/carLook";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -305,6 +315,128 @@ function field(r: UnitRecorder): void {
   );
 }
 
+function viewModel(r: UnitRecorder): void {
+  const cards = cupCards();
+  r.eq(
+    "a card per cup",
+    cards.map((c) => c.id),
+    CUPS.map((c) => c.id),
+  );
+  r.ok(
+    "every card lists its four races with laps and a lap time",
+    cards.every((c) => c.races.length === 4 && c.races.every((x) => x.laps >= 1 && /^\d+:\d\d$/.test(x.lapText))),
+  );
+  r.ok(
+    "minutes are within the cup budget",
+    cards.every((c) => c.minutes >= 8 && c.minutes <= TUNING.cup.maxCupMinutes + 1),
+  );
+  const hazard = cards.find((c) => c.id === "hazard")!;
+  r.eq(
+    "hazard cup laps follow its override",
+    hazard.races.map((x) => x.laps),
+    [4, 2, 2, 3],
+  );
+
+  const run0 = fresh();
+  const rookie = getCup("rookie")!;
+  const m0 = rookie.mapIds[0]!;
+  r.eq("no panel before the first race", standingsPanelModel(run0, run0), null);
+  const run1 = applyRace(run0, result(m0, four()));
+  const p1 = standingsPanelModel(run1, run0)!;
+  r.eq(
+    "after race one: no arrows",
+    p1.rows.map((x) => x.changeText),
+    ["", "", "", ""],
+  );
+  r.eq(
+    "race one: the winner leads with the split",
+    [p1.rows[0]!.name, p1.rows[0]!.place, p1.rows[0]!.parts.startsWith("12")],
+    ["You", 1, true],
+  );
+  r.eq("next label", p1.nextText, nextRaceLabel(run1));
+  r.eq("next label text", nextRaceLabel(run1), `Next: ${getMap(rookie.mapIds[1]!)!.name} (race 2 of 4)`);
+  // race two: the last place wins, the table turns over
+  const flipped = ["Cy", "Bo", "Ann", "You"].map((n, i) => standing(n, i + 1));
+  const run2 = applyRace(run1, result(rookie.mapIds[1]!, flipped));
+  const p2 = standingsPanelModel(run2, run1)!;
+  const you = p2.rows.find((x) => x.name === "You")!;
+  r.eq("the player's place", [you.place, p2.rows.length], [playerPlace(run2), 4]);
+  r.eq(
+    "rows sorted by points",
+    p2.rows.map((x) => x.points),
+    [...p2.rows.map((x) => x.points)].sort((a, b) => b - a),
+  );
+  const cy = p2.rows.find((x) => x.name === "Cy")!;
+  r.ok("a car that rose shows an up arrow", cy.change > 0 && cy.changeText.startsWith("\u25b2"), cy.changeText);
+  r.eq(
+    "the arrows add up to zero",
+    p2.rows.reduce((a, x) => a + x.change, 0),
+    0,
+  );
+  r.eq("not done after race two", [p2.done, p2.raceNo], [false, 2]);
+  const finalRun = { ...run2, raceIndex: 4 };
+  r.eq(
+    "done: no next text",
+    [standingsPanelModel(finalRun, run2, rookie)!.done, nextRaceLabel(finalRun)],
+    [true, null],
+  );
+
+  r.eq("results footer mid cup", cupResultsActions(run1), {
+    next: true,
+    restart: false,
+    leaveLabel: "Leave cup",
+    leavePrimary: false,
+  });
+  r.eq("results footer at the end: no Next, no Restart", cupResultsActions(finalRun), {
+    next: false,
+    restart: false,
+    leaveLabel: "Back to Menu",
+    leavePrimary: true,
+  });
+  r.eq("continue line", continueLabel(run1), "Rookie Cup \u00b7 race 2 of 4");
+  r.eq("no record: no line", cupBestText(null), null);
+  r.eq(
+    "best text",
+    cupBestText({ bestPoints: 41, bestPlace: 1, timesWon: 2, played: 5 }),
+    "Best 41 pts \u00b7 1st \u00b7 won 2 of 5",
+  );
+}
+
+function lookInRun(r: UnitRecorder): void {
+  const look = classDefaultLook("lance");
+  const run = newCupRun(getCup("rookie")!, {
+    runId: "l1",
+    fieldSeed: 1,
+    botNames: NAMES,
+    difficulty: "medium",
+    carClass: "lance",
+    look,
+  });
+  r.eq("the look is stored in the run", run.look, look);
+  r.ok("... as a copy", run.look !== look);
+  const s = memoryStore();
+  saveCupRun(s, run);
+  r.eq("... and survives the saved run", loadCupRun(s)?.look, look);
+  r.eq(
+    "a run without a look (saved before WP3) still loads",
+    sanitizeCupRun({ ...fresh(), look: undefined })?.look,
+    undefined,
+  );
+  r.ok(
+    "a broken look is repaired, never a crash",
+    sanitizeCupRun({ ...run, look: { paint: "x" } })?.look !== undefined,
+  );
+}
+
+function gating(r: UnitRecorder): void {
+  r.eq(
+    "grandPrix is a preview entry until WP5 flips it",
+    featureVisible("grandPrix", false),
+    !FEATURE_PREVIEW.grandPrix,
+  );
+  r.ok("... and always visible in debug", featureVisible("grandPrix", true));
+}
+
 export function cupSuites(): UnitSuite[] {
   return [
     { name: "unit: cup points and bonuses", run: points },
@@ -314,5 +446,8 @@ export function cupSuites(): UnitSuite[] {
     { name: "unit: cup records", run: records },
     { name: "unit: cup map budget", run: budgets },
     { name: "unit: cup same field across races", run: field },
+    { name: "unit: cup view model", run: viewModel },
+    { name: "unit: cup look in the run", run: lookInRun },
+    { name: "unit: cup feature gating", run: gating },
   ];
 }

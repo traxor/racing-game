@@ -67,7 +67,8 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { getRecord, memoryStore, submitCup, submitResult } from "./Records";
+import { getCupRecord, getRecord, memoryStore, submitCup, submitResult } from "./Records";
+import type { CupRecord } from "./Records";
 import { awardCash as awardCashTo, readProgress } from "./Progress";
 import type { Progress } from "./Progress";
 import { earningsForResult, raceCashKey } from "./raceCash";
@@ -674,7 +675,8 @@ export class App {
         this.pacerSession = session;
         this.pacer.reset();
       }
-      const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+      const active =
+        this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
       this.pacer.holdUp = session.dynamicResolutionEnabled && this.dynRes.adjusting;
       if (!this.pacer.shouldDraw(rawS, active)) return;
       elapsed = this.pacer.elapsed;
@@ -724,7 +726,10 @@ export class App {
     const r = this.rumble;
     if (!r) return;
     const session = this._session;
-    const on = this._state.kind === "race" && !!session && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+    const on =
+      this._state.kind === "race" &&
+      !!session &&
+      !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     if (session) session.setRumble(on ? r : null);
     r.setActive(on);
   }
@@ -740,7 +745,8 @@ export class App {
       this.dynRes.reset();
       return;
     }
-    const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+    const active =
+      this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     // Budget: the pacer's n refresh periods while it paces (the frame clock would estimate them too, but only
     // after a while), else the refresh period.
     const pacing = this._settings.steadyFrames && this._settings.frameCap === 0;
@@ -996,6 +1002,10 @@ export class App {
   savedCupRun(): CupRun | null {
     return loadCupRun(recordStore());
   }
+  /** The stored best of a cup at the current bot difficulty (for the picker), or null. */
+  cupRecord(cupId: string): CupRecord | null {
+    return getCupRecord(recordStore(), cupId, this._settings.botDifficulty);
+  }
   /** Starts a cup (offline): the same field for every race, the car class locked to the session car's class. */
   async startCup(cupId: string): Promise<void> {
     const def = getCup(cupId);
@@ -1008,6 +1018,7 @@ export class App {
       botNames: this.botNames(count),
       difficulty: this._settings.botDifficulty,
       carClass: car.carClass,
+      look: car.look,
       playerAvatar: this._settings.avatar,
     });
     this._cupRun = run;
@@ -1019,10 +1030,9 @@ export class App {
     const run = loadCupRun(recordStore());
     if (!run || isCupDone(run)) return;
     this._cupRun = run;
-    await this.startCupRace(run, {
-      color: this.lookFor(run.carClass).paint as [number, number, number],
-      look: this.lookFor(run.carClass),
-    });
+    // the look the cup started with (a run saved before it was stored falls back to the class's current look)
+    const look = run.look ?? this.lookFor(run.carClass);
+    await this.startCupRace(run, { color: [...look.paint], look });
   }
   private async startCupRace(run: CupRun, car: { color: [number, number, number]; look: CarLook }): Promise<void> {
     const setup = cupSetupFor(run, { mapId: "", laps: 1, mode: "singlePlayer", color: [...car.color], look: car.look });
@@ -1043,6 +1053,7 @@ export class App {
     const next = applyRace(run, result, index);
     if (next === run) return;
     this._cupRun = next;
+    result.cup = { run: next, before: run };
     if (isCupDone(next)) {
       clearCupRun(recordStore());
       const me = next.rows.find((r) => r.isPlayer);

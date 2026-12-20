@@ -7,6 +7,8 @@ import type { CarLook } from "../../vehicle/carLook";
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
 import type { MapDefinition } from "../../maps/types";
 import type { RaceResult } from "../../app/AppState";
+import { applyRace, newCupRun } from "../../race/cup";
+import { CUPS } from "../../race/cups";
 import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { MAX_BOTS } from "../../race/botField";
@@ -29,6 +31,8 @@ export const FIXTURE_NAMES = [
   "chat-busy",
   "chat-unsupported",
   "results-cash",
+  "cup-standings",
+  "cup-picker",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -67,6 +71,8 @@ export class UiFixture {
   banner = false;
   /** A results fixture (`results-cash`): the results screen over this fake result replaces the setup view. */
   results: RaceResult | null = null;
+  /** The Grand Prix picker fixture (`cup-picker`): the cup screen replaces the setup view. */
+  cupPicker = false;
   notice: string | null = null;
   chat: ChatBinding | null = null;
   private net: ChatLine[] = [];
@@ -301,6 +307,12 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     case "results-cash":
       fx.results = fakeResult();
       break;
+    case "cup-standings":
+      fx.results = fakeCupResult();
+      break;
+    case "cup-picker":
+      fx.cupPicker = true;
+      break;
     case "maps-20": {
       const real = [...menuMaps];
       const fake: SetupMap[] = Array.from({ length: 20 }, (_, i) => {
@@ -398,6 +410,30 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
 }
 
 /** A finished race with a paid receipt: 3rd of 6 on Pinewood Ridge, 3 laps, two wrecks credited. */
+/** Race two of the Rookie Cup: the table after it and the table before (the points panel's arrows). */
+function fakeCupResult(): RaceResult {
+  const first = fakeResult();
+  const bots = first.standings.filter((x) => !x.isPlayer).map((x) => x.name);
+  const run0 = newCupRun(CUPS[0]!, {
+    runId: "fixture",
+    fieldSeed: 7,
+    botNames: bots,
+    difficulty: "medium",
+    carClass: "striker",
+  });
+  const run1 = applyRace(run0, first);
+  const second: RaceResult = {
+    ...first,
+    mapId: "container-port",
+    position: 1,
+    standings: [...first.standings]
+      .reverse()
+      .map((x, i) => ({ ...x, position: i + 1, gap: i === 0 ? "" : `+${(i * 1.7).toFixed(3)}` })),
+  };
+  const run2 = applyRace(run1, second);
+  return { ...second, cup: { run: run2, before: run1 } };
+}
+
 function fakeResult(): RaceResult {
   const names = ["Kestrel", "Vega", "You", "Marek", "Juno", "Rook"];
   return {
