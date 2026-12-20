@@ -64,6 +64,7 @@ import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 import type { ArenaHud } from "../../arena/arenaMatch";
+import { arenaBoardText } from "./arenaBoard";
 
 export interface HudState {
   /** Last-used input device and the connected pad's style (button prompts). */
@@ -397,6 +398,8 @@ export class Hud {
   /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
   private scoreboardOpen = false;
   private tutorial = false;
+  private lapLineShown = true;
+  private lastOfText = "";
   private lastTagMs = 0;
   private readonly slot: Rectangle;
   private readonly slotLabel: TextBlock;
@@ -562,7 +565,6 @@ export class Hud {
   /** Per mount (roof, front, rear): what the slot shows ("" empty), null before the first update. */
   private lastLap = "";
   private lastPos = -1;
-  private lastTotal = -1;
   private lastFps = -1;
   private fpsShown = false;
   /** Pickup "pop" per mount: when it ends (performance.now ms; 0 = idle). */
@@ -1755,21 +1757,26 @@ export class Hud {
     this.updateSpectate(s);
     this.updateIdleWarning(s);
 
-    // lap: show the lap being driven (completed + 1), clamped
-    const lapStr = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
+    // lap: show the lap being driven (completed + 1), clamped; a battle arena has no laps: the arena block takes the place
+    const board = s.arena ? arenaBoardText(s.arena) : null;
+    const lapStr = board ? board.top : `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
     if (lapStr !== this.lastLap) {
       this.lastLap = lapStr;
       this.lapText.text = lapStr;
     }
 
-    if (s.position !== this.lastPos) {
-      this.lastPos = s.position;
-      this.posText.text = String(s.position);
-      this.posSuffix.text = ordinal(s.position);
+    const rankNow = board ? (s.arena!.rank > 0 ? s.arena!.rank : 0) : s.position;
+    if (rankNow !== this.lastPos) {
+      this.lastPos = rankNow;
+      this.posText.text = board && rankNow === 0 ? "-" : String(rankNow);
+      this.posSuffix.text = rankNow === 0 ? "" : ordinal(rankNow);
     }
-    if (s.totalCars !== this.lastTotal) {
-      this.lastTotal = s.totalCars;
-      this.posOf.text = `/ ${s.totalCars}`;
+    const ofText = board ? board.line : `/ ${s.totalCars}`;
+    if (ofText !== this.lastOfText) {
+      this.lastOfText = ofText;
+      this.posOf.text = ofText;
+      this.posOf.width = board ? "320px" : "110px";
+      this.posOf.color = board?.urgent ? ACCENT : DIM;
     }
 
     this.updateHealth(s);
@@ -2339,6 +2346,14 @@ export class Hud {
     // timers
     const total = s.phase === "finished" && s.finishTime !== null ? s.finishTime : countdown ? 0 : s.raceTime;
     this.timerCells.set(formatTime(total));
+    // an arena has no laps: the lap time, best lap and lap toast hide
+    const lapLine = !s.arena && !this.tutorial;
+    if (lapLine !== this.lapLineShown) {
+      this.lapLineShown = lapLine;
+      this.lapCells.setVisible(lapLine);
+      this.lapLabel.isVisible = lapLine;
+      this.bestText.isVisible = lapLine;
+    }
     const lapT = countdown ? 0 : s.lapTime;
     this.lapCells.set(formatTime(lapT));
     const best = `BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
@@ -2353,7 +2368,7 @@ export class Hud {
     const age = ll ? s.raceTime - ll.completedAt : Infinity;
     const showToast =
       ll !== null && s.phase !== "finished" && age >= 0 && age < TUNING.hud.lapToastSeconds && s.lap < s.totalLaps;
-    if (showToast && ll && !this.tutorial) {
+    if (showToast && ll && !this.tutorial && !s.arena) {
       const key = `${ll.index}|${ll.time}|${ll.deltaToBest}`;
       if (key !== this.lastToastKey) {
         this.lastToastKey = key;
@@ -2401,6 +2416,7 @@ export class Hud {
     this.lapCells.setVisible(!on);
     this.lapLabel.isVisible = !on;
     this.bestText.isVisible = !on;
+    this.lapLineShown = !on;
     if (on) this.toast.isVisible = false;
     this.nametags?.setShowPosition(!on);
   }

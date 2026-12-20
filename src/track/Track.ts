@@ -342,6 +342,10 @@ export class Track implements TrackLayout {
   private readonly spawnPlacement: TrackPlacement;
   /** The map's battle arena (v40): its spawns are the grid. */
   private readonly arenaSpec: ArenaSpec | undefined;
+  /** The map's battle arena, if it is one (TrackLayout.arena). */
+  get arena(): ArenaSpec | undefined {
+    return this.arenaSpec;
+  }
   private readonly builder: TrackBuilder;
   private readonly tunnelBuilder: TunnelBuilder | null = null;
   private obstacleColliders: ObstacleColliders | null = null;

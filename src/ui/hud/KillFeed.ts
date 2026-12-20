@@ -18,6 +18,7 @@ const CSS = `
   text-shadow:0 1px 2px rgba(0,0,0,.8);animation:kill-line-in 160ms ease-out}
 .kill-line[data-mine="1"]{border-color:var(--tf-bad,#ff5a6b);background:rgba(40,10,14,.7)}
 .kill-line .kf-name{max-width:11em;overflow:hidden;text-overflow:ellipsis}
+.kill-line .kf-out{color:var(--tf-bad,#ff5a6b);letter-spacing:.08em;font-size:.82em}
 .kill-line img{height:1.55em;width:auto;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.7))}
 .kill-line img[data-env="1"]{height:1.35em}
 @keyframes kill-line-in{from{transform:translateX(.8em);opacity:0}to{transform:none;opacity:1}}
@@ -93,7 +94,7 @@ export class KillFeed {
         row.el.className = "kill-line";
         this.rows.set(l.id, row);
       }
-      const sig = `${l.killer}|${l.victim}|${l.cause}|${l.mine ? 1 : 0}|${names.name(l.killer)}|${names.name(l.victim)}`;
+      const sig = `${l.killer}|${l.victim}|${l.cause}|${l.mine ? 1 : 0}|${l.out ? 1 : 0}|${names.name(l.killer)}|${names.name(l.victim)}`;
       if (sig !== row.sig) {
         row.sig = sig;
         this.fill(row.el, l, names);
@@ -117,6 +118,12 @@ export class KillFeed {
     img.dataset.env = isWeaponCause(l.cause) ? "0" : "1";
     el.appendChild(img);
     el.appendChild(this.name(l.victim, names));
+    if (l.out) {
+      const o = document.createElement("span");
+      o.className = "kf-out";
+      o.textContent = "ELIMINATED";
+      el.appendChild(o);
+    }
   }
 
   private name(car: number, names: KillFeedNames): HTMLSpanElement {

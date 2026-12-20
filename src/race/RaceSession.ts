@@ -3098,7 +3098,21 @@ export class RaceSession implements GameContext {
       viewRacer: this.viewCar ? this.cars.indexOf(this.viewCar) : -1,
       colors: this.cssColors,
       wrecked: (r) => this.cars[r]?.wrecked ?? false,
+      ...(this.arena ? { arena: this.arenaBoardSource(this.arena) } : {}),
     });
+  }
+  /** The arena numbers the Tab scoreboard shows (lives, deaths, arena rank). */
+  private arenaBoardSource(m: ArenaMatch): NonNullable<Parameters<typeof buildScoreboardRows>[0]["arena"]> {
+    const mode = m.rules.mode;
+    const hud = (r: number) => m.hud(r, this.matchTick(), (i) => this.arenaHealth(i));
+    return {
+      mode,
+      maxLives: mode === "lastStanding" ? m.options.lives : 0,
+      of: (r) => {
+        const h = hud(r);
+        return { lives: h.lives, deaths: h.deaths, rank: h.rank, out: m.rules.isOut(r) };
+      },
+    };
   }
   private cssColors: string[] = [];
   /** The scoreboard is open: the nametags and damage numbers hide under it. */
@@ -4595,6 +4609,12 @@ export class RaceSession implements GameContext {
     // told to go back already: WRONG WAY would only contradict the banner (presentation only; rm.wrongWay is unchanged)
     h.wrongWay = rm.wrongWay(view) && !quiet && !h.missedCheckpoint;
     h.checkpoint = rm.lastGateEvent(view);
+    if (this.arena) {
+      // an arena has no gates and no direction: no splits, missed gate or wrong way
+      h.checkpoint = null;
+      h.missedCheckpoint = false;
+      h.wrongWay = false;
+    }
     h.boundaryGlow = this.boundaryGlow();
     h.incoming = this.incomingThreat(view);
     h.hazards = this.hazardMarks;
@@ -4758,7 +4778,13 @@ export class RaceSession implements GameContext {
     const rules = this.arena.rules;
     // the rules score the wrecks the kill feed decided: one source of truth (roadmap 3.3)
     this.onWreckResolved((e) => {
-      if (e.victim < this.racers.length) rules.onWreck(e.victim, e.killer, this.matchTick());
+      if (e.victim >= this.racers.length) return;
+      const out = rules.onWreck(e.victim, e.killer, this.matchTick());
+      // the feed line of this wreck (pushed just before) says the racer is out of the match
+      if (out.eliminated) {
+        const line = this.killModel.lines[0];
+        if (line && line.victim === e.victim) line.out = true;
+      }
     });
     if (mode === "lastStanding") this.spectateMode = "auto"; // a racer out of lives watches the others
   }

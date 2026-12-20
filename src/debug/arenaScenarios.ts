@@ -34,6 +34,11 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: scrapyard: every class launches clean off each ramp from a straight run",
   "arena: scrapyard: the crane wrecks a car parked under its drop",
   "arena: scrapyard: six bots fight for 40 s with no error, KOs happen, the wall holds",
+  "arena: bots: a bot fetches an item box and mounts it",
+  "arena: bots: an armed bot hunts a parked car and gets close",
+  "arena: bots: a hurt bot flees and takes a repair kit",
+  "arena: bots: a bot nosed into a container drives away",
+  "arena: bots: an 8-bot pack: no error, no jam, the fight is on, the run repeats exactly",
 ];
 
 class Rec {
@@ -426,6 +431,250 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       checks: rec.checks,
       error,
     });
+  }
+
+  // ------------------------------------------------------------------------------------------------------ bots (WP3)
+  /** A scrapyard session of `n` bots (index 0) and externals; headless, fixed seed. */
+  const botSession = async (
+    name: string,
+    racers: { control: "ai" | "external"; difficulty?: "easy" | "medium" | "hard" | "expert" }[],
+    gameMode: GameMode,
+    fn: (r: Rec, s: RaceSession) => void,
+    arena?: Partial<ArenaOptions>,
+    timer = false,
+  ): Promise<void> => {
+    if (!want(name)) return;
+    const rec = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap("scrapyard")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      gameMode,
+      ...(arena ? { arena } : {}),
+      ...(timer ? { botTimer: () => performance.now() } : {}),
+      racers: racers.map((c, i) => ({
+        name: `B${i}`,
+        control: c.control,
+        carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+        ...(c.control === "ai" ? { ai: { difficulty: c.difficulty ?? ("medium" as const) } } : {}),
+      })),
+    });
+    try {
+      session.debug.reset();
+      while (session.debug.snapshot().phase !== "racing") session.debug.advance(DT);
+      fn(rec, session);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  };
+  const loadoutCount = (car: RaceSession["cars"][number]): number =>
+    (car.loadout.roof ? 1 : 0) + (car.loadout.front ? 1 : 0) + (car.loadout.rear ? 1 : 0);
+
+  await botSession(ARENA_SCENARIO_NAMES[13]!, [{ control: "ai" }, { control: "external" }], "koRace", (r, s) => {
+    const bot = s.cars[0]!;
+    s.debug.teleportCar(1, 70, 70, 0, 0, true); // the other racer parked in a corner
+    let mounted = false;
+    let fetched = false;
+    for (let t = 0; t < 30 && !mounted; t += DT) {
+      s.debug.advance(DT);
+      if (s.botOf(0)!.arena!.state === "fetch") fetched = true;
+      if (loadoutCount(bot) > 0) mounted = true;
+    }
+    r.ok("the bot went to fetch", fetched);
+    r.ok("an item box was taken and mounted within 30 s", mounted);
+  });
+
+  await botSession(
+    ARENA_SCENARIO_NAMES[14]!,
+    [{ control: "ai", difficulty: "hard" }, { control: "external" }],
+    "koRace",
+    (r, s) => {
+      const bot = s.cars[0]!;
+      const prey = s.cars[1]!;
+      s.debug.teleportCar(1, -40, 50, 0, 0, true);
+      let hunted = false;
+      let nearest = Infinity;
+      for (let t = 0; t < 60; t += DT) {
+        s.debug.advance(DT);
+        if (s.botOf(0)!.arena!.state === "hunt") hunted = true;
+        if (hunted && (prey.wrecked || prey.isProtected)) break; // wrecked and respawned: the hunt did its job
+        nearest = Math.min(nearest, Math.hypot(bot.position.x - prey.position.x, bot.position.z - prey.position.z));
+      }
+      r.ok("the bot hunts", hunted);
+      r.range("it closed in on the parked car (m)", nearest, 0, 14);
+    },
+  );
+
+  await botSession(
+    ARENA_SCENARIO_NAMES[15]!,
+    [{ control: "ai", difficulty: "hard" }, { control: "external" }],
+    "koRace",
+    (r, s) => {
+      const bot = s.cars[0]!;
+      const foe = s.cars[1]!;
+      // a kit corner (68, 68): the bot is near it, hurt to about a quarter, an enemy 30 m away
+      s.debug.teleportCar(0, 50, 50, -Math.PI / 2, 0, true);
+      s.debug.teleportCar(1, 30, 28, 0, 0, true);
+      for (let t = 0; t < 4; t += DT) s.debug.advance(DT); // spawn protection (the first one) is over by now? the hit below ignores nothing
+      for (let t = 0; t < 6 && bot.isProtected; t += DT) s.debug.advance(DT);
+      bot.applyHit({
+        hp: bot.spec.damage.maxHealth * 0.75,
+        fromAngleDeg: 180,
+        kind: "missile",
+        partGain: 0,
+        source: 1,
+        item: "missile",
+      });
+      const hurt = bot.health / bot.spec.damage.maxHealth;
+      let fled = false;
+      let healed = false;
+      for (let t = 0; t < 40 && !healed; t += DT) {
+        s.debug.advance(DT);
+        if (foe.wrecked) break;
+        const st = s.botOf(0)!.arena!.state;
+        if (st === "flee" || (st === "fetch" && s.botOf(0)!.arena!.target.kit)) fled = true;
+        if (bot.health / bot.spec.damage.maxHealth > 0.95) healed = true;
+      }
+      r.range("it was hurt to about a quarter", hurt, 0.15, 0.4);
+      r.ok("it fled or went for a kit", fled);
+      r.ok("it took a repair kit (health back)", healed);
+    },
+  );
+
+  await botSession(ARENA_SCENARIO_NAMES[16]!, [{ control: "ai" }, { control: "external" }], "koRace", (r, s) => {
+    const bot = s.cars[0]!;
+    s.debug.teleportCar(1, 70, 70, 0, 0, true);
+    // the container (-32, 26) lies along z from 20 to 32: the bot's nose against its south end
+    s.debug.teleportCar(0, -32, 17.6, 0, 0, true);
+    const x0 = bot.position.x;
+    const z0 = bot.position.z;
+    let far = 0;
+    for (let t = 0; t < 15; t += DT) {
+      s.debug.advance(DT);
+      far = Math.max(far, Math.hypot(bot.position.x - x0, bot.position.z - z0));
+    }
+    r.range("it got at least 15 m away from the container within 15 s", far, 15, Infinity);
+  });
+
+  {
+    const tally = (s: RaceSession, longest: { jam: number }): string => {
+      const rows = rules(s).racers.map((x) => `${x.kos}/${x.deaths}`);
+      return `${rows.join(",")} ${s.cars.map((c) => `${c.position.x.toFixed(1)},${c.position.z.toFixed(1)}`).join(";")} jam${longest.jam.toFixed(0)}`;
+    };
+    let first = "";
+    const runPack = (r: Rec, s: RaceSession, check: boolean): string => {
+      const b = getMap("scrapyard")!.arena!.bounds;
+      let nan = false;
+      let outside = 0;
+      let jamTicks = 0;
+      const longest = { jam: 0 };
+      const hurt = new Set<number>();
+      for (let t = 0; t < 90; t += DT) {
+        s.debug.advance(DT);
+        // a jam: three or more cars within 7 m of one another, every one nearly standing
+        let jam = false;
+        for (let i = 0; i < s.cars.length && !jam; i++) {
+          const a = s.cars[i]!;
+          if (a.wrecked || a.speedKmh > 5) continue;
+          let near = 0;
+          for (let j = 0; j < s.cars.length; j++) {
+            const c = s.cars[j]!;
+            if (
+              j !== i &&
+              !c.wrecked &&
+              c.speedKmh <= 5 &&
+              Math.hypot(a.position.x - c.position.x, a.position.z - c.position.z) < 7
+            )
+              near++;
+          }
+          if (near >= 2) jam = true;
+        }
+        jamTicks = jam ? jamTicks + 1 : 0;
+        longest.jam = Math.max(longest.jam, jamTicks * DT);
+        s.cars.forEach((c, i) => {
+          if (c.health < c.spec.damage.maxHealth * 0.9) hurt.add(i);
+        });
+        for (const c of s.cars) {
+          const p = c.position;
+          if (!Number.isFinite(p.x + p.y + p.z)) nan = true;
+          if (p.x < b.minX - 3 || p.x > b.maxX + 3 || p.z < b.minZ - 3 || p.z > b.maxZ + 3) outside++;
+        }
+      }
+      if (check) {
+        r.ok("no NaN position", !nan);
+        r.eq("nobody leaves the walled floor", outside, 0);
+        r.range("no jam of 3 cars standing close for long (s)", longest.jam, 0, 10);
+        r.range("the bots' brains cost under 1 ms a tick each", s.botMsTotal / Math.max(1, s.botInputs), 0, 1);
+        r.ok(
+          "every bot made decisions in more than one state",
+          s.cars.every((_, i) => {
+            const c = s.botOf(i)!.arena!.counts.byState;
+            return Object.values(c).filter((n) => n > 0).length >= 2;
+          }),
+        );
+        r.range("at least 4 of the 8 bots were hurt (they fight)", hurt.size, 4, 8);
+      }
+      return tally(s, longest);
+    };
+    const pack = Array.from({ length: 8 }, (_, i) => ({
+      control: "ai" as const,
+      difficulty: (i % 2 === 0 ? "hard" : "medium") as "hard" | "medium",
+    }));
+    await botSession(
+      ARENA_SCENARIO_NAMES[17]!,
+      pack,
+      "koRace",
+      (r, s) => (first = runPack(r, s, true)),
+      { durationS: 90 },
+      true,
+    );
+    // the same pack again: the tally and the positions repeat exactly
+    if (want(ARENA_SCENARIO_NAMES[17]!)) {
+      const rec = results[results.length - 1]!;
+      let again: string;
+      const s2 = await RaceSession.create({
+        engine: ctx.engine,
+        map: getMap("scrapyard")!,
+        graphics: HEADLESS_GRAPHICS,
+        headless: true,
+        wasmBinary: ctx.wasmBinary,
+        dummies: false,
+        gameMode: "koRace",
+        arena: { durationS: 90 },
+        racers: pack.map((c, i) => ({
+          name: `B${i}`,
+          control: "ai" as const,
+          carClass: CAR_CLASSES[i % CAR_CLASSES.length]!,
+          ai: { difficulty: c.difficulty },
+        })),
+      });
+      try {
+        s2.debug.reset();
+        while (s2.debug.snapshot().phase !== "racing") s2.debug.advance(DT);
+        again = runPack(new Rec(), s2, false);
+      } finally {
+        s2.dispose();
+      }
+      rec.checks.push({
+        name: "a second run of the same pack gives the same tally and positions",
+        ok: again === first,
+        value: again.slice(0, 60),
+        expect: first.slice(0, 60),
+      });
+      rec.ok = rec.ok && again === first;
+    }
   }
 
   await withSession(

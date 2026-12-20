@@ -15,6 +15,7 @@ import { CAR_CLASS_INFO, formatLength, formatTime, trackLength } from "./menuLog
 import { MAP_SIZE_LABEL, mapCardFacts, type MapHazard } from "./mapCard";
 import type { MapScale } from "../../maps/types";
 import type { TrackSort } from "../../app/AppState";
+import type { GameMode } from "../../arena/arenaSetup";
 
 /** offline = single player; host / guest = an online lobby waiting to race; racing = a race runs (late joiner, host waiting). */
 export type SetupMode = "offline" | "host" | "guest" | "racing";
@@ -33,6 +34,8 @@ export interface SetupMap {
   size: MapScale;
   lapText: string;
   hazards: readonly MapHazard[];
+  /** A battle arena map (v40): no laps; listed by the arena modes only. */
+  arena?: boolean;
 }
 
 export type { TrackSort };
@@ -81,6 +84,7 @@ export function setupMapOf(m: MapDefinition): SetupMap {
     blurb: m.blurb,
     ...(m.credit ? { credit: m.credit } : {}),
     defaultLaps: m.defaultLaps,
+    ...(m.arena ? { arena: true } : {}),
   };
 }
 
@@ -133,6 +137,8 @@ export interface SetupInput {
   bestTimes?: Readonly<Record<string, number>>;
   /** Player ids muted locally (their field row shows the toggle on). */
   muted?: ReadonlySet<number>;
+  /** v40 battle arena (offline, debug preview): the game mode and its options; absent = the plain race setup. */
+  arena?: { mode: GameMode; lives: number; durationS: number };
   /** The rail's order (a local view choice: votes and the most voted tie-break keep the menu order). Default "default". */
   sort?: TrackSort;
   /** The sort runs descending (hardest / longest first). Ignored by the default order. */
@@ -155,6 +161,8 @@ export interface RailRow {
   /** "Sprint" / "Circuit" / "Grand", the approximate lap ("~3:20") and the hazard icons (v31 WP14). */
   sizeLabel: string;
   lapText: string;
+  /** A battle arena map: no lap time, no best time. */
+  arena: boolean;
   hazards: readonly MapHazard[];
   /** m:ss.mmm, or "—" when there is none. */
   bestText: string;
@@ -230,6 +238,8 @@ export interface SetupModel {
     upgrades: boolean | null;
     /** Shown under read-only settings ("Chosen by the host"), else null. */
     lockedNote: string | null;
+    /** v40: the Mode row and the arena options (offline, preview on); null = the plain race setup. */
+    arena: { mode: GameMode; lives: number; durationS: number } | null;
   };
   addBot: { visible: boolean; enabled: boolean; reason: string | null };
   fieldTitle: string;
@@ -300,8 +310,9 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       difficulty: m.dev ? null : m.difficulty,
       dev: m.dev,
       lengthText: formatLength(m.lengthM),
-      sizeLabel: MAP_SIZE_LABEL[m.size],
-      lapText: m.lapText,
+      sizeLabel: m.arena ? "Arena" : MAP_SIZE_LABEL[m.size],
+      lapText: m.arena ? "" : m.lapText,
+      arena: m.arena === true,
       hazards: m.hazards,
       bestText: best !== undefined && Number.isFinite(best) && best > 0 ? formatTime(best) : "—",
       blurb: m.blurb,
@@ -450,6 +461,7 @@ export function buildSetupModel(input: SetupInput): SetupModel {
       botDifficulty: input.bots.difficulty,
       upgrades: online ? null : (input.upgrades ?? null),
       lockedNote: settingsEditable ? null : "Chosen by the host",
+      arena: input.arena ?? null,
     },
     addBot: {
       visible: botsEditable,

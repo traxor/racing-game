@@ -13,6 +13,8 @@ export interface RaceCashContext {
   difficulty?: BotDifficulty | readonly BotDifficulty[] | null;
   /** `RaceSetup.gameMode` (absent = "race"). */
   gameMode?: EarningsMode;
+  /** An arena match: its length in seconds for the length multiplier (a KO race's clock; the Last car standing cap), since an arena has no laps. */
+  matchSeconds?: number;
 }
 
 /** The own car's approximate race length in seconds (the map's lap estimate x laps); 0 for an unknown map. */
@@ -36,9 +38,12 @@ export function earningsForResult(result: RaceResult, ctx: RaceCashContext = {})
     wrecks: stats.wrecks,
     taken: stats.taken,
     difficultyMult: difficultyMultiplier(ctx.difficulty ?? null),
-    lengthMult: lengthMultiplier(raceSeconds(result.mapId, result.laps)),
+    lengthMult: lengthMultiplier(ctx.matchSeconds ?? raceSeconds(result.mapId, result.laps)),
   });
 }
 
 /** The key one race pays under (idempotent): `race:<mapId>:<startedAt>`. */
 export const raceCashKey = (mapId: string, startedAt: number): string => `race:${mapId}:${startedAt}`;
+
+/** The key one arena match pays under (idempotent): `arena:<mapId>:<startedAt>`. */
+export const arenaCashKey = (mapId: string, startedAt: number): string => `arena:${mapId}:${startedAt}`;

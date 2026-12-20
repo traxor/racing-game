@@ -23,6 +23,9 @@ import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
 import { featureVisible } from "../../app/featurePreview";
+import type { GameMode } from "../../arena/arenaSetup";
+import { arenaHeadline, arenaResultCells, arenaResultColumns } from "./arenaResultsModel";
+import { TUNING } from "../../config/tuning";
 import { balanceChip, formatCash } from "./cashPanel";
 import { PART_LABELS } from "./upgradesView";
 import type { UpgradesOpts } from "./upgradesView";
@@ -114,6 +117,10 @@ export class MenuUi {
   private screenKey = "";
   private settingsTab: "graphics" | "audio" | "controls" = "graphics";
   private spLaps: number;
+  /** v40 battle arena (the preview, offline): the game mode and its options of the single player setup. Kept until the page closes. */
+  private spMode: GameMode = "race";
+  private spLives: number = TUNING.arena.defaultLives;
+  private spDurationS: number = TUNING.arena.defaultDurationS;
   /** The map `spLaps` belongs to: the selection can change behind the screen (a race started elsewhere). */
   private spLapsMapId: string;
   /** Host's bot difficulty choice while the lobby has no bots to read it from. */
@@ -1149,8 +1156,16 @@ export class MenuUi {
   }
 
   /** The maps the rail lists (menu maps; dev maps too in debug mode) in the model's shape. */
-  private setupMaps(): SetupMap[] {
-    return menuMaps(this.app.debug).map(setupMapOf);
+  /** The rail's maps: the arena maps for an arena mode, the race maps otherwise (the online lobby never lists an arena). */
+  private setupMaps(arena = false): SetupMap[] {
+    return menuMaps(this.app.debug)
+      .filter((m) => !!m.arena === arena)
+      .map(setupMapOf);
+  }
+
+  /** Whether the Mode row shows: the arena preview is on (debug) and an arena map is listed. */
+  private arenaModes(): boolean {
+    return featureVisible("arena", this.app.debug) && menuMaps(this.app.debug).some((m) => m.arena);
   }
 
   private outlineOf(id: string): { d: string; start: [number, number] } | null {
@@ -1358,8 +1373,15 @@ export class MenuUi {
 
   /** Single player: the race setup view in offline mode (tracks, car, settings and the field on one screen). */
   private singlePlayerScreen(): HTMLElement {
-    const maps = this.setupMaps();
-    const selected = getMap(this.app.selectedMapId) ?? getMap(DEFAULT_MAP_ID)!;
+    const arenaOn = this.arenaModes();
+    if (!arenaOn) this.spMode = "race";
+    const arenaMode = this.spMode !== "race";
+    const maps = this.setupMaps(arenaMode);
+    // the selection follows the mode: an arena for an arena mode, a race map otherwise
+    const wanted = getMap(this.app.selectedMapId);
+    const fit = wanted && !!wanted.arena === arenaMode ? wanted : maps.length ? getMap(maps[0]!.id) : undefined;
+    const selected = fit ?? getMap(DEFAULT_MAP_ID)!;
+    if (fit && fit.id !== this.app.selectedMapId) this.app.selectMap(fit.id);
     if (this.spLapsMapId !== selected.id) {
       this.spLaps = lapsForMap(selected, this.app.settings.lastMapId, this.app.settings.lastLaps);
       this.spLapsMapId = selected.id;
@@ -1373,6 +1395,7 @@ export class MenuUi {
       maps,
       selectedMapId: selected.id,
       laps: this.spLaps,
+      ...(arenaOn ? { arena: { mode: this.spMode, lives: this.spLives, durationS: this.spDurationS } } : {}),
       bots: { count: botCount, difficulty: botDifficulty, names: this.app.botNames(botCount) },
       upgrades: featureVisible("upgrades", this.app.debug) ? this.app.settings.upgrades : null,
       players: [],
@@ -1400,6 +1423,18 @@ export class MenuUi {
       pickMostVoted: () => undefined,
       setLaps: (n) => {
         this.spLaps = n;
+        this.rerender();
+      },
+      setMode: (m) => {
+        this.spMode = m;
+        this.rerender();
+      },
+      setLives: (n) => {
+        this.spLives = n;
+        this.rerender();
+      },
+      setDuration: (sec) => {
+        this.spDurationS = sec;
         this.rerender();
       },
       setBots: (n) => {
@@ -1575,6 +1610,40 @@ export class MenuUi {
     );
   }
 
+  /** v40: the arena results table (KO / Deaths / Survived / DMG, best first). */
+  private arenaStandings(result: RaceResult): HTMLElement {
+    const arena = result.arena!;
+    const cols = arenaResultColumns(arena.mode);
+    return h(
+      "table",
+      { class: "standings" },
+      h("thead", {}, h("tr", {}, h("th", {}, "Pos"), h("th", {}, "Driver"), ...cols.map((c) => h("th", {}, c.label)))),
+      h(
+        "tbody",
+        {},
+        ...result.standings.map((s, row) =>
+          h(
+            "tr",
+            { class: s.isPlayer ? "stand-you" : "" },
+            h("td", { class: "num" }, String(s.position)),
+            h(
+              "td",
+              {},
+              h(
+                "span",
+                { class: "sb-driver" },
+                avatarDot(s.avatar ?? avatarForName(s.name), 24),
+                h("span", {}, s.name),
+              ),
+              result.mostDamage === row ? h("span", { class: "badge badge--dmg" }, "Most damage") : "",
+            ),
+            ...arenaResultCells(arena, row).map((t) => h("td", { class: "num" }, t)),
+          ),
+        ),
+      ),
+    );
+  }
+
   private startSelected(map: MapDefinition): void {
     const { botCount, botDifficulty } = this.app.settings;
     const car = this.app.sessionCar;
@@ -1582,6 +1651,9 @@ export class MenuUi {
       mapId: map.id,
       laps: this.spLaps,
       mode: "singlePlayer",
+      ...(map.arena && this.spMode !== "race"
+        ? { gameMode: this.spMode, arena: { lives: this.spLives, durationS: this.spDurationS } }
+        : {}),
       carClass: car.carClass,
       color: [...car.color],
       look: car.look,
@@ -1614,6 +1686,8 @@ export class MenuUi {
     const online = this.app.state.kind === "paused" && isOnlineSetup(this.app.state.setup);
     const tutorial = this.app.state.kind === "paused" && this.app.state.setup.mode === "tutorial";
     const playground = tutorial && this.app.tutorialPlayground;
+    const gm = this.app.state.kind === "paused" ? this.app.state.setup.gameMode : undefined;
+    const arenaPause = gm === "lastStanding" || gm === "koRace" ? gm : null;
     // a spectator leaves the race it watches for the lobby (still connected), never the server
     const watching = this.app.state.kind === "paused" && !!this.app.state.setup.spectator;
     return h(
@@ -1623,6 +1697,15 @@ export class MenuUi {
         "div",
         { class: "panel panel--narrow", role: "dialog", "aria-modal": "true", "aria-labelledby": "pause-title" },
         h("h2", { class: "dialog-title", id: "pause-title" }, online ? "Menu" : "Paused"),
+        arenaPause
+          ? h(
+              "p",
+              { class: "hint hint--top" },
+              arenaPause === "koRace"
+                ? "KO race: most KOs when the clock runs out wins."
+                : "Last car standing: lose all your lives and you are out.",
+            )
+          : null,
         online
           ? h(
               "p",
@@ -1751,7 +1834,7 @@ export class MenuUi {
           "aria-modal": "true",
           "aria-labelledby": "results-title",
         },
-        h("h2", { class: "dialog-title", id: "results-title" }, "Race complete"),
+        h("h2", { class: "dialog-title", id: "results-title" }, result.arena ? "Match over" : "Race complete"),
         h(
           "div",
           { class: "result-hero" },
@@ -1772,13 +1855,17 @@ export class MenuUi {
                 ? result.standings[0]?.finished
                   ? "Winner · you watched"
                   : "In front at the end · you watched"
-                : "Total time",
+                : result.arena
+                  ? "Result"
+                  : "Total time",
             ),
-            h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
+            result.arena
+              ? h("span", { class: "result-meta" }, arenaHeadline(result.arena, result.standings[0]?.name ?? null))
+              : h("span", { class: "result-time-value" }, formatTime(result.totalTime)),
             h(
               "span",
               { class: "result-meta" },
-              `${map?.name ?? result.mapId} · ${result.laps} ${result.laps === 1 ? "lap" : "laps"}${result.carClass ? ` · ${CAR_CLASS_INFO[result.carClass].name}` : ""}`,
+              `${map?.name ?? result.mapId} · ${result.arena ? (result.arena.mode === "koRace" ? "KO race" : "Last car standing") : `${result.laps} ${result.laps === 1 ? "lap" : "laps"}`}${result.carClass ? ` · ${CAR_CLASS_INFO[result.carClass].name}` : ""}`,
             ),
             rec && !rec.isNewRecord && rec.previousBest !== null
               ? h(
@@ -1796,26 +1883,28 @@ export class MenuUi {
           h(
             "div",
             { class: "results-tables" },
-            h(
-              "table",
-              { class: "standings" },
-              h(
-                "thead",
-                {},
-                h(
-                  "tr",
-                  {},
-                  h("th", {}, "Pos"),
-                  h("th", {}, "Driver"),
-                  h("th", {}, "Time"),
-                  h("th", {}, "Best lap"),
-                  h("th", {}, "Gap"),
-                  h("th", { class: "col-dmg" }, "DMG"),
-                  h("th", { class: "col-ko" }, "KO"),
+            result.arena
+              ? this.arenaStandings(result)
+              : h(
+                  "table",
+                  { class: "standings" },
+                  h(
+                    "thead",
+                    {},
+                    h(
+                      "tr",
+                      {},
+                      h("th", {}, "Pos"),
+                      h("th", {}, "Driver"),
+                      h("th", {}, "Time"),
+                      h("th", {}, "Best lap"),
+                      h("th", {}, "Gap"),
+                      h("th", { class: "col-dmg" }, "DMG"),
+                      h("th", { class: "col-ko" }, "KO"),
+                    ),
+                  ),
+                  h("tbody", {}, ...standRows),
                 ),
-              ),
-              h("tbody", {}, ...standRows),
-            ),
             myLine,
             lapRows.length ? h("div", { class: "section-label" }, "Your laps") : null,
             lapRows.length ? h("table", { class: "laps" }, h("tbody", {}, ...lapRows)) : null,
@@ -1845,7 +1934,10 @@ export class MenuUi {
           cupActions?.playAgain && result.cup
             ? this.button(
                 "Play again",
-                () => void this.app.startCup(result.cup!.run.cupId).catch((e) => console.error("[menu] cup failed to start", e)),
+                () =>
+                  void this.app
+                    .startCup(result.cup!.run.cupId)
+                    .catch((e) => console.error("[menu] cup failed to start", e)),
                 "btn--primary",
                 "play-again",
               )

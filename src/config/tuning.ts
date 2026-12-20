@@ -1673,6 +1673,37 @@ export const TUNING = {
       wallLeadM: 60, // m before a bridge from which that margin applies (about three offsetBlendS at 110 km/h)
       mistakeEdgeMargin: -0.4, // m: a wide mistake may go this far past the road edge (a wheel on the grass)
     },
+    /** v40 WP3: the battle arena brain (ai/arena/): Roam / Hunt / Fetch / Flee / Recover on a coarse grid, no racing line. */
+    arena: {
+      cellM: 2, // m: the ArenaGraph grid (4 m cells closed the 5 m gaps between the Scrapyard barriers)
+      clearM: 1.5, // m: a cell this close to a solid (wall, cover, ramp side) is blocked (car half width + margin)
+      decideS: 0.5, // s between state decisions
+      huntRangeM: 75, // m: a target further than this is not hunted
+      huntNearM: 45, // m: an armed bot hunts a target this close before it fetches a box
+      holdMaxS: 2.5, // s a bot waits at the crane's drop zone before it picks another errand
+      huntKeep: 1.3, // x huntRangeM: a hunted target is kept until it is this far (hysteresis)
+      fetchMaxM: 90, // m: a box / kit further than this (path) is not worth the trip
+      kitHp: 0.45, // below this HP share the bot goes for a repair kit
+      fleeHp: 0.3, // below this HP share with an enemy in range the bot flees
+      fleeRangeM: 45, // m: an enemy this close counts for fleeing
+      fleeKeep: 0.1, // HP share above the flee threshold before the bot stops fleeing
+      lookM: 14, // m: how far along its path the bot aims
+      reverseS: 1.0, // s a stuck bot reverses
+      stuckS: 1.2, // s of standing still while wanting to move before a recovery
+      stuckKmh: 4, // km/h: slower than this counts as standing
+      avoidProbeM: 7, // m: the straight-ahead probe for a blocked cell
+      hazardAvoidM: 14, // m: oil / mines / barriers ahead are steered round within this
+      zonePadM: 3, // m: an event zone (the crane's drop) is kept this far, with `zoneLeadS` of warning
+      zoneLeadS: 3,
+      huntStopM: 6, // m: a hunting bot slows within this of its target (no ramming for its own sake, `push` aside)
+      /** Per difficulty: the share of the car's top speed it cruises at, how greedy it is for boxes (0..1) and how far it aims ahead of a moving target (s). */
+      difficulty: {
+        easy: { cruise: 0.62, greed: 0.5, lead: 0.2, ram: 0 },
+        medium: { cruise: 0.75, greed: 0.7, lead: 0.4, ram: 0 },
+        hard: { cruise: 0.88, greed: 0.85, lead: 0.6, ram: 0.5 },
+        expert: { cruise: 0.97, greed: 1, lead: 0.8, ram: 1 },
+      },
+    },
     // Launch at GO (ai/BotDriver, HumanModel, Tactics, Controller): every bot holds full throttle through the countdown and
     // is at full throttle on the first racing tick.
     launch: {

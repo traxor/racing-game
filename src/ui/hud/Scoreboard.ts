@@ -150,6 +150,15 @@ export class Scoreboard {
     this.body = body;
   }
 
+  /** v40: the Lap / Best lap heads read Lives / Deaths in an arena (a KO race: Deaths, no second column). */
+  private setArenaHeads(mode: "lastStanding" | "koRace" | null): void {
+    const ths = this.table?.querySelectorAll("th");
+    if (!ths || ths.length < 4) return;
+    ths[2]!.textContent = mode === null ? "Lap" : mode === "lastStanding" ? "Lives" : "Deaths";
+    ths[3]!.textContent = mode === "lastStanding" ? "Deaths" : "Best lap";
+    this.table?.classList.toggle("sb-arena-ko", mode === "koRace");
+  }
+
   private makeRow(): RowView {
     const tr = el("tr");
     const pos = el("td", "num");
@@ -184,6 +193,7 @@ export class Scoreboard {
     if (!body || !this.table) return;
     const online = list.some((r) => r.ping !== null);
     this.table.classList.toggle("sb-no-ping", !online);
+    this.setArenaHeads(list[0]?.arenaMode ?? null);
     const seen = new Set<string>();
     for (const r of list) {
       seen.add(r.key);
@@ -199,6 +209,7 @@ export class Scoreboard {
         r.avatar,
         r.lap,
         r.best,
+        r.arenaMode ?? "",
         r.dealt,
         r.ko,
         r.you ? 1 : 0,
