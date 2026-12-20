@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.61.0",
+    version: "0.61.1",
     gameplay: [
       "Last standing now ends: after a minute and a half a safe zone closes in on the middle of the Scrapyard (a countdown, a red ring on the minimap and a warning while you are outside). Cars outside it lose health, so the last cars meet instead of hiding. Bots stay inside it.",
       "Arena matches are more aggressive: hits and crashes cost more health, item boxes give more weapons that hurt and fewer you cannot use in a fight, and bots shoot more. Expect the first KO within about 20 seconds.",
@@ -35,12 +35,16 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       "Grand Prix: choose Upgrades On or Stock when you pick a cup. It is fixed for that cup, and stock cups keep their own best scores.",
     ],
     other: [
+      "The arena zone has sounds: a warning when it is about to close in, a horn when it starts to shrink, and a pulsing alarm while you are outside it.",
       "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance.",
       "Upgrades: spend your cash in the garage on four parts per car (tyres, engine, nitro, suspension, three stages each) and race with them. Bots get upgrades too, scaled to their difficulty. Single player race setup has an Upgrades On / Stock option.",
       "Gamepad vibration: with a controller in Chrome or Edge you feel hits, crashes, landings, wrecks, blasts, rough road, the Gatling, boost and incoming missiles. Set it to Off, Low or High in Settings > Controls; changing it plays a short test.",
       "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
     ],
-    fixes: ["Bots no longer race across the scenery at full speed to rejoin the road."],
+    fixes: [
+      "Watching a bot in a battle arena no longer shows a lap count: the bar shows its place, lives and KOs.",
+      "Bots no longer race across the scenery at full speed to rejoin the road.",
+    ],
   },
   {
     date: "2026-12-19",

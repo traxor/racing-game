@@ -65,6 +65,7 @@ import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 import type { ArenaHud } from "../../arena/arenaMatch";
 import { arenaBoardText } from "./arenaBoard";
+import { spectateTitle } from "./spectateText";
 
 export interface HudState {
   /** Last-used input device and the connected pad's style (button prompts). */
@@ -173,13 +174,15 @@ export interface HudState {
   idleWarning?: IdleWarning | null;
 }
 
-/** "SPECTATING <name> · P3 · LAP 2/3", the next / previous prompts and "N STILL RACING". */
+/** "SPECTATING <name> · P3 · LAP 2/3" (an arena: place, lives, KOs), the next / previous prompts and "N STILL RACING". */
 export interface SpectateBanner {
   name: string;
   position: number;
   /** The lap being driven (1-based, clamped to totalLaps). */
   lap: number;
   totalLaps: number;
+  /** A battle arena: the watched car's arena state; the title then reads place, lives and KOs instead of the lap. */
+  arena?: ArenaHud | null;
   /** Cars still racing other than the own one. */
   stillRacing: number;
   /** Why the own racer is spectating when the server retired it ("RETIRED: NO INPUT"); null / absent: no note. */
@@ -1577,7 +1580,7 @@ export class Hud {
     if ((b !== null) !== sp.box.isVisible) sp.box.isVisible = b !== null;
     this.updateEndStrip(s, b?.endRace ?? null);
     if (!b) return;
-    const title = `SPECTATING  ${b.name.toUpperCase()}  ·  P${b.position}  ·  LAP ${b.lap}/${b.totalLaps}`;
+    const title = spectateTitle(b);
     if (title !== this.lastSpecTitle) {
       this.lastSpecTitle = title;
       sp.title.text = title;

@@ -122,7 +122,13 @@ export interface RaceFlowState {
   incoming: { side: string; distance: number; safe?: boolean } | null;
   health: number;
   /** v40 battle arena (absent in a race): the final-two and eliminated cues. */
-  arena?: { mode: string; aliveCount: number; out: boolean };
+  arena?: {
+    mode: string;
+    aliveCount: number;
+    out: boolean;
+    /** Last car standing's safe zone and how far outside it the viewed car is (metres, <= 0 inside; the damage tick's own test). */
+    zone?: { phase: string; outsideM: number };
+  };
 }
 
 /** A continuous sound that exists only while it is audible. */
@@ -330,6 +336,8 @@ export class RaceAudio {
   private prevMissed = false;
   private prevAlive = -1;
   private prevOut = false;
+  private prevZonePhase = "";
+  private zoneAlarmT = -10;
   private prevStuck = false;
   private prevResetArmed = false;
   private prevIdleWarn = false;
@@ -1329,6 +1337,27 @@ export class RaceAudio {
 
   // ------------------------------------------------------------------ race flow
 
+  /** The Last car standing zone (v0.62): a cue when ZONE CLOSING IN starts, one when the shrink starts, and a pulse while the viewed
+   *  car is outside it (the HUD's outsideM is the damage tick's own test, so the pulse stops the moment it is back in). */
+  private updateZone(
+    z: { phase: string; outsideM: number } | undefined,
+    out: boolean,
+    racing: boolean,
+    t: number,
+  ): void {
+    const phase = z?.phase ?? "";
+    if (this.prevZonePhase !== "" && phase !== this.prevZonePhase) {
+      if (phase === "warning") this.sfx.play("zoneWarn");
+      else if (phase === "closing") this.sfx.play("zoneClose");
+    }
+    this.prevZonePhase = phase;
+    const hurting = !!z && racing && !out && (phase === "closing" || phase === "closed") && z.outsideM > 0;
+    if (hurting && t - this.zoneAlarmT >= 0.9) {
+      this.zoneAlarmT = t;
+      this.sfx.play("zoneAlarm");
+    }
+  }
+
   private updateFlow(f: RaceFlowState): void {
     const sfx = this.sfx;
     const t = this.time;
@@ -1389,6 +1418,7 @@ export class RaceAudio {
       if (arena.out && !this.prevOut) sfx.play("missedGate");
       this.prevAlive = arena.aliveCount;
       this.prevOut = arena.out;
+      this.updateZone(arena.zone, arena.out, f.phase === "racing", t);
     }
     if (f.stuckHint && !this.prevStuck) sfx.play("stuckPing");
     const resetArmed = (f.resetArmLeft ?? 0) > 0;
