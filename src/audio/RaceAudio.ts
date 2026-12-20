@@ -102,6 +102,8 @@ export interface RaceAudioHost {
   heightAt(x: number, z: number): number;
   /** Fills `out` with the projectiles in flight. */
   projectiles(out: ProjectileView[]): void;
+  /** A crash (dv m/s) or a landing (downward m/s) the audio decided to play, for any car: the same detector feeds the gamepad rumble (v41). */
+  impact?(car: Car, kind: "crash" | "landing", v: number): void;
 }
 
 /** The subset of the HUD state the race flow reads. */
@@ -1013,7 +1015,10 @@ export class RaceAudio {
   private landing(car: Car, vy: number): void {
     const cue = landingCue(vy);
     this.watch[this.racers.indexOf(car)]!.landedAt = this.time;
-    if (cue) this.playAt(car, cue, clamp01(0.6 + vy / 20));
+    if (cue) {
+      this.playAt(car, cue, clamp01(0.6 + vy / 20));
+      this.host.impact?.(car, "landing", vy);
+    }
   }
 
   private crash(car: Car, dv: number, afterAir: boolean, idx: number): void {
@@ -1026,6 +1031,7 @@ export class RaceAudio {
     if (this.time - w.lastCrashAt < 0.08) return;
     w.lastCrashAt = this.time;
     this.playAt(car, impactCue(dv), impactGain(dv));
+    this.host.impact?.(car, "crash", dv);
     // a heavy hit cracks a window; only a huge one sometimes shatters it (deterministic per crash: no Math.random)
     if (dv >= SHATTER_DV && Math.floor(dv * 7.31) % 3 === 0) this.playAt(car, "glassShatter", 0.9, 1, 0.03);
     else if (dv >= GLASS_DV) this.playAt(car, "windowCrack", 1, 1, 0.02);

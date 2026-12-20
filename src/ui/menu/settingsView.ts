@@ -1,4 +1,5 @@
 // Settings view (tabs: Graphics, Audio, Controls), shared by the main menu and the pause overlay.
+import type { VibrationSetting } from "../../input/rumbleSetting";
 import type { App } from "../../app/App";
 import { GRAPHICS_ENUMS, GRAPHICS_RANGES } from "../../app/GraphicsConfig";
 import type { GraphicsConfig, GraphicsPreset } from "../../app/GraphicsConfig";
@@ -485,6 +486,7 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
       { class: "group" },
       touchModeRow(ctx),
       confirmReset,
+      vibrationRow(ctx),
       playTutorial,
       h("div", { class: "sep" }),
       ...tables,
@@ -508,10 +510,40 @@ function controlsTab(ctx: SettingsCtx): HTMLElement {
     { class: "group" },
     touchSection(ctx),
     confirmReset,
+    vibrationRow(ctx),
     playTutorial,
     h("div", { class: "sep" }),
     toggleKb,
     ...(keyboardOpen ? tables : []),
+  );
+}
+
+/** Settings > Controls: gamepad vibration (hidden without rumble support, and on a phone with no pad connected). A change plays a short test pulse. */
+function vibrationRow(ctx: SettingsCtx): HTMLElement | null {
+  const app = ctx.app;
+  if (!app.rumbleAvailable()) return null;
+  if (app.touchMode) {
+    const pads = typeof navigator !== "undefined" && navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+    if (!pads.some((p) => p && p.connected)) return null;
+  }
+  return row(
+    "Vibration",
+    segmented<VibrationSetting>({
+      fid: "vibration",
+      label: "Vibration",
+      options: [
+        { value: "off", label: "Off" },
+        { value: "low", label: "Low" },
+        { value: "high", label: "High" },
+      ],
+      value: app.settings.vibration,
+      onPick: (v) => {
+        app.updateSettings({ vibration: v });
+        app.rumbleTest();
+        ctx.rerender();
+      },
+    }),
+    "Gamepad rumble for hits, crashes, landings and weapons. A change plays a short test. Applies live",
   );
 }
 

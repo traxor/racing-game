@@ -5,6 +5,14 @@ with a more realistic look — realistic cars, realistic weapons, impressive gra
 solid physics. Think Burnout / Split/Second energy rather than a cartoon kart racer or a sim.
 
 **Status:** the vertical slice and the plans since (v2 to v36, `docs/PLAN-v*.md`) are done, plus the v0.45 kill feed, v37 WP1-WP5 (eight car classes and perks, car looks and avatars; upgrades WP6 is open) and the v0.48 race end:
+- **Gamepad rumble (v41, v0.53, `docs/PLAN-v41-rumble.md`):** presentation only, no wire change. `input/rumbleMix.ts` (pure `RumbleMixer`: one-shot envelopes per kind with
+  cooldowns, continuous channels scrape / surface / gatling / boost / incoming, soft clip to a cap, mute while a big pulse starts, output quantised), `input/rumbleEvents.ts` (pure event
+  to pulse maps; crash / landing use the audio's `impactCue` / `landingCue`), `input/rumbleDriver.ts` (`RumbleDriver`: first usable pad with `vibrationActuator.playEffect`,
+  one 90 ms `dual-rumble` effect every 60 ms or at once on a change, `reset()` / zero effect on stop, never throws, gives up on a pad after 3 failures; the App builds it unless
+  `?off=rumble` or no `navigator.getGamepads`), `race/rumbleFeed.ts` (`RumbleFeed`, read-only view of the own car). `RaceSession.setRumble(sink)` / `updateRumble` once per frame,
+  one-shots from `showDamageNumber` (own car), `explosionAt` / the `explosion` event, and `RaceAudioHost.impact` (the audio's crash / landing detector serves both, so no rumble crash
+  with `?off=audio`). `App.syncRumble` is the only `setActive` caller (race state, tab visible; a kill cam adds its check there). Setting `UserSettings.vibration` off / low / high (default high),
+  Settings > Controls row with a test pulse (hidden on a phone without a pad). Numbers: `TUNING.input.rumble`. Debug `__game.rumble()`. Checks: `unit:` rumble mix / driver / event mapping / setting.
 - **Race progress round the minimap (v0.50):** every round minimap (the radar: touch, grand maps, or the setting), and the square map on a one-lap grand
   map (`showsCourseProgress`; never in the tutorial), draws the race progress on its edge: a line round the rim (square: along the rounded border) from
   12 o'clock clockwise back to a chequered start / finish, the part of the whole race driven in the accent colour, lap lines over several laps else the

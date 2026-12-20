@@ -11,6 +11,7 @@ import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
 import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
 import { sharedPadGate } from "../input/padGate";
+import { RumbleDriver, browserRumbleEnv } from "../input/rumbleDriver";
 import { selectionAfterStart } from "./mapSelection";
 import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
@@ -355,8 +356,21 @@ export class App {
   private portraitQuery: MediaQueryList | null = null;
   /** Pauses a running race when the page is hidden; never resumes by itself. */
   private readonly onVisibility = (): void => {
-    if (typeof document !== "undefined" && document.hidden) this.pause();
+    if (typeof document !== "undefined" && document.hidden) {
+      this.rumble?.setActive(false);
+      this.pause();
+    }
   };
+  /** Gamepad rumble (v41): null without a gamepad API or with ?off=rumble. Active only in a race, on the own car, visible. */
+  private rumble: RumbleDriver | null = null;
+  /** Settings > Controls: the 200 ms pulse after a Vibration change. */
+  rumbleTest(): void {
+    this.rumble?.test();
+  }
+  /** Any pad that can be felt (the Vibration row hides on a phone without one). */
+  rumbleAvailable(): boolean {
+    return this.rumble !== null;
+  }
   private readonly onOrientation = (): void => {
     if (this.portraitQuery?.matches) this.pause();
   };
@@ -373,6 +387,13 @@ export class App {
     this.nearCarsOnline = opts.nearCars;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
+    if (!this.offFlags.includes("rumble")) {
+      const env = browserRumbleEnv((p) => sharedPadGate().usable(p as never));
+      if (env) {
+        this.rumble = new RumbleDriver(env);
+        this.rumble.setLevel(this._settings.vibration);
+      }
+    }
     this._touchMode = opts.touch ?? false;
     this._debug = opts.debug ?? false;
     // a saved map outside the menu list (the test oval without debug, an unknown id) falls back to the default map
@@ -614,6 +635,7 @@ export class App {
 
   private frameBody(): void {
     this.pollGamepad();
+    this.syncRumble();
     this.syncTouchVisibility();
     this.syncScoreboard();
     // An online client that predicts its own car runs its input ticks off the frame dt (v21 WP1): it updates on rendered frames
@@ -674,6 +696,7 @@ export class App {
     } else if (this._state.kind === "menu" || this._state.kind === "lobby") {
       drew = this.backdrop?.frame?.(dt) ?? false;
     }
+    this.rumble?.update(dt);
     // Nothing rendered (menu without a ready backdrop, loading): hide the canvas so it can never
     // show the last frame of a previous scene.
     this.setCanvasShown(drew);
@@ -681,6 +704,16 @@ export class App {
       this.lastWorkS = (performance.now() - workStart) / 1000;
       if (pacing) this.pacer.frameDone(this.lastWorkS);
     }
+  }
+
+  /** Rumble gate (v41): a live race on screen. The session decides the rest (own car, racing, not frozen); a kill cam will add its own check here. */
+  private syncRumble(): void {
+    const r = this.rumble;
+    if (!r) return;
+    const session = this._session;
+    const on = this._state.kind === "race" && !!session && !(typeof document !== "undefined" && document.hidden);
+    if (session) session.setRumble(on ? r : null);
+    r.setActive(on);
   }
 
   /** Feed the governor one frame and apply its factor (browser only; a no-op for headless sessions). */
@@ -1800,6 +1833,7 @@ export class App {
     this._settings = { ...this._settings, ...patch, version: DEFAULT_SETTINGS.version };
     saveSettings(this._settings);
     if ("audio" in patch) this.audio?.setVolumes(this._settings.audio);
+    if ("vibration" in patch) this.rumble?.setLevel(this._settings.vibration);
     for (const cb of [...this.settingsListeners]) cb(this._settings);
     if ("graphicsPreset" in patch || "graphicsOverrides" in patch) this.scheduleGraphicsApply();
   }
