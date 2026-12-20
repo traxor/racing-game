@@ -156,13 +156,7 @@ export class BotDriver {
    * of containers lies between the two lanes), and the other lane stays open for the time a reverse to the fork and the drive back in
    * take: ask recovery to back out to the fork mouth, and take the other route from there. Only the schedule is read (`routeClosedAt`).
    */
-  private rerouteCheck(
-    track: TrackLayout,
-    lap: number,
-    physical: number,
-    speedKmh: number,
-    closedAt: BotRaceView["routeClosedAt"],
-  ): void {
+  private rerouteCheck(track: TrackLayout, lap: number, physical: number, speedKmh: number, closedAt: BotRaceView["routeClosedAt"]): void {
     const rec = this.recovery;
     rec.lapNow = lap;
     rec.rerouteWanted = false;
@@ -209,13 +203,7 @@ export class BotDriver {
     const rp = rampPlan(track);
     this.mem.rampsOff =
       rp.condCount > 0 && race?.jumpOn
-        ? rampsOffMask(
-            rp,
-            race.jumpOn,
-            track.nearest(car.position, this.mem.hint < 0 ? undefined : this.mem.hint).progress * track.length,
-            car.forwardSpeed,
-            track.length,
-          )
+        ? rampsOffMask(rp, race.jumpOn, track.nearest(car.position, this.mem.hint < 0 ? undefined : this.mem.hint).progress * track.length, car.forwardSpeed, track.length)
         : 0;
     const rec = this.recovery;
     rec.rampsOff = this.mem.rampsOff;
@@ -252,8 +240,7 @@ export class BotDriver {
           const dn = Math.hypot(f0.x[i]! - car.position.x, f0.z[i]! - car.position.z);
           if (dn >= R.escapeCarsM) continue;
           // a car that stands (parked, wrecked, wedged) is something to plan round; one that moves makes it a jam
-          if (this.tactics.stillSeconds(i) >= R.escapeStandS)
-            rec.escape.addCar(f0.x[i]!, f0.z[i]!, f0.heading[i]!, f0.halfL[i]!, f0.halfW[i]!);
+          if (this.tactics.stillSeconds(i) >= R.escapeStandS) rec.escape.addCar(f0.x[i]!, f0.z[i]!, f0.heading[i]!, f0.halfL[i]!, f0.halfW[i]!);
           else if (dn < rec.carNearM) rec.carNearM = dn;
         }
       }
@@ -262,11 +249,7 @@ export class BotDriver {
       // barriers are no cars and not on the hazard grid: without them the escape planned its way out through one
       const w = traffic.world;
       for (let k = 0; k < w.hazardCount; k++) {
-        if (
-          w.hKind[k] !== HZ_BARRIER ||
-          Math.hypot(w.hx[k]! - car.position.x, w.hz[k]! - car.position.z) >= TUNING.ai.recovery.escapeCarsM
-        )
-          continue;
+        if (w.hKind[k] !== HZ_BARRIER || Math.hypot(w.hx[k]! - car.position.x, w.hz[k]! - car.position.z) >= TUNING.ai.recovery.escapeCarsM) continue;
         // (a barrier is wider than long: its discs run across its heading)
         rec.escape.addCar(w.hx[k]!, w.hz[k]!, w.hYaw[k]! + Math.PI / 2, w.hHalfAcross[k]!, w.hHalfAlong[k]!);
       }
@@ -274,20 +257,7 @@ export class BotDriver {
     if (traffic !== null && rec.state !== "racing") {
       const f = traffic.frameAt(0);
       if (f)
-        rec.rearGapM = rearGap(
-          f.count,
-          f.x,
-          f.z,
-          f.halfL,
-          f.halfW,
-          this.racerIndex,
-          car.position.x,
-          car.position.z,
-          car.heading,
-          car.spec.length / 2,
-          car.spec.width / 2,
-          30,
-        );
+        rec.rearGapM = rearGap(f.count, f.x, f.z, f.halfL, f.halfW, this.racerIndex, car.position.x, car.position.z, car.heading, car.spec.length / 2, car.spec.width / 2, 30);
     }
     if (
       rec.step(
@@ -322,14 +292,8 @@ export class BotDriver {
       if (race?.surfaceKey) {
         // a phase has changed the road surface (a flood): puddles the cached line and profiles do not have
         const A = TUNING.ai.rain;
-        const capMs =
-          Math.max(
-            A.minKmh,
-            car.spec.wet.aquaplaneKmh - A.marginKmh - A.fearMarginKmh * Math.min(1, Math.max(0, mods.fear)),
-          ) / 3.6;
-        const fl = floodSpeedCap(racingLine(track), track.nearest(car.position).index, track.length, capMs, (d) =>
-          track.surfaceAt(d),
-        );
+        const capMs = Math.max(A.minKmh, car.spec.wet.aquaplaneKmh - A.marginKmh - A.fearMarginKmh * Math.min(1, Math.max(0, mods.fear))) / 3.6;
+        const fl = floodSpeedCap(racingLine(track), track.nearest(car.position).index, track.length, capMs, (d) => track.surfaceAt(d));
         this.tactics.itemSpeedCap = Math.min(this.tactics.itemSpeedCap, fl);
       }
       if (race?.world) {
