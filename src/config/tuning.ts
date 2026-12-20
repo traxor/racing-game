@@ -2968,6 +2968,18 @@ export const TUNING = {
     },
   },
 
+  /** Battle arena (docs/PLAN-v40-battle-arena.md): lives, match length and spawn rules. */
+  arena: {
+    defaultLives: 3,
+    livesMin: 1,
+    livesMax: 9,
+    defaultDurationS: 180, // KO race length
+    durationMinS: 60,
+    durationMaxS: 600,
+    capS: 360, // Last car standing: the match ends here, the tie-break decides
+    spawnClearM: 8, // m a spawn keeps from any car (centre to centre)
+  },
+
   /** Per-map budgets (WP4): each map's measured maxima x 1.05, checked in place of `perfBudget` where a map has an entry
    *  (src/debug/budgetChecks.ts). Metric order: instances, groups, city meshes, buildings, terrain triangles, casters. */
   perfBudgetByMap: {

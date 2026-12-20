@@ -1,0 +1,269 @@
+// Battle arena scenarios ("arena: ..." in npm run sim, docs/PLAN-v40-battle-arena.md WP1) on the dev map `arena-test`. Headless and
+// deterministic: external racers driven through the debug API; wrecks come from direct hits credited to a shooter, so the rules
+// see exactly what the kill feed decides. The pure rules are in `unit: arena ...` (unitChecksArena.ts).
+import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import type { GameMode, ArenaOptions } from "../arena/arenaSetup";
+import { TUNING } from "../config/tuning";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
+import type { Check, ScenarioResult } from "./scenarios";
+
+const DT = TUNING.sim.fixedDt;
+
+interface Ctx {
+  engine: NullEngine;
+  wasmBinary: ArrayBuffer;
+}
+
+export const ARENA_SCENARIO_NAMES = [
+  "arena: Last car standing: a wreck costs a life, the car respawns nowhere, and the killer scores a KO",
+  "arena: Last car standing: the last car with a life wins; an own goal costs a life but scores no KO",
+  "arena: Last car standing: out of lives, the player spectates the cars that still have one",
+  "arena: Last car standing: the 6:00 cap ends it, the tie-break picks the winner",
+  "arena: KO race: the clock ends it, a wreck respawns at a spawn point with protection",
+  "arena: KO race: spawn protection stops a KO credit, and R costs no life",
+  "arena: no course: no WRONG WAY, no missed gate, no laps, no progress",
+  "arena: a race on a normal map ignores the arena mode",
+];
+
+class Rec {
+  readonly checks: Check[] = [];
+  ok(name: string, cond: boolean, value = String(cond), expect = "true"): void {
+    this.checks.push({ name, ok: cond, value, expect });
+  }
+  eq<T>(name: string, value: T, expected: T): void {
+    this.checks.push({ name, ok: value === expected, value: String(value), expect: String(expected) });
+  }
+  range(name: string, value: number, min: number, max: number): void {
+    this.checks.push({
+      name,
+      ok: Number.isFinite(value) && value >= min && value <= max,
+      value: value.toFixed(3),
+      expect: `${min} .. ${max}`,
+    });
+  }
+}
+
+type Run = (r: Rec, session: RaceSession) => void;
+
+export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<ScenarioResult[]> {
+  const want = (name: string): boolean => !filter || name.toLowerCase().includes(filter.toLowerCase());
+  const results: ScenarioResult[] = [];
+
+  const withSession = async (
+    name: string,
+    opts: { map?: string; racers: number; gameMode?: GameMode; arena?: Partial<ArenaOptions> },
+    fn: Run,
+  ): Promise<void> => {
+    if (!want(name)) return;
+    const rec = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap(opts.map ?? "arena-test")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      ...(opts.gameMode ? { gameMode: opts.gameMode } : {}),
+      ...(opts.arena ? { arena: opts.arena } : {}),
+      racers: Array.from({ length: opts.racers }, (_, i) => ({
+        name: `R${i}`,
+        control: "external" as const,
+        carClass: "striker" as const,
+      })),
+    });
+    try {
+      session.debug.reset();
+      while (session.debug.snapshot().phase !== "racing") session.debug.advance(DT);
+      fn(rec, session);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  };
+
+  /** Wrecks `victim` with a hit credited to `killer` (-1: the world) and runs the ticks the kill takes to resolve. */
+  const knockOut = (session: RaceSession, victim: number, killer: number): void => {
+    const car = session.cars[victim]!;
+    car.applyHit({ hp: 9999, fromAngleDeg: 180, kind: "missile", partGain: 0, source: killer, item: "missile" });
+    for (let k = 0; k < 6; k++) session.debug.advance(DT);
+  };
+  /** Waits until the victim is respawned (max 6 s); true when it was. */
+  const waitRespawn = (session: RaceSession, i: number): boolean => {
+    const car = session.cars[i]!;
+    for (let t = 0; t < 6; t += DT) {
+      session.debug.advance(DT);
+      if (!car.wrecked) return true;
+    }
+    return false;
+  };
+  /** Runs until the car's spawn protection is over. */
+  const waitUnprotected = (session: RaceSession, i: number): void => {
+    for (let t = 0; t < 4 && session.cars[i]!.isProtected; t += DT) session.debug.advance(DT);
+  };
+  const rules = (s: RaceSession) => s.arenaMatch!.rules;
+  /** The result, once the finish delay has passed. */
+  const result = (s: RaceSession) => {
+    for (let t = 0; t < TUNING.race.finishDelaySeconds + 1; t += DT) s.debug.advance(DT);
+    return s.debug.raceResult();
+  };
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[0]!, { racers: 3, gameMode: "lastStanding" }, (r, s) => {
+    r.eq("the session runs Last car standing", s.gameMode, "lastStanding");
+    r.eq("3 lives to start", rules(s).racers[1]!.lives, TUNING.arena.defaultLives);
+    knockOut(s, 1, 0);
+    r.eq("the victim lost a life", rules(s).racers[1]!.lives, TUNING.arena.defaultLives - 1);
+    r.eq("... and has a death", rules(s).racers[1]!.deaths, 1);
+    r.eq("the killer scored a KO", rules(s).racers[0]!.kos, 1);
+    r.ok("the victim respawned (still has a life)", waitRespawn(s, 1));
+    r.range("... with spawn protection (s left)", s.cars[1]!.protectLeft, 0.1, TUNING.respawn.protectS + 0.1);
+    // a car out of lives stays wrecked
+    knockOut(s, 2, 0);
+    waitRespawn(s, 2);
+    waitUnprotected(s, 2);
+    knockOut(s, 2, 0);
+    waitRespawn(s, 2);
+    waitUnprotected(s, 2);
+    knockOut(s, 2, 0);
+    r.ok("racer 2 is out after its third wreck", rules(s).isOut(2));
+    for (let t = 0; t < 4; t += DT) s.debug.advance(DT);
+    r.ok("the wreck stays (no respawn)", s.cars[2]!.wrecked);
+    r.eq("alive count", rules(s).aliveCount(), 2);
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[1]!, { racers: 3, gameMode: "lastStanding", arena: { lives: 1 } }, (r, s) => {
+    knockOut(s, 2, -1); // the world
+    r.ok("a world wreck costs the life", rules(s).isOut(2));
+    r.eq(
+      "... and gives nobody a KO",
+      rules(s).racers.reduce((n, x) => n + x.kos, 0),
+      0,
+    );
+    r.ok("the match runs on with two cars", s.debug.snapshot().phase === "racing");
+    knockOut(s, 1, 1); // its own doing
+    r.ok("a self wreck costs the life", rules(s).isOut(1));
+    r.eq("... no KO for itself", rules(s).racers[1]!.kos, 0);
+    for (let k = 0; k < 120; k++) s.debug.advance(DT);
+    const snap = s.debug.snapshot();
+    r.ok("the last car standing ends the match", snap.phase === "finished");
+    const res = result(s);
+    r.ok("the result has arena rows", !!res?.arena && res.arena.rows.length === 3);
+    r.eq("the winner is racer 0", res?.arena?.rows[0]?.racer, 0);
+    r.eq("standings: the player of racer 0 first", res?.standings[0]?.name, "R0");
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[2]!, { racers: 3, gameMode: "lastStanding", arena: { lives: 1 } }, (r, s) => {
+    s.setSpectate("auto");
+    knockOut(s, 0, 1);
+    for (let k = 0; k < 20; k++) {
+      s.debug.advance(DT);
+      s.updateSpectate(DT);
+    }
+    r.ok("racer 0 is out", rules(s).isOut(0));
+    r.ok("it spectates", s.spectating);
+    r.eq("the candidates are the cars with a life", [...s.spectateCandidates()].sort().join(","), "1,2");
+    knockOut(s, 1, 2);
+    for (let t = 0; t < TUNING.hud.spectate.holdS + 1; t += 0.1) {
+      s.debug.advance(0.1);
+      s.updateSpectate(0.1);
+    }
+    r.ok("a car that is out is no longer watched", !s.spectateCandidates().includes(1));
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[3]!, { racers: 3, gameMode: "lastStanding" }, (r, s) => {
+    knockOut(s, 2, 1); // racer 2 loses a life: 2 lives; racer 1 has 3 lives and 1 KO
+    waitRespawn(s, 2);
+    s.debug.setCarHealth(0, 40); // racer 0: 3 lives, less health than racer 1
+    for (let t = 0; t < TUNING.arena.capS + 1; t += 1) s.debug.advance(1);
+    const snap = s.debug.snapshot();
+    r.ok("the cap ended the match", snap.phase === "finished");
+    const res = result(s);
+    r.ok("decided by the cap", res?.arena?.byCap === true);
+    r.eq("most lives, then most health: racer 1 first", res?.arena?.rows[0]?.racer, 1);
+    r.eq("... racer 0 second (3 lives, hurt)", res?.arena?.rows[1]?.racer, 0);
+    r.eq("... racer 2 last (2 lives)", res?.arena?.rows[2]?.racer, 2);
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[4]!, { racers: 3, gameMode: "koRace", arena: { durationS: 60 } }, (r, s) => {
+    const spawns = getMap("arena-test")!.arena!.spawns;
+    knockOut(s, 1, 0);
+    r.eq("a KO race wreck is a death, not a life", rules(s).racers[1]!.deaths, 1);
+    r.eq("... the killer scored", rules(s).racers[0]!.kos, 1);
+    r.ok("it respawns", waitRespawn(s, 1));
+    const c = s.cars[1]!;
+    const nearest = Math.min(...spawns.map((p) => Math.hypot(p.x - c.position.x, p.z - c.position.z)));
+    r.range("at an arena spawn point (m)", nearest, 0, 6);
+    r.ok("with spawn protection", c.isProtected);
+    knockOut(s, 1, 0); // protected: no wreck, no KO
+    r.eq("a protected car is not wrecked: still 1 KO", rules(s).racers[0]!.kos, 1);
+    for (let t = 0; t < 70; t += 1) s.debug.advance(1);
+    r.ok("the clock ended the match", s.debug.snapshot().phase === "finished");
+    r.eq("racer 0 won with 1 KO", result(s)?.arena?.rows[0]?.racer, 0);
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[5]!, { racers: 2, gameMode: "lastStanding" }, (r, s) => {
+    const d = s.debug;
+    const car = s.cars[0]!;
+    d.teleportCar(0, 0, -20, 0, 10);
+    for (let t = 0; t < 0.3; t += DT) d.advance(DT);
+    const hp0 = car.health;
+    d.setRacerInput(0, { reset: true });
+    d.advance(DT * 2);
+    d.setRacerInput(0, null);
+    d.advance(DT * 3);
+    const spawns = getMap("arena-test")!.arena!.spawns;
+    const nearest = Math.min(...spawns.map((p) => Math.hypot(p.x - car.position.x, p.z - car.position.z)));
+    r.range("R puts the car on a spawn point (m)", nearest, 0, 6);
+    r.eq("R costs no life", rules(s).racers[0]!.lives, TUNING.arena.defaultLives);
+    r.eq("... and no death", rules(s).racers[0]!.deaths, 0);
+    r.ok("... and no health", car.health >= hp0);
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[6]!, { racers: 1, gameMode: "koRace" }, (r, s) => {
+    const d = s.debug;
+    // drive backwards along the ring for a while: a race would flag WRONG WAY
+    d.teleportCar(0, 60, 0, Math.PI, 25); // on the oval's road, heading the wrong way round
+    d.setRacerInput(0, { throttle: 1 });
+    let wrong = false;
+    let missed = false;
+    for (let t = 0; t < 8; t += DT) {
+      d.advance(DT);
+      const sn = d.snapshot();
+      wrong ||= sn.wrongWay;
+      missed ||= sn.missedCheckpoint;
+    }
+    d.setRacerInput(0, null);
+    r.ok("never WRONG WAY", !wrong);
+    r.ok("never a missed gate", !missed);
+    const rs = d.snapshot().racers[0]!;
+    r.eq("no laps", rs.lap, 0);
+    r.eq("no gates on the track", s.track.checkpoints.length, 0);
+    r.ok("the race does not finish by laps", !rs.finished);
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[7]!, { map: "test-oval", racers: 2, gameMode: "lastStanding" }, (r, s) => {
+    r.eq("no arena on a normal map", s.arenaMatch, null);
+    r.eq("the mode is a race", s.gameMode, "race");
+    knockOut(s, 1, 0);
+    r.ok("the wreck respawns on the road as before", waitRespawn(s, 1));
+  });
+
+  return results;
+}

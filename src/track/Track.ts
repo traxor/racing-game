@@ -10,7 +10,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import { peakRoadWetness } from "../effects/rainMath";
-import type { ArcRange, MapDefinition, RoadSurfaceKind, SurfaceRange, TrackPlacement, TunnelSpec } from "../maps/types";
+import type { ArcRange, ArenaSpec, MapDefinition, RoadSurfaceKind, SurfaceRange, TrackPlacement, TunnelSpec } from "../maps/types";
 import { surfaceAtDistance, tunnelDepthAt } from "./arcRanges";
 import { makePause, runSliced, runSync, scaled } from "../core/slicing";
 import type { BuildPacing, Sliced } from "../core/slicing";
@@ -332,6 +332,8 @@ export class Track implements TrackLayout {
   readonly noScenery: ((x: number, z: number) => boolean) | undefined;
 
   private readonly spawnPlacement: TrackPlacement;
+  /** The map's battle arena (v40): its spawns are the grid. */
+  private readonly arenaSpec: ArenaSpec | undefined;
   private readonly builder: TrackBuilder;
   private readonly tunnelBuilder: TunnelBuilder | null = null;
   private obstacleColliders: ObstacleColliders | null = null;
@@ -431,6 +433,7 @@ export class Track implements TrackLayout {
     }
 
     this.spawnPlacement = map.spawn;
+    this.arenaSpec = map.arena;
     this.spawn = this.placement(map.spawn);
     if (opts.dummies !== false) for (const d of map.dummies) this.dummySpots.push(this.placement(d));
     const pieceOf = (id: string | undefined): number => this.pieceOfBranch(id);
@@ -457,7 +460,8 @@ export class Track implements TrackLayout {
     this.shadowCasters.push(...this.rampObjects.shadowCasters);
     for (const p of map.boostPads) this.boostPadSpots.push(this.placement(p));
     for (const p of map.repairKits ?? []) this.repairKitSpots.push(this.placement(p).position);
-    this.checkpoints = generateCheckpoints(sp, map);
+    // an arena has no course: no gates (RaceManager runs `noCourse`)
+    this.checkpoints = map.arena ? [] : generateCheckpoints(sp, map);
     if (this.branchRoutes.length > 0) pairGates(this.checkpoints, this.branchRoutes, TUNING.race.checkpoints.margin);
     openSkyGates(this.checkpoints, [sp, ...this.branchRoutes.map((b) => b.spline)]);
     // solid trees and rocks: pure placement (identical headless and in the browser), one static compound
@@ -617,6 +621,11 @@ export class Track implements TrackLayout {
    * staggered back). Pure and deterministic.
    */
   gridSpot(slot: number, count: number): Spot {
+    const arena = this.arenaSpec;
+    if (arena && arena.spawns.length > 0) {
+      const a = arena.spawns[slot % arena.spawns.length]!;
+      return { position: new Vector3(a.x, this.heightAt(a.x, a.z), a.z), heading: a.heading };
+    }
     const p = this.spawnPlacement;
     if (count <= 1) return this.spawn;
     const g = TUNING.race.grid;

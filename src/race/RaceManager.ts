@@ -110,11 +110,15 @@ export class RaceManager {
   private readonly justFinished: RaceCarStateInternal[] = [];
   private readonly prevPos = { x: 0, y: 0, z: 0 };
 
-  /** `totalLaps`: laps to complete to finish (default: never finishes). */
+  /**
+   * `totalLaps`: laps to complete to finish (default: never finishes). `noCourse` (battle arena, v40): no laps, no gates, no
+   * wrong way, no finish and no progress: only the clock runs (every position ties; the arena rules rank the racers).
+   */
   constructor(
     private readonly track: TrackLayout,
     private readonly cars: readonly Car[],
     private totalLaps = Infinity,
+    private readonly noCourse = false,
   ) {
     this.gates = track.checkpoints;
     this.ranks = cars.map(() => 1);
@@ -258,6 +262,7 @@ export class RaceManager {
   }
 
   private syncNext(car: Car, s: RaceCarStateInternal, armWrap: boolean): void {
+    if (this.noCourse) return;
     const L = this.track.length;
     const arc = this.track.nearest(car.position).progress * L;
     let next = 0;
@@ -275,6 +280,7 @@ export class RaceManager {
 
   update(dt: number): void {
     this.elapsed += dt;
+    if (this.noCourse) return;
     const justFinished = this.justFinished;
     justFinished.length = 0;
     const L = this.track.length;

@@ -150,6 +150,7 @@ import { predictionSuites } from "./unitChecksPrediction";
 import { predictedFireSuites } from "./unitChecksPredictedFire";
 import { raceEndSuites } from "./unitChecksRaceEnd";
 import { spectateSuites } from "./unitChecksSpectate";
+import { arenaSuites } from "./unitChecksArena";
 import { bodyDamageSuites } from "./unitChecksBodyDamage";
 import { partDebrisSuites } from "./unitChecksPartDebris";
 import { inputLatencySuites } from "./unitChecksInputLatency";
@@ -1162,6 +1163,7 @@ export function unitSuites(): UnitSuite[] {
     ...hostLoadSuites(),
     ...scoreboardSuites(),
     ...spectateSuites(),
+    ...arenaSuites(),
     ...raceEndSuites(),
     ...bodyDamageSuites(),
     ...partDebrisSuites(),
