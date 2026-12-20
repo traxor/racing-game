@@ -1105,6 +1105,8 @@ export class Recovery {
     let cap = Math.max(Math.sqrt(aLat / Math.max(kappa, 1e-3)), C.minSpeedMs);
     if (Math.abs(alpha) > Math.PI / 2) cap = Math.min(cap, C.awaySpeedMs);
     if (offRoad) cap = Math.min(cap, Math.max((spec.offRoad.maxSpeedKmh / 3.6) * C.grassSpeedShare, C.minSpeedMs));
+    // far from the line the way is not known beyond the probe: drive at a sane speed, not at the speed the car arrived with
+    if (distOff > C.farOffM) cap = Math.min(cap, Math.max(C.farSpeedMs, C.minSpeedMs));
     mods.aimActive = true;
     mods.aimX = ax;
     mods.aimZ = az;
