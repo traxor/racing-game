@@ -67,6 +67,7 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
+import { cupEarnings } from "../race/cupCash";
 import { getCupRecord, getRecord, memoryStore, submitCup, submitResult } from "./Records";
 import type { CupRecord } from "./Records";
 import { awardCash as awardCashTo, readProgress } from "./Progress";
@@ -1057,7 +1058,12 @@ export class App {
     if (isCupDone(next)) {
       clearCupRun(recordStore());
       const me = next.rows.find((r) => r.isPlayer);
-      if (me && cupDefOf(next)) submitCup(recordStore(), next, me.points, playerPlace(next));
+      const place = playerPlace(next);
+      if (me && cupDefOf(next)) {
+        const rec = submitCup(recordStore(), next, me.points, place);
+        result.cup.record = { isBest: rec.isBest, bestPoints: rec.record.bestPoints, previousBestPoints: rec.previousBestPoints };
+      }
+      result.cup.cash = this.awardCash(`cup:${next.runId}`, cupEarnings(place, next.difficulty));
     } else saveCupRun(recordStore(), next);
   }
 

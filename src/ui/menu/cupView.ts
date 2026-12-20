@@ -2,10 +2,11 @@
 // The picker is a plain screen over the App's cup API; the results panel registers itself in the results side column at order 20.
 import { avatarForName, avatarImg } from "../../race/avatars";
 import type { CupRun } from "../../race/cup";
+import type { CashReceipt } from "../../race/earnings";
 import { CAR_CLASS_INFO } from "./menuLogic";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { h } from "./dom";
-import { cupCards, continueLabel, standingsPanelModel } from "./cupModel";
+import { cupCards, continueLabel, podiumModel, standingsPanelModel } from "./cupModel";
 import type { CupCardModel, StandingsPanelModel } from "./cupModel";
 import { MAP_HAZARD_LABEL } from "./mapCard";
 import { hazardIconSvg } from "./hazardIcons";
@@ -128,12 +129,48 @@ export function cupPickerScreen(input: CupPickerInput): HTMLElement {
 }
 
 /** The results points panel's element for a model (null model = nothing). */
-export function standingsPanel(m: StandingsPanelModel | null): HTMLElement | null {
+export interface CupFinish {
+  record?: { isBest: boolean; bestPoints: number; previousBestPoints: number | null };
+  cash?: CashReceipt;
+}
+
+/** The podium block of a finished cup: the top three, the player's line, the record line and the cup's own pay. */
+function podiumBlock(run: CupRun, fin: CupFinish): HTMLElement {
+  const m = podiumModel(run, fin.record);
+  const cash = fin.cash && !fin.cash.refused && fin.cash.total > 0 ? fin.cash : null;
+  return h(
+    "div",
+    { class: "cup-podium", "data-podium": "" },
+    h(
+      "div",
+      { class: "cup-podium-spots" },
+      ...m.spots.map((p) =>
+        h(
+          "div",
+          {
+            class: `cup-podium-spot cup-podium-spot--${p.place}${p.isPlayer ? " is-you" : ""}`,
+            "data-place": String(p.place),
+          },
+          avatar(p.avatar ?? avatarForName(p.name), p.place === 1 ? 52 : 40),
+          h("div", { class: "cup-podium-name" }, p.name),
+          h("div", { class: "cup-podium-pts" }, `${p.points} pts`),
+          h("div", { class: "cup-podium-step" }, String(p.place)),
+        ),
+      ),
+    ),
+    m.playerLine ? h("div", { class: "cup-podium-line" }, m.playerLine) : null,
+    m.recordLine ? h("div", { class: "cup-podium-record" }, m.recordLine) : null,
+    cash ? h("div", { class: "cup-podium-cash" }, `Cup pay +${cash.total}`) : null,
+  );
+}
+
+export function standingsPanel(m: StandingsPanelModel | null, run?: CupRun, fin: CupFinish = {}): HTMLElement | null {
   if (!m) return null;
   return h(
     "section",
     { class: "results-panel results-panel--cup", "aria-label": "Grand Prix points", "data-panel": "cup" },
     h("h3", { class: "results-panel-title" }, "Grand Prix"),
+    m.done && run ? podiumBlock(run, fin) : null,
     h("div", { class: "cup-panel-sub" }, m.title),
     h(
       "table",
@@ -162,6 +199,6 @@ export function standingsPanel(m: StandingsPanelModel | null): HTMLElement | nul
   );
 }
 
-export function cupPanelFor(run: CupRun, before: CupRun): HTMLElement | null {
-  return standingsPanel(standingsPanelModel(run, before));
+export function cupPanelFor(run: CupRun, before: CupRun, fin: CupFinish = {}): HTMLElement | null {
+  return standingsPanel(standingsPanelModel(run, before), run, fin);
 }

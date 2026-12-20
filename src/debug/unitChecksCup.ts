@@ -31,6 +31,10 @@ import {
   nextRaceLabel,
   standingsPanelModel,
 } from "../ui/menu/cupModel";
+import { cupEarnings } from "../race/cupCash";
+import { ordinalWord } from "../race/cupText";
+import { podiumModel } from "../ui/menu/cupModel";
+import { awardCash } from "../app/Progress";
 import { classDefaultLook } from "../vehicle/carLook";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -384,12 +388,14 @@ function viewModel(r: UnitRecorder): void {
   r.eq("results footer mid cup", cupResultsActions(run1), {
     next: true,
     restart: false,
+    playAgain: false,
     leaveLabel: "Leave cup",
     leavePrimary: false,
   });
   r.eq("results footer at the end: no Next, no Restart", cupResultsActions(finalRun), {
     next: false,
     restart: false,
+    playAgain: true,
     leaveLabel: "Back to Menu",
     leavePrimary: true,
   });
@@ -400,6 +406,77 @@ function viewModel(r: UnitRecorder): void {
     cupBestText({ bestPoints: 41, bestPlace: 1, timesWon: 2, played: 5 }),
     "Best 41 pts \u00b7 1st \u00b7 won 2 of 5",
   );
+}
+
+function podiumAndCash(r: UnitRecorder): void {
+  r.eq("ordinals", [1, 2, 3, 4, 11, 12, 13, 21, 22].map(ordinalWord), [
+    "1st",
+    "2nd",
+    "3rd",
+    "4th",
+    "11th",
+    "12th",
+    "13th",
+    "21st",
+    "22nd",
+  ]);
+  const win = cupEarnings(1, "hard");
+  r.eq(
+    "1st: completion plus the winner's pay at hard (x1)",
+    win.map((l) => [l.id, l.amount]),
+    [
+      ["cupDone", 600],
+      ["cupPlace", 2000],
+    ],
+  );
+  r.eq(
+    "2nd and 3rd are paid less",
+    [cupEarnings(2, "hard")[1]!.amount, cupEarnings(3, "hard")[1]!.amount],
+    [1200, 700],
+  );
+  r.eq(
+    "4th and below: completion only",
+    cupEarnings(4, "hard").map((l) => l.id),
+    ["cupDone"],
+  );
+  r.ok(
+    "easy pays less than expert",
+    cupEarnings(1, "easy").reduce((a, l) => a + l.amount, 0) <
+      cupEarnings(1, "expert").reduce((a, l) => a + l.amount, 0),
+  );
+  r.ok(
+    "every line is a whole number >= 0",
+    [1, 2, 3, 8].every((p) => cupEarnings(p, "medium").every((l) => Number.isInteger(l.amount) && l.amount >= 0)),
+  );
+  const s = memoryStore();
+  const a = awardCash(s, "cup:r1", cupEarnings(1, "medium"));
+  const b = awardCash(s, "cup:r1", cupEarnings(1, "medium"));
+  r.eq("paid once per run id", [a.total, b.total, b.balance], [a.total, a.total, a.balance]);
+
+  // a finished cup: the player wins both races, then the table is final
+  const run0 = fresh();
+  const maps = getCup("rookie")!.mapIds;
+  let run = run0;
+  maps.forEach((id, i) => (run = applyRace(run, result(id, four()), i)));
+  const pm = podiumModel(run, { isBest: true, bestPoints: 48, previousBestPoints: null });
+  r.eq(
+    "podium: the player on top",
+    [pm.spots.map((x) => x.name)[0], pm.spots.length, pm.spots[0]!.isPlayer],
+    ["You", 3, true],
+  );
+  r.eq("player line", pm.playerLine, `You finished 1st with ${run.rows.find((x) => x.isPlayer)!.points} points`);
+  r.eq("first record line", pm.recordLine, "First cup record: 48 pts");
+  r.eq(
+    "better record line",
+    podiumModel(run, { isBest: true, bestPoints: 48, previousBestPoints: 35 }).recordLine,
+    "New cup record: 48 pts (was 35)",
+  );
+  r.eq(
+    "no new best",
+    podiumModel(run, { isBest: false, bestPoints: 52, previousBestPoints: 52 }).recordLine,
+    "Cup best: 52 pts",
+  );
+  r.eq("no stored record", podiumModel(run).recordLine, null);
 }
 
 function lookInRun(r: UnitRecorder): void {
@@ -448,6 +525,7 @@ export function cupSuites(): UnitSuite[] {
     { name: "unit: cup same field across races", run: field },
     { name: "unit: cup view model", run: viewModel },
     { name: "unit: cup look in the run", run: lookInRun },
+    { name: "unit: cup podium and pay", run: podiumAndCash },
     { name: "unit: cup feature gating", run: gating },
   ];
 }

@@ -1798,13 +1798,21 @@ export class MenuUi {
                 "stay",
               )
             : null,
+          cupActions?.playAgain && result.cup
+            ? this.button(
+                "Play again",
+                () => void this.app.startCup(result.cup!.run.cupId).catch((e) => console.error("[menu] cup failed to start", e)),
+                "btn--primary",
+                "play-again",
+              )
+            : null,
           online || cupActions
             ? null
             : this.button("Restart", () => this.restart(), next ? "" : "btn--primary", "restart"),
           this.button(
             online ? "Leave" : (cupActions?.leaveLabel ?? "Back to Menu"),
             () => this.app.quitToMenu(),
-            cupActions?.leavePrimary ? "btn--primary" : "",
+            cupActions?.leavePrimary && !cupActions.playAgain ? "btn--primary" : "",
             "menu",
           ),
         ),

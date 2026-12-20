@@ -1,6 +1,6 @@
 // Grand Prix screens' view model (docs/PLAN-v39-grand-prix.md WP3): pure, DOM-free, `unit: cup view model`.
 // The cup picker's cards and the results points panel's rows, place changes and labels come from here.
-import { cupTable, nextCupMap } from "../../race/cup";
+import { cupTable, nextCupMap, podium } from "../../race/cup";
 import type { CupDef, CupRow, CupRun } from "../../race/cup";
 import { CUPS } from "../../race/cups";
 import { getMap } from "../../maps";
@@ -158,6 +158,8 @@ export interface CupResultsActions {
   next: boolean;
   /** Always false: the race is scored when it ends, a restart from the results would play it again for nothing. */
   restart: false;
+  /** "Play again" (the same cup from the start) once the cup is over. */
+  playAgain: boolean;
   leaveLabel: string;
   /** The cup is over: Back to Menu is the main button. */
   leavePrimary: boolean;
@@ -166,5 +168,55 @@ export interface CupResultsActions {
 /** The results footer of a cup race: Next race while races are left, no Restart, Leave cup (the run is saved) or Back to Menu at the end. */
 export function cupResultsActions(run: CupRun, def?: CupDef): CupResultsActions {
   const more = nextRaceLabel(run, def) !== null;
-  return { next: more, restart: false, leaveLabel: more ? "Leave cup" : "Back to Menu", leavePrimary: !more };
+  return {
+    next: more,
+    restart: false,
+    playAgain: !more,
+    leaveLabel: more ? "Leave cup" : "Back to Menu",
+    leavePrimary: !more,
+  };
+}
+
+export interface PodiumSpot {
+  place: number;
+  name: string;
+  avatar?: string;
+  isPlayer: boolean;
+  points: number;
+}
+
+export interface PodiumModel {
+  /** The top three (fewer with a small field), best first. */
+  spots: PodiumSpot[];
+  /** "You finished 2nd with 31 points". */
+  playerLine: string;
+  /** "New cup record: 41 pts (was 35)", "Cup best: 41 pts" or null without a stored record. */
+  recordLine: string | null;
+}
+
+/** The podium of a finished cup: the top three rows, the player's own line and the record line (`record` as stored after the cup). */
+export function podiumModel(
+  run: CupRun,
+  record?: { isBest: boolean; bestPoints: number; previousBestPoints: number | null },
+): PodiumModel {
+  const table = cupTable(run);
+  const me = table.findIndex((r) => r.isPlayer);
+  const spots = podium(run).map((r, i): PodiumSpot => ({
+    place: i + 1,
+    name: r.name,
+    ...(r.avatar ? { avatar: r.avatar } : {}),
+    isPlayer: r.isPlayer,
+    points: r.points,
+  }));
+  const mine = table[me];
+  const playerLine = mine ? `You finished ${ordinal(me + 1)} with ${mine.points} points` : "";
+  let recordLine: string | null = null;
+  if (record) {
+    recordLine = record.isBest
+      ? record.previousBestPoints === null
+        ? `First cup record: ${record.bestPoints} pts`
+        : `New cup record: ${record.bestPoints} pts (was ${record.previousBestPoints})`
+      : `Cup best: ${record.bestPoints} pts`;
+  }
+  return { spots, playerLine, recordLine };
 }

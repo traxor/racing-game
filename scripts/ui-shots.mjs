@@ -37,6 +37,7 @@ const FIXTURES = [
   "results-cash",
   "cup-standings",
   "cup-picker",
+  "cup-podium",
 ];
 // [w, h, dsf, touch, mobile]
 const SIZES = [

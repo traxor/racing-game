@@ -5,5 +5,8 @@ import { registerResultsPanel } from "./resultsPanels";
 registerResultsPanel({
   id: "cup",
   order: 20,
-  render: (result) => (result.cup ? cupPanelFor(result.cup.run, result.cup.before) : null),
+  render: (result) =>
+    result.cup
+      ? cupPanelFor(result.cup.run, result.cup.before, { record: result.cup.record, cash: result.cup.cash })
+      : null,
 });

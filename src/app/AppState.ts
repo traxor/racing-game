@@ -138,7 +138,14 @@ export interface RaceResult {
   /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
   earnings?: CashReceipt;
   /** Grand Prix: the cup run after this race was scored and the run as the race started (the points panel's arrows). Absent outside a cup. */
-  cup?: { run: CupRun; before: CupRun };
+  cup?: {
+    run: CupRun;
+    before: CupRun;
+    /** The cup's own pay, set on the last race (`awardCash("cup:<runId>")`). */
+    cash?: CashReceipt;
+    /** The stored cup best after the last race: the record line of the podium. */
+    record?: { isBest: boolean; bestPoints: number; previousBestPoints: number | null };
+  };
 }
 
 export interface UserSettings {

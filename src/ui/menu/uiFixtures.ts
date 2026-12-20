@@ -33,6 +33,7 @@ export const FIXTURE_NAMES = [
   "results-cash",
   "cup-standings",
   "cup-picker",
+  "cup-podium",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -310,6 +311,9 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     case "cup-standings":
       fx.results = fakeCupResult();
       break;
+    case "cup-podium":
+      fx.results = fakeCupResult(true);
+      break;
     case "cup-picker":
       fx.cupPicker = true;
       break;
@@ -411,7 +415,7 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
 
 /** A finished race with a paid receipt: 3rd of 6 on Pinewood Ridge, 3 laps, two wrecks credited. */
 /** Race two of the Rookie Cup: the table after it and the table before (the points panel's arrows). */
-function fakeCupResult(): RaceResult {
+function fakeCupResult(finish = false): RaceResult {
   const first = fakeResult();
   const bots = first.standings.filter((x) => !x.isPlayer).map((x) => x.name);
   const run0 = newCupRun(CUPS[0]!, {
@@ -431,7 +435,25 @@ function fakeCupResult(): RaceResult {
       .map((x, i) => ({ ...x, position: i + 1, gap: i === 0 ? "" : `+${(i * 1.7).toFixed(3)}` })),
   };
   const run2 = applyRace(run1, second);
-  return { ...second, cup: { run: run2, before: run1 } };
+  if (!finish) return { ...second, cup: { run: run2, before: run1 } };
+  // the last race of the cup: the table after four races (the same two results twice), the record line and the cup's pay
+  const run3 = applyRace(run2, { ...first, mapId: CUPS[0]!.mapIds[2]! }, 2);
+  const run4 = applyRace(run3, { ...second, mapId: CUPS[0]!.mapIds[3]! }, 3);
+  return {
+    ...second,
+    mapId: CUPS[0]!.mapIds[3]!,
+    cup: {
+      run: run4,
+      before: run3,
+      record: { isBest: true, bestPoints: 41, previousBestPoints: 35 },
+      cash: {
+        key: "cup:fixture",
+        lines: [{ id: "cupDone", label: "Cup completed", amount: 480 }],
+        total: 480,
+        balance: 5800,
+      },
+    },
+  };
 }
 
 function fakeResult(): RaceResult {
