@@ -68,7 +68,9 @@ import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { getRecord, memoryStore, submitCup, submitResult } from "./Records";
-import { awardCash as awardCashTo, readProgress, tuneOf } from "./Progress";
+import { awardCash as awardCashTo, buyStage as buyStageIn, readProgress, tuneOf } from "./Progress";
+import type { BuyResult } from "./Progress";
+import type { TunePart } from "../vehicle/carTune";
 import { featureVisible } from "./featurePreview";
 import { STOCK_TUNE, isStockTune } from "../vehicle/carTune";
 import type { Progress } from "./Progress";
@@ -1229,6 +1231,11 @@ export class App {
   upgradesOn(setup: RaceSetup): boolean {
     if (setup.mode !== "singlePlayer") return false;
     return setup.upgrades ?? (this._settings.upgrades && featureVisible("upgrades", this.debug));
+  }
+
+  /** Buys the next stage of `part` on `cls` with the wallet (v37 WP6c): instant, saved, or refused with what is missing. */
+  buyStage(cls: CarClassId, part: TunePart): BuyResult {
+    return buyStageIn(recordStore(), cls, part);
   }
 
   /** Pays the own car's earnings for a finished race into `result.earnings`. */

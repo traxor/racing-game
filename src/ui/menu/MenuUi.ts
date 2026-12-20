@@ -23,7 +23,9 @@ import { ITEM_NAMES } from "../../weapons/itemNames";
 import type { ItemId } from "../../types";
 import { h } from "./dom";
 import { featureVisible } from "../../app/featurePreview";
-import { balanceChip } from "./cashPanel";
+import { balanceChip, formatCash } from "./cashPanel";
+import { PART_LABELS } from "./upgradesView";
+import type { UpgradesOpts } from "./upgradesView";
 import { renderResultsPanels } from "./resultsPanels";
 import "./resultsPanelsAll";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
@@ -1412,6 +1414,10 @@ export class MenuUi {
   /** `?uifixture=<name>` (debug mode): the setup view over fake data, no server and no real settings. */
   private fixtureScreen(fx: UiFixture): HTMLElement {
     if (fx.results) return this.resultsScreen(fx.results, false);
+    if (fx.garageProgress) {
+      setGarageTab("upgrades");
+      return this.garageScreen();
+    }
     this.lobbyShowroom = { classId: fx.car.classId, look: fx.car.look };
     const input = fx.input();
     return this.mountSetup({
@@ -1424,6 +1430,28 @@ export class MenuUi {
       giveHostControls: fx.mode === "host" ? (id, name) => this.hostGiveControls(id, name) : undefined,
     });
   }
+
+  /** The garage's Upgrades tab: shown with the feature, and not in the online lobby (the server ignores tunes until WP6e). */
+  private upgradesOpts(): UpgradesOpts | undefined {
+    if (!featureVisible("upgrades", this.app.debug)) return undefined;
+    if (this.customizing && this.app.state.kind === "lobby") return undefined;
+    return {
+      progress: this.fixture?.garageProgress ?? this.app.progress,
+      note: this.upgradeNote,
+      onBuy: (part) => {
+        if (this.fixture) return; // a fixture buys nothing
+        const cls = this.garageDraft?.classId ?? this.app.settings.carClass;
+        const r = this.app.buyStage(cls, part);
+        this.upgradeNote = r.ok
+          ? `${PART_LABELS[part]} stage ${r.stage} bought`
+          : r.reason === "maxed"
+            ? `${PART_LABELS[part]} is maxed`
+            : `Need ${formatCash(r.missing)} more cash for ${PART_LABELS[part]}`;
+        this.rerender();
+      },
+    };
+  }
+  private upgradeNote: string | null = null;
 
   /**
    * Garage: the class, paint and style of a car with the 3D turntable behind. Every edit is saved at once as that class's look. From the
@@ -1471,6 +1499,7 @@ export class MenuUi {
       buildGarage({
         classId: draft.classId,
         look: draft.look,
+        upgrades: this.upgradesOpts(),
         onDrag: (rad) => this.app.menuBackdrop?.dragYaw?.(rad),
         onChange: (classId, look, live) => {
           if (live) {
@@ -1642,7 +1671,16 @@ export class MenuUi {
       badges.push(h("span", { class: "result-delta" }, `${formatDelta(result.totalTime - rec.previousBest)} vs best`));
     if (rec?.isNewBestLap) badges.push(h("span", { class: "badge badge--record" }, "Best lap record"));
     const map = getMap(result.mapId);
-    const side = renderResultsPanels(result, { online });
+    const side = renderResultsPanels(result, {
+      online,
+      openUpgrades: featureVisible("upgrades", this.app.debug)
+        ? () => {
+            this.app.cancelNextRace();
+            setGarageTab("upgrades");
+            this.app.showMenu("garage");
+          }
+        : undefined,
+    });
     return h(
       "main",
       { class: "screen screen--center" },
