@@ -6,6 +6,8 @@
 import { BOT_DIFFICULTIES } from "../../ai/types";
 import type { BotDifficulty } from "../../ai/types";
 import { MAX_LAPS } from "../../net/protocol";
+import type { GameMode } from "../../arena/arenaSetup";
+import { TUNING } from "../../config/tuning";
 import { CAR_CLASSES } from "../../vehicle/CarClass";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { AVATAR_GROUPS, avatarLabel, avatarImg } from "../../race/avatars";
@@ -70,6 +72,10 @@ export interface SetupActions {
   setSort?(sort: TrackSort, desc: boolean): void;
   pickMostVoted(): void;
   setLaps(n: number): void;
+  /** v40 battle arena (offline, preview on): the Mode row and the arena options. Absent: no Mode row. */
+  setMode?(mode: GameMode): void;
+  setLives?(n: number): void;
+  setDuration?(s: number): void;
   setBots(n: number): void;
   /** Offline: removes the bot at this position among the bots (the others keep their names). Absent: setBots(count - 1). */
   removeBot?(pos: number): void;
@@ -354,8 +360,10 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
             h(
               "span",
               { class: "rs-sel-meta-text" },
-              `${r.sizeLabel} · ${r.lengthText} · ${r.lapText} per lap · Best `,
-              h("b", {}, r.bestText),
+              r.arena
+                ? `${r.sizeLabel} · ${r.lengthText} · no laps`
+                : `${r.sizeLabel} · ${r.lengthText} · ${r.lapText} per lap · Best `,
+              r.arena ? null : h("b", {}, r.bestText),
             ),
             tag,
           ),
@@ -371,7 +379,7 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
           tag ??
             h(
               "span",
-              { class: "rs-row-len", title: `${r.sizeLabel} · ${r.lapText} per lap` },
+              { class: "rs-row-len", title: r.arena ? r.sizeLabel : `${r.sizeLabel} · ${r.lapText} per lap` },
               `${r.sizeLabel} ·${r.lengthText}`,
             ),
           dots,
@@ -527,19 +535,73 @@ export function buildRaceSetup(p: SetupParams): SetupHandle {
     );
   const raceRows: HTMLElement[] = [];
   if (s.editable || s.botsEditable) {
+    const arena = s.arena;
+    if (arena && actions.setMode)
+      raceRows.push(
+        h(
+          "div",
+          { class: "rs-set-row" },
+          h("span", { class: "opt-label" }, "Mode"),
+          segmented<GameMode>({
+            fid: "mode",
+            label: "Game mode",
+            options: [
+              { value: "race", label: "Race" },
+              { value: "lastStanding", label: "Last standing" },
+              { value: "koRace", label: "KO race" },
+            ],
+            value: arena.mode,
+            onPick: (m) => actions.setMode?.(m),
+          }),
+        ),
+      );
+    if (arena && arena.mode === "lastStanding" && actions.setLives)
+      raceRows.push(
+        h(
+          "div",
+          { class: "rs-set-row" },
+          h("span", { class: "opt-label" }, "Lives"),
+          stepper({
+            fid: "lives",
+            label: "lives",
+            min: TUNING.arena.livesMin,
+            max: TUNING.arena.livesMax,
+            value: arena.lives,
+            onChange: (n) => actions.setLives?.(n),
+          }),
+        ),
+      );
+    else if (arena && arena.mode === "koRace" && actions.setDuration)
+      raceRows.push(
+        h(
+          "div",
+          { class: "rs-set-row" },
+          h("span", { class: "opt-label" }, "Time"),
+          segmented<number>({
+            fid: "duration",
+            label: "KO race length",
+            options: [60, 120, 180, 300, 600].map((sec) => ({ value: sec, label: `${sec / 60} min` })),
+            value: arena.durationS,
+            onPick: (sec) => actions.setDuration?.(sec),
+          }),
+        ),
+      );
+    if (!arena || arena.mode === "race")
+      raceRows.push(
+        h(
+          "div",
+          { class: "rs-set-row" },
+          h("span", { class: "opt-label" }, "Laps"),
+          segmented({
+            fid: "laps",
+            label: "Laps",
+            options: Array.from({ length: MAX_LAPS }, (_, i) => ({ value: i + 1, label: String(i + 1) })),
+            value: s.laps,
+            onPick: (n) => actions.setLaps(n),
+          }),
+        ),
+      );
     raceRows.push(
-      h(
-        "div",
-        { class: "rs-set-row" },
-        h("span", { class: "opt-label" }, "Laps"),
-        segmented({
-          fid: "laps",
-          label: "Laps",
-          options: Array.from({ length: MAX_LAPS }, (_, i) => ({ value: i + 1, label: String(i + 1) })),
-          value: s.laps,
-          onPick: (n) => actions.setLaps(n),
-        }),
-      ),
       h(
         "div",
         { class: "rs-set-row" },

@@ -515,6 +515,60 @@ export class Combat {
     if (this.weave !== 0 && this.press === 0 && (this.intent as CombatIntent) !== "aim") this.intent = "dodge";
   }
 
+  /**
+   * v40 arena: one tick without a racing line (ai/arena/ArenaBrain). The Primary weapons fire by the same lock rules as in a race (the
+   * "good shot" race-position test never holds in an arena, so the patience rule decides); the rear items are used by the brain's
+   * situation: oil / spikes / mines / barriers behind a chaser, the Boost on a long open run, Smoke when fleeing. Front items are left alone.
+   */
+  stepArena(
+    car: Car,
+    track: TrackLayout,
+    mem: ControlMemory,
+    traffic: Traffic | null,
+    race: BotRaceView | null,
+    a: { chaserM: number; wantBoost: boolean; fleeing: boolean },
+  ): void {
+    if (!traffic || (race && !race.racing) || car.wrecked) {
+      this.idle();
+      return;
+    }
+    const C = TUNING.ai.combat;
+    this.skyAimedTicks = traffic.world.skyOn(this.selfIndex) ? this.skyAimedTicks + 1 : 0;
+    this.flares(car, traffic);
+    this.towedFree(car, traffic);
+    if (this.smokePress > 0) this.smokePress--;
+    if (this.smokeCool > 0) this.smokeCool--;
+    const rear = car.loadout.rear;
+    const rid = rear !== null && rear.charges > 0 ? rear.id : "";
+    if (this.deployHeld > 0 && rid === "") this.deployHeld = 0;
+    // rear items: the situation decides (the plain use of one button: `flarePress` is the shared Secondary tap)
+    this.boostPress = rid === "boost" && a.wantBoost;
+    if (this.flarePress === 0 && (rid === "oil" || rid === "spikes" || rid === "barrier" || rid === "mine")) {
+      this.deploySeen = a.chaserM >= C.deployMinM && a.chaserM <= C.deployRangeM[1] ? this.deploySeen + 1 : 0;
+      if (this.deploySeen >= this.delay + 4) {
+        this.flarePress = C.pressTicks;
+        this.counts.deployed++;
+        this.counts.byItem[rid] = (this.counts.byItem[rid] ?? 0) + 1;
+        this.deploySeen = 0;
+      }
+    }
+    if (rid === "smoke" && a.fleeing && this.smokePress === 0 && this.smokeCool === 0 && a.chaserM < C.smokeChaseM) {
+      this.smokePress = C.pressTicks;
+      this.smokeCool = Math.ceil(C.smokeCooldownS / TUNING.sim.fixedDt);
+      this.counts.smoke++;
+      this.counts.byItem.smoke = (this.counts.byItem.smoke ?? 0) + 1;
+    }
+    if (this.press > 0) {
+      this.press--;
+      this.intent = "fire";
+      return;
+    }
+    if (this.cooldownTicks > 0) this.cooldownTicks--;
+    const held = car.loadout.roof !== null;
+    this.intent = held ? "hold" : "none";
+    this.fire(car, track, mem, traffic, held);
+  }
+
   // ------------------------------------------------------------------ firing
 
   private fire(car: Car, track: TrackLayout, mem: ControlMemory, traffic: Traffic, held: boolean): void {

@@ -175,3 +175,38 @@ Deviation: no scenery (an empty yard), menu listing is WP4.
 - **Wreck hook:** the session's `onWreckResolved` is the same hook the kill cam PR (#60) adds; it is dropped in favour of #60's when that merges (the arena subscribes in `setupArena`).
 - Respawn timings read `TUNING` (`respawn.protectS`, the car's perk, `damage.wreckSeconds`); nothing in the arena assumes 2 s.
 >>>>>>> claude/feat-arena-792a17
+
+## WP3 result: arena bots (v0.55.2)
+Debug-only (the arena stays behind `featureVisible("arena", debug)`), no player release-note line.
+- `src/ai/arena/ArenaGraph.ts` (pure, cached per track by `arenaGraph(track)`, primed by `primeBotCaches` for an arena track instead of the racing line / speed profiles / drift plan): a **2 m** grid over `ArenaSpec.bounds`
+  (the plan said 4 m: on 4 m cells no cell centre falls in the 5 m gap between two Scrapyard barriers, and the chicane was shut), cells blocked within `TUNING.ai.arena.clearM` (1.5 m) of a solid obstacle (set-piece boxes and cylinders, the wall),
+  the floor edge and every ramp footprint (the bots keep off ramps: they are for show and for the air box). `field(points, key?)` = Dijkstra cost field (8 neighbours, no corner cutting, typed-array heap), cached per key
+  (`box:<i>` / `kit:<i>`); `waypoint(field, x, z, lookM)` walks the cheapest neighbours and aims at the furthest cell in sight.
+- `arenaDecide.ts` (pure): Roam / Hunt / Fetch / Flee with hysteresis (`TUNING.ai.arena`: flee under 30% HP with an enemy within 45 m, kept to 40%; kit under 45%; hunt range 75 m, the current target kept to 1.3x; an armed bot hunts a
+  target within 45 m before it fetches a box; an unarmed bot chases a far one only when its difficulty rams; never a car under spawn protection).
+- `ArenaBrain.ts`: decides every 0.5 s, then pure pursuit toward the goal (a cost-field waypoint when the straight line is not clear), speed from grip / turn angle / distance, a push round oil / spikes / mines / barriers, and **Recover**
+  (standing 1.2 s while wanting to move: reverse 1 s with the opposite lock). The crane's drop zone is read from `race.world` (`eventZoneAt`): the bot waits (hold) and after 2.5 s takes another errand. `HumanModel.post` shapes the command.
+- `Combat.stepArena`: the Primary weapons fire by the race rules (the position-based "good shot" never holds in an arena, so the patience rule decides); rear items by situation (oil / spikes / mine / barrier behind a chaser, Boost on a long open run, Smoke when fleeing).
+  Front items are not used yet.
+- `BotDriver.input` switches on `track.arena` (new optional `TrackLayout.arena`); `explain` reports the brain's state. Probe: `node scripts/run-ts.mjs scripts/probes/arenaBots.ts [bots] [s] [difficulty] [mode] [every] [watchBot]`.
+- Checks: `unit: arena bots graph` / `decisions`, `arena: bots:` fetch, hunt, flee to a kit, drive off from a container, 8-bot pack (no jam, hurt, repeatable, under 1 ms a tick).
+- Known gaps (WP5 / later): the KO rate is low (an 8-bot hard pack scores about 3 KOs in 180 s: boxes are shared by 8, most shots miss, crashes are gentle); no Front items (Grapple, Ram plate); the powerslide is not used; the crane is avoided by waiting, not by routing.
+
+## WP4 result: arena HUD, results and setup (v0.55.3)
+
+Offline arena is now playable end to end in the debug preview (Single Player > Mode row; still behind `featureVisible("arena", debug)`).
+
+- **Setup:** Mode row (Race / Last standing / KO race) with Lives or Time; the rail lists arena maps for an arena mode and race maps otherwise; arena rows show "Arena · size · no laps" and no best time. `App.startRace` passes `gameMode` / `arena` to the session, keeps no last map / laps for an arena, no personal-best record, and "Next race" replays the same arena.
+- **HUD:** `ui/hud/arenaBoard.ts` (pure) fills the lap / position block: "LIVES ●●○", rank, "5 ALIVE" / "FINAL TWO" (urgent colour), KO race "KO 7" and "2:14 LEFT" (urgent in the last 10 s). No checkpoint splits, missed gate or wrong way in an arena.
+- **Tab scoreboard:** Lap / Best lap become Lives / Deaths (KO race: Deaths only), sorted by arena rank (`ScoreboardInput.arena`).
+- **Kill feed:** the wreck that takes the last life ends its line with ELIMINATED (`KillFeedLine.out`).
+- **Results:** "Match over", headline (winner, KOs or time cap), KO / Deaths / Survived / DMG columns (`ui/menu/arenaResultsModel.ts`), Most-damage badge kept.
+- **Checks:** `unit: arena HUD board / scoreboard / results / setup`.
+- **Known gaps (WP6 / later):** the lap and best-lap readouts under the race clock still show in an arena; square arena minimap with racer dots; the pause menu has no arena text; no `ui-shots` fixtures; the feature preview stays on (debug only) and the player release-note line is left to the finishing PR.
+
+## WP6 result: polish and release (v0.55.4)
+
+- The lap time, best lap and lap toast hide in an arena; the pause menu states the mode's rule; `FINAL TWO` plays the final-lap sting and being eliminated the missed-gate buzz (`RaceFlowState.arena`); ui-shots fixture `results-arena`.
+- `FEATURE_PREVIEW.arena` is false: Scrapyard and the Mode row show for everyone (offline); the release-note line is added. `unit: menu maps` expects the arena map for players.
+- The minimap already draws every racer as a dot (round radar); no separate arena minimap was needed.
+- **Not done:** online arena (WP5), item-weight tuning by arena rank and the pack-data match-length tuning, a tutorial mention, `docs/AI.md` section (bots are described in the WP3 section here), the low bot KO rate.

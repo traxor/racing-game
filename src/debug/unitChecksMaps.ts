@@ -800,10 +800,11 @@ function debugModeChecks(r: UnitRecorder): void {
 }
 
 function menuMapChecks(r: UnitRecorder): void {
+  // the arena maps join the real maps for players once the arena is released (FEATURE_PREVIEW.arena false)
   r.eq(
     "menuMaps: players get the real maps",
     menuMaps(false).map((m) => m.id),
-    MAPS.map((m) => m.id),
+    [...MAPS, ...(FEATURE_PREVIEW.arena ? [] : ARENA_MAPS)].map((m) => m.id),
   );
   r.eq("menuMaps: twelve real maps", MAPS.length, 12);
   r.eq(

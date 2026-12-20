@@ -35,6 +35,7 @@ const FIXTURES = [
   "chat-busy",
   "chat-unsupported",
   "results-cash",
+  "results-arena",
   "garage-upgrades",
   "cup-standings",
   "cup-picker",

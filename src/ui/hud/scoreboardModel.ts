@@ -78,6 +78,8 @@ export interface ScoreboardRow {
   wrecked: boolean;
   /** Null offline and in the sandbox: the ping column is hidden. */
   ping: ScoreboardPing | null;
+  /** v40 battle arena: the board's mode (the Lap / Best lap cells then read Lives / Deaths); absent in a race. */
+  arenaMode?: "lastStanding" | "koRace";
 }
 
 /** The standing fields the board reads (a subset of app/AppState `Standing`). */
@@ -107,6 +109,24 @@ export interface ScoreboardInput {
   /** CSS paint colour per racer index. */
   colors: readonly string[];
   wrecked?(racer: number): boolean;
+  /** v40 battle arena: the mode and each racer's lives, deaths and arena rank; the rows then show Lives / Deaths and sort by the rank. */
+  arena?: {
+    mode: "lastStanding" | "koRace";
+    maxLives: number;
+    of(racer: number): { lives: number; deaths: number; rank: number; out: boolean };
+  };
+}
+
+/** The lives cell: "●●○" (Last car standing; OUT with none left), the death count in a KO race. */
+export function arenaLivesText(
+  mode: "lastStanding" | "koRace",
+  maxLives: number,
+  a: { lives: number; deaths: number; out: boolean },
+): string {
+  if (mode === "koRace") return String(a.deaths);
+  if (a.out || a.lives <= 0) return "OUT";
+  const n = Math.min(a.lives, Math.max(maxLives, a.lives));
+  return "●".repeat(n) + "○".repeat(Math.max(0, maxLives - n));
 }
 
 const DASH = "—";
@@ -123,6 +143,7 @@ export function buildScoreboardRows(input: ScoreboardInput): ScoreboardRow[] {
   const rows: ScoreboardRow[] = input.standings.map((s, i) => {
     const racer = input.order[i] ?? i;
     const d = input.damage(racer);
+    const a = input.arena?.of(racer);
     let ping: ScoreboardPing | null = null;
     if (input.latency) {
       const code = input.latency(racer);
@@ -132,13 +153,16 @@ export function buildScoreboardRows(input: ScoreboardInput): ScoreboardRow[] {
     return {
       key: String(racer),
       racer,
-      pos: s.position,
+      pos: a && a.rank > 0 ? a.rank : s.position,
       name: s.name,
       avatar: isAvatarId(s.avatar) ? s.avatar : avatarForName(s.name),
       color: input.colors[racer] ?? "#cccccc",
-      lap: lapText(s.finished, s.totalTime, s.lapsCompleted, input.totalLaps),
+      lap: a
+        ? arenaLivesText(input.arena!.mode, input.arena!.maxLives, a)
+        : lapText(s.finished, s.totalTime, s.lapsCompleted, input.totalLaps),
       finished: s.finished,
-      best: s.bestLap === null ? DASH : formatTime(s.bestLap),
+      best: a ? String(a.deaths) : s.bestLap === null ? DASH : formatTime(s.bestLap),
+      ...(input.arena ? { arenaMode: input.arena.mode } : {}),
       dealt: Math.round(d.dealt),
       ko: d.wrecks,
       you: racer === input.youRacer,

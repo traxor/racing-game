@@ -1260,6 +1260,9 @@ html[data-form-factor="phone"] .standings .ko-sup {
   min-width: 4.2em;
   text-align: right;
 }
+.sb-arena-ko .col-best {
+  display: none;
+}
 .sb-no-ping .col-ping {
   display: none;
 }

@@ -46,6 +46,7 @@ import type { DebugApi, InputState, RacerSpec } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
+import { isArenaMode } from "../arena/arenaSetup";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceResult, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, setupOf, transition } from "./appStateMachine";
@@ -76,7 +77,7 @@ import type { TunePart } from "../vehicle/carTune";
 import { featureVisible } from "./featurePreview";
 import { STOCK_TUNE, isStockTune } from "../vehicle/carTune";
 import type { Progress } from "./Progress";
-import { earningsForResult, raceCashKey } from "./raceCash";
+import { arenaCashKey, earningsForResult, raceCashKey } from "./raceCash";
 import type { RaceCashContext } from "./raceCash";
 import type { CashReceipt, EarningLine } from "../race/earnings";
 import type { KeyValueStore } from "./Records";
@@ -987,6 +988,8 @@ export class App {
     const s = this._state;
     if (s.kind !== "results" || s.setup.mode !== "singlePlayer") return null;
     if (s.setup.cup) return this._cupRun ? cupSetupFor(this._cupRun, s.setup) : null;
+    // an arena match plays on the same arena again ("Next race" restarts it); the race-map rotation is not for it
+    if (isArenaMode(s.setup.gameMode)) return { ...s.setup };
     const id = nextMapId(
       MAPS.map((m) => m.id),
       s.setup.mapId,
@@ -1069,7 +1072,11 @@ export class App {
       const place = playerPlace(next);
       if (me && cupDefOf(next)) {
         const rec = submitCup(recordStore(), next, me.points, place);
-        result.cup.record = { isBest: rec.isBest, bestPoints: rec.record.bestPoints, previousBestPoints: rec.previousBestPoints };
+        result.cup.record = {
+          isBest: rec.isBest,
+          bestPoints: rec.record.bestPoints,
+          previousBestPoints: rec.previousBestPoints,
+        };
       }
       result.cup.cash = this.awardCash(`cup:${next.runId}`, cupEarnings(place, next.difficulty));
     } else saveCupRun(recordStore(), next);
@@ -1112,7 +1119,9 @@ export class App {
     this.prefetcher.pause(); // low-priority background downloads stop; the target map's files go first
     this.prefetchMap(setup.mapId);
     this.dispatch({ type: "startRace", setup });
-    if (!sandbox && !tutorial) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
+    // (an arena match keeps no last map: the arena maps are a preview and have no laps)
+    if (!sandbox && !tutorial && !isArenaMode(setup.gameMode))
+      this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
     // the first-race touch coach would sit under the tutorial's own cards: it counts as seen (RaceSession shows it only when due)
     if (tutorial && !this._settings.touch.coachSeen) this.setTouchSettings({ coachSeen: true });
 
@@ -1168,6 +1177,9 @@ export class App {
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
         waitForBots: setup.mode === "singlePlayer",
+        ...(isArenaMode(setup.gameMode)
+          ? { gameMode: setup.gameMode, ...(setup.arena ? { arena: setup.arena } : {}) }
+          : {}),
         tutorialRun: tutorial ? setup.tutorialRun : undefined,
         tutorialSince: tutorial ? setup.tutorialSince : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
@@ -1204,9 +1216,22 @@ export class App {
       }
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
-        result.record = submitResult(recordStore(), result);
+        // an arena match has no lap times: no personal-best record
+        if (!result.arena) result.record = submitResult(recordStore(), result);
         if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
-        this.payRace(result, setup.bots?.difficulty ?? null);
+        this.payRace(
+          result,
+          setup.bots?.difficulty ?? null,
+          result.arena
+            ? {
+                mode: result.arena.mode,
+                seconds:
+                  result.arena.mode === "koRace"
+                    ? (setup.arena?.durationS ?? TUNING.arena.defaultDurationS)
+                    : TUNING.arena.capS,
+              }
+            : undefined,
+        );
       }
       this.dispatch({ type: "finish", result });
     });
@@ -1260,10 +1285,19 @@ export class App {
   }
 
   /** Pays the own car's earnings for a finished race into `result.earnings`. */
-  private payRace(result: RaceResult, difficulty: RaceCashContext["difficulty"]): void {
-    const e = earningsForResult(result, { difficulty });
+  private payRace(
+    result: RaceResult,
+    difficulty: RaceCashContext["difficulty"],
+    arena?: { mode: "lastStanding" | "koRace"; seconds: number },
+  ): void {
+    // an arena pays the KO and damage lines plus a placement line by the arena standing, under its own key
+    const e = earningsForResult(
+      result,
+      arena ? { difficulty, gameMode: arena.mode, matchSeconds: arena.seconds } : { difficulty },
+    );
     if (!e) return;
-    result.earnings = this.awardCash(raceCashKey(result.mapId, this.raceStartedAt), e.lines);
+    const key = arena ? arenaCashKey(result.mapId, this.raceStartedAt) : raceCashKey(result.mapId, this.raceStartedAt);
+    result.earnings = this.awardCash(key, e.lines);
   }
 
   /** Starts the tutorial (docs/PLAN-v16-tutorial.md): the Training Grounds, one lap, the Striker in the player's paint. */
