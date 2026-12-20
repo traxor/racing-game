@@ -47,6 +47,7 @@ import type { DebugApi, InputState, RacerSpec } from "../types";
 import { DEFAULT_RACERS } from "../types";
 import { DEFAULT_CAR_CLASS, isCarClassId } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
+import { isArenaMode } from "../arena/arenaSetup";
 import { DEFAULT_SETTINGS } from "./AppState";
 import type { AppState, MenuScreen, RaceResult, RaceSetup, SandboxSetup, UserSettings } from "./AppState";
 import { isOnlineSetup, setupOf, transition } from "./appStateMachine";
@@ -675,7 +676,8 @@ export class App {
         this.pacerSession = session;
         this.pacer.reset();
       }
-      const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+      const active =
+        this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
       this.pacer.holdUp = session.dynamicResolutionEnabled && this.dynRes.adjusting;
       if (!this.pacer.shouldDraw(rawS, active)) return;
       elapsed = this.pacer.elapsed;
@@ -742,7 +744,8 @@ export class App {
       this.dynRes.reset();
       return;
     }
-    const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+    const active =
+      this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     // Budget: the pacer's n refresh periods while it paces (the frame clock would estimate them too, but only
     // after a while), else the refresh period.
     const pacing = this._settings.steadyFrames && this._settings.frameCap === 0;
@@ -980,6 +983,8 @@ export class App {
     const s = this._state;
     if (s.kind !== "results" || s.setup.mode !== "singlePlayer") return null;
     if (s.setup.cup) return this._cupRun ? cupSetupFor(this._cupRun, s.setup) : null;
+    // an arena match plays on the same arena again ("Next race" restarts it); the race-map rotation is not for it
+    if (isArenaMode(s.setup.gameMode)) return { ...s.setup };
     const id = nextMapId(
       MAPS.map((m) => m.id),
       s.setup.mapId,
@@ -1089,7 +1094,9 @@ export class App {
     this.prefetcher.pause(); // low-priority background downloads stop; the target map's files go first
     this.prefetchMap(setup.mapId);
     this.dispatch({ type: "startRace", setup });
-    if (!sandbox && !tutorial) this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
+    // (an arena match keeps no last map: the arena maps are a preview and have no laps)
+    if (!sandbox && !tutorial && !isArenaMode(setup.gameMode))
+      this.updateSettings({ lastMapId: setup.mapId, lastLaps: setup.laps });
     // the first-race touch coach would sit under the tutorial's own cards: it counts as seen (RaceSession shows it only when due)
     if (tutorial && !this._settings.touch.coachSeen) this.setTouchSettings({ coachSeen: true });
 
@@ -1145,6 +1152,9 @@ export class App {
         dummies: sandboxOpts?.dummies ?? tutorial,
         tutorial,
         waitForBots: setup.mode === "singlePlayer",
+        ...(isArenaMode(setup.gameMode)
+          ? { gameMode: setup.gameMode, ...(setup.arena ? { arena: setup.arena } : {}) }
+          : {}),
         tutorialRun: tutorial ? setup.tutorialRun : undefined,
         tutorialSince: tutorial ? setup.tutorialSince : undefined,
         // a fresh item sequence per race (app code: Math.random is fine here); sandbox scenarios stay deterministic
@@ -1181,7 +1191,8 @@ export class App {
       }
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
-        result.record = submitResult(recordStore(), result);
+        // an arena match has no lap times: no personal-best record
+        if (!result.arena) result.record = submitResult(recordStore(), result);
         if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
         this.payRace(result, setup.bots?.difficulty ?? null);
       }

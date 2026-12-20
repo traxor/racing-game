@@ -191,3 +191,15 @@ Debug-only (the arena stays behind `featureVisible("arena", debug)`), no player 
 - `BotDriver.input` switches on `track.arena` (new optional `TrackLayout.arena`); `explain` reports the brain's state. Probe: `node scripts/run-ts.mjs scripts/probes/arenaBots.ts [bots] [s] [difficulty] [mode] [every] [watchBot]`.
 - Checks: `unit: arena bots graph` / `decisions`, `arena: bots:` fetch, hunt, flee to a kit, drive off from a container, 8-bot pack (no jam, hurt, repeatable, under 1 ms a tick).
 - Known gaps (WP5 / later): the KO rate is low (an 8-bot hard pack scores about 3 KOs in 180 s: boxes are shared by 8, most shots miss, crashes are gentle); no Front items (Grapple, Ram plate); the powerslide is not used; the crane is avoided by waiting, not by routing.
+
+## WP4 result: arena HUD, results and setup (v0.55.3)
+
+Offline arena is now playable end to end in the debug preview (Single Player > Mode row; still behind `featureVisible("arena", debug)`).
+
+- **Setup:** Mode row (Race / Last standing / KO race) with Lives or Time; the rail lists arena maps for an arena mode and race maps otherwise; arena rows show "Arena · size · no laps" and no best time. `App.startRace` passes `gameMode` / `arena` to the session, keeps no last map / laps for an arena, no personal-best record, and "Next race" replays the same arena.
+- **HUD:** `ui/hud/arenaBoard.ts` (pure) fills the lap / position block: "LIVES ●●○", rank, "5 ALIVE" / "FINAL TWO" (urgent colour), KO race "KO 7" and "2:14 LEFT" (urgent in the last 10 s). No checkpoint splits, missed gate or wrong way in an arena.
+- **Tab scoreboard:** Lap / Best lap become Lives / Deaths (KO race: Deaths only), sorted by arena rank (`ScoreboardInput.arena`).
+- **Kill feed:** the wreck that takes the last life ends its line with ELIMINATED (`KillFeedLine.out`).
+- **Results:** "Match over", headline (winner, KOs or time cap), KO / Deaths / Survived / DMG columns (`ui/menu/arenaResultsModel.ts`), Most-damage badge kept.
+- **Checks:** `unit: arena HUD board / scoreboard / results / setup`.
+- **Known gaps (WP6 / later):** the lap and best-lap readouts under the race clock still show in an arena; square arena minimap with racer dots; the pause menu has no arena text; no `ui-shots` fixtures; the feature preview stays on (debug only) and the player release-note line is left to the finishing PR.

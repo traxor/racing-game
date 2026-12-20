@@ -106,6 +106,8 @@ export interface KillFeedLine extends KillEvent {
   age: number;
   /** The local player is the killer or the victim (the line is highlighted and stays a little longer). */
   mine: boolean;
+  /** v40 arena: this wreck took the victim's last life (the line ends with ELIMINATED). */
+  out?: boolean;
 }
 
 export interface KillFeedTuning {
