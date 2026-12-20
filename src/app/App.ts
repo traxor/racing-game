@@ -11,10 +11,15 @@ import type { PerfCounterReport, PerfCounters } from "../debug/perfCounters";
 import type { PerfSweepOptions, PerfSweepResult } from "../debug/perfSweep";
 import type { BenchmarkResult, PassTiming } from "../debug/benchmark";
 import { sharedPadGate } from "../input/padGate";
+import { RumbleDriver, browserRumbleEnv } from "../input/rumbleDriver";
 import { selectionAfterStart } from "./mapSelection";
 import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
-import { buildBotRacers } from "../race/botField";
+import { dealBots } from "../race/botField";
+import { applyRace, cupDefOf, cupSetupFor, isCupDone, newCupRun, playerPlace } from "../race/cup";
+import type { CupRun } from "../race/cup";
+import { getCup } from "../race/cups";
+import { clearCupRun, loadCupRun, saveCupRun } from "./cupStore";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { commonAssets, mapAssets } from "../assets/mapAssets";
 import { Prefetcher } from "../assets/Prefetcher";
@@ -62,7 +67,12 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { getRecord, memoryStore, submitResult } from "./Records";
+import { getRecord, memoryStore, submitCup, submitResult } from "./Records";
+import { awardCash as awardCashTo, readProgress } from "./Progress";
+import type { Progress } from "./Progress";
+import { earningsForResult, raceCashKey } from "./raceCash";
+import type { RaceCashContext } from "./raceCash";
+import type { CashReceipt, EarningLine } from "../race/earnings";
 import { awardCash as awardCashTo, readProgress } from "./Progress";
 import type { Progress } from "./Progress";
 import { earningsForResult, raceCashKey } from "./raceCash";
@@ -360,8 +370,25 @@ export class App {
   private portraitQuery: MediaQueryList | null = null;
   /** Pauses a running race when the page is hidden; never resumes by itself. */
   private readonly onVisibility = (): void => {
-    if (typeof document !== "undefined" && document.hidden) this.pause();
+    if (typeof document !== "undefined" && document.hidden) {
+      this.rumble?.setActive(false);
+      this.pause();
+    }
   };
+  /** Gamepad rumble (v41): null without a gamepad API or with ?off=rumble. Active only in a race, on the own car, visible. */
+  private rumble: RumbleDriver | null = null;
+  /** Settings > Controls: the 200 ms pulse after a Vibration change. */
+  rumbleTest(): void {
+    this.rumble?.test();
+  }
+  /** True when a connected pad can rumble (Settings shows the row then). */
+  rumbleAvailable(): boolean {
+    return this.rumble !== null && this.rumble.hasRumblePad();
+  }
+  /** True when the browser has a gamepad API at all (Settings shows a hint instead of the row when no pad rumbles). */
+  rumbleSupported(): boolean {
+    return this.rumble !== null;
+  }
   private readonly onOrientation = (): void => {
     if (this.portraitQuery?.matches) this.pause();
   };
@@ -378,6 +405,13 @@ export class App {
     this.nearCarsOnline = opts.nearCars;
     this.autostart = opts.autostart ?? false;
     this._settings = opts.settings ?? loadSettings();
+    if (!this.offFlags.includes("rumble")) {
+      const env = browserRumbleEnv((p) => sharedPadGate().usable(p as never));
+      if (env) {
+        this.rumble = new RumbleDriver(env);
+        this.rumble.setLevel(this._settings.vibration);
+      }
+    }
     this._touchMode = opts.touch ?? false;
     this._debug = opts.debug ?? false;
     // a saved map outside the menu list (the test oval without debug, an unknown id) falls back to the default map
@@ -619,6 +653,7 @@ export class App {
 
   private frameBody(): void {
     this.pollGamepad();
+    this.syncRumble();
     this.syncTouchVisibility();
     this.syncScoreboard();
     // An online client that predicts its own car runs its input ticks off the frame dt (v21 WP1): it updates on rendered frames
@@ -644,7 +679,7 @@ export class App {
         this.pacerSession = session;
         this.pacer.reset();
       }
-      const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+      const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
       this.pacer.holdUp = session.dynamicResolutionEnabled && this.dynRes.adjusting;
       if (!this.pacer.shouldDraw(rawS, active)) return;
       elapsed = this.pacer.elapsed;
@@ -679,6 +714,7 @@ export class App {
     } else if (this._state.kind === "menu" || this._state.kind === "lobby") {
       drew = this.backdrop?.frame?.(dt) ?? false;
     }
+    this.rumble?.update(dt);
     // Nothing rendered (menu without a ready backdrop, loading): hide the canvas so it can never
     // show the last frame of a previous scene.
     this.setCanvasShown(drew);
@@ -686,6 +722,16 @@ export class App {
       this.lastWorkS = (performance.now() - workStart) / 1000;
       if (pacing) this.pacer.frameDone(this.lastWorkS);
     }
+  }
+
+  /** Rumble gate (v41): a live race on screen. The session decides the rest (own car, racing, not frozen); a kill cam will add its own check here. */
+  private syncRumble(): void {
+    const r = this.rumble;
+    if (!r) return;
+    const session = this._session;
+    const on = this._state.kind === "race" && !!session && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
+    if (session) session.setRumble(on ? r : null);
+    r.setActive(on);
   }
 
   /** Feed the governor one frame and apply its factor (browser only; a no-op for headless sessions). */
@@ -699,7 +745,7 @@ export class App {
       this.dynRes.reset();
       return;
     }
-    const active = this._state.kind === "race" && !(typeof document !== "undefined" && document.hidden);
+    const active = this._state.kind === "race" && !(typeof document !== "undefined" && (document.hidden || !document.hasFocus()));
     // Budget: the pacer's n refresh periods while it paces (the frame clock would estimate them too, but only
     // after a while), else the refresh period.
     const pacing = this._settings.steadyFrames && this._settings.frameCap === 0;
@@ -909,7 +955,8 @@ export class App {
     return this._nextRaceAt;
   }
   private armNextRace(next: AppState): void {
-    const offline = next.kind === "results" && next.setup.mode === "singlePlayer";
+    // a cup never jumps to the next map by itself (the player has seen the table first: Next race button)
+    const offline = next.kind === "results" && next.setup.mode === "singlePlayer" && !next.setup.cup;
     if (offline && (this.nextRaceTimer || this.nextRaceCancelled)) return; // already counting (or stayed) for this screen
     if (this.nextRaceTimer) clearTimeout(this.nextRaceTimer);
     this.nextRaceTimer = null;
@@ -935,6 +982,7 @@ export class App {
   nextRaceSetup(): RaceSetup | null {
     const s = this._state;
     if (s.kind !== "results" || s.setup.mode !== "singlePlayer") return null;
+    if (s.setup.cup) return this._cupRun ? cupSetupFor(this._cupRun, s.setup) : null;
     const id = nextMapId(
       MAPS.map((m) => m.id),
       s.setup.mapId,
@@ -943,6 +991,70 @@ export class App {
     if (!map) return null;
     return { ...s.setup, mapId: id, laps: map.defaultLaps };
   }
+  // ---- Grand Prix (docs/PLAN-v39-grand-prix.md): the series state lives here, saved between races under its own key
+  private _cupRun: CupRun | null = null;
+  /** The cup in progress (or just finished, for the podium); null outside a cup. The canonical copy: `RaceSetup.cup` is the run as the race started. */
+  get cupRun(): CupRun | null {
+    return this._cupRun;
+  }
+  /** The saved run a reload left (for "Continue cup"), or null. */
+  savedCupRun(): CupRun | null {
+    return loadCupRun(recordStore());
+  }
+  /** Starts a cup (offline): the same field for every race, the car class locked to the session car's class. */
+  async startCup(cupId: string): Promise<void> {
+    const def = getCup(cupId);
+    if (!def) throw new Error(`Unknown cup "${cupId}"`);
+    const car = this.sessionCar;
+    const count = this._settings.botCount;
+    const run = newCupRun(def, {
+      runId: `${cupId}-${Date.now().toString(36)}`,
+      fieldSeed: Math.floor(Math.random() * 0x100000000), // app code: Math.random is fine here
+      botNames: this.botNames(count),
+      difficulty: this._settings.botDifficulty,
+      carClass: car.carClass,
+      playerAvatar: this._settings.avatar,
+    });
+    this._cupRun = run;
+    saveCupRun(recordStore(), run);
+    await this.startCupRace(run, { color: car.color, look: car.look });
+  }
+  /** Resumes the saved cup at its next race. */
+  async continueCup(): Promise<void> {
+    const run = loadCupRun(recordStore());
+    if (!run || isCupDone(run)) return;
+    this._cupRun = run;
+    await this.startCupRace(run, {
+      color: this.lookFor(run.carClass).paint as [number, number, number],
+      look: this.lookFor(run.carClass),
+    });
+  }
+  private async startCupRace(run: CupRun, car: { color: [number, number, number]; look: CarLook }): Promise<void> {
+    const setup = cupSetupFor(run, { mapId: "", laps: 1, mode: "singlePlayer", color: [...car.color], look: car.look });
+    if (!setup) throw new Error(`Cup "${run.cupId}" has no next race`);
+    this.cancelNextRace();
+    await this.startRace(setup);
+  }
+  /** Drops the saved cup (and the one in memory); the screen stays as it is. */
+  abandonCup(): void {
+    this._cupRun = null;
+    clearCupRun(recordStore());
+    this.cancelNextRace();
+  }
+  /** A cup race finished: scores it once (by race index, so a restart or a repeat cannot double count), then saves; a finished cup writes its record and clears the save. */
+  private scoreCupRace(index: number, result: RaceResult): void {
+    const run = this._cupRun;
+    if (!run) return;
+    const next = applyRace(run, result, index);
+    if (next === run) return;
+    this._cupRun = next;
+    if (isCupDone(next)) {
+      clearCupRun(recordStore());
+      const me = next.rows.find((r) => r.isPlayer);
+      if (me && cupDefOf(next)) submitCup(recordStore(), next, me.points, playerPlace(next));
+    } else saveCupRun(recordStore(), next);
+  }
+
   /** Starts the next race now (the results' "Next race" button and the countdown's end). */
   async startNextRace(): Promise<void> {
     const setup = this.nextRaceSetup();
@@ -1073,6 +1185,7 @@ export class App {
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
         result.record = submitResult(recordStore(), result);
+        if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
         this.payRace(result, setup.bots?.difficulty ?? null);
       }
       this.dispatch({ type: "finish", result });
@@ -1301,12 +1414,8 @@ export class App {
     const look = setup.look;
     let field: readonly RacerSpec[] | undefined = this.racersOpt;
     if (!field && setup.bots && setup.bots.count > 0) {
-      // app code: Math.random is fine here (the sim never gets here)
-      const seed = Math.floor(Math.random() * 0x100000000);
-      field = [
-        DEFAULT_RACERS[0]!,
-        ...buildBotRacers(setup.bots.count, setup.bots.difficulty, seed, color, setup.bots.names),
-      ];
+      // app code: Math.random is fine here (the sim never gets here); a Grand Prix passes `dealSeed`: the same field every race
+      field = [DEFAULT_RACERS[0]!, ...dealBots(setup.bots, color, () => Math.floor(Math.random() * 0x100000000))];
     }
     const avatar = this._settings.avatar;
     return (field ?? DEFAULT_RACERS).map((r, i) =>
@@ -1836,6 +1945,7 @@ export class App {
     this._settings = { ...this._settings, ...patch, version: DEFAULT_SETTINGS.version };
     saveSettings(this._settings);
     if ("audio" in patch) this.audio?.setVolumes(this._settings.audio);
+    if ("vibration" in patch) this.rumble?.setLevel(this._settings.vibration);
     for (const cb of [...this.settingsListeners]) cb(this._settings);
     if ("graphicsPreset" in patch || "graphicsOverrides" in patch) this.scheduleGraphicsApply();
   }

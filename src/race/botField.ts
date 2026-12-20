@@ -74,3 +74,16 @@ export function buildBotRacers(
   }
   return out;
 }
+
+/**
+ * The bot field of an offline setup: the setup's `dealSeed` (a Grand Prix: the same classes, paints and looks every race)
+ * or else a fresh seed from `freshSeed` (app code passes Math.random based; the sim never gets here).
+ */
+export function dealBots(
+  bots: { count: number; difficulty: BotDifficulty; names?: readonly string[]; dealSeed?: number },
+  playerColor: LinearColor | undefined,
+  freshSeed: () => number,
+): RacerSpec[] {
+  const seed = bots.dealSeed !== undefined ? bots.dealSeed : freshSeed();
+  return buildBotRacers(bots.count, bots.difficulty, seed, playerColor, bots.names);
+}
