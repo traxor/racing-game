@@ -12,6 +12,7 @@ import type { GraphicsConfig, GraphicsPreset } from "./GraphicsConfig";
 import type { GpuWorkaround } from "./gpuQuirks";
 import type { TutorialRun } from "../tutorial/script";
 import type { RacerDamageStats } from "../race/DamageLedger";
+import type { CashReceipt } from "../race/earnings";
 import { DEFAULT_CAR_CLASS } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
 import { DEFAULT_CAR_COLOR } from "../vehicle/paintSwatches";
@@ -134,6 +135,8 @@ export interface RaceResult {
   /** Online: the result of a race this client only watched (a late joiner's `spectate`): no `isPlayer` row, position
    *  0, no lap times, no `myStats`; `totalTime` is the winner's. The results screen shows the winner instead. */
   spectator?: boolean;
+  /** v37 WP6b: what the race paid (set by App through `awardCash`; absent in the tutorial, the sandbox, for a spectator and in the headless sim). */
+  earnings?: CashReceipt;
 }
 
 export interface UserSettings {

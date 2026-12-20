@@ -3062,6 +3062,48 @@ export const TUNING = {
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
 
+  /**
+   * Upgrades (v37 WP6, docs/PLAN-v37-wp6-upgrades.md; src/vehicle/carTune.ts): per part, the value at stage 0 (stock), 1, 2, 3.
+   * Multipliers on the class spec (deltas where named). Stage 3 of every part together stays inside the expert bots' assist (5 % top
+   * speed, 6 % engine, 3 % grip), so a maxed car is still matched by the best bots. Engine is smaller than the plan's first guess
+   * (+4 % force, +2.5 % top speed, was +6 / +5): with more, the light classes pulled away and the clean-lap spread at all stage 3
+   * went over 5 % (`balance: all stage 3`, measured with variants 2026-12-20). Tuned specs never stack with the assist.
+   */
+  tune: {
+    tyres: { grip: [1, 1.01, 1.02, 1.03] }, // x frontMu / rearMu / frontGrip / rearGrip and the wet / ice grip factors
+    engine: {
+      force: [1, 1.014, 1.027, 1.04], // x engineForce
+      topSpeed: [1, 1.008, 1.017, 1.025], // x maxSpeedKmh and boostMaxSpeedKmh
+    },
+    nitro: {
+      fuel: [1, 1.11, 1.22, 1.33], // x boost fuel (pickup amount, cap, HUD bar: through the perk's chargeScale)
+      force: [1, 1.03, 1.06, 1.09], // x boostForce
+    },
+    suspension: {
+      spring: [1, 1.04, 1.08, 1.12], // x springStiffness and springDamping
+      offRoadGrip: [1, 1.04, 1.08, 1.12], // x offRoad.gripFactor
+      landingGrace: [0, 1, 2, 3], // + air.landingGraceDv (m/s per tick)
+    },
+  },
+
+  /**
+   * Cash (v37 WP6b, docs/PLAN-v37-wp6-upgrades.md; src/race/earnings.ts, src/app/Progress.ts): what a race pays and what a
+   * part stage costs. A first guess, tuned after playtests: about 4 races per stage (~650 a race), 50 races to max a class.
+   */
+  cash: {
+    finish: 300, // for crossing the line
+    dnf: 100, // for a race left unfinished
+    position: { max: 700, exponent: 1.3 }, // round(max * ((n - pos) / (n - 1)) ^ exponent): 1st of a full grid = max, last 0
+    damage: { perHp: 3, cap: 400 }, // per HP dealt (myStats.dealt), at most `cap`
+    ko: { each: 120, maxCount: 5 }, // per wreck credited, at most `maxCount` of them
+    clean: { bonus: 100, takenUnder: 25 }, // a finished race with under 25 HP taken
+    difficulty: { easy: 0.6, medium: 0.8, hard: 1, expert: 1.2 }, // x every line (bots' difficulty; no bots = 1)
+    length: { refS: 60, min: 0.6, max: 2.0 }, // x (race length / refS), clamped
+    stageCost: [1200, 2600, 4400], // cash for stage 1 / 2 / 3 of any part of any class
+    maxPerAward: 20000, // most one `awardCash` call pays
+    keepReceipts: 64, // keys remembered for idempotence
+  },
+
   /** Kill cam and highlight replays (v38, docs/PLAN-v38-kill-cam.md): presentation only, never read by the sim. */
   replay: {
     /** Recorder rate (Hz) and ring length (frames: 8 s at 30 Hz). */

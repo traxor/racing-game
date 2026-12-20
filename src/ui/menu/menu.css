@@ -2375,7 +2375,7 @@ html[data-form-factor="phone"] .result-pos.result-pos--name {
 html[data-form-factor="phone"] .result-time-value {
   font-size: 1.5em;
 }
-html[data-form-factor="phone"] .panel--results > .results-tables {
+html[data-form-factor="phone"] .panel--results > .results-body {
   grid-column: 2;
   grid-row: 1 / span 3;
   overflow-y: auto;
@@ -2457,4 +2457,110 @@ html[data-form-factor="phone"] .touch-map {
   font-size: 0.9em;
   letter-spacing: 0.06em;
   font-variant-numeric: tabular-nums;
+}
+
+/* v37 WP6b: the results side column (ui/menu/resultsPanels.ts): panels beside the standings, Cash first */
+.panel--results-side {
+  width: min(64em, 94vw);
+}
+.results-body.has-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15em;
+  gap: 1.2em;
+  align-items: start;
+}
+.results-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8em;
+  min-width: 0;
+}
+html[data-form-factor="phone"] .results-body.has-side {
+  display: block;
+}
+html[data-form-factor="phone"] .results-side {
+  margin-top: 0.8em;
+}
+@media (max-width: 760px) {
+  .results-body.has-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.results-panel {
+  padding: 0.8em 0.9em;
+  border: 1px solid var(--tf-line);
+  border-radius: var(--tf-radius);
+  background: var(--tf-glass);
+}
+.results-panel-title {
+  margin: 0 0 0.5em;
+  font-family: var(--tf-font-display);
+  font-size: 1em;
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--tf-accent-2);
+}
+.cash-lines {
+  list-style: none;
+  margin: 0 0 0.5em;
+  padding: 0;
+}
+.cash-line,
+.cash-total,
+.cash-balance {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.15em 0;
+  font-variant-numeric: tabular-nums;
+}
+.cash-line {
+  color: var(--tf-ink-dim);
+}
+.cash-total {
+  border-top: 1px solid var(--tf-line-strong);
+  margin-top: 0.3em;
+  padding-top: 0.4em;
+  font-weight: 800;
+  color: var(--tf-ok);
+}
+.cash-total-value {
+  font-size: 1.25em;
+}
+.cash-balance {
+  color: var(--tf-ink-dim);
+}
+.cash-none {
+  margin: 0 0 0.4em;
+  color: var(--tf-ink-dim);
+}
+.cash-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0.2em 0.7em 0.2em 0.5em;
+  border: 1px solid var(--tf-line-strong);
+  border-radius: 999px;
+  background: var(--tf-glass);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-accent-2);
+}
+.cash-coin {
+  width: 0.8em;
+  height: 0.8em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff1b8, var(--tf-accent-2) 55%, #b97a00);
+}
+.screen--main .cash-chip {
+  margin-top: 0.8em;
+  align-self: flex-start;
+}
+.screen--garage > .cash-chip {
+  position: absolute;
+  top: 1em;
+  right: 1.2em;
+  z-index: 2;
 }

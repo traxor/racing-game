@@ -1257,6 +1257,7 @@ export class RaceSession implements GameContext {
         carClass: spec.carClass,
         // expert AI bots (here, or on the server for a replica) drive the assisted spec; nobody else does
         ...(assist ? { assist } : {}),
+        ...(spec.tune ? { tune: spec.tune } : {}),
         ...(this.tutorialOpt ? { noPerk: true } : {}), // the tutorial teaches the base item numbers
         damage: this.carDamageMode(),
       });

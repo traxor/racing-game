@@ -20,6 +20,7 @@ import type { TetherOpts, TetherSystem } from "./race/Tethers";
 import type { TrackLayout } from "./track/TrackLayout";
 import type { Car } from "./vehicle/Car";
 import type { CarAssist, CarClassId } from "./vehicle/CarClass";
+import type { CarTune } from "./vehicle/carTune";
 import type { CarState } from "./vehicle/CarState";
 import type { DamagePart } from "./vehicle/Damage";
 import type { BodyZone } from "./vehicle/bodyDamage";
@@ -221,6 +222,8 @@ export interface RacerSpec {
    * (`botAssist`), everyone else none. An online replica / a mirror of such a race sets it on the "external" copy of a bot.
    */
   assist?: CarAssist;
+  /** Upgrades (vehicle/carTune.ts): the car's tuned spec. Default stock; replaces `assist` (they never stack). */
+  tune?: CarTune;
   /** Drives through item boxes and repair kits without taking them (the tutorial's Rookie; always set for it there). */
   noPickups?: boolean;
 }
