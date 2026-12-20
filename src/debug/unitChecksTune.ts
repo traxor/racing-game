@@ -233,19 +233,11 @@ function botTunes(r: UnitRecorder): void {
   r.eq(
     "the table",
     [BOT_TUNE_STAGE.easy, BOT_TUNE_STAGE.medium, BOT_TUNE_STAGE.hard, BOT_TUNE_STAGE.expert],
-    [0, 1, 2, 3],
+    [0, 1, 2, 0],
   );
   r.same("easy is the stock instance", botTune("easy"), STOCK_TUNE);
-  r.eq("stages 1 / 2 / 3 on every part", [botTune("medium"), botTune("hard"), botTune("expert")].map(tuneKey), [
-    "1111",
-    "2222",
-    "3333",
-  ]);
-  const order = ["easy", "medium", "hard", "expert"] as const;
-  r.ok(
-    "stronger levels have more",
-    order.every((d, i) => i === 0 || tuneTotal(botTune(d)) > tuneTotal(botTune(order[i - 1]!))),
-  );
+  r.same("expert is the stock instance (it keeps its assist)", botTune("expert"), STOCK_TUNE);
+  r.eq("medium and hard: stages on every part", [botTune("medium"), botTune("hard")].map(tuneKey), ["1111", "2222"]);
   for (const d of BOT_DIFFICULTIES) {
     const m = tuneMultipliers(botTune(d));
     const a = botAssist(d);
@@ -255,21 +247,37 @@ function botTunes(r: UnitRecorder): void {
       `${m.grip} vs ${a.grip}`,
     );
   }
+  // upgrades on never makes a bot's car weaker than upgrades off: for every difficulty and class, whichever of assist / tune is used
   r.ok(
-    "a maxed expert bot is not faster than the old assisted one (top speed, engine)",
-    tuneMultipliers(botTune("expert")).topSpeed <= EXPERT.topSpeed &&
-      tuneMultipliers(botTune("expert")).engine <= EXPERT.engine,
+    "the resolved spec with upgrades on is never weaker than off (every difficulty and class)",
+    BOT_DIFFICULTIES.every((d) =>
+      CAR_CLASSES.every((cls) => {
+        const off = resolveCarSpec(cls, botAssist(d));
+        const on = resolveCarSpec(cls, botAssist(d), botTune(d));
+        return (
+          on.maxSpeedKmh >= off.maxSpeedKmh - 1e-9 &&
+          on.engineForce >= off.engineForce - 1e-9 &&
+          on.frontMu >= off.frontMu - 1e-9 &&
+          on.rearMu >= off.rearMu - 1e-9
+        );
+      }),
+    ),
+  );
+  r.same(
+    "the expert's resolved spec is the same instance with upgrades on",
+    resolveCarSpec("lance", botAssist("expert"), botTune("expert")),
+    resolveCarSpec("lance", botAssist("expert")),
   );
 
-  const stockField = buildBotRacers(7, "expert", 99);
-  const upField = buildBotRacers(7, "expert", 99, undefined, undefined, true);
+  const stockField = buildBotRacers(7, "hard", 99);
+  const upField = buildBotRacers(7, "hard", 99, undefined, undefined, true);
   r.ok(
     "upgrades off: no bot has a tune",
     stockField.every((x) => x.tune === undefined),
   );
   r.ok(
-    "upgrades on: every expert bot has 3333",
-    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === "3333"),
+    "upgrades on: every hard bot has 2222",
+    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === "2222"),
   );
   r.eq(
     "the deal is the same with and without",
@@ -277,8 +285,10 @@ function botTunes(r: UnitRecorder): void {
     stockField.map((x) => [x.name, x.carClass, x.color]),
   );
   r.ok(
-    "easy bots stay stock with upgrades on",
-    buildBotRacers(5, "easy", 99, undefined, undefined, true).every((x) => x.tune === undefined),
+    "easy and expert bots stay as they are with upgrades on",
+    (["easy", "expert"] as const).every((d) =>
+      buildBotRacers(5, d, 99, undefined, undefined, true).every((x) => x.tune === undefined),
+    ),
   );
 
   const parse = (o: Record<string, unknown>) => parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, ...o }));
@@ -288,8 +298,8 @@ function botTunes(r: UnitRecorder): void {
     [true, false, true],
   );
 
-  const tunedBrain = new BotDriver(1, "expert", "striker", 5, undefined, botTune("expert"));
-  r.eq("the brain plans on the tuned spec", tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune), "3333");
+  const tunedBrain = new BotDriver(1, "hard", "striker", 5, undefined, botTune("hard"));
+  r.eq("the brain plans on the tuned spec", tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune), "2222");
   r.same(
     "the brain without a tune keeps the assisted spec",
     new BotDriver(1, "expert", "striker", 5).spec,

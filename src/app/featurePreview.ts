@@ -4,7 +4,7 @@
  * and adds the player release-note line.
  */
 export const FEATURE_PREVIEW = {
-  upgrades: true,
+  upgrades: false,
 } as const;
 
 export type FeatureId = keyof typeof FEATURE_PREVIEW;

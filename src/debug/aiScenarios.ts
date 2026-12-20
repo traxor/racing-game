@@ -234,15 +234,14 @@ const PACE_BAND: Record<BotDifficulty, [number, number]> = {
   easy: [1.14, 1.2],
 };
 const BAND_TOL = 0.01;
-/** Upgrades on: each level's lap over its stock lap (expert: its assisted lap), [low, high]. Medium / hard a little faster, expert 3333 slower. */
+/** Upgrades on: each level's lap over its stock lap (expert: its assisted lap), [low, high]. Medium / hard a little faster; easy and expert the same car. */
 const UPGRADE_LAP_RATIO: Record<BotDifficulty, [number, number]> = {
   easy: [0.999, 1.001],
   medium: [0.96, 1.0],
   hard: [0.94, 1.0],
-  expert: [1.0, 1.05],
+  expert: [0.999, 1.001], // the expert keeps its assist: the same car, the same lap
 };
-/** Extra room on the bands with upgrades on: hard gains ~1.4 %, expert loses ~2 % (3333 is weaker than its assist), so hard / expert closes to ~1.02. */
-const UPGRADE_BAND_SLACK = 0.03;
+
 /** Straight: the line's |curvature| below this (1/m). Steer sign changes there are counted (hysteresis +-0.01). */
 const STRAIGHT_KAPPA = 0.0005;
 /** Only straight runs at least this long (m) count, and the steer side starts afresh on each: the sign change between a
@@ -1445,7 +1444,7 @@ export async function runAiScenarios(
     }
   });
   // Upgrades on (v37 WP6d): the bots drive `botTune(difficulty)`. The levels keep their order and bands, and each level's lap stays
-  // within a few percent of its stock lap (medium / hard a little faster, expert a little slower than its assist: 3333 is weaker).
+  // within a few percent of its stock lap (medium / hard a little faster; the expert keeps its assist).
   await guard("ai: pace by difficulty with upgrades (striker)", async (rec) => {
     const maps = ["pinewood-ridge", "canal-quarter", "sunset-canyon"] as const;
     for (const map of maps) {
@@ -1467,8 +1466,7 @@ export async function runAiScenarios(
       );
       for (const d of ["hard", "medium", "easy"] as const) {
         const [lo, hi] = PACE_BAND[d];
-        const slack = BAND_TOL + UPGRADE_BAND_SLACK;
-        rec.range(`${map} ${d} / expert (upgrades)`, t[d] / t.expert, lo - slack, hi + slack);
+        rec.range(`${map} ${d} / expert (upgrades)`, t[d] / t.expert, lo - BAND_TOL, hi + BAND_TOL);
       }
     }
   });

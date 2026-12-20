@@ -34,12 +34,16 @@ export function botAssist(difficulty: BotDifficulty): CarAssist {
   return isIdentityAssist(a) ? IDENTITY_ASSIST : a;
 }
 
-/** The stage of every part of a bot's car with upgrades on (the race setup toggle): easy stock, medium 1, hard 2, expert 3. */
-export const BOT_TUNE_STAGE: Record<BotDifficulty, TuneStage> = { easy: 0, medium: 1, hard: 2, expert: 3 };
+/**
+ * The stage of every part of a bot's car with upgrades on (the race setup toggle): easy stock, medium 1, hard 2. Expert is 0 too: its
+ * assist (5 % top speed, 6 % engine, 3 % grip) is stronger than stage 3 everywhere, and assist and tune never stack, so the expert
+ * keeps the assist and is never slower with upgrades on than off.
+ */
+export const BOT_TUNE_STAGE: Record<BotDifficulty, TuneStage> = { easy: 0, medium: 1, hard: 2, expert: 0 };
 
 /**
  * The tune a bot of this difficulty drives with upgrades on (offline setup toggle; online lobby setting in WP6e): all four parts at
- * `BOT_TUNE_STAGE`. Easy gets the stock instance. Replaces the expert's assist (they never stack: resolveCarSpec), about equal strength.
+ * `BOT_TUNE_STAGE`. Easy and expert get the stock instance (the expert's assist stays; the tune replaces an assist when there is one).
  */
 export function botTune(difficulty: BotDifficulty): CarTune {
   const n = BOT_TUNE_STAGE[difficulty];

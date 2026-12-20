@@ -27,7 +27,8 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
     date: "2026-12-20",
     version: "0.54.2",
     other: [
-      "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance. Upgrades to spend it on are coming.",
+      "Races now pay cash: finishing, your place, damage dealt and wrecks all earn money. The results screen has a new Cash panel with what you earned and your balance.",
+      "Upgrades: spend your cash in the garage on four parts per car (tyres, engine, nitro, suspension, three stages each) and race with them. Bots get upgrades too, scaled to their difficulty. Single player race setup has an Upgrades On / Stock option.",
       "Gamepad vibration: with a controller in Chrome or Edge you feel hits, crashes, landings, wrecks, blasts, rough road, the Gatling, boost and incoming missiles. Set it to Off, Low or High in Settings > Controls; changing it plays a short test.",
       "Sort the track list in race setup and the online lobby by difficulty or length. Click the active sort again to flip it between ascending and descending. The game remembers your choice.",
     ],
