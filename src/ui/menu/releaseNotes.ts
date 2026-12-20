@@ -25,8 +25,9 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
-    version: "0.60.1",
+    version: "0.61.0",
     gameplay: [
+      "Last standing now ends: after a minute and a half a safe zone closes in on the middle of the Scrapyard (a countdown, a red ring on the minimap and a warning while you are outside). Cars outside it lose health, so the last cars meet instead of hiding. Bots stay inside it.",
       "Arena matches are more aggressive: hits and crashes cost more health, item boxes give more weapons that hurt and fewer you cannot use in a fight, and bots shoot more. Expect the first KO within about 20 seconds.",
       "New mode, Battle Arena: Single Player has a Mode row with Last standing (a few lives each, last car standing wins) and KO race (most KOs before the clock runs out). Fight bots in the walled Scrapyard with weapons, item boxes and repair kits, and no laps. Offline only for now.",
       "Grand Prix: race four maps back to back against the same bots for points. Pick a cup under Grand Prix in the main menu: Rookie, City, Hazard or Endurance. Every finish scores, plus bonus points for knock-outs, the most damage and the fastest lap. Your car is locked for the whole cup, the cup is saved after each race, and a podium, a best-score record and cash for the cup wait at the end.",

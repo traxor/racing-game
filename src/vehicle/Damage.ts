@@ -870,6 +870,14 @@ export class CarHealth implements RampGraceState {
     this.checkWreck();
   }
 
+  /** Arena safe zone (arena/zone.ts): `hp` lost outside the circle, recorded as a world hit nobody is credited with. */
+  outsideZone(hp: number): void {
+    if (this.wrecked || this.protectLeft > 0 || hp <= 0) return;
+    const was = this.wreckPending();
+    const lost = this.damage(hp);
+    this.record(-1, undefined, "world", lost, 0, !was && this.wreckPending());
+  }
+
   /** Engine flooding while deep in water. */
   water(depth: number, dt: number): void {
     const W = TUNING.damage.water;

@@ -1075,6 +1075,8 @@ export interface ArenaSpec {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   defaultLives?: number;
   defaultDurationS?: number;
+  /** No Last car standing safe zone (`arena/zone.ts`): the dev strip arena `arena-test`, whose rules checks run to the cap. */
+  noZone?: boolean;
 }
 
 export interface MapDefinition {

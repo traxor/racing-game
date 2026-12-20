@@ -1785,6 +1785,8 @@ export class Hud {
     if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
     if (this.grand) this.updateGrand(s);
     this.updateCourse(s);
+    const zn = s.arena?.zone;
+    this.minimap.setZone(zn && (zn.phase === "closing" || zn.phase === "closed") ? zn : null);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
     const nowMs = performance.now();
     const tagDt = Math.min(0.1, (nowMs - this.lastTagMs) / 1000);

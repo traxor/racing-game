@@ -11,6 +11,8 @@ import type { BotDifficulty } from "../ai/types";
 export interface KoMatch {
   seed: number;
   kos: number;
+  /** Wrecks the safe zone caused (no weapon, no crash: a "world" wreck nobody is credited with). */
+  zoneDeaths: number;
   firstKoS: number; // -1: none
   endS: number;
   dealtPerMin: Record<string, number>;
@@ -38,6 +40,8 @@ export async function runKoMatch(
     lives: number;
     seed: number;
     endReport?: boolean;
+    /** Print every racer's state every 10 s from this match second (diagnosis). */
+    traceFromS?: number;
   },
 ): Promise<KoMatch> {
   const DT = TUNING.sim.fixedDt;
@@ -62,6 +66,10 @@ export async function runKoMatch(
   const d = session.debug;
   d.reset();
   const rules = session.arenaMatch!.rules;
+  let zoneDeaths = 0;
+  session.onWreckResolved((e) => {
+    if (e.cause === "world" && e.killer < 0) zoneDeaths++;
+  });
   let firstKo = -1;
   let t = 0;
   let samples = 0;
@@ -73,6 +81,20 @@ export async function runKoMatch(
   const cap = o.mode === "lastStanding" ? TUNING.arena.capS : o.seconds;
   for (; t < cap + 5; t += DT) {
     d.advance(DT);
+    if (o.traceFromS !== undefined && t >= o.traceFromS && Math.round(t / DT) % 300 === 0) {
+      console.log(
+        `  t=${t.toFixed(0)}: ` +
+          session.cars
+            .slice(0, o.bots)
+            .map((c, i) => {
+              const r = rules.racers[i]!;
+              return r.out
+                ? `${i}:out`
+                : `${i}:L${r.lives} ${session.botOf(i)?.arena?.state ?? "-"}/${session.botOf(i)?.arena?.drive ?? "-"} hp${Math.round((c.health / c.spec.damage.maxHealth) * 100)} (${c.position.x.toFixed(0)},${c.position.z.toFixed(0)}) v${c.speedKmh.toFixed(0)}`;
+            })
+            .join(" | "),
+      );
+    }
     const ko = rules.racers.reduce((s, r) => s + r.kos, 0);
     if (ko > 0 && firstKo < 0) firstKo = t;
     if (Math.round(t / DT) % 15 === 0 && t > 4) {
@@ -130,6 +152,7 @@ export async function runKoMatch(
   const out: KoMatch = {
     seed: o.seed,
     kos: rules.racers.reduce((s, r) => s + r.kos, 0),
+    zoneDeaths,
     firstKoS: firstKo,
     endS: t,
     dealtPerMin: dealt,

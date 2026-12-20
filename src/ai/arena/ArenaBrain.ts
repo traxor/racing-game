@@ -14,6 +14,7 @@ import type { Combat } from "../Combat";
 import type { HumanModel } from "../HumanModel";
 import { HZ_BARRIER, HZ_MINE, HZ_OIL, HZ_SPIKES, type Traffic } from "../Perception";
 import type { BotDifficulty, BotRaceView } from "../types";
+import { zoneRetreatPoint } from "../../arena/zone";
 import { arenaGraph, type ArenaGraph, type PathPoint } from "./ArenaGraph";
 import {
   decide,
@@ -380,9 +381,14 @@ export class ArenaBrain {
     traffic: Traffic | null,
     race: BotRaceView | null,
   ): void {
-    void race;
     const px = car.position.x;
     const pz = car.position.z;
+    // v0.61.0 Last car standing: the safe zone. Nothing outside the radius it will have in `circleLeadS` is worth a trip, and a bot
+    // outside it (or about to be) goes back in before anything else.
+    const zone = race?.arenaZone ?? null;
+    const zoneLimit = zone ? zone.rLead - TUNING.ai.arena.circleMarginM : Infinity;
+    const outsideZone = (x: number, z: number): boolean =>
+      zone !== null && Math.hypot(x - zone.cx, z - zone.cz) > zoneLimit;
     const S = this.sense;
     S.enemies.length = 0;
     S.boxes.length = 0;
@@ -393,7 +399,7 @@ export class ArenaBrain {
       for (let j = 0; j < f.count && j < world.racers; j++) {
         if (j === this.racerIndex || f.wrecked[j] === 1) continue;
         const c = world.cars[j];
-        if (!c || c.wrecked) continue;
+        if (!c || c.wrecked || outsideZone(f.x[j]!, f.z[j]!)) continue;
         S.enemies.push({
           i: j,
           x: f.x[j]!,
@@ -407,10 +413,10 @@ export class ArenaBrain {
     const mine = g.field([{ x: px, z: pz }]);
     if (world) {
       track.pickupSpots.forEach((p, i) => {
-        if (world.pickupActive[i] === 1) S.boxes.push({ i, cost: g.costAt(mine, p.x, p.z) });
+        if (world.pickupActive[i] === 1 && !outsideZone(p.x, p.z)) S.boxes.push({ i, cost: g.costAt(mine, p.x, p.z) });
       });
       track.repairKitSpots.forEach((p, i) => {
-        if (world.repairActive[i] === 1) S.kits.push({ i, cost: g.costAt(mine, p.x, p.z) });
+        if (world.repairActive[i] === 1 && !outsideZone(p.x, p.z)) S.kits.push({ i, cost: g.costAt(mine, p.x, p.z) });
       });
     }
     const hp = clamp(car.health / car.spec.damage.maxHealth, 0, 1);
@@ -460,7 +466,24 @@ export class ArenaBrain {
       default:
         this.roamGoal(track, g, car);
     }
+    if (zone && outsideZone(px, pz)) this.retreatIntoZone(g, zone, px, pz);
     this.goalValid = true;
+  }
+
+  private readonly retreatPt = { x: 0, z: 0 };
+
+  /** Outside the safe zone: the goal becomes a free spot well inside it (the choice is dropped: this is the errand now). */
+  private retreatIntoZone(g: ArenaGraph, zone: NonNullable<BotRaceView["arenaZone"]>, px: number, pz: number): void {
+    const A = TUNING.ai.arena;
+    const pt = zoneRetreatPoint(zone, zone.rLead, px, pz, A.circleMarginM * 2, this.retreatPt);
+    const i = g.nearestFree(pt.x, pt.z);
+    const gx = i >= 0 ? g.centreX(i) : pt.x;
+    const gz = i >= 0 ? g.centreZ(i) : pt.z;
+    this.choice = { state: "roam", target: -1, kit: false };
+    this.enemyId = -1;
+    this.goalX = gx;
+    this.goalZ = gz;
+    this.goalField = g.field([{ x: gx, z: gz }], `zone:${i}`);
   }
 
   /** Away from the nearest enemy: the reachable hotspot furthest from it (a box / kit spot), else straight away. */

@@ -121,6 +121,8 @@ export interface BotRaceView {
   /** Lane spans a course phase has closed, and their key (v31 WP4a): the bot drives the racing-line variant that avoids them. */
   closures?: readonly LaneClosure[];
   closureKey?: string;
+  /** v0.61.0 arena: the Last car standing safe zone (arena/zone.ts) as the bot should treat it; absent in a race and a KO race, and before it has started. `rLead` = the radius it will have `circleLeadS` from now. */
+  arenaZone?: { cx: number; cz: number; r: number; rLead: number } | null;
   /** v32: text of the surface changes a course phase has made ("" = none): the bots look for a puddle the cached line does not know only then. */
   surfaceKey?: string;
 }

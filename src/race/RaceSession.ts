@@ -63,6 +63,8 @@ import { getDeviceFormFactor, grandPhoneGraphics, grandPhoneProfile, grandPhoneR
 import { isGrand, mapScale, sectorCount, sectorFractions } from "../maps/scale";
 import { courseFraction, courseLeftM, courseTickFractions } from "../ui/hud/courseProgress";
 import { ArenaMatch } from "../arena/arenaMatch";
+import { outsideBy, zoneDamage, zoneRadius, zoneWarningText } from "../arena/zone";
+import type { ZoneState } from "../arena/zone";
 import { resolveGameMode, sanitizeArenaOptions } from "../arena/arenaSetup";
 import type { ArenaOptions, GameMode } from "../arena/arenaSetup";
 import { nightLevelAt } from "../effects/nightBlend";
@@ -2392,6 +2394,7 @@ export class RaceSession implements GameContext {
   /** Per frame: the replica's presentation scan at the displayed tick, the crossing bell, and the HUD hazard warning. */
   private worldFrame(dt: number): void {
     const wh = this.worldHazards;
+    const zoneShown = this.arenaZoneFrame();
     if (!wh) return;
     if (this.replica) {
       wh.basculeSync(Math.floor(this.iceDisplayTick));
@@ -2410,8 +2413,10 @@ export class RaceSession implements GameContext {
     const L = this.track.length;
     const carS = lapDistance(this.raceManager.progress(car), L);
     const w = pickWarning(wh.events, wh.rocks, wh.zones, wh.worldSeed, tick, wh.forcedOf(), carS, L);
-    if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
-    this.hazardWarning.set(w ? warningText(w) : null, !!w && w.seconds <= 0.05);
+    if (!zoneShown) {
+      if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
+      this.hazardWarning.set(w ? warningText(w) : null, !!w && w.seconds <= 0.05);
+    }
     if (
       w &&
       w.kind !== "rockfall" &&
@@ -3532,6 +3537,7 @@ export class RaceSession implements GameContext {
     if (this.skyhammerLockS > 0) this.skyhammerLockS = Math.max(0, this.skyhammerLockS - dt);
     this.stepIce();
     this.jumps.stepFall(this.cars); // the chasm of a mandatory jump wrecks whoever fell into it (v31)
+    this.stepArenaZone(dt, phase);
     this.drainShields();
     this.drainDamage();
     for (const car of this.cars) if (car.wreckOver(dt)) this.respawnWrecked(car);
@@ -4092,6 +4098,7 @@ export class RaceSession implements GameContext {
           view.closureKey = this.phaseRt.closureKey;
           view.surfaceKey = this.phaseRt.surfaceKey;
         }
+        view.arenaZone = this.arenaZoneForBots();
         const input = ctl.bot!.input(car, this.track, this.traffic, view);
         if (this.botTimer) {
           this.botMsTotal += this.botTimer() - t0;
@@ -4550,7 +4557,7 @@ export class RaceSession implements GameContext {
     h.wrecked = view.wrecked;
     h.wreckRespawnIn = view.wrecked ? view.hp.wreckLeft : 0;
     h.arena = this.arena
-      ? this.arena.hud(this.racers.indexOf(view), this.matchTick(), (i) => this.arenaHealth(i))
+      ? this.arena.hud(this.racers.indexOf(view), this.matchTick(), (i) => this.arenaHealth(i), view.position)
       : undefined;
     h.lookBack = this.lookBackHeld;
     // the reset belongs to the own car (R / pad Y / the touch RESET reset it, whichever car is watched); none once the
@@ -4793,6 +4800,50 @@ export class RaceSession implements GameContext {
       }
     });
     if (mode === "lastStanding") this.spectateMode = "auto"; // a racer out of lives watches the others
+  }
+
+  /** The safe zone now (Last car standing, once it matters), else null. */
+  arenaZoneNow(): ZoneState | null {
+    if (!this.arena || this.clock.phase !== "racing") return null;
+    return this.arena.zone(this.clock.raceTime);
+  }
+
+  /** Per frame (browser): the Last car standing zone's plate (ZONE CLOSING IN 12 / ZONE CLOSING 90s / OUTSIDE THE ZONE). True while it has the plate. */
+  private arenaZoneFrame(): boolean {
+    const car = this.viewCar;
+    const z = this.arenaZoneNow();
+    if (!z || !car || this.headless) return false;
+    const w = zoneWarningText(z, outsideBy(z, car.position.x, car.position.z));
+    if (!w) return false;
+    if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
+    this.hazardWarning.set(w.text, w.urgent);
+    return true;
+  }
+
+  private readonly botZone = { cx: 0, cz: 0, r: 0, rLead: 0 };
+
+  /** What the bots are told of the zone: null until it is about to start closing (`circleLeadS` ahead), so nothing changes before. */
+  private arenaZoneForBots(): BotRaceView["arenaZone"] {
+    const z = this.arenaZoneNow();
+    if (!z || z.phase === "idle" || z.phase === "warning") return null;
+    const bz = this.botZone;
+    bz.cx = z.cx;
+    bz.cz = z.cz;
+    bz.r = z.r;
+    bz.rLead = zoneRadius(this.clock.raceTime + TUNING.ai.arena.circleLeadS);
+    return bz;
+  }
+
+  /** Per tick: a racer outside the safe zone loses health (a world hit nobody is credited with; spawn protection saves it). */
+  private stepArenaZone(dt: number, phase: string): void {
+    if (phase !== "racing") return;
+    const z = this.arenaZoneNow();
+    if (!z || z.phase === "idle" || z.phase === "warning") return;
+    for (const car of this.racers) {
+      if (car.wrecked || car.isProtected) continue;
+      const hp = zoneDamage(z, outsideBy(z, car.position.x, car.position.z) > 0, dt);
+      if (hp > 0) car.hp.outsideZone(hp);
+    }
   }
 
   /** The arena clock in sim ticks since GO. */

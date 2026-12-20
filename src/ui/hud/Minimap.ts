@@ -131,6 +131,8 @@ export class Minimap extends Rectangle {
   private focusIdx = 0;
   /** Course progress (one-lap grand maps): share driven (0..1, negative = not drawn). */
   private courseF = -1;
+  /** Last car standing: the safe zone (world centre and radius, m), null = none to draw (before it starts closing, other modes). */
+  private zone: { cx: number; cz: number; r: number } | null = null;
   private readonly overflowRect = new Measure(0, 0, 0, 0);
   private readonly coursePt: CoursePt = { x: 0, y: 0, dir: 0 };
   /** The car drawn as the arrow (the camera subject; -1 = none): the `isPlayer` car until setFocus moves it. */
@@ -339,6 +341,37 @@ export class Minimap extends Rectangle {
     if (f < 0 === this.courseF < 0 && Math.abs(f - this.courseF) * perim < COURSE_MOVE) return;
     this.courseF = f;
     this.pending = true;
+  }
+
+  /** Last car standing: the safe circle (null hides it). Everything outside it is tinted red. Redraws only when it moves a pixel or so. */
+  setZone(z: { cx: number; cz: number; r: number } | null): void {
+    const cur = this.zone;
+    if (!z || !cur) {
+      if (!z === !cur) return;
+    } else if (Math.abs(z.r - cur.r) * this.k < 0.4 && z.cx === cur.cx && z.cz === cur.cz) return;
+    this.zone = z ? { cx: z.cx, cz: z.cz, r: z.r } : null;
+    this.pending = true;
+  }
+
+  /** The red outside of the zone and the ring, in panel units: `x, y` the circle's centre, `r` its radius, clipped to the panel. */
+  private paintZone(c: CanvasRenderingContext2D | ICanvasRenderingContext, x: number, y: number, r: number): void {
+    const size = this.size;
+    const g = c as CanvasRenderingContext2D;
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, size, size);
+    g.clip();
+    g.beginPath();
+    g.rect(-size, -size, size * 3, size * 3);
+    g.arc(x, y, Math.max(r, 0), 0, Math.PI * 2, true);
+    g.fillStyle = "rgba(255,60,50,0.28)";
+    g.fill("evenodd");
+    g.beginPath();
+    g.arc(x, y, Math.max(r, 0), 0, Math.PI * 2);
+    g.strokeStyle = "rgba(255,200,190,0.95)";
+    g.lineWidth = 2;
+    g.stroke();
+    g.restore();
   }
 
   /** Screen pixels the course dot may draw past the panel edge (0 without it). */
@@ -743,6 +776,11 @@ export class Minimap extends Rectangle {
     const rp = this.rp;
     const markR = this.rimR - 20;
 
+    if (this.zone) {
+      worldToRadar(this.zone.cx - this.focusX, this.zone.cz - this.focusZ, h, kR, px, py, rp);
+      this.paintZone(c, rp.x, rp.y, this.zone.r * kR);
+    }
+
     // hazards
     const hs = R.hazardScale;
     for (const hz of this.hazardPx) {
@@ -893,6 +931,10 @@ export class Minimap extends Rectangle {
 
   /** Dynamic layer: gate ring, hazards, pickups, cars. */
   private drawDynamic(context: ICanvasRenderingContext): void {
+    if (this.zone) {
+      const q = this.toMapTmp(this.zone.cx, this.zone.cz);
+      this.paintZone(context, q.x, q.y, this.zone.r * this.k);
+    }
     // next gate: pulsing ring (red when missed)
     const gp = this.gatePx[this.nextGate];
     if (gp) {

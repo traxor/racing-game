@@ -7,6 +7,8 @@ import type { ArenaMode, ArenaOptions } from "./arenaSetup";
 import { pickSpawn } from "./spawnPick";
 import type { Point } from "./spawnPick";
 import { arenaOrder, arenaRanks } from "./standings";
+import { outsideBy, zoneAt } from "./zone";
+import type { ZoneState } from "./zone";
 
 /** `HudState.arena`: data only (the arena HUD block is WP4). */
 export interface ArenaHud {
@@ -24,6 +26,8 @@ export interface ArenaHud {
   clockS: number;
   /** The viewed racer is out of lives (spectating). */
   out: boolean;
+  /** Last car standing: the safe zone and how far outside it the viewed car is (metres, <= 0 inside). */
+  zone?: ZoneState & { outsideM: number };
 }
 
 /** One row of `RaceResult.arena`, best first. */
@@ -53,7 +57,7 @@ export class ArenaMatch {
     readonly options: ArenaOptions,
     readonly spec: ArenaSpec,
     racerCount: number,
-    tickDt?: number,
+    private readonly tickDt?: number,
   ) {
     this.rules = new ArenaRules(mode, options, racerCount, tickDt);
   }
@@ -93,9 +97,17 @@ export class ArenaMatch {
     return this.spec.spawns[Math.max(0, i)]!;
   }
 
-  hud(racer: number, tick: number, health: (i: number) => number): ArenaHud {
+  /** The safe zone `tS` seconds into the match (Last car standing only; a KO race has none), centred on the arena. */
+  zone(tS: number): ZoneState | null {
+    if (this.rules.mode !== "lastStanding" || this.spec.noZone) return null;
+    const b = this.spec.bounds;
+    return zoneAt(tS, (b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2);
+  }
+
+  hud(racer: number, tick: number, health: (i: number) => number, pos?: Point | null): ArenaHud {
     const r = this.rules.racers[racer];
     const ranks = arenaRanks(this.rules.mode, this.rules.racers, health);
+    const z = this.zone(tick * (this.tickDt ?? TUNING.sim.fixedDt));
     return {
       mode: this.rules.mode,
       lives: r?.lives ?? 0,
@@ -107,6 +119,7 @@ export class ArenaMatch {
       racerCount: this.rules.racers.length,
       clockS: this.rules.leftS(tick),
       out: !!r?.out,
+      ...(z ? { zone: { ...z, outsideM: pos ? outsideBy(z, pos.x, pos.z) : 0 } } : {}),
     };
   }
 
