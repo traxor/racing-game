@@ -10,6 +10,9 @@ import { RaceSession } from "../race/RaceSession";
 import type { DebugApi, DebugSnapshot, RacerSpec } from "../types";
 import { CAR_CLASSES, resolveCarSpec } from "../vehicle/CarClass";
 import type { CarClassId } from "../vehicle/CarClass";
+import { STOCK_TUNE } from "../vehicle/carTune";
+import type { CarTune } from "../vehicle/carTune";
+import { itemMetaFor } from "../weapons/loadout";
 import { longitudinalModel } from "../ai/SpeedProfile";
 import {
   attacksPerLap,
@@ -450,6 +453,78 @@ async function measureClass(ctx: Ctx, cls: CarClassId): Promise<ClassStats> {
   }
 }
 
+// ------------------------------------------------------------------ upgrades (v37 WP6a): the same measurements on a tuned car
+
+/** The stats a tune moves (no missile / wall: damage is not touched by a tune). `only` limits the work to what a part changes. */
+export type TunedStats = Pick<
+  ClassStats,
+  | "restY"
+  | "restBounce"
+  | "restUpY"
+  | "restGrounded"
+  | "accel0100"
+  | "topSpeed"
+  | "skidpad"
+  | "braking"
+  | "boosted"
+  | "offRoad"
+>;
+type TunedPart = "tyres" | "engine" | "nitro" | "suspension" | "all";
+
+async function measureTuned(ctx: Ctx, cls: CarClassId, tune: CarTune, part: TunedPart): Promise<Partial<TunedStats>> {
+  const session = await makeSession(ctx, "test-oval", [{ name: "P", control: "local", carClass: cls, tune }]);
+  try {
+    const d = session.debug;
+    const spec = resolveCarSpec(cls, null, tune);
+    const all = part === "all";
+    const out: Partial<TunedStats> = {};
+    if (all || part === "suspension") Object.assign(out, rest(d));
+    if (all || part === "tyres") out.skidpad = skidpad(d).accel;
+    if (all || part === "engine") {
+      out.accel0100 = accel0100(d);
+      out.topSpeed = topSpeed(d, spec.maxSpeedKmh);
+    }
+    if (all || part === "nitro") out.boosted = boosted(d, spec.maxSpeedKmh);
+    if (all || part === "suspension") out.offRoad = offRoad(d);
+    if (all) out.braking = braking(d);
+    d.reset();
+    return out;
+  } finally {
+    session.dispose();
+  }
+}
+
+/** One clean lap per balance map with the limit autopilot on a tuned car (cornering limit = `lateralAccel`). */
+async function tunedCleanLaps(
+  ctx: Ctx,
+  cls: CarClassId,
+  tune: CarTune,
+  lateralAccel: number,
+): Promise<Record<BalanceMap, LapRun>> {
+  const spec = resolveCarSpec(cls, null, tune);
+  const out = {} as Record<BalanceMap, LapRun>;
+  for (const mapId of BALANCE_MAPS) {
+    const session = await makeSession(ctx, mapId, [
+      {
+        name: cls,
+        control: "autopilot",
+        carClass: cls,
+        tune,
+        autopilotSpeedKmh: spec.maxSpeedKmh,
+        autopilotLateralAccel: lateralAccel,
+      },
+    ]);
+    try {
+      out[mapId] = lapRun(session.debug, mapId, "clean");
+    } finally {
+      session.dispose();
+    }
+  }
+  return out;
+}
+
+const ALL_STAGE_3: CarTune = Object.freeze({ tyres: 3, engine: 3, nitro: 3, suspension: 3 });
+
 // ------------------------------------------------------------------ T-bone: bulwark into wasp
 
 export interface TBone {
@@ -799,10 +874,12 @@ export const CAR_SCENARIO_NAMES = [
   "cars: bulwark T-bone wasp",
   "cars: class roles",
   "cars: v37 class roles",
+  ...CAR_CLASSES.map((c) => `cars: ${c} upgrade stages`),
   "balance: clean laps",
   "balance: rain lap",
   "balance: under fire (expected cost)",
   "balance: no dominance",
+  "balance: all stage 3",
 ];
 
 /** Runs the cars:/balance: scenarios whose names match `filter` (nothing when none match). */
@@ -1045,6 +1122,56 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       999,
     );
   });
+
+  // v37 WP6a: each part at stage 3 moves what it says on every class and nothing it should not; all four together never make a
+  // car worse at anything. Measured on the test oval like the class stats above.
+  const tunedAll = {} as Record<CarClassId, Partial<TunedStats>>;
+  const stage3Stats = async (c: CarClassId): Promise<void> => {
+    tunedAll[c] ??= await measureTuned(ctx, c, ALL_STAGE_3, "all");
+  };
+  {
+    const stage3 = (p: "tyres" | "engine" | "nitro" | "suspension"): CarTune => ({ ...STOCK_TUNE, [p]: 3 });
+    for (const c of CAR_CLASSES) {
+      if (!want(`cars: ${c} upgrade stages`)) continue;
+      await stage3Stats(c);
+      const tyres = await measureTuned(ctx, c, stage3("tyres"), "tyres");
+      const engine = await measureTuned(ctx, c, stage3("engine"), "engine");
+      const nitro = await measureTuned(ctx, c, stage3("nitro"), "nitro");
+      const susp = await measureTuned(ctx, c, stage3("suspension"), "suspension");
+      await guard(`cars: ${c} upgrade stages`, (r) => {
+        const s = stats[c];
+        const all = tunedAll[c] as TunedStats;
+        const sp0 = resolveCarSpec(c);
+        // tyres: more lateral grip, nothing else
+        r.range(`${c} tyres 3: skidpad ratio to stock`, tyres.skidpad! / s.skidpad, 1.015, 1.06);
+        // engine: quicker off the line and a higher top speed (the spec says +2.5 %)
+        r.range(`${c} engine 3: 0-100 ratio to stock`, engine.accel0100! / s.accel0100, 0.9, 0.985);
+        r.range(`${c} engine 3: top speed ratio to stock`, engine.topSpeed! / s.topSpeed, 1.015, 1.035);
+        // nitro: the cap stays, the boost does not get weaker; the fuel is +33 % (through the perk)
+        r.range(`${c} nitro 3: boosted peak ratio to stock`, nitro.boosted! / s.boosted, 0.995, 1.03);
+        r.range(
+          `${c} nitro 3: boost fuel ratio to stock`,
+          itemMetaFor("boost", resolveCarSpec(c, null, stage3("nitro")).perk).maxCharges /
+            itemMetaFor("boost", sp0.perk).maxCharges,
+          1.3,
+          1.36,
+        );
+        // suspension: still settles to rest, same ride height, off-road a little quicker
+        r.range(`${c} suspension 3: rest y range over 1 s (m)`, susp.restBounce!, 0, 0.004);
+        r.range(`${c} suspension 3: ride height change (m)`, Math.abs(susp.restY! - s.restY), 0, 0.03);
+        r.range(`${c} suspension 3: upY at rest`, susp.restUpY!, 0.995, 1);
+        r.range(`${c} suspension 3: wheels grounded`, susp.restGrounded!, 4, 4);
+        r.range(`${c} suspension 3: off-road top speed ratio to stock`, susp.offRoad! / s.offRoad, 0.995, 1.05);
+        // all four: never worse than stock anywhere, and sane
+        r.range(`${c} all 3: 0-100 ratio to stock`, all.accel0100 / s.accel0100, 0.88, 0.99);
+        r.range(`${c} all 3: top speed ratio to stock`, all.topSpeed / s.topSpeed, 1.015, 1.035);
+        r.range(`${c} all 3: skidpad ratio to stock`, all.skidpad / s.skidpad, 1.0, 1.06);
+        r.range(`${c} all 3: braking distance ratio to stock`, all.braking / s.braking, 0.85, 1.03);
+        r.range(`${c} all 3: boosted peak ratio to stock`, all.boosted / s.boosted, 0.995, 1.06);
+        r.range(`${c} all 3: rest y range over 1 s (m)`, all.restBounce, 0, 0.004);
+      });
+    }
+  }
 
   if (!needBalance) {
     if (verbose) for (const l of formatTable(stats, null)) console.log(l);
@@ -1316,6 +1443,58 @@ export async function runCarScenarios(ctx: Ctx, filter?: string, verbose = false
       "none",
     );
   });
+
+  // v37 WP6a: the same clean-lap balance with every class at stage 3 of every part (the limit autopilot with the tuned
+  // spec and the tuned skidpad). The spread stays inside 5 %, no class is better than another on every metric, and a
+  // tuned car is never slower than its stock lap.
+  if (want("balance: all stage 3")) {
+    const tuned = {} as Record<CarClassId, Record<BalanceMap, LapRun>>;
+    for (const c of CAR_CLASSES) await stage3Stats(c);
+    for (const c of CAR_CLASSES)
+      tuned[c] = await tunedCleanLaps(ctx, c, ALL_STAGE_3, (tunedAll[c] as TunedStats).skidpad * factor);
+    await guard("balance: all stage 3", (r) => {
+      if (verbose)
+        for (const m of BALANCE_MAPS)
+          console.log(
+            `  stage 3 ${m}: ` +
+              CAR_CLASSES.map(
+                (c) => `${c} ${tuned[c][m].time.toFixed(2)} (stock ${laps[c].clean[m].time.toFixed(2)})`,
+              ).join(", "),
+          );
+      for (const c of CAR_CLASSES)
+        for (const m of BALANCE_MAPS) {
+          const L = tuned[c][m];
+          r.range(`${c} ${m} stage 3: lap finished, never flipped (min upY)`, L.time > 0 ? L.minUp : -1, 0.5, 1);
+          r.range(`${c} ${m} stage 3: no wreck on a clean lap`, L.wrecks, 0, 0);
+          r.range(`${c} ${m} stage 3: lap time ratio to stock`, L.time / laps[c].clean[m].time, 0.9, 1.0);
+        }
+      for (const m of BALANCE_MAPS)
+        r.range(
+          `clean-lap spread at stage 3 on ${m} (fraction, <= 5%)`,
+          relativeSpread(CAR_CLASSES.map((c) => tuned[c][m].time)),
+          0,
+          0.05,
+        );
+      const vec: Record<string, Record<string, number>> = {};
+      for (const c of CAR_CLASSES) {
+        const v: Record<string, number> = {
+          "effective HP": effectiveHp(c),
+          "off-road top speed": (tunedAll[c] as TunedStats).offRoad,
+          "0-100": (tunedAll[c] as TunedStats).accel0100,
+        };
+        for (const m of BALANCE_MAPS) v[`clean ${m}`] = tuned[c][m].time;
+        vec[c] = v;
+      }
+      const metrics = BALANCE_METRICS.filter((x) => !x.key.startsWith("under fire"));
+      const pairs = dominatedPairs(vec, metrics);
+      r.ok(
+        "stage 3: no class is at least as good as another on every metric",
+        pairs.length === 0,
+        pairs.join("; ") || "none",
+        "none",
+      );
+    });
+  }
 
   return results;
 }

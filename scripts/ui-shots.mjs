@@ -34,6 +34,7 @@ const FIXTURES = [
   "maps-20",
   "chat-busy",
   "chat-unsupported",
+  "results-cash",
 ];
 // [w, h, dsf, touch, mobile]
 const SIZES = [
@@ -91,6 +92,32 @@ function inspect({ SEL, fixture, tier, hasChat }) {
   const se = document.scrollingElement;
   if (se.scrollHeight > vh + 1) failures.push(`document scrolls vertically (${se.scrollHeight} > ${vh})`);
   if (se.scrollWidth > vw + 1) failures.push(`document scrolls horizontally (${se.scrollWidth} > ${vw})`);
+  if (fixture.startsWith("results")) {
+    // the results screen with the side column: the panel, the Cash panel and the buttons all in view, no horizontal overflow
+    const panel = document.querySelector(".panel--results");
+    if (!panel) return { failures: [...failures, "selector missing: .panel--results"], info };
+    const pr = panel.getBoundingClientRect();
+    if (pr.left < -0.5 || pr.right > vw + 0.5)
+      failures.push(
+        `results panel outside the viewport width (${Math.round(pr.left)}..${Math.round(pr.right)} in ${vw})`,
+      );
+    const cash = document.querySelector('[data-panel="cash"]');
+    if (!cash) failures.push("selector missing: cash panel");
+    else {
+      const total = cash.querySelector(".cash-total-value");
+      info.push(`cash total ${total?.textContent}`);
+      if (!/^\+\d/.test(total?.textContent ?? "")) failures.push("cash total is not a +N amount");
+      if (cash.querySelectorAll(".cash-line").length < 1) failures.push("cash panel has no lines");
+      // reachable: inside the panel's scroll area (a short window scrolls the panel, not the page)
+      const cr = cash.getBoundingClientRect();
+      if (cr.width < 1 || cr.height < 1) failures.push("cash panel is empty");
+      if (cr.right > vw + 0.5) failures.push("cash panel past the right edge");
+    }
+    if (!document.querySelector(".row-actions button")) failures.push("no result buttons");
+    if (panel.scrollWidth > panel.clientWidth + 1)
+      failures.push(`results panel overflows horizontally (${panel.scrollWidth}>${panel.clientWidth})`);
+    return { failures, info };
+  }
   const screen = document.querySelector(SEL.screen);
   if (!screen) return { failures: [...failures, "selector missing: setup screen"], info };
   const compact = screen.dataset.compact === "1";
@@ -218,7 +245,7 @@ for (const fixture of fixtures) {
     await page.goto(`${base}/?debug&mute&engine=webgl&uifixture=${fixture}${s.touch ? "&touch=1" : "&touch=0"}`, {
       waitUntil: "domcontentloaded",
     });
-    await page.waitForSelector(SEL.screen, { timeout: 90000 });
+    await page.waitForSelector(fixture.startsWith("results") ? ".panel--results" : SEL.screen, { timeout: 90000 });
     await page
       .waitForFunction((b) => !document.querySelector(b), SEL.boot, { timeout: 150000 })
       .catch(() => {
