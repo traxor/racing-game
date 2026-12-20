@@ -2987,6 +2987,30 @@ export const TUNING = {
     "long-test": { medium: [5518, 103, 0, 0, 311500, 645], high: [10310, 136, 0, 0, 311500, 1121] }, // v31 WP7: measured x 1.05; terrain = tiles within 3 km, no frustum test
     "long-haul": { medium: [8758, 116, 0, 0, 267600, 374], high: [16076, 156, 0, 0, 267600, 560] }, // v31 WP13: measured x 1.05
   } as Record<string, { medium: readonly number[]; high: readonly number[] }>,
+
+  /**
+   * Upgrades (v37 WP6, docs/PLAN-v37-wp6-upgrades.md; src/vehicle/carTune.ts): per part, the value at stage 0 (stock), 1, 2, 3.
+   * Multipliers on the class spec (deltas where named). Stage 3 of every part together stays inside the expert bots' assist (5 % top
+   * speed, 6 % engine, 3 % grip), so a maxed car is still matched by the best bots. Engine is smaller than the plan's first guess
+   (+4 % force, +2.5 % top speed, was +6 / +5): with more, the light classes pulled away and the clean-lap spread at all stage 3
+   went over 5 % (`balance: all stage 3`, measured with variants 2026-12-20). Tuned specs never stack with the assist.
+   */
+  tune: {
+    tyres: { grip: [1, 1.01, 1.02, 1.03] }, // x frontMu / rearMu / frontGrip / rearGrip and the wet / ice grip factors
+    engine: {
+      force: [1, 1.014, 1.027, 1.04], // x engineForce
+      topSpeed: [1, 1.008, 1.017, 1.025], // x maxSpeedKmh and boostMaxSpeedKmh
+    },
+    nitro: {
+      fuel: [1, 1.11, 1.22, 1.33], // x boost fuel (pickup amount, cap, HUD bar: through the perk's chargeScale)
+      force: [1, 1.03, 1.06, 1.09], // x boostForce
+    },
+    suspension: {
+      spring: [1, 1.04, 1.08, 1.12], // x springStiffness and springDamping
+      offRoadGrip: [1, 1.04, 1.08, 1.12], // x offRoad.gripFactor
+      landingGrace: [0, 1, 2, 3], // + air.landingGraceDv (m/s per tick)
+    },
+  },
 };
 
 export type PerfBudgetMetric = keyof (typeof TUNING)["perfBudget"]["high"];

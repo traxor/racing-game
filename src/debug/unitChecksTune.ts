@@ -1,0 +1,205 @@
+// Unit suite: car tune (v37 WP6a, docs/PLAN-v37-wp6-upgrades.md): sanitize / wire, spec resolution (stock = the same instance,
+// cache bounded, each stage moves its fields the right way, nitro through itemMetaFor, assist and tune never stack).
+import { TUNING } from "../config/tuning";
+import { CAR_CLASSES, effectiveMods, resolveCarSpec, withoutPerk } from "../vehicle/CarClass";
+import {
+  STOCK_TUNE,
+  TUNE_PARTS,
+  isStockTune,
+  sanitizeTune,
+  tuneFromWire,
+  tuneKey,
+  tuneMultipliers,
+  tuneToWire,
+  tuneTotal,
+} from "../vehicle/carTune";
+import type { CarTune, TunePart, TuneStage } from "../vehicle/carTune";
+import { itemMetaFor } from "../weapons/loadout";
+import type { UnitSuite } from "./unitChecks";
+import type { UnitRecorder } from "./unitRecorder";
+
+const only = (part: TunePart, stage: TuneStage): CarTune => ({ ...STOCK_TUNE, [part]: stage });
+const ALL3: CarTune = { tyres: 3, engine: 3, nitro: 3, suspension: 3 };
+const EXPERT = TUNING.ai.difficulty.expert.assist;
+
+function wire(r: UnitRecorder): void {
+  r.ok("stock is all zero", isStockTune(STOCK_TUNE) && tuneTotal(STOCK_TUNE) === 0);
+  r.same("sanitize of nothing is the stock instance", sanitizeTune(undefined), STOCK_TUNE);
+  r.same("sanitize of all zeros is the stock instance", sanitizeTune({ tyres: 0, engine: 0 }), STOCK_TUNE);
+  r.eq("sanitize clamps and rounds", sanitizeTune({ tyres: 7, engine: -2, nitro: 1.6, suspension: "x" }), {
+    tyres: 3,
+    engine: 0,
+    nitro: 2,
+    suspension: 0,
+  });
+  r.same("sanitize of an array is stock", sanitizeTune([1, 2, 3, 3]), STOCK_TUNE);
+  r.same("sanitize of NaN parts is stock", sanitizeTune({ tyres: NaN, engine: Infinity }), STOCK_TUNE);
+  r.eq("key", tuneKey({ tyres: 0, engine: 1, nitro: 2, suspension: 3 }), "0123");
+  r.eq("wire order is the part order", tuneToWire({ tyres: 0, engine: 1, nitro: 2, suspension: 3 }), [0, 1, 2, 3]);
+  r.eq("wire round trip", tuneFromWire(tuneToWire(ALL3)), ALL3);
+  r.eq("wire clamps", tuneFromWire([9, -1, 2, 3.4]), { tyres: 3, engine: 0, nitro: 2, suspension: 3 });
+  r.same("wire of the wrong length is stock", tuneFromWire([1, 2, 3]), STOCK_TUNE);
+  r.same("wire of a string is stock", tuneFromWire("3333"), STOCK_TUNE);
+  r.ok("a sanitized tune is frozen", Object.isFrozen(sanitizeTune({ tyres: 1 })));
+}
+
+function resolve(r: UnitRecorder): void {
+  for (const c of CAR_CLASSES) {
+    const stock = resolveCarSpec(c);
+    r.same(`${c}: a stock tune is the plain instance`, resolveCarSpec(c, undefined, STOCK_TUNE), stock);
+    r.same(
+      `${c}: a stock tune with a stock-equal object is the plain instance`,
+      resolveCarSpec(c, null, sanitizeTune({})),
+      stock,
+    );
+    r.ok(`${c}: a plain spec has no tune`, stock.tune === undefined);
+    const t = resolveCarSpec(c, undefined, ALL3);
+    r.same(`${c}: one cached instance per (class, tune)`, resolveCarSpec(c, undefined, { ...ALL3 }), t);
+    r.ok(
+      `${c}: a tuned spec is another, frozen instance carrying its tune`,
+      t !== stock && Object.isFrozen(t) && t.tune?.nitro === 3,
+    );
+    r.eq(
+      `${c}: the plain spec is untouched`,
+      [stock.maxSpeedKmh, stock.engineForce],
+      [resolveCarSpec(c).maxSpeedKmh, resolveCarSpec(c).engineForce],
+    );
+    r.ok(
+      `${c}: the class and damage are kept`,
+      t.classId === c && t.damage.maxHealth === stock.damage.maxHealth && t.damage.armor === stock.damage.armor,
+    );
+  }
+  const s = resolveCarSpec("striker");
+  const T = TUNING.tune;
+  for (const stage of [1, 2, 3] as const) {
+    const ty = resolveCarSpec("striker", null, only("tyres", stage));
+    const g = T.tyres.grip[stage]!;
+    r.near(`tyres ${stage}: frontMu`, ty.frontMu, s.frontMu * g);
+    r.near(`tyres ${stage}: rearMu`, ty.rearMu, s.rearMu * g);
+    r.near(`tyres ${stage}: frontGrip`, ty.frontGrip, s.frontGrip * g);
+    r.near(`tyres ${stage}: rearGrip`, ty.rearGrip, s.rearGrip * g);
+    r.near(`tyres ${stage}: ice grip`, ty.ice.gripFactor, s.ice.gripFactor * g);
+    r.near(`tyres ${stage}: wet grip`, ty.wet.gripFactor, s.wet.gripFactor * g);
+    r.ok(
+      `tyres ${stage}: nothing else moves`,
+      ty.engineForce === s.engineForce &&
+        ty.maxSpeedKmh === s.maxSpeedKmh &&
+        ty.boostForce === s.boostForce &&
+        ty.springStiffness === s.springStiffness,
+    );
+    const en = resolveCarSpec("striker", null, only("engine", stage));
+    r.near(`engine ${stage}: engineForce`, en.engineForce, s.engineForce * T.engine.force[stage]!);
+    r.near(`engine ${stage}: maxSpeedKmh`, en.maxSpeedKmh, s.maxSpeedKmh * T.engine.topSpeed[stage]!);
+    r.near(`engine ${stage}: boostMaxSpeedKmh`, en.boostMaxSpeedKmh, s.boostMaxSpeedKmh * T.engine.topSpeed[stage]!);
+    r.near(
+      `engine ${stage}: the tach reads as on the plain car`,
+      en.gearbox.finalDrive * en.maxSpeedKmh,
+      s.gearbox.finalDrive * s.maxSpeedKmh,
+    );
+    r.ok(`engine ${stage}: grip untouched`, en.frontMu === s.frontMu);
+    const ni = resolveCarSpec("striker", null, only("nitro", stage));
+    r.near(`nitro ${stage}: boostForce`, ni.boostForce, s.boostForce * T.nitro.force[stage]!);
+    r.ok(`nitro ${stage}: top speed untouched`, ni.maxSpeedKmh === s.maxSpeedKmh);
+    const su = resolveCarSpec("striker", null, only("suspension", stage));
+    r.near(`suspension ${stage}: springStiffness`, su.springStiffness, s.springStiffness * T.suspension.spring[stage]!);
+    r.near(`suspension ${stage}: springDamping`, su.springDamping, s.springDamping * T.suspension.spring[stage]!);
+    r.near(
+      `suspension ${stage}: off-road grip`,
+      su.offRoad.gripFactor,
+      s.offRoad.gripFactor * T.suspension.offRoadGrip[stage]!,
+    );
+    r.near(
+      `suspension ${stage}: landing grace`,
+      su.air.landingGraceDv,
+      s.air.landingGraceDv + T.suspension.landingGrace[stage]!,
+    );
+    r.ok(`suspension ${stage}: engine untouched`, su.engineForce === s.engineForce);
+  }
+  // every stage table rises (no part lowers anything) and starts at the identity
+  const mul = (t: CarTune) => tuneMultipliers(t);
+  r.eq("stock multipliers are identity", Object.values(mul(STOCK_TUNE)), [1, 1, 1, 1, 1, 1, 1, 1, 0]);
+  for (const p of TUNE_PARTS)
+    for (const st of [1, 2, 3] as const) {
+      const a = Object.values(mul(only(p, st)));
+      const b = Object.values(mul(only(p, (st - 1) as TuneStage)));
+      r.ok(
+        `${p} stage ${st} is at least as good as ${st - 1} in every number`,
+        a.every((v, i) => v >= b[i]!),
+      );
+    }
+  // a full set stays inside the expert bots' own bonus
+  const all = mul(ALL3);
+  r.ok("all stage 3: top speed within the expert assist", all.topSpeed <= EXPERT.topSpeed + 1e-9);
+  r.ok("all stage 3: engine within the expert assist", all.engine <= EXPERT.engine + 1e-9);
+  r.ok("all stage 3: grip within the expert assist", all.grip <= EXPERT.grip + 1e-9);
+}
+
+function nitro(r: UnitRecorder): void {
+  const base = itemMetaFor("boost", resolveCarSpec("lance").perk);
+  r.eq("lance stock boost fuel", [base.charges, base.maxCharges], [30, 45]);
+  for (const stage of [1, 2, 3] as const) {
+    const f = TUNING.tune.nitro.fuel[stage]!;
+    const m = itemMetaFor("boost", resolveCarSpec("lance", null, only("nitro", stage)).perk);
+    r.eq(`lance nitro ${stage}: pickup fuel`, m.charges, Math.round(30 * f));
+    r.eq(`lance nitro ${stage}: cap`, m.maxCharges, Math.round(45 * f));
+  }
+  const st = itemMetaFor("boost", resolveCarSpec("striker", null, only("nitro", 3)).perk);
+  r.eq("striker stage 3 stacks with its perk (1.2 x 1.33)", st.charges, Math.round(30 * 1.2 * 1.33));
+  r.eq(
+    "another part leaves the fuel alone",
+    itemMetaFor("boost", resolveCarSpec("lance", null, only("engine", 3)).perk).charges,
+    30,
+  );
+  r.ok("a tuned spec keeps the other perk fields", resolveCarSpec("courier", null, ALL3).perk.hornetCount === 7);
+  r.eq("a tune does not touch the plain perk", resolveCarSpec("striker").perk, { chargeScale: { boost: 1.2 } });
+  r.ok("the tuned perk is frozen", Object.isFrozen(resolveCarSpec("striker", null, ALL3).perk));
+}
+
+function exclusive(r: UnitRecorder): void {
+  r.eq("effectiveMods: nothing", effectiveMods(), {});
+  r.eq(
+    "effectiveMods: identity assist and stock tune",
+    effectiveMods({ topSpeed: 1, engine: 1, grip: 1 }, STOCK_TUNE),
+    {},
+  );
+  r.eq("effectiveMods: assist only", effectiveMods(EXPERT, STOCK_TUNE), { assist: EXPERT });
+  r.eq("effectiveMods: tune wins over the assist", effectiveMods(EXPERT, ALL3), { tune: ALL3 });
+  const both = resolveCarSpec("wasp", EXPERT, ALL3);
+  r.same("assist and tune: the tuned spec", both, resolveCarSpec("wasp", undefined, ALL3));
+  r.ok("assist and tune never stack: no assist field", both.assist === undefined);
+  r.ok(
+    "... and the speed is the tune's, not 1.05 x 1.05",
+    Math.abs(both.maxSpeedKmh - resolveCarSpec("wasp").maxSpeedKmh * TUNING.tune.engine.topSpeed[3]!) < 1e-9,
+  );
+  r.ok("a stock tune keeps the assist", resolveCarSpec("wasp", EXPERT, STOCK_TUNE).assist !== undefined);
+  r.same(
+    "withoutPerk of a tuned spec is the stock spec",
+    withoutPerk(resolveCarSpec("striker", null, ALL3)),
+    withoutPerk(resolveCarSpec("striker")),
+  );
+  r.ok("... with no perk and no tune", withoutPerk(resolveCarSpec("lance", null, ALL3)).tune === undefined);
+}
+
+function bounded(r: UnitRecorder): void {
+  // the same few tunes over and over resolve to the same few instances (spec-keyed caches stay small)
+  const seen = new Set<unknown>();
+  for (let i = 0; i < 50; i++)
+    for (const t of [only("tyres", 1), only("engine", 2), ALL3, STOCK_TUNE])
+      seen.add(resolveCarSpec("hauler", null, { ...t }));
+  r.eq("four tunes, four specs, however often", seen.size, 4);
+}
+
+export function tuneSuites(): UnitSuite[] {
+  return [
+    {
+      name: "unit: car tune",
+      run: (r) => {
+        wire(r);
+        resolve(r);
+        nitro(r);
+        exclusive(r);
+        bounded(r);
+      },
+    },
+  ];
+}

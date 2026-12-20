@@ -46,6 +46,7 @@ import type { NetCar } from "../net/protocol";
 import { RaycastVehicle } from "./RaycastVehicle";
 import { gearboxSpecOf, resolveCarSpec, suspensionFullLength, withoutPerk } from "./CarClass";
 import type { CarAssist, CarClassId, CarSpec } from "./CarClass";
+import type { CarTune } from "./carTune";
 import type { CarState } from "./CarState";
 import { newGearbox, stepGearbox } from "./gearbox";
 import type { GearboxSpec, GearboxState } from "./gearbox";
@@ -116,6 +117,8 @@ export interface CarOptions {
   carClass?: CarClassId;
   /** Performance bonus of an expert AI bot (CarClass.ts `CarAssist`); absent = the plain class. */
   assist?: CarAssist;
+  /** Upgrades (vehicle/carTune.ts); wins over `assist`. Default stock. */
+  tune?: CarTune;
   /** The tutorial: the class perk is off (the lessons use the base item numbers). */
   noPerk?: boolean;
   /** v35: the body geometry that can show damage (damageSchedule.ts `damageModeOf`); absent / "off" = the plain body (the sim, the server). */
@@ -384,8 +387,8 @@ export class Car {
     this.spot = opts.spot;
     this.env = opts.env ?? null;
     this.spec = opts.noPerk
-      ? withoutPerk(resolveCarSpec(opts.carClass, opts.assist))
-      : resolveCarSpec(opts.carClass, opts.assist);
+      ? withoutPerk(resolveCarSpec(opts.carClass, opts.assist, opts.tune))
+      : resolveCarSpec(opts.carClass, opts.assist, opts.tune);
     this.gearboxSpec = gearboxSpecOf(this.spec);
     this.mounts = mountPoints(this.spec);
     this.hp = new CarHealth(this.spec.damage, this.spec.air);
