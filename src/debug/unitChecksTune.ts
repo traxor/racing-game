@@ -15,6 +15,12 @@ import {
 } from "../vehicle/carTune";
 import type { CarTune, TunePart, TuneStage } from "../vehicle/carTune";
 import { itemMetaFor } from "../weapons/loadout";
+import { DEFAULT_SETTINGS } from "../app/AppState";
+import { parseSettings } from "../app/Settings";
+import { BotDriver } from "../ai/BotDriver";
+import { BOT_TUNE_STAGE, botAssist, botTune } from "../ai/skill";
+import { BOT_DIFFICULTIES } from "../ai/types";
+import { buildBotRacers } from "../race/botField";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -220,6 +226,77 @@ function bounded(r: UnitRecorder): void {
   r.eq("four tunes, four specs, however often", seen.size, 4);
 }
 
+/** How far the bot tune's grip may sit from the grip its drift-table tier was tuned at (the assist's: expert 1.03, the rest stock). */
+const DRIFT_GRIP_TOL = 0.03;
+
+function botTunes(r: UnitRecorder): void {
+  r.eq(
+    "the table",
+    [BOT_TUNE_STAGE.easy, BOT_TUNE_STAGE.medium, BOT_TUNE_STAGE.hard, BOT_TUNE_STAGE.expert],
+    [0, 1, 2, 3],
+  );
+  r.same("easy is the stock instance", botTune("easy"), STOCK_TUNE);
+  r.eq("stages 1 / 2 / 3 on every part", [botTune("medium"), botTune("hard"), botTune("expert")].map(tuneKey), [
+    "1111",
+    "2222",
+    "3333",
+  ]);
+  const order = ["easy", "medium", "hard", "expert"] as const;
+  r.ok(
+    "stronger levels have more",
+    order.every((d, i) => i === 0 || tuneTotal(botTune(d)) > tuneTotal(botTune(order[i - 1]!))),
+  );
+  for (const d of BOT_DIFFICULTIES) {
+    const m = tuneMultipliers(botTune(d));
+    const a = botAssist(d);
+    r.ok(
+      `${d}: grip within ${DRIFT_GRIP_TOL} of the drift table's tier (${a.grip})`,
+      Math.abs(m.grip - a.grip) <= DRIFT_GRIP_TOL + 1e-9,
+      `${m.grip} vs ${a.grip}`,
+    );
+  }
+  r.ok(
+    "a maxed expert bot is not faster than the old assisted one (top speed, engine)",
+    tuneMultipliers(botTune("expert")).topSpeed <= EXPERT.topSpeed &&
+      tuneMultipliers(botTune("expert")).engine <= EXPERT.engine,
+  );
+
+  const stockField = buildBotRacers(7, "expert", 99);
+  const upField = buildBotRacers(7, "expert", 99, undefined, undefined, true);
+  r.ok(
+    "upgrades off: no bot has a tune",
+    stockField.every((x) => x.tune === undefined),
+  );
+  r.ok(
+    "upgrades on: every expert bot has 3333",
+    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === "3333"),
+  );
+  r.eq(
+    "the deal is the same with and without",
+    upField.map((x) => [x.name, x.carClass, x.color]),
+    stockField.map((x) => [x.name, x.carClass, x.color]),
+  );
+  r.ok(
+    "easy bots stay stock with upgrades on",
+    buildBotRacers(5, "easy", 99, undefined, undefined, true).every((x) => x.tune === undefined),
+  );
+
+  const parse = (o: Record<string, unknown>) => parseSettings(JSON.stringify({ ...DEFAULT_SETTINGS, ...o }));
+  r.eq(
+    "setting: upgrades default on, off kept, junk -> on",
+    [DEFAULT_SETTINGS.upgrades, parse({ upgrades: false }).upgrades, parse({ upgrades: "x" }).upgrades],
+    [true, false, true],
+  );
+
+  const tunedBrain = new BotDriver(1, "expert", "striker", 5, undefined, botTune("expert"));
+  r.eq("the brain plans on the tuned spec", tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune), "3333");
+  r.same(
+    "the brain without a tune keeps the assisted spec",
+    new BotDriver(1, "expert", "striker", 5).spec,
+    resolveCarSpec("striker", EXPERT),
+  );
+}
+
 export function tuneSuites(): UnitSuite[] {
   return [
     {
@@ -233,5 +310,6 @@ export function tuneSuites(): UnitSuite[] {
         bounded(r);
       },
     },
+    { name: "unit: bot tunes", run: botTunes },
   ];
 }

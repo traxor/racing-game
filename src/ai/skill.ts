@@ -2,6 +2,8 @@
 import { TUNING } from "../config/tuning";
 import { IDENTITY_ASSIST, isIdentityAssist } from "../vehicle/CarClass";
 import type { CarAssist } from "../vehicle/CarClass";
+import { STOCK_TUNE } from "../vehicle/carTune";
+import type { CarTune, TuneStage } from "../vehicle/carTune";
 import type { BotDifficulty, BotSkill } from "./types";
 
 type JitteredKey = Exclude<keyof BotSkill, "assist">;
@@ -30,6 +32,18 @@ const FIELDS: readonly JitteredKey[] = [
 export function botAssist(difficulty: BotDifficulty): CarAssist {
   const a = TUNING.ai.difficulty[difficulty].assist;
   return isIdentityAssist(a) ? IDENTITY_ASSIST : a;
+}
+
+/** The stage of every part of a bot's car with upgrades on (the race setup toggle): easy stock, medium 1, hard 2, expert 3. */
+export const BOT_TUNE_STAGE: Record<BotDifficulty, TuneStage> = { easy: 0, medium: 1, hard: 2, expert: 3 };
+
+/**
+ * The tune a bot of this difficulty drives with upgrades on (offline setup toggle; online lobby setting in WP6e): all four parts at
+ * `BOT_TUNE_STAGE`. Easy gets the stock instance. Replaces the expert's assist (they never stack: resolveCarSpec), about equal strength.
+ */
+export function botTune(difficulty: BotDifficulty): CarTune {
+  const n = BOT_TUNE_STAGE[difficulty];
+  return n === 0 ? STOCK_TUNE : { tyres: n, engine: n, nitro: n, suspension: n };
 }
 
 /** Every field is the table value times (1 + u * skillJitter), u uniform in [-1, 1]; gripUsage stays <= 1. */

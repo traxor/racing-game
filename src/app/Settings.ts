@@ -181,6 +181,7 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
     carLooks,
     botCount: sanitizeBotCount(data.botCount),
     botDifficulty: sanitizeBotDifficulty(data.botDifficulty),
+    upgrades: data.upgrades !== false,
     touch: sanitizeTouch(data.touch),
     frameCap: sanitizeFrameCap(data.frameCap),
     steadyFrames: data.steadyFrames !== false,

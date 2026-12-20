@@ -1333,6 +1333,7 @@ export class MenuUi {
       selectedMapId: selected.id,
       laps: this.spLaps,
       bots: { count: botCount, difficulty: botDifficulty, names: this.app.botNames(botCount) },
+      upgrades: featureVisible("upgrades", this.app.debug) ? this.app.settings.upgrades : null,
       players: [],
       myId: 0,
       hostId: 0,
@@ -1366,6 +1367,10 @@ export class MenuUi {
       },
       setDifficulty: (d) => {
         this.app.updateSettings({ botDifficulty: d });
+        this.rerender();
+      },
+      setUpgrades: (on) => {
+        this.app.updateSettings({ upgrades: on });
         this.rerender();
       },
       addBot: () => {
