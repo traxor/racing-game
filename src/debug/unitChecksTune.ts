@@ -18,7 +18,7 @@ import { itemMetaFor } from "../weapons/loadout";
 import { DEFAULT_SETTINGS } from "../app/AppState";
 import { parseSettings } from "../app/Settings";
 import { BotDriver } from "../ai/BotDriver";
-import { BOT_TUNE_STAGE, botAssist, botTune } from "../ai/skill";
+import { BOT_TUNES, botAssist, botTune } from "../ai/skill";
 import { BOT_DIFFICULTIES } from "../ai/types";
 import { buildBotRacers } from "../race/botField";
 import type { UnitSuite } from "./unitChecks";
@@ -232,12 +232,12 @@ const DRIFT_GRIP_TOL = 0.03;
 function botTunes(r: UnitRecorder): void {
   r.eq(
     "the table",
-    [BOT_TUNE_STAGE.easy, BOT_TUNE_STAGE.medium, BOT_TUNE_STAGE.hard, BOT_TUNE_STAGE.expert],
-    [0, 1, 2, 0],
+    BOT_DIFFICULTIES.map((d) => tuneKey(BOT_TUNES[d])),
+    ["0000", "1111", "1111", "0000"],
   );
   r.same("easy is the stock instance", botTune("easy"), STOCK_TUNE);
   r.same("expert is the stock instance (it keeps its assist)", botTune("expert"), STOCK_TUNE);
-  r.eq("medium and hard: stages on every part", [botTune("medium"), botTune("hard")].map(tuneKey), ["1111", "2222"]);
+  r.eq("medium and hard: stages on every part", [botTune("medium"), botTune("hard")].map(tuneKey), ["1111", "1111"]);
   for (const d of BOT_DIFFICULTIES) {
     const m = tuneMultipliers(botTune(d));
     const a = botAssist(d);
@@ -276,8 +276,8 @@ function botTunes(r: UnitRecorder): void {
     stockField.every((x) => x.tune === undefined),
   );
   r.ok(
-    "upgrades on: every hard bot has 2222",
-    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === "2222"),
+    "upgrades on: every hard bot has its tune",
+    upField.every((x) => x.tune !== undefined && tuneKey(x.tune) === tuneKey(botTune("hard"))),
   );
   r.eq(
     "the deal is the same with and without",
@@ -299,7 +299,11 @@ function botTunes(r: UnitRecorder): void {
   );
 
   const tunedBrain = new BotDriver(1, "hard", "striker", 5, undefined, botTune("hard"));
-  r.eq("the brain plans on the tuned spec", tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune), "2222");
+  r.eq(
+    "the brain plans on the tuned spec",
+    tunedBrain.spec.tune && tuneKey(tunedBrain.spec.tune),
+    tuneKey(botTune("hard")),
+  );
   r.same(
     "the brain without a tune keeps the assisted spec",
     new BotDriver(1, "expert", "striker", 5).spec,
