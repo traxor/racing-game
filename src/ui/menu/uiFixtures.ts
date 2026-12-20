@@ -7,6 +7,9 @@ import type { CarLook } from "../../vehicle/carLook";
 import type { ChatLine, LobbyInfo, LobbyPlayer } from "../../net/protocol";
 import type { MapDefinition } from "../../maps/types";
 import type { RaceResult } from "../../app/AppState";
+import { awardCash, buyStage, readProgress } from "../../app/Progress";
+import type { Progress } from "../../app/Progress";
+import { memoryStore } from "../../app/Records";
 import { applyRace, newCupRun } from "../../race/cup";
 import { CUPS } from "../../race/cups";
 import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
@@ -31,6 +34,7 @@ export const FIXTURE_NAMES = [
   "chat-busy",
   "chat-unsupported",
   "results-cash",
+  "garage-upgrades",
   "cup-standings",
   "cup-picker",
   "cup-podium",
@@ -72,6 +76,8 @@ export class UiFixture {
   banner = false;
   /** A results fixture (`results-cash`): the results screen over this fake result replaces the setup view. */
   results: RaceResult | null = null;
+  /** A garage fixture (`garage-upgrades`): the garage on the Upgrades tab over this fake progress; buying changes nothing. */
+  garageProgress: Progress | null = null;
   /** The Grand Prix picker fixture (`cup-picker`): the cup screen replaces the setup view. */
   cupPicker = false;
   notice: string | null = null;
@@ -308,6 +314,15 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
     case "results-cash":
       fx.results = fakeResult();
       break;
+    case "garage-upgrades": {
+      const store = memoryStore();
+      awardCash(store, "fixture", [{ id: "fixture", label: "fixture", amount: 6000 }]);
+      buyStage(store, "striker", "tyres");
+      buyStage(store, "striker", "engine");
+      buyStage(store, "striker", "engine");
+      fx.garageProgress = readProgress(store);
+      break;
+    }
     case "cup-standings":
       fx.results = fakeCupResult();
       break;

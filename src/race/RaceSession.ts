@@ -1077,7 +1077,14 @@ export class RaceSession implements GameContext {
       held: { ...NEUTRAL_INPUT },
       bot:
         spec.control === "ai"
-          ? new BotDriver(i, spec.ai?.difficulty ?? "medium", spec.carClass ?? DEFAULT_CAR_CLASS)
+          ? new BotDriver(
+              i,
+              spec.ai?.difficulty ?? "medium",
+              spec.carClass ?? DEFAULT_CAR_CLASS,
+              undefined,
+              undefined,
+              spec.tune,
+            )
           : null,
     }));
     this.botTimer = opts.botTimer ?? null;

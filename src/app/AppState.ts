@@ -52,6 +52,8 @@ export interface RaceSetup {
     /** Grand Prix: the seed of the bots' class / paint / look deal, the same for every race of a cup; absent = a fresh random deal per race. */
     dealSeed?: number;
   };
+  /** Offline: race with upgrades (the player's bought stages, tuned bots). Absent = the setting (`UserSettings.upgrades`) while the upgrades feature is visible. */
+  upgrades?: boolean;
   /** Grand Prix (docs/PLAN-v39-grand-prix.md): the series this race belongs to (`raceIndex` = this race). Owned by the cup flow. */
   cup?: CupRun;
   /** Tutorial only: "newItems" plays the short run of the v23 items (the "New items" card); default the whole tutorial. */
@@ -178,6 +180,8 @@ export interface UserSettings {
   /** Single player: AI opponents (0..7) and their difficulty. Missing / invalid values fall back individually. */
   botCount: number;
   botDifficulty: BotDifficulty;
+  /** Single player: race with the upgrades you bought, against tuned bots (docs/PLAN-v37-wp6-upgrades.md). Default on; off = stock for everyone. */
+  upgrades: boolean;
   /** Touch controls (input/TouchControls.ts). Missing / invalid fields fall back individually (no version bump). */
   touch: TouchSettings;
   /** Render frame cap: 0 = uncapped (the cap itself is applied by the performance work package). */
@@ -268,6 +272,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   carLooks: {},
   botCount: 5,
   botDifficulty: "medium",
+  upgrades: true,
   touch: { ...DEFAULT_TOUCH_SETTINGS },
   frameCap: 0,
   steadyFrames: true,

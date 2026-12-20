@@ -70,7 +70,11 @@ import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
 import { cupEarnings } from "../race/cupCash";
 import { getCupRecord, getRecord, memoryStore, submitCup, submitResult } from "./Records";
 import type { CupRecord } from "./Records";
-import { awardCash as awardCashTo, readProgress } from "./Progress";
+import { awardCash as awardCashTo, buyStage as buyStageIn, readProgress, tuneOf } from "./Progress";
+import type { BuyResult } from "./Progress";
+import type { TunePart } from "../vehicle/carTune";
+import { featureVisible } from "./featurePreview";
+import { STOCK_TUNE, isStockTune } from "../vehicle/carTune";
 import type { Progress } from "./Progress";
 import { earningsForResult, raceCashKey } from "./raceCash";
 import type { RaceCashContext } from "./raceCash";
@@ -1240,6 +1244,20 @@ export class App {
     return awardCashTo(recordStore(), key, lines, refused);
   }
 
+  /**
+   * Races with upgrades (v37 WP6d)? The setup's own flag, else the setting while the feature is visible (debug until the preview
+   * flag is flipped, featurePreview.ts). Only offline single player: the tutorial and sandbox stay stock, online waits for WP6e.
+   */
+  upgradesOn(setup: RaceSetup): boolean {
+    if (setup.mode !== "singlePlayer") return false;
+    return setup.upgrades ?? (this._settings.upgrades && featureVisible("upgrades", this.debug));
+  }
+
+  /** Buys the next stage of `part` on `cls` with the wallet (v37 WP6c): instant, saved, or refused with what is missing. */
+  buyStage(cls: CarClassId, part: TunePart): BuyResult {
+    return buyStageIn(recordStore(), cls, part);
+  }
+
   /** Pays the own car's earnings for a finished race into `result.earnings`. */
   private payRace(result: RaceResult, difficulty: RaceCashContext["difficulty"]): void {
     const e = earningsForResult(result, { difficulty });
@@ -1428,16 +1446,28 @@ export class App {
     const color = setup.color;
     const look = setup.look;
     let field: readonly RacerSpec[] | undefined = this.racersOpt;
+    const upgrades = this.upgradesOn(setup);
     if (!field && setup.bots && setup.bots.count > 0) {
       // app code: Math.random is fine here (the sim never gets here); a Grand Prix passes `dealSeed`: the same field every race
-      field = [DEFAULT_RACERS[0]!, ...dealBots(setup.bots, color, () => Math.floor(Math.random() * 0x100000000))];
+      field = [
+        DEFAULT_RACERS[0]!,
+        ...dealBots(setup.bots, color, () => Math.floor(Math.random() * 0x100000000), upgrades),
+      ];
     }
     const avatar = this._settings.avatar;
-    return (field ?? DEFAULT_RACERS).map((r, i) =>
-      i === 0 && r.control === "local"
-        ? { ...r, carClass: carClass ?? r.carClass, color: color ?? r.color, ...(look ? { look } : {}), avatar }
-        : r,
-    );
+    return (field ?? DEFAULT_RACERS).map((r, i) => {
+      if (!(i === 0 && r.control === "local")) return r;
+      const cls = carClass ?? r.carClass ?? DEFAULT_CAR_CLASS;
+      const tune = upgrades ? tuneOf(this.progress, cls) : STOCK_TUNE;
+      return {
+        ...r,
+        carClass: carClass ?? r.carClass,
+        color: color ?? r.color,
+        ...(look ? { look } : {}),
+        avatar,
+        ...(isStockTune(tune) ? {} : { tune }),
+      };
+    });
   }
 
   pause(): void {

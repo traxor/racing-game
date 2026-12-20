@@ -12,6 +12,8 @@ import type { RaceResult } from "../../app/AppState";
 export interface ResultsPanelContext {
   /** An online results screen (the lobby return countdown runs). */
   online: boolean;
+  /** Opens the garage on the Upgrades tab; absent while the upgrades feature is hidden (the Cash panel then has no button). */
+  openUpgrades?: () => void;
 }
 
 export interface ResultsPanel {
