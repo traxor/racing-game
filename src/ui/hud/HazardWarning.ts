@@ -12,6 +12,7 @@ const CSS = `
   text-transform:uppercase;white-space:nowrap;opacity:0;transition:opacity 120ms}
 .hazard-warning[data-on="1"]{opacity:1;animation:hazard-warning-pulse .7s ease-in-out infinite alternate}
 .hazard-warning[data-urgent="1"]{border-color:var(--tf-bad,#ff5a6b);color:var(--tf-bad,#ff5a6b)}
+html[data-touch] .hazard-warning{top:26%;font-size:clamp(14px,3vh,26px)}
 @keyframes hazard-warning-pulse{from{box-shadow:0 0 0 0 transparent}to{box-shadow:0 0 18px 2px currentColor}}
 @media (prefers-reduced-motion:reduce){.hazard-warning[data-on="1"]{animation:none}}
 `;

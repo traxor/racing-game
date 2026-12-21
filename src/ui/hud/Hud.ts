@@ -296,7 +296,7 @@ const DAMAGE_PANEL_RIGHT = HUD_MARGIN + HP_BAR_W + 12 + 70 + HUD_GAP;
 /** Spectate banner: width and top (1080p units; the touch layout adds the top safe-area inset). */
 const SPEC_W = 900;
 /** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
-const SPEC_W_TOUCH = 640;
+const SPEC_W_TOUCH = 800;
 const SPEC_TOP = 232;
 /** The "MISSED CHECKPOINT" plate. */
 const MISSED_W = 720;
@@ -2177,6 +2177,9 @@ export class Hud {
     // wrecked banner + respawn countdown
     if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;
     if (s.wrecked) {
+      // a touch screen's spectate bar (SPEC_TOP_TOUCH) sits in the middle of the screen: the banner drops below it (and below the zone plate)
+      const wreckTop = this.layoutMode === "touch" ? (s.spectating ? "85px" : "25px") : "-45px";
+      if (this.wreckBox.top !== wreckTop) this.wreckBox.top = wreckTop;
       const sub = `Respawning in ${Math.max(1, Math.ceil(s.wreckRespawnIn))}...`;
       if (sub !== this.lastWreckSub) {
         this.lastWreckSub = sub;

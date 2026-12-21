@@ -25,9 +25,10 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-21",
-    version: "0.61.2",
+    version: "0.61.3",
     fixes: [
       "Menus fit and scroll on small phone screens: the Grand Prix picker shows each cup's Start button at once, the upgrade shop has room for its parts and prices, and the results show your points and cash before the lap list.",
+      "Battle arena on a phone: the END RACE button no longer covers the race clock, the zone warning and the kill feed stay clear of the touch buttons, the spectator bar is larger, and a long rules line in the pause menu scrolls.",
     ],
   },
   {
