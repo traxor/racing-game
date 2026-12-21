@@ -7,6 +7,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 // ---- selectors: one table, tolerant (a missing one is reported, never a crash)
+// scroll proof: the last thing of each cut-off screen must be reachable with real touch drags (selector of that last item)
+const PROOF = {
+  "cup-picker": ".cup-card:last-child .cup-card-foot .btn",
+  "cup-continue": ".cup-card:last-child .cup-card-foot .btn",
+  "cup-standings": ".results-side > :last-child",
+  "cup-podium": ".results-side > :last-child",
+  "results-cash": '[data-panel="cash"] > :last-child',
+  "results-arena": '[data-panel="cash"] > :last-child',
+  "garage-upgrades": ".upgrade-row:last-child .upgrade-buy",
+  "setup-offline": ".rs-race .rs-set-row:last-child",
+  "setup-arena": ".rs-race .rs-set-row:last-child",
+};
 const SEL = {
   boot: "#boot-splash:not(.boot-splash--gone)",
   screen: ".menu-root main.screen.rs",
@@ -466,6 +478,9 @@ for (const fixture of fixtures) {
         await cdp.detach();
       };
       if (s.touch) await probeScroll("");
+      const dir = path.join(outDir, fixture);
+      fs.mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: path.join(dir, `${s.name}.png`) });
       // a compact setup screen has tabs: look at the others too
       if (fixture.startsWith("setup") && rec.info.includes("compact")) {
         for (const tab of ["car", "field"]) {
@@ -482,11 +497,119 @@ for (const fixture of fixtures) {
         }
         await (await page.$('[data-fid="tab:track"]'))?.click({ timeout: 5000 }).catch(() => undefined);
       }
-      const dir = path.join(outDir, fixture);
-      fs.mkdirSync(dir, { recursive: true });
-      await page.screenshot({ path: path.join(dir, `${s.name}.png`) });
+      const proofSel = PROOF[fixture];
+      if (s.touch && proofSel) {
+        // setup screens: the proof runs on the Field tab (Next twice)
+        if (fixture.startsWith("setup") && rec.info.includes("compact"))
+          for (let k = 0; k < 2; k++) {
+            await (
+              await page.$('[data-fid="step-next"]:not([hidden])')
+            )
+              ?.click({ timeout: 5000 })
+              .catch(() => undefined);
+            await page.waitForTimeout(400);
+          }
+        const cdp = await ctx.newCDPSession(page);
+        const state = () =>
+          page.evaluate((sel) => {
+            const last = [...document.querySelectorAll(sel)].pop();
+            if (!last) return { missing: true };
+            const r = last.getBoundingClientRect();
+            let top = 0,
+              bottom = window.innerHeight,
+              scroller = null;
+            for (let p = last.parentElement; p; p = p.parentElement) {
+              const cs = getComputedStyle(p);
+              if (cs.overflowY !== "visible") {
+                const pr = p.getBoundingClientRect();
+                top = Math.max(top, pr.top);
+                bottom = Math.min(bottom, pr.bottom);
+                if (
+                  !scroller &&
+                  (cs.overflowY === "auto" || cs.overflowY === "scroll") &&
+                  p.scrollHeight > p.clientHeight + 2
+                )
+                  scroller = p;
+              }
+            }
+            const pr = scroller?.getBoundingClientRect();
+            return {
+              visible:
+                r.bottom <= bottom + 0.5 &&
+                r.bottom > top &&
+                (r.top >= top - 0.5 || r.height > bottom - top) &&
+                r.width > 0,
+              hasScroller: !!scroller,
+              scrollTop: scroller ? scroller.scrollTop : 0,
+              x: pr ? pr.left + pr.width / 2 : 0,
+              y: pr ? (Math.max(pr.top, 0) + Math.min(pr.bottom, window.innerHeight)) / 2 : 0,
+            };
+          }, proofSel);
+        let st = await state();
+        let seen = st.visible; // fully in view at some scroll position on the way down
+        const start = st.scrollTop;
+        if (st.missing) rec.failures.push(`proof: selector missing ${proofSel}`);
+        for (let k = 0; k < 14 && !st.missing; k++) {
+          if (!st.hasScroller) {
+            if (!st.visible) rec.failures.push(`proof: last item (${proofSel}) is cut off and nothing scrolls to it`);
+            break;
+          }
+          await cdp
+            .send("Input.synthesizeScrollGesture", {
+              x: Math.max(1, Math.min(page.viewportSize().width - 2, st.x)),
+              y: Math.max(1, st.y),
+              yDistance: -90,
+              gestureSourceType: "touch",
+              speed: 700,
+            })
+            .catch((e) => rec.info.push(`proof gesture skipped (${String(e).slice(-40)})`));
+          await page.waitForTimeout(450);
+          let next = await state();
+          seen ||= next.visible;
+          if (next.scrollTop <= st.scrollTop) {
+            // a slow frame can swallow a fling: one more try before this counts as the end of the area
+            await cdp
+              .send("Input.synthesizeScrollGesture", {
+                x: Math.max(1, Math.min(page.viewportSize().width - 2, st.x)),
+                y: Math.max(1, st.y),
+                yDistance: -90,
+                gestureSourceType: "touch",
+                speed: 500,
+              })
+              .catch(() => undefined);
+            await page.waitForTimeout(700);
+            next = await state();
+            seen ||= next.visible;
+          }
+          if (next.scrollTop <= st.scrollTop) {
+            // the bottom of the scroll area: the last item must be in view by now
+            if (!seen)
+              rec.failures.push(
+                `proof: touch drag stopped moving (scrollTop ${next.scrollTop}) before the last item (${proofSel}) was visible`,
+              );
+            st = next;
+            break;
+          }
+          st = next;
+        }
+        if (!st.missing) {
+          const fin = await state();
+          if (!seen && !rec.failures.some((f) => f.startsWith("proof")))
+            rec.failures.push(`proof: last item (${proofSel}) not fully visible`);
+          rec.info.push(`proof ${start}->${fin.scrollTop} ${seen ? "last item was fully visible" : "NOT visible"}`);
+          const d3 = path.join(outDir, fixture);
+          fs.mkdirSync(d3, { recursive: true });
+          await page.screenshot({ path: path.join(d3, `${s.name}-scrolled.png`) });
+        }
+        await cdp.detach();
+        if (fixture.startsWith("setup") && rec.info.includes("compact"))
+          await page
+            .reload({ waitUntil: "domcontentloaded" })
+            .then(() => page.waitForSelector(SEL.screen))
+            .catch(() => undefined);
+      }
     } catch (e) {
-      rec.failures.push(`harness error: ${String(e).split("\n")[0]}`);
+      rec.failures.push(`harness error: ${String(e).split("\n").slice(0, 12).join(" / ")}`);
     }
     rec.errors = errors.splice(0);
     rec.ms = Date.now() - t0;
@@ -513,6 +636,11 @@ const failed = results.filter((r) => r.failures.length);
 if (!failed.length) md += "none\n";
 for (const r of failed)
   md += `- **${r.fixture} @ ${r.size}** (${r.info.join(", ")})\n${r.failures.map((x) => `  - ${x}`).join("\n")}\n`;
+md += "\n## Scroll proof (real touch drags)\n\n";
+for (const r of results) {
+  const pr = r.info.find((x) => x.startsWith("proof "));
+  if (pr) md += `- ${r.fixture} @ ${r.size}: ${pr}\n`;
+}
 const withErr = results.filter((r) => r.errors.length);
 md += "\n## Console errors\n\n";
 if (!withErr.length) md += "none\n";

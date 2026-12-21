@@ -49,6 +49,7 @@ import { buildSetupModel, setupMapOf } from "./raceSetupModel";
 import type { SetupMap } from "./raceSetupModel";
 import { ChatFeed } from "./chatModel";
 import type { ChatSource } from "./chatPanel";
+import { installScrollCues, refreshScrollCues } from "./scrollCue";
 import type { UiFixture } from "./uiFixtures";
 import type { CarClassId } from "../../vehicle/CarClass";
 import { cloneLook, lookFromWire, lookToWire, sameLook } from "../../vehicle/carLook";
@@ -201,6 +202,7 @@ export class MenuUi {
     window.addEventListener("resize", this.onResize);
     window.visualViewport?.addEventListener("resize", this.onResize);
     this.root.addEventListener("pointermove", () => this.root.classList.remove("using-nav"));
+    installScrollCues(this.root);
     this.wireSounds();
     app.onStateChange((s) => {
       this.creditsOpen = false; // a state change (a disconnect notice, a race booting) replaces the credits panel
@@ -446,6 +448,7 @@ export class MenuUi {
     }${showroom ? " menu-root--showroom" : ""}${this.root.classList.contains("using-nav") ? " using-nav" : ""}`;
     this.root.replaceChildren(...(screen ? [screen] : []));
     this.updateTier();
+    requestAnimationFrame(() => refreshScrollCues(this.root)); // after the scroll positions are restored and the layout settled
     (this.setup as SetupHandle | null)?.mounted();
     if (showroom) this.frameShowroom();
     else this.frameGarage();
@@ -521,6 +524,7 @@ export class MenuUi {
 
   private readonly onResize = (): void => {
     this.updateTier();
+    refreshScrollCues(this.root);
     if (this.lobbyShowroom && this.setup) this.frameShowroom();
     else this.frameGarage();
   };

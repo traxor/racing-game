@@ -2735,3 +2735,37 @@ html[data-form-factor="phone"] .scoreboard .standings.sb-arena-ls .col-best {
     display: table-cell;
   }
 }
+
+/* the shop's part list scrolls inside the (clipped) left column: without this the lower parts and their Buy buttons are cut off */
+.garage-side--left .garage-upgrades {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+
+/* scroll cue (ui/menu/scrollCue.ts): a fade and "MORE" over the cut edge of a panel with more below */
+.has-more-below::after {
+  content: "\25BC  MORE";
+  position: sticky;
+  bottom: 0;
+  display: block;
+  flex: none;
+  grid-column: 1 / -1;
+  height: 2.4em;
+  margin-top: -2.4em;
+  padding-top: 1.3em;
+  text-align: center;
+  font-size: 0.7em;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--tf-ink);
+  background: linear-gradient(to bottom, transparent, rgba(8, 13, 22, 0.94) 75%);
+  pointer-events: none;
+}
+/* the phone results scroller ends with air, so its last panel is not flush with the dialog edge */
+html[data-form-factor="phone"] .panel--results > .results-body {
+  padding-bottom: 1em;
+}
