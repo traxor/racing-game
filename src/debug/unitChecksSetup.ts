@@ -31,6 +31,7 @@ import { lapsForMap, selectionAfterStart } from "../app/mapSelection";
 import { DEV_MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { SetupViewState } from "../ui/menu/raceSetupView";
 import { layoutTier } from "../ui/menu/layoutTier";
+import { hasMoreBelow } from "../ui/menu/scrollCue";
 import { sameSetupVisit, screenKeyFor } from "../ui/menu/screenKey";
 import { Scene } from "@babylonjs/core/scene";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
@@ -658,6 +659,19 @@ function steps(r: UnitRecorder): void {
   r.eq("steps: a new screen state starts over (furthest 0)", new SetupViewState().furthest, 0);
 }
 
+function scrollCues(r: UnitRecorder): void {
+  r.eq(
+    "scroll cue: only a box with content below it shows one",
+    [hasMoreBelow(300, 300, 0), hasMoreBelow(300, 303, 0), hasMoreBelow(300, 650, 0), hasMoreBelow(300, 650, 200)],
+    [false, false, true, true],
+  );
+  r.eq(
+    "scroll cue: gone at the bottom (rounding slack), shown just above it",
+    [hasMoreBelow(300, 650, 350), hasMoreBelow(300, 650, 349), hasMoreBelow(300, 650, 340)],
+    [false, false, true],
+  );
+}
+
 function tiers(r: UnitRecorder): void {
   r.eq(
     "tier: desktop sizes are wide",
@@ -1032,6 +1046,7 @@ export function setupSuites(): UnitSuite[] {
     { name: "unit: chat placement (panel or drawer)", run: placement },
     { name: "unit: setup steps (phone)", run: steps },
     { name: "unit: menu layout tiers", run: tiers },
+    { name: "unit: scroll cues", run: scrollCues },
     { name: "unit: ui fixtures (data)", run: fixtures },
   ];
 }
