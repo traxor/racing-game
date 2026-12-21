@@ -13,6 +13,7 @@ const CSS = `
   flex-direction:column;align-items:flex-end;gap:4px;font:600 clamp(12px,1.6vh,20px)/1 var(--tf-font-ui,system-ui,sans-serif);
   -webkit-font-smoothing:antialiased}
 .kill-feed[hidden]{display:none}
+html[data-touch] .kill-line:nth-child(n+4){display:none}
 .kill-line{display:flex;align-items:center;gap:.45em;padding:.22em .55em;border-radius:.3em;
   background:rgba(8,13,22,.62);border:1px solid rgba(255,255,255,.08);white-space:nowrap;
   text-shadow:0 1px 2px rgba(0,0,0,.8);animation:kill-line-in 160ms ease-out}

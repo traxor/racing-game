@@ -1712,7 +1712,7 @@ export class MenuUi {
         arenaPause
           ? h(
               "p",
-              { class: "hint hint--top" },
+              { class: "hint hint--top hint--rules" },
               arenaPause === "koRace"
                 ? "KO race: most KOs when the clock runs out wins."
                 : "Last car standing: lose all your lives and you are out.",

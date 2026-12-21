@@ -24,6 +24,13 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    date: "2026-12-21",
+    version: "0.61.2",
+    fixes: [
+      "Battle arena on a phone: the END RACE button no longer covers the race clock, the zone warning and the kill feed stay clear of the touch buttons, the spectator bar is larger, and a long rules line in the pause menu scrolls.",
+    ],
+  },
+  {
     date: "2026-12-20",
     version: "0.61.1",
     gameplay: [
