@@ -467,6 +467,12 @@ html[data-form-factor="phone"] .whats-new-btn {
 .hint--top {
   margin: 0 0 1em;
 }
+/* the arena rules line under the pause title: a short window scrolls it instead of pushing the buttons off */
+.hint--rules {
+  max-height: 4.2em;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 /* badges */
 .badge {
