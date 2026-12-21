@@ -1,8 +1,12 @@
 // Touch layout of the HUD (pure data, HUD units = 1080p pixels; a landscape phone is about 2340 x 1080 units).
 // Zones the layout keeps free of anything informational: the bottom-left 45% x bottom 55% (stick + drift + items) and the
 // bottom-right 35% x bottom 70% (item buttons). The lower centre is the one calm place, so speed / gear live there.
+import { TUNING } from "../../config/tuning";
+import { cornerButtonBoxes, stickCentre } from "../../input/touchLayout";
+import type { TouchLayoutOptions, Viewport } from "../../input/touchLayout";
+import { HUD_IDEAL_HEIGHT } from "./safeArea";
 import type { SafeArea } from "./safeArea";
-import { HUD_MARGIN, SPEED_BOX_H } from "./hudStyle";
+import { HUD_MARGIN, SPEED_BOX_H, SPEED_BOX_W } from "./hudStyle";
 
 export type HAlign = "left" | "center" | "right";
 export type VAlign = "top" | "center" | "bottom";
@@ -108,6 +112,57 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record
       cx: 1,
       cy: 0,
     },
+  };
+}
+
+/** The speed readout between the thumbs: its smallest scale and the air it keeps from a control once it has moved. */
+export const SPEED_FIT = { minScale: 0.6, clearancePx: 4 };
+
+/**
+ * The touch speed readout clear of the controls on the bottom row. `base` (touchPoses' speed: just right of the centre)
+ * stays as it is while it touches neither a button nor the stick's rim; else it moves into the free gap between the two,
+ * as near its usual place as it can, and shrinks (down to SPEED_FIT.minScale) only if the gap is still too narrow.
+ * `view` is the canvas in css px, `safe` the insets in HUD units (as for touchPoses).
+ */
+export function fitSpeedPose(base: Pose, view: Viewport, safe: SafeArea, touch: TouchLayoutOptions): Pose {
+  if (!(view.width > 0) || !(view.height > 0)) return base;
+  const k = view.height / HUD_IDEAL_HEIGHT; // css px per HUD unit
+  const css = { left: safe.left * k, right: safe.right * k, bottom: safe.bottom * k };
+  // the readout stands on this line at every scale (see touchPoses: `top` cancels the scale about the centre)
+  const bottom = view.height - (HUD_MARGIN + safe.bottom) * k;
+  const top = bottom - SPEED_BOX_H * base.scale * k;
+
+  // the free span of the readout's row: from the stick's rim to the innermost button that reaches into the row
+  let lo = css.left;
+  let hi = view.width - css.right;
+  for (const b of cornerButtonBoxes(view, css, touch)) {
+    if (b.bottom <= top || b.top >= bottom) continue;
+    if (touch.leftHanded) lo = Math.max(lo, b.right);
+    else hi = Math.min(hi, b.left);
+  }
+  const stick = stickCentre(view, touch.leftHanded);
+  const r = TUNING.input.touch.stickRadius;
+  const dy = Math.max(0, top - stick.y, stick.y - bottom);
+  if (dy < r) {
+    const half = Math.sqrt(r * r - dy * dy);
+    if (touch.leftHanded) hi = Math.min(hi, stick.x - half);
+    else lo = Math.max(lo, stick.x + half);
+  }
+
+  const centre = view.width / 2 + base.left * k;
+  const usual = SPEED_BOX_W * base.scale * k;
+  if (centre - usual / 2 >= lo && centre + usual / 2 <= hi) return base;
+
+  const pad = SPEED_FIT.clearancePx;
+  const room = hi - lo - 2 * pad;
+  const scale = Math.min(base.scale, Math.max(SPEED_FIT.minScale, room / (SPEED_BOX_W * k)));
+  const w = SPEED_BOX_W * scale * k;
+  const at = w < room ? Math.min(Math.max(centre, lo + pad + w / 2), hi - pad - w / 2) : (lo + hi) / 2;
+  return {
+    ...base,
+    left: (at - view.width / 2) / k,
+    top: base.top + ((base.scale - scale) * SPEED_BOX_H) / 2,
+    scale,
   };
 }
 

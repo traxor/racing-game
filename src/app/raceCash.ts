@@ -42,6 +42,9 @@ export function earningsForResult(result: RaceResult, ctx: RaceCashContext = {})
   });
 }
 
+/** The start stamp of a new race: `now`, but always above the previous one, so no two races of one session share a key. */
+export const nextRaceStamp = (previous: number, now: number): number => Math.max(now, previous + 1);
+
 /** The key one race pays under (idempotent): `race:<mapId>:<startedAt>`. */
 export const raceCashKey = (mapId: string, startedAt: number): string => `race:${mapId}:${startedAt}`;
 

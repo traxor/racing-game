@@ -12,12 +12,13 @@ import {
 import { FEATURE_PREVIEW, featureVisible } from "../app/featurePreview";
 import type { FeatureId } from "../app/featurePreview";
 import { memoryStore } from "../app/Records";
-import { earningsForResult, raceCashKey } from "../app/raceCash";
+import { earningsForResult, raceCashKey, nextRaceStamp } from "../app/raceCash";
 import type { RaceResult } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { difficultyMultiplier, lengthMultiplier, positionPay, raceEarnings } from "../race/earnings";
 import type { EarningLine } from "../race/earnings";
 import { cashPanelModel, formatCash } from "../ui/menu/cashPanel";
+import { resultsUpgradesCar } from "../ui/menu/resultsPanels";
 import { carClassStats } from "../ui/menu/menuLogic";
 import { partEffect, upgradesModel } from "../ui/menu/upgradesView";
 import { STOCK_TUNE, TUNE_PARTS } from "../vehicle/carTune";
@@ -424,6 +425,46 @@ function upgradesView(r: UnitRecorder): void {
   r.eq("a stock tune is the stock stats", carClassStats("striker", STOCK_TUNE).raw, carClassStats("striker").raw);
 }
 
+/** An offline Restart is a new race: App.restartInPlace (on a stand-in app) must give it a new cash key. */
+async function restartPaysAgain(r: UnitRecorder): Promise<void> {
+  r.eq("a new stamp is now", nextRaceStamp(100, 500), 500);
+  r.eq("... and never repeats in the same millisecond", nextRaceStamp(500, 500), 501);
+  r.eq("... or goes back with the clock", nextRaceStamp(500, 20), 501);
+  const { App } = await import("../app/App");
+  const proto = App.prototype as unknown as { restartInPlace(this: unknown, setup: unknown): boolean };
+  const before = Date.now() + 60_000; // ahead of the clock: only a strictly newer stamp passes
+  const app = {
+    _session: { map: { id: "pinewood-ridge" }, restartInPlace: () => undefined },
+    _sandbox: null,
+    raceToken: 0,
+    raceStartedAt: before,
+    dispatch: () => undefined,
+    frameClock: { reset: () => undefined },
+    dynRes: { reset: () => undefined },
+  };
+  r.ok("in-place restart succeeds", proto.restartInPlace.call(app, { mapId: "pinewood-ridge" }));
+  r.ok(
+    "a restart gets its own cash key",
+    raceCashKey("pinewood-ridge", app.raceStartedAt) !== raceCashKey("pinewood-ridge", before),
+    String(app.raceStartedAt),
+    `> ${before}`,
+  );
+}
+
+function upgradesButtonCar(r: UnitRecorder): void {
+  const none = {} as Parameters<typeof resultsUpgradesCar>[0];
+  const o = { online: false, featureOn: true, sessionCar: "wasp" as const };
+  r.eq("results Upgrades opens on the raced session car", resultsUpgradesCar(none, o), "wasp");
+  const cup = { cup: { run: { carClass: "lance" } } } as unknown as typeof none;
+  r.eq("... for a cup on the run's car", resultsUpgradesCar(cup, o), "lance");
+  r.eq(
+    "no Upgrades button online (the garage would leave the lobby)",
+    resultsUpgradesCar(none, { ...o, online: true }),
+    null,
+  );
+  r.eq("no button while the feature is hidden", resultsUpgradesCar(none, { ...o, featureOn: false }), null);
+}
+
 export function cashSuites(): UnitSuite[] {
   return [
     {
@@ -436,5 +477,7 @@ export function cashSuites(): UnitSuite[] {
     { name: "unit: progress store", run: progress },
     { name: "unit: cash panel", run: panel },
     { name: "unit: upgrades view", run: upgradesView },
+    { name: "unit: cash restart pays again", run: restartPaysAgain },
+    { name: "unit: results upgrades button", run: upgradesButtonCar },
   ];
 }

@@ -8,12 +8,26 @@
 // render of the results screen, so keep it cheap and put timers / animations inside the element it returns. The screen shows
 // no column at all when every panel returns null. Panels are plain DOM (no framework); never throw from `render`.
 import type { RaceResult } from "../../app/AppState";
+import type { CarClassId } from "../../vehicle/CarClass";
 
 export interface ResultsPanelContext {
   /** An online results screen (the lobby return countdown runs). */
   online: boolean;
   /** Opens the garage on the Upgrades tab; absent while the upgrades feature is hidden (the Cash panel then has no button). */
   openUpgrades?: () => void;
+}
+
+/**
+ * The car the results screen's Upgrades button opens the garage on: the one just raced (a cup locks its run's class).
+ * Null = no button: the feature is hidden, or the results are online (upgrades do not apply there, and opening the garage
+ * would leave the lobby).
+ */
+export function resultsUpgradesCar(
+  result: Pick<RaceResult, "cup">,
+  o: { online: boolean; featureOn: boolean; sessionCar: CarClassId },
+): CarClassId | null {
+  if (o.online || !o.featureOn) return null;
+  return result.cup?.run.carClass ?? o.sessionCar;
 }
 
 export interface ResultsPanel {

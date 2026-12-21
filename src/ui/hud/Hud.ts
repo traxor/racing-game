@@ -33,6 +33,7 @@ import {
   PANEL_RADIUS,
   PANEL_THICKNESS,
   SPEED_BOX_H,
+  SPEED_BOX_W,
   TRACK_BG,
 } from "./hudStyle";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
@@ -48,7 +49,9 @@ import type { DamageNumberInput } from "./DamageNumbers";
 import { Nametags } from "./Nametags";
 import type { TagRaceInfo } from "./Nametags";
 import { nametagsVisible } from "./nametagMode";
-import { TOUCH, courseLabelPose, touchPoses } from "./hudLayout";
+import { TOUCH, courseLabelPose, fitSpeedPose, touchPoses } from "./hudLayout";
+import { DEFAULT_TOUCH_OPTIONS, sharedTouchControls } from "../../input/TouchControls";
+import type { TouchOptions } from "../../input/TouchControls";
 import { courseLeftText, showsCourseProgress } from "./courseProgress";
 import { effectiveMinimapModeFor, minimapSetting, radarRadiusFor, stepRadarRadius } from "./minimapMode";
 import type { Pose, PoseKey } from "./hudLayout";
@@ -271,6 +274,15 @@ function applyPose(c: Control, p: Pose): void {
   if (p.width !== undefined) c.widthInPixels = p.width;
 }
 
+/** The canvas in css px (it fills the window; the overlay's vmin sizes use the same). */
+function viewportSize(): { width: number; height: number } {
+  return typeof window === "undefined"
+    ? { width: 0, height: 0 }
+    : { width: window.innerWidth, height: window.innerHeight };
+}
+
+const touchOptions = (): Readonly<TouchOptions> => sharedTouchControls()?.options ?? DEFAULT_TOUCH_OPTIONS;
+
 const FONT = HUD_FONT;
 const WHITE = COLORS.ink;
 const DIM = COLORS.inkDim;
@@ -284,7 +296,6 @@ const SPEED_FONT = 124;
 const COURSE_LABEL_FONT = 26;
 const COURSE_LABEL_H = 32;
 const COURSE_LABEL_GAP = 4;
-const SPEED_BOX_W = 440;
 /** Width of the unit column (gear digit over KM/H) right of the digits. */
 const SPEED_UNIT_W = 112;
 /** The stencil digits sit this far (px, +down) below the UI-face unit's baseline: tuned so both share one baseline. */
@@ -431,6 +442,8 @@ export class Hud {
   private readonly desktopPose: Partial<Record<PoseKey, Pose>> = {};
   private hideInTouch: Control[] = [];
   private layoutMode: HudLayout = "desktop";
+  /** What the touch speed readout was last placed for (null before the first touch layout). */
+  private fitted: { width: number; height: number; options: Readonly<TouchOptions> } | null = null;
   private safe: SafeArea = NO_SAFE_AREA;
   private fixedSafe = false;
   private perk: CarPerk | null = null;
@@ -1491,6 +1504,9 @@ export class Hud {
     this.healthText.heightInPixels = touch ? Math.ceil(TOUCH.healthTextSize * 1.25) : 30;
     if (touch) {
       const poses = touchPoses(this.safe, { topRightTop: this.desktopPose.topRight!.top }, mode === "rotating");
+      // the speed readout stays clear of the overlay's buttons and stick (they depend on the screen and the settings)
+      this.fitted = { ...viewportSize(), options: touchOptions() };
+      poses.speed = fitSpeedPose(poses.speed, this.fitted, this.safe, this.fitted.options);
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, poses[k]);
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
@@ -1660,6 +1676,14 @@ export class Hud {
     e.text.left = `${start + e.prompt.contentWidth + gap + tw / 2 - this.specW / 2}px`;
   }
 
+  /** The canvas or the touch settings changed since the speed readout was placed. */
+  private touchFitStale(): boolean {
+    const f = this.fitted;
+    if (this.layoutMode !== "touch" || !f) return false;
+    const v = viewportSize();
+    return v.width !== f.width || v.height !== f.height || touchOptions() !== f.options;
+  }
+
   private readonly onResize = (): void => {
     if (this.fixedSafe) return;
     const next = measureSafeAreaHud();
@@ -1785,7 +1809,7 @@ export class Hud {
     this.updateHealth(s);
     this.updateRaceFlow(s);
     this.updateWarnings(s);
-    if (minimapSetting() !== this.lastMinimapSetting) this.setLayout(this.layoutMode);
+    if (minimapSetting() !== this.lastMinimapSetting || this.touchFitStale()) this.setLayout(this.layoutMode);
     if (this.grand) this.updateGrand(s);
     this.updateCourse(s);
     const zn = s.arena?.zone;

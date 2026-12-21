@@ -1,5 +1,9 @@
 // Styles of the touch overlay (injected once by TouchControls; kept as a string so the module stays importable from Node).
 // Layout numbers that can be tuned live in TUNING.input.touch and arrive as custom properties on #touch-controls.
+// The corner buttons' positions come from touchLayout.ts (the HUD reads the same table).
+import { TUNING } from "../config/tuning";
+import { cornerButtonCss } from "./touchLayout";
+
 export const TOUCH_CONTROLS_CSS = `
 #touch-controls {
   position: fixed; inset: 0; z-index: 5; pointer-events: none; touch-action: none;
@@ -9,7 +13,7 @@ export const TOUCH_CONTROLS_CSS = `
   --tc-opacity: 0.8; --tc-scale: 1;
   --tc-safe-l: env(safe-area-inset-left, 0px); --tc-safe-r: env(safe-area-inset-right, 0px);
   --tc-safe-t: env(safe-area-inset-top, 0px); --tc-safe-b: env(safe-area-inset-bottom, 0px);
-  --tc-gap: 2vmin;
+  --tc-gap: ${TUNING.input.touch.gapVmin}vmin;
   --tc-d: calc(var(--tc-drift-vmin) * 1vmin * var(--tc-scale));
   --tc-i: calc(var(--tc-item-vmin) * 1vmin * var(--tc-scale));
   --tc-s: calc(var(--tc-small-vmin) * 1vmin * var(--tc-scale));
@@ -42,30 +46,16 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-btn.tc-dim { opacity: calc(var(--tc-opacity) * 0.5); }
 .tc-btn.tc-flash { animation: tc-flash 260ms ease-out; }
 @keyframes tc-flash { 0% { transform: scale(1.18); border-color: #fff; } 100% { transform: scale(1); } }
-.tc-drift { --tc-size: var(--tc-d); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap); }
-.tc-rear { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }
+/* corner buttons: size and place per scheme */
+${cornerButtonCss()}
 /* BRAKE pedal (Pedals scheme): a vertical pill, one DRIFT diameter wide, --tc-pedal-h diameters tall, in the DRIFT corner; --tc-fill is the brake amount */
-.tc-pedal { --tc-size: var(--tc-d); --tc-ph: calc(var(--tc-d) * var(--tc-pedal-h)); --tc-x: var(--tc-gap); --tc-y: var(--tc-gap);
+.tc-pedal { --tc-ph: calc(var(--tc-d) * var(--tc-pedal-h));
   width: var(--tc-d); height: var(--tc-ph); border-radius: calc(var(--tc-d) / 2); overflow: hidden; border: 3px solid #ff6a5e; background: rgba(255, 96, 84, 0.12); }
 .tc-pedal-fill { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--tc-fill, 0) * 100%); background: rgba(255, 96, 84, 0.55); pointer-events: none; }
 .tc-pedal .tc-label { position: relative; font-size: 1.15em; }
 .tc-pedal.tc-on { background: rgba(255, 96, 84, 0.2); border-color: #ffb0a8; }
 .tc-pedal.tc-pedal-drift { border-color: #ff9a1f; background: rgba(255, 154, 31, 0.16); }
 .tc-pedal.tc-pedal-drift .tc-pedal-fill { background: rgba(255, 154, 31, 0.55); }
-.tc-roof { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
-/* FRONT (v23): above REAR; BACK moves to the left of REAR on the bottom row (Joystick and Pedals) */
-.tc-front { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-i)); }
-.tc-lookBack { --tc-size: var(--tc-s); --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) + var(--tc-i)); --tc-y: var(--tc-gap); }
-/* Pedals, Brake + steer: no DRIFT button; ROOF sits above the taller pedal, REAR stays beside it */
-.tc-pedals .tc-roof { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
-/* Pedals, Separate button: DRIFT left of the pedal, REAR above DRIFT, ROOF above the pedal, BACK to the left of REAR.
-   Width 3 gaps + 1.5 d + 0.5 i + s = ~64 vmin at size M (~76 at L): fits 667 x 375 beside the stick without shrinking DRIFT. */
-.tc-pd-button .tc-drift { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d)); --tc-y: var(--tc-gap); }
-.tc-pd-button .tc-rear { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
-.tc-pd-button .tc-roof { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
-/* FRONT: bottom row, left of DRIFT (width 3 gaps + 2 d + i = ~74 vmin at size M) */
-.tc-pd-button .tc-front { --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) * 2); --tc-y: var(--tc-gap); }
-.tc-pd-button .tc-lookBack { --tc-x: calc(var(--tc-gap) * 3 + var(--tc-d) * 1.5 + var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
 .tc-reset { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: 42%; width: auto; min-width: calc(var(--tc-s) * 2.4); height: calc(var(--tc-s) * 0.95);
   padding: 0 1.6em; border-radius: 999px; border: 3px solid #ff5a2b; background: rgba(120, 24, 8, 0.78); opacity: 1; transform: translateX(-50%);
   animation: tc-reset-pulse 900ms ease-in-out infinite; }
@@ -81,13 +71,8 @@ export const TOUCH_CONTROLS_CSS = `
 .tc-scoreboard.tc-active { background: rgba(238, 243, 251, 0.34); border-color: #fff; }
 .tc-lh .tc-pause { left: calc(var(--tc-gap) + var(--tc-safe-l)); }
 .tc-btn[hidden], .tc-stick[hidden], .tc-stick-zone[hidden] { display: none; }
-/* spectator mode (TouchControls.setSpectating): NEXT takes the ROOF spot, PREV the REAR spot, in every scheme */
-.tc-specNext, .tc-specPrev { --tc-size: var(--tc-i); border-color: #8fd3ff; }
-.tc-specNext { --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
-.tc-specPrev { --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }
-.tc-pedals .tc-specNext { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
-.tc-pd-button .tc-specPrev { --tc-x: calc(var(--tc-gap) * 2 + var(--tc-d) * 1.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d)); }
-.tc-pd-button .tc-specNext { --tc-x: calc(var(--tc-gap) + (var(--tc-d) - var(--tc-i)) / 2); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }
+/* spectator mode (TouchControls.setSpectating): the arrows; their spots are in the table above */
+.tc-specNext, .tc-specPrev { border-color: #8fd3ff; }
 /* END RACE (v0.48): a pill at the top centre while only bots are left racing, under the race timer (11vh: the timer's height) */
 .tc-endRace { --tc-size: var(--tc-s); right: auto; left: 50%; bottom: auto; top: calc(var(--tc-gap) + var(--tc-safe-t) + 11vh); width: auto; min-width: calc(var(--tc-s) * 2.4);
   height: calc(var(--tc-s) * 0.95); padding: 0 1.6em; border-radius: 999px; border: 3px solid #8fd3ff; background: rgba(10, 40, 70, 0.78); opacity: 1; transform: translateX(-50%); }

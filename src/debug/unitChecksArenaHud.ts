@@ -8,7 +8,7 @@ import { arenaHeadline, arenaResultCells, arenaResultColumns } from "../ui/menu/
 import { buildSetupModel, setupMapOf } from "../ui/menu/raceSetupModel";
 import type { SetupInput, SetupMap } from "../ui/menu/raceSetupModel";
 import { SCRAPYARD } from "../maps/scrapyardArena";
-import { ARENA_MAPS, MAPS, menuMaps } from "../maps";
+import { ARENA_MAPS, DEV_MAPS, MAPS, menuMaps } from "../maps";
 import { lobbyMapAllowed } from "../server/GameServer";
 import { defaultCarLook } from "../vehicle/carLook";
 import type { ArenaHud, ArenaResult } from "../arena/arenaMatch";
@@ -98,7 +98,7 @@ function results(r: UnitRecorder): void {
   );
   const res: ArenaResult = {
     mode: "lastStanding",
-    byCap: false,
+    ending: "last",
     rows: [
       { racer: 1, kos: 5, deaths: 1, lives: 2, outAtS: null, dmg: 300 },
       { racer: 0, kos: 1, deaths: 3, lives: 0, outAtS: 92, dmg: 80 },
@@ -108,9 +108,41 @@ function results(r: UnitRecorder): void {
   r.eq("out row shows when it fell", arenaResultCells(res, 1), ["1", "3", "1:32", "80"]);
   r.eq("no row, no cells", arenaResultCells(res, 9), []);
   r.eq("headline names the winner", arenaHeadline(res, "Ada"), "Ada is the last car standing");
-  r.eq("the cap decides", arenaHeadline({ ...res, byCap: true }, "Ada"), "Ada wins on lives at the time cap");
-  r.eq("KO race headline", arenaHeadline({ ...res, mode: "koRace" }, "Ada"), "Ada wins on KOs");
+  r.eq("the cap decides", arenaHeadline({ ...res, ending: "cap" }, "Ada"), "Ada wins on lives at the time cap");
+  r.eq("KO race headline", arenaHeadline({ ...res, mode: "koRace", ending: "cap" }, "Ada"), "Ada wins on KOs");
+  r.eq("ended early", arenaHeadline({ ...res, ending: "early" }, "Ada"), "Match ended early: Ada was ahead");
+  r.eq(
+    "a KO race ended early",
+    arenaHeadline({ ...res, mode: "koRace", ending: "early" }, "Ada"),
+    "Match ended early: Ada was ahead",
+  );
+  r.eq(
+    "a draw names both",
+    arenaHeadline({ ...res, ending: "draw", drawn: ["Ada", "Bo"] }, "Ada"),
+    "Draw: Ada and Bo went out together",
+  );
+  r.eq(
+    "a draw of three",
+    arenaHeadline({ ...res, ending: "draw", drawn: ["Ada", "Bo", "Cy"] }, "Ada"),
+    "Draw: Ada, Bo and Cy went out together",
+  );
+  r.eq("solo, out of lives", arenaHeadline({ ...res, ending: "wiped" }, "Ada"), "Ada ran out of lives");
   r.eq("nobody", arenaHeadline(res, null), "No winner");
+  r.eq(
+    'the player is "You": the verb follows',
+    [
+      arenaHeadline(res, "You"),
+      arenaHeadline({ ...res, ending: "cap" }, "You"),
+      arenaHeadline({ ...res, mode: "koRace", ending: "cap" }, "You"),
+      arenaHeadline({ ...res, ending: "early" }, "You"),
+    ],
+    [
+      "You are the last car standing",
+      "You win on lives at the time cap",
+      "You win on KOs",
+      "Match ended early: You were ahead",
+    ],
+  );
 }
 
 function setup(r: UnitRecorder): void {
@@ -139,7 +171,9 @@ function setup(r: UnitRecorder): void {
 
 /** Online stays free of the arena until WP5: the lobby rail, the server's accepted maps and the next-race rotation. */
 function online(r: UnitRecorder): void {
-  const ids = ARENA_MAPS.map((m) => m.id);
+  // every map with an arena, the dev ones too
+  const ids = [...ARENA_MAPS, ...DEV_MAPS.filter((m) => m.arena)].map((m) => m.id);
+  r.ok("there is a dev arena to refuse", ids.includes("arena-test"));
   r.ok(
     "the lobby / race rail (arena = false) lists no arena map, in debug or not",
     [false, true].every((dbg) =>

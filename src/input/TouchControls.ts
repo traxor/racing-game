@@ -5,6 +5,7 @@ import { TUNING } from "../config/tuning";
 import type { InputState } from "../types";
 import { sharedInputDevice } from "./InputDevice";
 import { TOUCH_CONTROLS_CSS } from "./touchControlsCss";
+import { stickCentre } from "./touchLayout";
 import {
   combinePedals,
   emptyAssignment,
@@ -364,6 +365,11 @@ export class TouchControls {
     return this.visible;
   }
 
+  /** The current options; a new object after every setOptions (the HUD compares it to re-place the speed readout). */
+  get options(): Readonly<TouchOptions> {
+    return this.opts;
+  }
+
   /** The App gives the view car's speed and its class's drift minimum speed (null: no race / no view car, every pedal
    *  press is then a brake press). Read once per pedal press. */
   setVehicleSource(fn: (() => { speedKmh: number; driftMinSpeedKmh: number } | null) | null): void {
@@ -641,10 +647,7 @@ export class TouchControls {
 
   /** The (fixed) stick centre in viewport px. */
   private defaultOrigin(): Vec2 {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    const x = this.opts.leftHanded ? w * (1 - T.defaultStickX) : w * T.defaultStickX;
-    return { x: clamp(x, T.edgeMargin + T.stickRadius, w - T.edgeMargin - T.stickRadius), y: h * T.defaultStickY };
+    return stickCentre({ width: window.innerWidth, height: window.innerHeight }, this.opts.leftHanded);
   }
 
   private layout(): void {

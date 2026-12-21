@@ -29,9 +29,10 @@ import { TUNING } from "../../config/tuning";
 import { balanceChip, formatCash } from "./cashPanel";
 import { PART_LABELS } from "./upgradesView";
 import type { UpgradesOpts } from "./upgradesView";
-import { renderResultsPanels } from "./resultsPanels";
+import { renderResultsPanels, resultsUpgradesCar } from "./resultsPanels";
 import { cupPickerScreen } from "./cupView";
 import { continueLabel, cupBestText, cupResultsActions } from "./cupModel";
+import { cupReplayArgs } from "../../race/cup";
 import "./resultsPanelsAll";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
 import type { Dir, PadAction, PadSnapshot } from "./menuLogic";
@@ -1830,12 +1831,19 @@ export class MenuUi {
       badges.push(h("span", { class: "result-delta" }, `${formatDelta(result.totalTime - rec.previousBest)} vs best`));
     if (rec?.isNewBestLap) badges.push(h("span", { class: "badge badge--record" }, "Best lap record"));
     const map = getMap(result.mapId);
+    const raced = resultsUpgradesCar(result, {
+      online,
+      featureOn: featureVisible("upgrades", this.app.debug),
+      sessionCar: this.app.sessionCar.carClass,
+    });
     const side = renderResultsPanels(result, {
       online,
-      openUpgrades: featureVisible("upgrades", this.app.debug)
+      openUpgrades: raced
         ? () => {
             this.app.cancelNextRace();
             setGarageTab("upgrades");
+            // the garage opens on the raced car (the default car changes only with "Save as default")
+            this.garageDraft = { classId: raced, look: this.app.lookFor(raced) };
             this.app.showMenu("garage");
           }
         : undefined,
@@ -1953,7 +1961,7 @@ export class MenuUi {
                 "Play again",
                 () =>
                   void this.app
-                    .startCup(result.cup!.run.cupId)
+                    .startCup(...cupReplayArgs(result.cup!.run))
                     .catch((e) => console.error("[menu] cup failed to start", e)),
                 "btn--primary",
                 "play-again",

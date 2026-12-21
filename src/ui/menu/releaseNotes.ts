@@ -25,10 +25,16 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-21",
-    version: "0.61.3",
+    version: "0.61.4",
     fixes: [
       "Menus fit and scroll on small phone screens: the Grand Prix picker shows each cup's Start button at once, the upgrade shop has room for its parts and prices, and the results show your points and cash before the lap list.",
       "Battle arena on a phone: the END RACE button no longer covers the race clock, the zone warning and the kill feed stay clear of the touch buttons, the spectator bar is larger, and a long rules line in the pause menu scrolls.",
+      "Restarting a race pays cash again when you finish it, and restarting a battle arena match starts a fresh one instead of ending at once.",
+      "Play again on a finished Grand Prix keeps that cup's Upgrades or Stock choice.",
+      "Last standing: when the last cars go out at the same moment it is a draw, a match you end early says so instead of naming a last car standing, and a match without bots ends when you run out of lives.",
+      "The Upgrades button on the results opens the car you just raced, and no longer takes you out of an online lobby.",
+      "Tablets: the speed readout no longer sits under the touch buttons.",
+      "Train, crane and rockfall warnings no longer show over the results or the pause menu.",
     ],
   },
   {

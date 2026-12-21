@@ -2922,6 +2922,7 @@ export const TUNING = {
       driftSizeVmin: 24,
       itemSizeVmin: 20,
       smallSizeVmin: 12,
+      gapVmin: 2, // space between the corner buttons and to the screen edges
       hapticMs: 12,
       coachHideAfterGoS: 1.5, // the first-race coach labels hide this long after GO
       opacityRange: [0.3, 1],

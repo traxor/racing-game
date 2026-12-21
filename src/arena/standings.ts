@@ -29,9 +29,21 @@ export function arenaOrder(
   return idx;
 }
 
-/** 1-based rank of every racer (index = racer), the inverse of `arenaOrder`. */
+/**
+ * Last car standing, a draw: nobody has a life and two or more racers share the latest `outTick` (they went out on the same
+ * tick). Those racers, in index order; else empty. There is no hidden tie-break between them.
+ */
+export function arenaDraw(mode: ArenaMode, racers: readonly ArenaRacer[]): number[] {
+  if (mode !== "lastStanding" || racers.length < 2 || racers.some((r) => !r.out)) return [];
+  const last = Math.max(...racers.map((r) => r.outTick));
+  const drawn = racers.map((_, i) => i).filter((i) => racers[i]!.outTick === last);
+  return drawn.length > 1 ? drawn : [];
+}
+
+/** 1-based rank of every racer (index = racer), from `arenaOrder`; the racers of a draw share place 1. */
 export function arenaRanks(mode: ArenaMode, racers: readonly ArenaRacer[], health?: (i: number) => number): number[] {
   const out = racers.map(() => 0);
   arenaOrder(mode, racers, health).forEach((racer, pos) => (out[racer] = pos + 1));
+  for (const racer of arenaDraw(mode, racers)) out[racer] = 1;
   return out;
 }

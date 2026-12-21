@@ -3,6 +3,7 @@
 // so the score and the kill feed can never disagree.
 import { TUNING } from "../config/tuning";
 import type { ArenaMode, ArenaOptions } from "./arenaSetup";
+import { arenaDraw } from "./standings";
 
 /** One racer's arena record. */
 export interface ArenaRacer {
@@ -16,6 +17,12 @@ export interface ArenaRacer {
   /** Tick the racer ran out of lives (-1 while it has one). */
   outTick: number;
 }
+
+/**
+ * How a match ended. "last": one car standing. "cap": the clock (always so in a KO race that ran out). "early": End race.
+ * "draw": the last cars went out on the same tick. "wiped": nobody has a life and there is nobody to draw with (solo).
+ */
+export type ArenaEnding = "last" | "cap" | "early" | "draw" | "wiped";
 
 /** What one wreck did to the score. */
 export interface WreckOutcome {
@@ -37,6 +44,7 @@ export class ArenaRules {
   readonly racers: ArenaRacer[];
   /** Tick the match ended (-1 while running). */
   endTick = -1;
+  private endedEarly = false;
   private readonly tickDt: number;
 
   constructor(mode: ArenaMode, opts: ArenaOptions, racerCount: number, tickDt: number = TUNING.sim.fixedDt) {
@@ -44,14 +52,25 @@ export class ArenaRules {
     this.lives = opts.lives;
     this.limitS = mode === "koRace" ? opts.durationS : TUNING.arena.capS;
     this.tickDt = tickDt;
-    this.racers = Array.from({ length: racerCount }, () => ({
-      lives: mode === "lastStanding" ? opts.lives : 0,
+    this.racers = Array.from({ length: racerCount }, () => this.freshRacer());
+  }
+
+  private freshRacer(): ArenaRacer {
+    return {
+      lives: this.mode === "lastStanding" ? this.lives : 0,
       kos: 0,
       deaths: 0,
       lastKoTick: -1,
       out: false,
       outTick: -1,
-    }));
+    };
+  }
+
+  /** A new match with the same mode, options and racers (Restart). In place: the session's wreck listener keeps this object. */
+  reset(): void {
+    for (const r of this.racers) Object.assign(r, this.freshRacer());
+    this.endTick = -1;
+    this.endedEarly = false;
   }
 
   /** Match seconds at `tick` (the tick counted from GO). */
@@ -122,22 +141,40 @@ export class ArenaRules {
     r.lives = 0;
   }
 
+  /** Ends the match now (End race): later wrecks and retirements change nothing. No effect once it is over. */
+  end(tick: number): void {
+    if (this.endTick >= 0) return;
+    this.endTick = tick;
+    this.endedEarly = true;
+  }
+
   /**
-   * Is the match over at `tick`? Last car standing: at most one racer has a life (with 2+ racers), or the cap is reached.
+   * Is the match over at `tick`? Last car standing: nobody has a life, or at most one has with 2+ racers, or the cap is reached.
    * KO race: the clock reached 0. The first tick it holds is remembered in `endTick`.
    */
   done(tick: number): boolean {
     if (this.endTick >= 0) return true;
     let over: boolean;
     if (this.mode === "lastStanding")
-      over = (this.racers.length > 1 && this.aliveCount() <= 1) || this.leftS(tick) <= 0;
+      over = this.aliveCount() <= (this.racers.length > 1 ? 1 : 0) || this.leftS(tick) <= 0;
     else over = this.leftS(tick) <= 0;
     if (over) this.endTick = tick;
     return over;
   }
 
-  /** The cap decided it (Last car standing: more than one racer still had a life at the end). */
+  /** The cap decided it (Last car standing: more than one racer still had a life at the end, and nobody ended it early). */
   decidedByCap(): boolean {
-    return this.mode === "lastStanding" && this.endTick >= 0 && this.aliveCount() > 1;
+    return this.mode === "lastStanding" && this.endTick >= 0 && !this.endedEarly && this.aliveCount() > 1;
+  }
+
+  /** How the match ended (read once it is over). */
+  ending(): ArenaEnding {
+    if (this.endedEarly) return "early";
+    if (this.mode === "koRace") return "cap";
+    if (arenaDraw(this.mode, this.racers).length > 0) return "draw";
+    const alive = this.aliveCount();
+    if (alive === 0) return "wiped";
+    // a lone racer still alive can only have got here by the cap
+    return this.decidedByCap() || this.racers.length === 1 ? "cap" : "last";
   }
 }
