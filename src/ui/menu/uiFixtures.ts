@@ -11,6 +11,7 @@ import { awardCash, buyStage, readProgress } from "../../app/Progress";
 import type { Progress } from "../../app/Progress";
 import { memoryStore } from "../../app/Records";
 import { applyRace, newCupRun } from "../../race/cup";
+import type { CupRun } from "../../race/cup";
 import { CUPS } from "../../race/cups";
 import { PAINT_SWATCHES } from "../../vehicle/paintSwatches";
 import type { CarClassId } from "../../vehicle/CarClass";
@@ -39,6 +40,9 @@ export const FIXTURE_NAMES = [
   "cup-standings",
   "cup-picker",
   "cup-podium",
+  "cup-continue",
+  "setup-arena",
+  "setup-koRace",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -81,6 +85,14 @@ export class UiFixture {
   garageProgress: Progress | null = null;
   /** The Grand Prix picker fixture (`cup-picker`): the cup screen replaces the setup view. */
   cupPicker = false;
+  /** `cup-continue`: the picker with a cup in progress (the Continue / Start new prompt). */
+  cupSaved: CupRun | null = null;
+  /** Offline setup: the Upgrades row and the Mode row (arena options) the single player screen shows; null = not shown. */
+  arenaSetup: { mode: "race" | "lastStanding" | "koRace"; lives: number; durationS: number } | null = {
+    mode: "race",
+    lives: 3,
+    durationS: 180,
+  };
   notice: string | null = null;
   chat: ChatBinding | null = null;
   private net: ChatLine[] = [];
@@ -135,6 +147,9 @@ export class UiFixture {
       sort: this.sort,
       sortDesc: this.sortDesc,
       muted: this.chat?.feed.muted,
+      ...(this.mode === "offline"
+        ? { upgrades: true, ...(this.arenaSetup ? { arena: { ...this.arenaSetup } } : {}) }
+        : {}),
     };
   }
 
@@ -187,6 +202,19 @@ export class UiFixture {
         this.notice = "Fixture: Back / Leave does nothing here";
         rerender();
       },
+      setMode: (m) => {
+        if (this.arenaSetup) this.arenaSetup = { ...this.arenaSetup, mode: m };
+        rerender();
+      },
+      setLives: (n) => {
+        if (this.arenaSetup) this.arenaSetup = { ...this.arenaSetup, lives: n };
+        rerender();
+      },
+      setDuration: (sec) => {
+        if (this.arenaSetup) this.arenaSetup = { ...this.arenaSetup, durationS: sec };
+        rerender();
+      },
+      setUpgrades: () => rerender(),
       setSort: (sort, desc) => {
         this.sort = sort; // the fixture's own: the real settings stay untouched
         this.sortDesc = desc;
@@ -335,6 +363,16 @@ export function createFixture(name: FixtureName, menuMaps: readonly MapDefinitio
       break;
     case "cup-picker":
       fx.cupPicker = true;
+      break;
+    case "cup-continue":
+      fx.cupPicker = true;
+      fx.cupSaved = fakeCupResult().cup!.run;
+      break;
+    case "setup-arena":
+    case "setup-koRace":
+      fx.arenaSetup = { mode: name === "setup-arena" ? "lastStanding" : "koRace", lives: 3, durationS: 180 };
+      fx.maps = fx.maps.filter((m) => m.arena);
+      fx.selectedMapId = fx.maps[0]?.id ?? fx.selectedMapId;
       break;
     case "maps-20": {
       const real = [...menuMaps];

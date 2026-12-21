@@ -2669,3 +2669,63 @@ html[data-form-factor="phone"] .results-side {
   letter-spacing: 0;
   white-space: nowrap;
 }
+
+/* ============================================================================================================
+   Small screens (phone landscape, short windows): the features of the grand prix / upgrades / arena days
+   ============================================================================================================ */
+/* results: the side column (Grand Prix points, Cash) comes right after the standings, before "Your laps", so it
+   is on the first screen of the scroll instead of at the very end */
+html[data-form-factor="phone"] .results-body.has-side {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+html[data-form-factor="phone"] .results-body.has-side .results-tables {
+  display: contents;
+}
+html[data-form-factor="phone"] .results-body.has-side .results-tables > * {
+  order: 1;
+}
+html[data-form-factor="phone"] .results-body.has-side .results-side {
+  order: 2;
+  margin: 0.2em 0 0.8em;
+}
+html[data-form-factor="phone"] .results-body.has-side .results-tables > .section-label,
+html[data-form-factor="phone"] .results-body.has-side .results-tables > .laps {
+  order: 3;
+}
+/* garage tabs (Car / Style / Upgrades) stay on one row, and the shop gets a wider column than the car list */
+html[data-form-factor="phone"] .garage-tabs {
+  flex-wrap: nowrap;
+}
+html[data-form-factor="phone"] .garage-tabs .seg-btn {
+  min-width: 0;
+  padding-inline: 0.25em;
+  font-size: 0.85em;
+}
+html[data-form-factor="phone"] .garage:has(.garage-tabs) {
+  grid-template-columns: minmax(14em, 16em) 1fr minmax(10em, 13em);
+}
+html[data-form-factor="phone"] .garage:has(.garage-upgrades) {
+  grid-template-columns: minmax(17em, 21em) 1fr minmax(10em, 13em);
+}
+@media (max-width: 700px) {
+  html[data-form-factor="phone"] .garage:has(.garage-tabs) {
+    grid-template-columns: minmax(14em, 18em) 1fr;
+  }
+  html[data-form-factor="phone"] .garage:has(.garage-upgrades) {
+    grid-template-columns: minmax(17em, 22em) 1fr;
+  }
+}
+html[data-form-factor="phone"] .upgrade-row {
+  padding: 0.45em 0.6em;
+}
+/* the Tab board of a Last car standing match keeps its Deaths column on a phone (it is the Best lap column in a race) */
+html[data-form-factor="phone"] .scoreboard .standings.sb-arena-ls .col-best {
+  display: table-cell;
+}
+@media (max-width: 700px) {
+  .scoreboard .standings.sb-arena-ls .col-best {
+    display: table-cell;
+  }
+}

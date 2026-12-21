@@ -157,6 +157,7 @@ export class Scoreboard {
     ths[2]!.textContent = mode === null ? "Lap" : mode === "lastStanding" ? "Lives" : "Deaths";
     ths[3]!.textContent = mode === "lastStanding" ? "Deaths" : "Best lap";
     this.table?.classList.toggle("sb-arena-ko", mode === "koRace");
+    this.table?.classList.toggle("sb-arena-ls", mode === "lastStanding");
   }
 
   private makeRow(): RowView {

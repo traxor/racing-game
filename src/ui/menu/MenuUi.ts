@@ -1504,7 +1504,8 @@ export class MenuUi {
     }
     if (fx.cupPicker)
       return cupPickerScreen({
-        saved: null,
+        saved: fx.cupSaved,
+        hintSeen: !!fx.cupSaved,
         carClass: fx.car.classId,
         botCount: 5,
         difficulty: "medium",
