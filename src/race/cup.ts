@@ -75,6 +75,11 @@ export function cupUpgrades(run: Pick<CupRun, "upgrades">): boolean {
   return run.upgrades !== false;
 }
 
+/** What "Play again" on a finished run starts: the same cup with that run's own Stock / Upgrades choice (not the setting). */
+export function cupReplayArgs(run: Pick<CupRun, "cupId" | "upgrades">): [cupId: string, upgrades: boolean] {
+  return [run.cupId, cupUpgrades(run)];
+}
+
 export function cupDefOf(run: CupRun): CupDef | undefined {
   return getCup(run.cupId);
 }

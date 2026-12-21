@@ -31,6 +31,14 @@ export function warningText(w: HazardWarning): string {
   return w.seconds > 0.05 ? `${LABEL[w.kind]} ${Math.ceil(w.seconds)}s` : LABEL[w.kind];
 }
 
+/**
+ * The HUD's hazard plate is for a live race: not once the race is over (the results are up) and not under the pause menu.
+ * A finished player who watches the others still sees it: the race phase stays "racing" until everyone is done.
+ */
+export function hazardPlateShown(phase: string, paused: boolean): boolean {
+  return phase !== "finished" && !paused;
+}
+
 /** Metres from lap distance `s` forward to `d` on a lap of `length`, in (-length/2 .. length/2]: negative = just behind. */
 export function aheadOf(s: number, d: number, length: number): number {
   let a = (((d - s) % length) + length) % length;

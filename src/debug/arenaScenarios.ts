@@ -3,6 +3,8 @@
 // see exactly what the kill feed decides. The pure rules are in `unit: arena ...` (unitChecksArena.ts).
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine";
 import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { earningsForResult } from "../app/raceCash";
+import { arenaHeadline } from "../ui/menu/arenaResultsModel";
 import type { GameMode, ArenaOptions } from "../arena/arenaSetup";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
@@ -43,6 +45,10 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: KO rate: a 1 minute KO race of six medium bots gets several KOs, the first inside 30 s (fixed seeds, pinned band)",
   "arena: zone: Last car standing: six medium bots end it well before the 6:00 cap (fixed seeds, pinned band)",
   "arena: zone: it costs nothing before it closes in, then a car left outside loses health and a wreck costs a life but credits nobody",
+  "arena: Last car standing: End race ends the rules too and says the match was ended early",
+  "arena: Last car standing: the last two wrecked on one tick draw and share 1st place",
+  "arena: Last car standing: a lone racer out of lives ends the match",
+  "arena: Last car standing: Restart after the results starts a fresh match",
 ];
 
 class Rec {
@@ -77,6 +83,8 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       gameMode?: GameMode;
       arena?: Partial<ArenaOptions>;
       idleRetire?: IdleRetireLimits;
+      /** The last `bots` racers are autopilot (the rest are external: humans). */
+      bots?: number;
     },
     fn: Run,
   ): Promise<void> => {
@@ -95,7 +103,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       ...(opts.idleRetire ? { idleRetire: opts.idleRetire } : {}),
       racers: Array.from({ length: opts.racers }, (_, i) => ({
         name: `R${i}`,
-        control: "external" as const,
+        control: i >= opts.racers - (opts.bots ?? 0) ? ("autopilot" as const) : ("external" as const),
         carClass: "striker" as const,
       })),
     });
@@ -216,7 +224,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     const snap = s.debug.snapshot();
     r.ok("the cap ended the match", snap.phase === "finished");
     const res = result(s);
-    r.ok("decided by the cap", res?.arena?.byCap === true);
+    r.ok("decided by the cap", res?.arena?.ending === "cap");
     r.eq("most lives, then most health: racer 1 first", res?.arena?.rows[0]?.racer, 1);
     r.eq("... racer 0 second (3 lives, hurt)", res?.arena?.rows[1]?.racer, 0);
     r.eq("... racer 2 last (2 lives)", res?.arena?.rows[2]?.racer, 2);
@@ -845,6 +853,100 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
       0,
     );
     r.ok("the cap has not ended the match yet", s.debug.snapshot().phase === "racing" || rules.aliveCount() <= 1);
+  });
+
+  // ------------------------------------------------------------------------------------------- how a match ends
+  const oneLife = { gameMode: "lastStanding", arena: { lives: 1 } } as const;
+  await withSession(ARENA_SCENARIO_NAMES[21]!, { racers: 4, bots: 3, ...oneLife }, (r, s) => {
+    knockOut(s, 0, 1); // the only human is out: the bots fight on
+    r.eq("three cars alive", rules(s).aliveCount(), 3);
+    r.ok("End race is accepted", s.endRace());
+    r.ok("the rules ended too", rules(s).endTick >= 0);
+    const score = () => JSON.stringify(rules(s).racers);
+    const before = score();
+    knockOut(s, 2, 3); // during the finish delay
+    r.eq("a wreck after the end changes no lives or KOs", score(), before);
+    const res = result(s);
+    r.eq("the result says ended early", res?.arena?.ending, "early");
+    r.ok("not by the cap", !rules(s).decidedByCap());
+    r.eq(
+      "the headline",
+      res?.arena ? arenaHeadline(res.arena, res.standings[0]!.name) : "",
+      `Match ended early: ${res?.standings[0]?.name} was ahead`,
+    );
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[22]!, { racers: 3, ...oneLife }, (r, s) => {
+    knockOut(s, 2, 0);
+    for (const i of [0, 1])
+      s.cars[i]!.applyHit({ hp: 9999, fromAngleDeg: 180, kind: "missile", partGain: 0, source: 2, item: "missile" });
+    for (let k = 0; k < 6; k++) s.debug.advance(DT);
+    r.eq("both went out on one tick", rules(s).racers[0]!.outTick, rules(s).racers[1]!.outTick);
+    r.eq("the live ranks share 1st", s.arenaMatch!.ranks(() => 0).join(","), "1,1,3");
+    r.eq(
+      "the scoreboard shares 1st",
+      s
+        .scoreboardRows()
+        .map((x) => x.pos)
+        .join(","),
+      "1,1,3",
+    );
+    const res = result(s);
+    r.eq("the result is a draw", res?.arena?.ending, "draw");
+    r.eq("standings places", res?.standings.map((x) => x.position).join(","), "1,1,3");
+    r.eq("the player's place (the cash pays by it)", res?.position, 1);
+    r.eq("the drawn names", [...(res?.arena?.drawn ?? [])].sort().join(","), "R0,R1");
+    // the other drawn racer is paid for the same place
+    const pay = (name: string) =>
+      earningsForResult(
+        {
+          ...res!,
+          position: res!.standings.find((x) => x.name === name)!.position,
+          standings: res!.standings.map((x) => ({ ...x, isPlayer: x.name === name })),
+        },
+        { gameMode: "lastStanding", matchSeconds: 180 },
+      )!.lines.find((l) => l.id === "position")?.amount;
+    r.ok("both drawn racers get the winner's placement pay", !!pay("R0") && pay("R0") === pay("R1"));
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[23]!, { racers: 1, ...oneLife }, (r, s) => {
+    for (let k = 0; k < 60; k++) s.debug.advance(DT);
+    r.eq("alive: the solo match runs", s.debug.snapshot().phase, "racing");
+    knockOut(s, 0, -1);
+    r.eq("out: it is over", s.debug.snapshot().phase, "finished");
+    const res = result(s);
+    r.eq("headline", res?.arena ? arenaHeadline(res.arena, res.standings[0]!.name) : "", "R0 ran out of lives");
+  });
+
+  // --------------------------------------------------------------------------------------------------------------
+  await withSession(ARENA_SCENARIO_NAMES[24]!, { racers: 2, ...oneLife }, (r, s) => {
+    s.arenaMatch!.takeReset(1, 100_000, DT); // a late R: its cooldown must not reach into the next match
+    knockOut(s, 1, 0);
+    r.eq("the first match is over", result(s)?.arena?.ending, "last");
+    s.restartInPlace(7);
+    r.eq(
+      "lives are back",
+      rules(s)
+        .racers.map((x) => x.lives)
+        .join(","),
+      "1,1",
+    );
+    r.eq(
+      "KOs and deaths are 0",
+      rules(s)
+        .racers.map((x) => x.kos + x.deaths)
+        .join(","),
+      "0,0",
+    );
+    for (let t = 0; t < TUNING.race.countdownSeconds + 2; t += DT) s.debug.advance(DT);
+    r.eq("the new match runs", s.debug.snapshot().phase, "racing");
+    r.ok("R works at once", s.arenaMatch!.takeReset(1, 60, DT));
+    knockOut(s, 0, 1);
+    const res = result(s);
+    r.eq("it ends by its own wreck", res?.arena?.ending, "last");
+    r.eq("the other car won", res?.standings[0]?.name, "R1");
   });
 
   return results;

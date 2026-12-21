@@ -63,6 +63,50 @@ function lcsChecks(r: UnitRecorder): void {
   r.ok("lcs: at the cap", cap.done(TPS * TUNING.arena.capS) && cap.decidedByCap());
 }
 
+/** End race, the same-tick draw and the lone racer: how a match ends. */
+function endingChecks(r: UnitRecorder): void {
+  const early = new ArenaRules("lastStanding", OPTS, 3);
+  early.onWreck(2, 0, 50);
+  early.end(100);
+  r.eq(
+    "early: over, not by the cap",
+    [early.endTick, early.done(101), early.decidedByCap(), early.ending()],
+    [100, true, false, "early"],
+  );
+  const late = early.onWreck(1, 0, 120);
+  early.retire(1, 130);
+  r.eq(
+    "early: later wrecks and retirements change nothing",
+    [late.credited, early.racers[1]!.lives, early.racers[0]!.kos, early.aliveCount()],
+    [-1, OPTS.lives, 1, 3],
+  );
+  const over = new ArenaRules("lastStanding", { ...OPTS, lives: 1 }, 2);
+  over.onWreck(1, 0, 10);
+  over.done(10);
+  over.end(20);
+  r.eq("early: ending a finished match changes nothing", [over.endTick, over.ending()], [10, "last"]);
+
+  const draw = new ArenaRules("lastStanding", { ...OPTS, lives: 1 }, 3);
+  draw.onWreck(2, 0, 10);
+  draw.onWreck(0, 1, 40);
+  draw.onWreck(1, 0, 40);
+  r.eq("draw: the last two on one tick", [draw.done(40), draw.ending()], [true, "draw"]);
+  r.eq("draw: they share place 1, the next is 3rd", arenaRanks("lastStanding", draw.racers), [1, 1, 3]);
+  const three = new ArenaRules("lastStanding", { ...OPTS, lives: 1 }, 3);
+  for (const v of [0, 1, 2]) three.onWreck(v, -1, 40);
+  r.eq("draw: three at once", arenaRanks("lastStanding", three.racers), [1, 1, 1]);
+  const apart = new ArenaRules("lastStanding", { ...OPTS, lives: 1 }, 3);
+  apart.onWreck(0, -1, 40);
+  apart.onWreck(1, -1, 40);
+  apart.done(40);
+  r.eq("draw: none with a car left", [apart.ending(), arenaRanks("lastStanding", apart.racers)], ["last", [2, 3, 1]]);
+
+  const solo = new ArenaRules("lastStanding", { ...OPTS, lives: 1 }, 1);
+  r.ok("solo: alive runs on", !solo.done(10));
+  solo.onWreck(0, -1, 20);
+  r.eq("solo: out of lives ends it", [solo.done(20), solo.ending()], [true, "wiped"]);
+}
+
 function koChecks(r: UnitRecorder): void {
   const a = new ArenaRules("koRace", OPTS, 3);
   r.eq(
@@ -271,7 +315,12 @@ function matchChecks(r: UnitRecorder): void {
   r.eq("hud: an out racer", m.hud(2, 0, () => 1).out, true);
   const order = m.order(() => 1);
   r.eq("order", order, [0, 1, 2]);
-  const res = m.result(order, (i) => [100.4, 20, 0][i]!, DT);
+  const res = m.result(
+    order,
+    (i) => [100.4, 20, 0][i]!,
+    (i) => `R${i}`,
+    DT,
+  );
   r.eq(
     "result rows",
     res.rows.map((x) => [
@@ -358,6 +407,7 @@ export function arenaSuites(): UnitSuite[] {
     { name: "unit: arena spectate (has a life)", run: spectateChecks },
     { name: "unit: arena setup sanitizer", run: setupChecks },
     { name: "unit: arena match views (hud, result, spawn)", run: matchChecks },
+    { name: "unit: arena endings", run: endingChecks },
     { name: "unit: arena-test map spec", run: mapChecks },
     { name: "unit: arena reset cooldown and retire", run: resetRetireChecks },
   ];

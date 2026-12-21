@@ -932,9 +932,9 @@ function lobbyMapSuite(r: UnitRecorder): void {
     MAPS.map(() => [true, true]),
   );
   r.eq(
-    "dev maps only when the server allows them",
-    DEV_MAPS.map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
-    DEV_MAPS.map(() => [false, true]),
+    "dev maps only when the server allows them (an arena never: unit: arena online stays closed)",
+    DEV_MAPS.filter((m) => !m.arena).map((m) => [lobbyMapAllowed(m.id, false), lobbyMapAllowed(m.id, true)]),
+    DEV_MAPS.filter((m) => !m.arena).map(() => [false, true]),
   );
   r.eq(
     "the tutorial map never, though it passes the shape check",

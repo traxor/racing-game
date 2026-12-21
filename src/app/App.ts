@@ -77,7 +77,7 @@ import type { TunePart } from "../vehicle/carTune";
 import { featureVisible } from "./featurePreview";
 import { STOCK_TUNE, isStockTune } from "../vehicle/carTune";
 import type { Progress } from "./Progress";
-import { arenaCashKey, earningsForResult, raceCashKey } from "./raceCash";
+import { arenaCashKey, earningsForResult, raceCashKey, nextRaceStamp } from "./raceCash";
 import type { RaceCashContext } from "./raceCash";
 import type { CashReceipt, EarningLine } from "../race/earnings";
 import type { KeyValueStore } from "./Records";
@@ -1104,7 +1104,7 @@ export class App {
 
   async startRace(setup: RaceSetup): Promise<void> {
     const token = ++this.raceToken;
-    this.raceStartedAt = Date.now();
+    this.raceStartedAt = nextRaceStamp(this.raceStartedAt, Date.now());
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     this._selectedMapId = selectionAfterStart(
@@ -1563,6 +1563,7 @@ export class App {
       this.raceToken++; // nothing else loads now; invalidate stray loads anyway
       this.dispatch({ type: "restart" });
       session.restartInPlace(Math.floor(Math.random() * 0x100000000));
+      this.raceStartedAt = nextRaceStamp(this.raceStartedAt, Date.now()); // a new race: it is paid again
       this.frameClock.reset();
       this.dynRes.reset();
       this.dispatch({ type: "raceReady" });
@@ -1848,7 +1849,7 @@ export class App {
     if (spectator && sb) return; // the online sandbox's viewer races; it never asks to watch
     if (spectator && this._state.kind !== "lobby") return; // asked from the lobby only (a stale answer: ignore)
     const token = ++this.raceToken;
-    this.raceStartedAt = Date.now();
+    this.raceStartedAt = nextRaceStamp(this.raceStartedAt, Date.now());
     this.gpuErrBase = gpuErrorCount();
     this.disposeSession();
     const setup: RaceSetup = sb

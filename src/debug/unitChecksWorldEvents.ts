@@ -3,7 +3,7 @@
 // HUD warning pick and the audio cue list. Pure: a synthetic straight road along +z. The drive tests are `events:` / `rockfall:`.
 import { TUNING } from "../config/tuning";
 import type { EventSchedule, RockfallZoneSpec, WorldEventSpec } from "../maps/types";
-import { pickWarning, warningText } from "../race/hazardWarnings";
+import { hazardPlateShown, pickWarning, warningText } from "../race/hazardWarnings";
 import { RockfallSim, buildFall, newRockState, resolveRockZone, rockAt, rockScheduleProblem } from "../race/Rockfall";
 import {
   containerAt,
@@ -256,6 +256,11 @@ function warnings(r: UnitRecorder): void {
   );
   const on = pickWarning(res, null, [], seed, tickAt(st + (c.winA + c.winB) / 2), () => null, 390, L);
   r.ok("while it is occupied the text has no countdown", on !== null && warningText(on) === "TRAIN");
+  r.eq(
+    "the plate shows in a live race only: not over the results, not under the pause menu",
+    [hazardPlateShown("racing", false), hazardPlateShown("finished", false), hazardPlateShown("racing", true)],
+    [true, false, false],
+  );
 }
 
 function cues(r: UnitRecorder): void {

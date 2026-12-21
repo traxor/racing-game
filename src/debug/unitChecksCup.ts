@@ -19,6 +19,7 @@ import { dealBots } from "../race/botField";
 import {
   applyRace,
   cupTable,
+  cupReplayArgs,
   cupUpgrades,
   isCupDone,
   newCupRun,
@@ -547,6 +548,8 @@ function upgradesChoice(r: UnitRecorder): void {
     upgrades: false,
   });
   r.eq("a stock run keeps its choice", [stock.upgrades, cupUpgrades(stock)], [false, false]);
+  r.eq("Play again replays a stock cup as stock", cupReplayArgs(stock), [stock.cupId, false]);
+  r.eq("... and an upgraded one upgraded", cupReplayArgs(on), [on.cupId, true]);
   r.eq("the choice survives a save and load", sanitizeCupRun(JSON.parse(JSON.stringify(stock)))?.upgrades, false);
   const old = JSON.parse(JSON.stringify(on)) as Record<string, unknown>;
   delete old.upgrades;

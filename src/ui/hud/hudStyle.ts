@@ -13,3 +13,4 @@ export const TRACK_BG = "rgba(255, 255, 255, 0.18)";
 export const HP_BAR_W = 340;
 export const HP_BAR_H = 10;
 export const SPEED_BOX_H = 150;
+export const SPEED_BOX_W = 440;

@@ -3,10 +3,11 @@
 import { TUNING } from "../config/tuning";
 import type { ArenaSpec } from "../maps/types";
 import { ArenaRules } from "./arenaRules";
+import type { ArenaEnding } from "./arenaRules";
 import type { ArenaMode, ArenaOptions } from "./arenaSetup";
 import { pickSpawn } from "./spawnPick";
 import type { Point } from "./spawnPick";
-import { arenaOrder, arenaRanks } from "./standings";
+import { arenaDraw, arenaOrder, arenaRanks } from "./standings";
 import { outsideBy, zoneAt } from "./zone";
 import type { ZoneState } from "./zone";
 
@@ -45,8 +46,9 @@ export interface ArenaResultRow {
 export interface ArenaResult {
   mode: ArenaMode;
   rows: ArenaResultRow[];
-  /** The cap decided a Last car standing match. */
-  byCap: boolean;
+  ending: ArenaEnding;
+  /** `ending` "draw": the names of the racers that share place 1, in row order. */
+  drawn?: string[];
 }
 
 export class ArenaMatch {
@@ -63,6 +65,12 @@ export class ArenaMatch {
   }
 
   private readonly lastReset: number[] = [];
+
+  /** Restart: a fresh score, and no reset cooldown left over (the match clock starts again at 0). */
+  restart(): void {
+    this.rules.reset();
+    this.lastReset.length = 0;
+  }
 
   /**
    * R (reset to a spawn) in an arena: false for a racer that is out and within `TUNING.arena.resetCooldownS` of the last
@@ -123,15 +131,27 @@ export class ArenaMatch {
     };
   }
 
+  /** 1-based place of every racer (index = racer): the order, with the racers of a draw sharing place 1. */
+  ranks(health: (i: number) => number): number[] {
+    return arenaRanks(this.rules.mode, this.rules.racers, health);
+  }
+
   /** Racer indices best first (the order of `RaceResult.standings`). */
   order(health: (i: number) => number): number[] {
     return arenaOrder(this.rules.mode, this.rules.racers, health);
   }
 
-  result(order: readonly number[], dmgOf: (racer: number) => number, tickDt: number): ArenaResult {
+  result(
+    order: readonly number[],
+    dmgOf: (racer: number) => number,
+    nameOf: (racer: number) => string,
+    tickDt: number,
+  ): ArenaResult {
+    const drawn = arenaDraw(this.rules.mode, this.rules.racers);
     return {
       mode: this.rules.mode,
-      byCap: this.rules.decidedByCap(),
+      ending: this.rules.ending(),
+      ...(drawn.length ? { drawn: order.filter((i) => drawn.includes(i)).map(nameOf) } : {}),
       rows: order.map((racer) => {
         const r = this.rules.racers[racer]!;
         return {

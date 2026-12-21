@@ -1,7 +1,12 @@
 // Unit suites: slotView (the per-mount HUD view shared by the Babylon panel and the touch buttons), the touch slot feeder,
 // the touch HUD layout poses and the safe-area conversion. Pure logic.
 import { HUD_IDEAL_HEIGHT, NO_SAFE_AREA, safeAreaToHud } from "../ui/hud/safeArea";
-import { TOUCH, touchPoses } from "../ui/hud/hudLayout";
+import type { SafeArea } from "../ui/hud/safeArea";
+import { SPEED_FIT, TOUCH, fitSpeedPose, touchPoses } from "../ui/hud/hudLayout";
+import type { Pose } from "../ui/hud/hudLayout";
+import { HUD_MARGIN, SPEED_BOX_H, SPEED_BOX_W } from "../ui/hud/hudStyle";
+import { cornerButtonBoxes, cornerButtonCss, stickCentre } from "../input/touchLayout";
+import type { TouchLayoutOptions, Viewport } from "../input/touchLayout";
 import { ITEM_COLOR, ITEM_NAMES, chargesText, slotNum, slotView } from "../ui/hud/slotView";
 import type { SlotViewCtx } from "../ui/hud/slotView";
 import { TouchSlotFeeder, frontChip, touchSlotView } from "../ui/hud/touchSlots";
@@ -257,6 +262,106 @@ function layoutChecks(r: UnitRecorder): void {
   r.near("safe bottom lifts the speed block", q.speed.top - p.speed.top, -30);
 }
 
+/** The drawn box (css px) of a speed pose (bottom-centre anchored, scaled about its own centre). */
+function speedBoxCss(pose: Pose, view: Viewport): { left: number; right: number; top: number; bottom: number } {
+  const k = view.height / HUD_IDEAL_HEIGHT;
+  const cx = view.width / 2 + pose.left * k;
+  const cy = view.height + (pose.top - SPEED_BOX_H / 2) * k;
+  const w = SPEED_BOX_W * pose.scale * k;
+  const h = SPEED_BOX_H * pose.scale * k;
+  return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
+}
+
+/** What the readout covers of the overlay: button names (bounding boxes) and "stick" (the rim's circle). */
+function speedHits(pose: Pose, view: Viewport, safe: SafeArea, o: TouchLayoutOptions): string[] {
+  const k = view.height / HUD_IDEAL_HEIGHT;
+  const box = speedBoxCss(pose, view);
+  const css = { left: safe.left * k, right: safe.right * k, bottom: safe.bottom * k };
+  const eps = 1e-6;
+  const hits: string[] = cornerButtonBoxes(view, css, o)
+    .filter(
+      (b) =>
+        b.left < box.right - eps && b.right > box.left + eps && b.top < box.bottom - eps && b.bottom > box.top + eps,
+    )
+    .map((b) => b.button);
+  const s = stickCentre(view, o.leftHanded);
+  const dx = s.x - Math.max(box.left, Math.min(box.right, s.x));
+  const dy = s.y - Math.max(box.top, Math.min(box.bottom, s.y));
+  if (Math.hypot(dx, dy) < TUNING.input.touch.stickRadius - eps) hits.push("stick");
+  return hits;
+}
+
+function speedFitChecks(r: UnitRecorder): void {
+  const d = { topRightTop: 30 };
+  const views: [number, number][] = [
+    [1024, 768],
+    [1180, 820],
+    [1366, 1024],
+    [932, 430],
+    [844, 390],
+    [740, 360],
+    [667, 375],
+  ];
+  const schemes: Pick<TouchLayoutOptions, "scheme" | "pedalDrift">[] = [
+    { scheme: "joystick", pedalDrift: "brake" },
+    { scheme: "pedals", pedalDrift: "brake" },
+    { scheme: "pedals", pedalDrift: "button" },
+  ];
+  // no insets, then the device's own: a notched phone's sides and home indicator, a tablet's home indicator only
+  const phone = { left: 47, right: 47, top: 0, bottom: 21 };
+  const tabletInsets = { left: 0, right: 0, top: 24, bottom: 20 };
+  for (const [width, height] of views) {
+    const view = { width, height };
+    const insets: [string, SafeArea][] = [
+      ["", NO_SAFE_AREA],
+      [" + safe area", safeAreaToHud(height < 500 ? phone : tabletInsets, height)],
+    ];
+    for (const [insetName, safe] of insets) {
+      const base = touchPoses(safe, d).speed;
+      const bad: string[] = [];
+      for (const sc of schemes)
+        for (const buttonSize of ["s", "m", "l"] as const)
+          for (const leftHanded of [false, true]) {
+            const o: TouchLayoutOptions = { ...sc, buttonSize, leftHanded };
+            const p = fitSpeedPose(base, view, safe, o);
+            const hits = speedHits(p, view, safe, o);
+            const box = speedBoxCss(p, view);
+            const k = height / HUD_IDEAL_HEIGHT;
+            const tag = `${sc.scheme}/${sc.pedalDrift}/${buttonSize}/${leftHanded ? "lh" : "rh"}`;
+            if (hits.length) bad.push(`${tag} covers ${hits.join(",")}`);
+            if (p.scale < SPEED_FIT.minScale - 1e-9 || p.scale > base.scale + 1e-9) bad.push(`${tag} scale ${p.scale}`);
+            if (box.left < -1e-6 || box.right > width + 1e-6) bad.push(`${tag} off screen`);
+            if (Math.abs(height - box.bottom - (HUD_MARGIN + safe.bottom) * k) > 1e-6) bad.push(`${tag} left its line`);
+          }
+      r.ok(`speed readout clear at ${width}x${height}${insetName}`, bad.length === 0, bad.join("; ") || "clear");
+    }
+  }
+  const std: TouchLayoutOptions = { scheme: "joystick", pedalDrift: "brake", buttonSize: "m", leftHanded: false };
+  const base = touchPoses(NO_SAFE_AREA, d).speed;
+  // the bug this pins: the usual pose covers BACK and REAR on a 4:3 tablet
+  const tablet = { width: 1024, height: 768 };
+  r.eq("the usual pose covers BACK and REAR at 1024x768", speedHits(base, tablet, NO_SAFE_AREA, std).sort(), [
+    "lookBack",
+    "rear",
+  ]);
+  r.ok("... so it moves", fitSpeedPose(base, tablet, NO_SAFE_AREA, std).left < base.left);
+  for (const [width, height] of views.slice(3)) {
+    const p = fitSpeedPose(base, { width, height }, NO_SAFE_AREA, std);
+    r.eq(`the pose is unchanged on a ${width}x${height} phone (size M, joystick, right-handed)`, p, base);
+  }
+  // the table the CSS and the HUD share
+  const boxes = cornerButtonBoxes(tablet, { left: 0, right: 0, bottom: 0 }, std);
+  r.near("BACK's left edge at 1024x768", boxes.find((b) => b.button === "lookBack")!.left, 547.84, 1e-6);
+  r.near("REAR's left edge at 1024x768", boxes.find((b) => b.button === "rear")!.left, 647.68, 1e-6);
+  const css = cornerButtonCss();
+  for (const line of [
+    ".tc-rear { --tc-size: var(--tc-i); --tc-x: calc(var(--tc-gap) * 2.5 + var(--tc-d)); --tc-y: var(--tc-gap); }",
+    ".tc-pedals .tc-roof { --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }",
+    ".tc-pd-button .tc-roof { --tc-x: calc(var(--tc-gap) + var(--tc-d) * 0.5 - var(--tc-i) * 0.5); --tc-y: calc(var(--tc-gap) * 2 + var(--tc-d) * var(--tc-pedal-h)); }",
+  ])
+    r.ok(`css rule ${line.slice(0, line.indexOf("{")).trim()}`, css.includes(line), css);
+}
+
 function safeAreaChecks(r: UnitRecorder): void {
   // iPhone landscape: 390 css px tall, insets 47 left / right and 21 bottom (home indicator)
   const hud = safeAreaToHud({ left: 47, right: 47, top: 0, bottom: 21 }, 390);
@@ -376,6 +481,7 @@ export function hudTouchSuites(): UnitSuite[] {
     { name: "unit: hud slot view (every item, empty mounts)", run: slotViewChecks },
     { name: "unit: hud touch slot feeder", run: feederChecks },
     { name: "unit: hud touch layout poses", run: layoutChecks },
+    { name: "unit: hud touch speed readout clear of the controls", run: speedFitChecks },
     { name: "unit: hud safe area", run: safeAreaChecks },
   ];
 }

@@ -538,7 +538,7 @@ function fakeArenaResult(): RaceResult {
     })),
     arena: {
       mode: "lastStanding",
-      byCap: false,
+      ending: "last",
       rows: names.map((_, i) => ({
         racer: i,
         kos: Math.max(0, 5 - i),

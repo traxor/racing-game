@@ -63,8 +63,9 @@ const LOBBY_PING_STEP_MS = 40;
 const HELLO_TIMEOUT_MS = 10_000;
 
 /** Maps the lobby may pick: the menu maps, plus the dev maps on a server that allows them; never the tutorial map
- *  (validate.ts only checks that the id exists). */
+ *  (validate.ts only checks that the id exists), never an arena (a client gets no arena rules or HUD online). */
 export function lobbyMapAllowed(mapId: string, devMaps: boolean): boolean {
+  if (getMap(mapId)?.arena) return false;
   return MAPS.some((m) => m.id === mapId) || (devMaps && isDevMap(mapId));
 }
 

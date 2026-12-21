@@ -157,7 +157,7 @@ import type { WorldAwareness } from "../ai/worldHazards";
 import type { WorldOutEvent } from "./WorldHazards";
 import { crossingState, debugRow, deriveWorldSeed, newCrossingState } from "./worldEventMath";
 import type { WorldEventDebug } from "../types";
-import { pickWarning, warningText } from "./hazardWarnings";
+import { hazardPlateShown, pickWarning, warningText } from "./hazardWarnings";
 import { HazardWarning } from "../ui/hud/HazardWarning";
 import { KillFeed } from "../ui/hud/KillFeed";
 import {
@@ -2395,6 +2395,8 @@ export class RaceSession implements GameContext {
   private worldFrame(dt: number): void {
     const wh = this.worldHazards;
     const zoneShown = this.arenaZoneFrame();
+    const plate = hazardPlateShown(this.clock.phase, this.paused);
+    if (!plate) this.hazardWarning?.set(null, false); // nothing over the results or the pause menu
     if (!wh) return;
     if (this.replica) {
       wh.basculeSync(Math.floor(this.iceDisplayTick));
@@ -2413,12 +2415,13 @@ export class RaceSession implements GameContext {
     const L = this.track.length;
     const carS = lapDistance(this.raceManager.progress(car), L);
     const w = pickWarning(wh.events, wh.rocks, wh.zones, wh.worldSeed, tick, wh.forcedOf(), carS, L);
-    if (!zoneShown) {
+    if (!zoneShown && plate) {
       if (!this.hazardWarning) this.hazardWarning = new HazardWarning();
       this.hazardWarning.set(w ? warningText(w) : null, !!w && w.seconds <= 0.05);
     }
     if (
       w &&
+      this.clock.phase !== "finished" &&
       w.kind !== "rockfall" &&
       w.seconds <= TUNING.world.bellLeadS &&
       tick - this.lastBellTick >= TUNING.world.bellEveryTicks
@@ -3050,7 +3053,11 @@ export class RaceSession implements GameContext {
       if (car < n) keep.push(row);
     });
     return {
-      standings: keep.map((row, i) => ({ ...standings[row]!, position: i + 1 })),
+      // an arena keeps its places (a draw shares one)
+      standings: keep.map((row, i) => ({
+        ...standings[row]!,
+        position: this.arena ? standings[row]!.position : i + 1,
+      })),
       order: keep.map((row) => order[row]!),
     };
   }
@@ -4201,6 +4208,7 @@ export class RaceSession implements GameContext {
     if (this.disposed || this.replica || this.clock.phase !== "racing") return false;
     const rows = this.endRacers();
     if (!onlyBotsLeft(rows)) return false;
+    this.arena?.rules.end(this.matchTick()); // the score stands as it is now
     this.finishRace(rows, true);
     return true;
   }
@@ -4303,6 +4311,7 @@ export class RaceSession implements GameContext {
       const at = (i: number): number => (ord.indexOf(i) < 0 ? 1e9 + i : ord.indexOf(i));
       entries.sort((a, b) => at(a.index) - at(b.index));
     }
+    const places = arena?.ranks((i) => this.arenaHealth(i)); // a draw shares place 1
     const winnerTime = entries[0]?.finishTime ?? null;
     const standings: Standing[] = entries.map((e, i) => {
       const finished = arena ? true : e.finishTime !== null;
@@ -4322,7 +4331,7 @@ export class RaceSession implements GameContext {
           ref !== null &&
           e.car === ref &&
           (this.specs[this.racers.indexOf(ref)]?.control === "local" || this.ownCar === null),
-        position: i + 1,
+        position: places?.[e.index] ?? i + 1,
         finished,
         totalTime: e.finishTime,
         bestLap: e.bestLap,
@@ -4348,6 +4357,7 @@ export class RaceSession implements GameContext {
       ? this.arena.result(
           order.filter((i) => i < this.racers.length),
           (i) => this.ledger.stats(i).dealt,
+          (i) => standings[order.indexOf(i)]!.name,
           TUNING.sim.fixedDt,
         )
       : undefined;
@@ -4602,7 +4612,7 @@ export class RaceSession implements GameContext {
     h.boosting = view.boosting;
     h.lap = rm.lap(view);
     h.totalLaps = this.totalLaps;
-    h.position = rm.position(view);
+    h.position = h.arena?.rank || rm.position(view); // an arena has no laps: its own place (the finish banner)
     h.totalCars = this.racers.length;
     h.fps = this.shownFps;
     h.phase = clock.phase;
@@ -8003,6 +8013,7 @@ export class RaceSession implements GameContext {
     this.totalLaps = opts.laps ?? this.laps;
     this.raceManager.setTotalLaps(this.totalLaps);
     this.raceManager.reset();
+    this.arena?.restart();
     this.ledger.reset();
     this.wreckSeen.fill(false);
     this.killModel.clear();

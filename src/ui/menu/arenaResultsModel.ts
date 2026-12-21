@@ -1,6 +1,7 @@
 // The results table of a battle arena match (v40 WP4): the lap-time columns of a race give way to KO / Deaths / Survived / DMG.
 // Pure: `ArenaResult` rows (best first, the same order as `RaceResult.standings`) in, text cells out.
 import type { ArenaResult } from "../../arena/arenaMatch";
+import { PLAYER_NAME } from "../../race/drivers";
 import { clockText } from "../hud/arenaBoard";
 
 export interface ArenaResultColumn {
@@ -37,9 +38,26 @@ export function arenaResultCells(result: ArenaResult, index: number): string[] {
   });
 }
 
-/** The headline under the title: who won and how it ended. */
+/** "A and B", "A, B and C". */
+function nameList(names: readonly string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** The headline under the title: who won and how it ended. `winnerName`: the first row's driver. */
 export function arenaHeadline(result: ArenaResult, winnerName: string | null): string {
   if (!winnerName) return "No winner";
-  if (result.mode === "koRace") return `${winnerName} wins on KOs`;
-  return result.byCap ? `${winnerName} wins on lives at the time cap` : `${winnerName} is the last car standing`;
+  const you = winnerName === PLAYER_NAME; // "You win", "Vex wins"
+  switch (result.ending) {
+    case "early":
+      return `Match ended early: ${winnerName} ${you ? "were" : "was"} ahead`;
+    case "draw":
+      return `Draw: ${nameList(result.drawn ?? [])} went out together`;
+    case "wiped":
+      return `${winnerName} ran out of lives`;
+    default:
+      if (result.mode === "koRace") return `${winnerName} ${you ? "win" : "wins"} on KOs`;
+      return result.ending === "cap"
+        ? `${winnerName} ${you ? "win" : "wins"} on lives at the time cap`
+        : `${winnerName} ${you ? "are" : "is"} the last car standing`;
+  }
 }
