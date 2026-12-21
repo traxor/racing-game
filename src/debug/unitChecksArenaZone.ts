@@ -1,9 +1,11 @@
 // unit: arena zone (v0.61.0, docs/PLAN-v40-battle-arena.md "Endgame zone"): the Last car standing safe zone's radius, phases, damage,
 // retreat point and words, and its place in the arena match. Pure logic, no DOM.
-import { ArenaMatch } from "../arena/arenaMatch";
+import { ArenaMatch, type ArenaHud } from "../arena/arenaMatch";
 import type { ArenaOptions } from "../arena/arenaSetup";
 import { outsideBy, zoneAt, zoneDamage, zoneRadius, zoneRetreatPoint, zoneWarningText } from "../arena/zone";
+import { CUES } from "../audio/sfx/cues";
 import { TUNING } from "../config/tuning";
+import { spectateTitle } from "../ui/hud/spectateText";
 import { SCRAPYARD_SPEC } from "../maps/scrapyardArena";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -89,10 +91,48 @@ function inMatch(r: UnitRecorder): void {
   r.ok("the cap still ends the match", Z.startS + Z.shrinkS < TUNING.arena.capS);
 }
 
+function arenaHud(over: Partial<ArenaHud>): ArenaHud {
+  return {
+    mode: "lastStanding",
+    lives: 2,
+    maxLives: 3,
+    kos: 4,
+    deaths: 1,
+    rank: 2,
+    aliveCount: 5,
+    racerCount: 8,
+    clockS: 100,
+    out: false,
+    ...over,
+  };
+}
+
+function spectate(r: UnitRecorder): void {
+  const base = { name: "Odin Brandt", position: 2, lap: 1, totalLaps: 3 };
+  r.eq("a race keeps its lap line", spectateTitle(base), "SPECTATING  ODIN BRANDT  ·  P2  ·  LAP 1/3");
+  const ls = spectateTitle({ ...base, arena: arenaHud({}) });
+  r.eq("Last car standing: place, lives, KOs", ls, "SPECTATING  ODIN BRANDT  ·  2ND  ·  LIVES ●●○  ·  KO 4");
+  r.ok("... and no lap word", !/LAP/.test(ls));
+  const ko = spectateTitle({ ...base, arena: arenaHud({ mode: "koRace", maxLives: 0, lives: 0, rank: 1, kos: 7 }) });
+  r.eq("a KO race: place and KOs", ko, "SPECTATING  ODIN BRANDT  ·  1ST  ·  KO 7");
+  r.ok("... no laps either", !/LAP/.test(ko));
+  r.ok(
+    "a car with no lives left reads OUT",
+    spectateTitle({ ...base, arena: arenaHud({ lives: 0, out: true }) }).includes("OUT"),
+  );
+  r.ok("an unranked car shows a dash", spectateTitle({ ...base, arena: arenaHud({ rank: 0 }) }).includes("·  -  ·"));
+}
+
+function zoneCues(r: UnitRecorder): void {
+  for (const name of ["zoneWarn", "zoneClose", "zoneAlarm"] as const) r.ok(`cue ${name} exists`, name in CUES);
+}
+
 export function arenaZoneSuites(): UnitSuite[] {
   return [
     { name: "unit: arena zone maths", run: maths },
     { name: "unit: arena zone words", run: words },
     { name: "unit: arena zone in the match", run: inMatch },
+    { name: "unit: arena spectate title", run: spectate },
+    { name: "unit: arena zone cues", run: zoneCues },
   ];
 }

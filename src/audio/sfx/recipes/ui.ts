@@ -140,6 +140,34 @@ export function missedGate(seed: number): Float32Array {
   return finish(sum(n, [tone, 0.8], [nz, 0.25]), 0.8, 0.1);
 }
 
+/** Arena zone warning (ZONE CLOSING IN starts): three rising alert beeps, the last one held. */
+export function zoneWarn(): Float32Array {
+  const n = seconds(1.3);
+  const a = toneBurst(0.14, 740, [1, 0.3], 0.004, 0.05);
+  const b = toneBurst(0.14, 880, [1, 0.3], 0.004, 0.05);
+  const c = toneBurst(0.5, 1040, [1, 0.35, 0.1], 0.005, 0.25);
+  return finish(sum(n, [a, 0.7], [b, 0.7, 0.28], [c, 0.8, 0.56]), 0.75, 0.1);
+}
+
+/** Arena zone starts to close: a low falling horn with a rumble under it. */
+export function zoneClose(seed: number): Float32Array {
+  const n = seconds(1.5);
+  const horn = env(
+    harmonics(n, expSweep(330, 150, 1.2), [1, 0.5, 0.3, 0.12]),
+    (t) => Math.min(1, t / 0.03) * Math.exp(-t * 1.6),
+  );
+  const rumble = env(filt(whiteNoise(n, seed), "lowpass", 260), attDecay(0.05, 0.9));
+  return finish(sum(n, [horn, 0.8], [rumble, 0.5]), 0.8, 0.15);
+}
+
+/** Outside the arena zone: one short harsh two-tone pulse, repeated while the car takes the zone's damage. */
+export function zoneAlarm(): Float32Array {
+  const n = seconds(0.34);
+  const a = toneBurst(0.14, 520, [1, 0.6, 0.35], 0.004, 0.04);
+  const b = toneBurst(0.14, 390, [1, 0.6, 0.35], 0.004, 0.06);
+  return finish(sum(n, [a, 0.8], [b, 0.8, 0.16]), 0.6, 0.06);
+}
+
 /** Stuck hint: a sonar ping with an echo. */
 export function stuckPing(): Float32Array {
   const n = seconds(1.2);
