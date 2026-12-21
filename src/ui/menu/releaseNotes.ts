@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-21",
-    version: "0.61.1",
+    version: "0.61.2",
     fixes: [
       "Menus fit and scroll on small phone screens: the Grand Prix picker shows each cup's Start button at once, the upgrade shop has room for its parts and prices, and the results show your points and cash before the lap list.",
     ],
