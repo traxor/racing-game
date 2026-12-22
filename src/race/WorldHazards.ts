@@ -18,7 +18,7 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { TUNING } from "../config/tuning";
 import type { BasculeEventSpec, CraneEventSpec, MapDefinition } from "../maps/types";
-import { markRoadBody } from "../track/RoadSurface";
+import { markRoadBody, markSolidGround } from "../track/RoadSurface";
 import { wpIndexAt } from "../track/roadAnchor";
 import type { TrackLayout } from "../track/TrackLayout";
 import { CollisionGroup } from "../types";
@@ -185,11 +185,14 @@ export class WorldHazards {
     node.position.set(0, PARK_Y, 0);
     const body = new PhysicsBody(node, PhysicsMotionType.ANIMATED, false, this.scene);
     shape.material = { friction: deck ? 0.8 : 0.4, restitution: 0 };
-    shape.filterMembershipMask = deck ? CollisionGroup.GROUND : CollisionGroup.WALL;
+    shape.filterMembershipMask = deck ? CollisionGroup.GROUND | CollisionGroup.SOLID : CollisionGroup.WALL;
     shape.filterCollideMask = PROP_MASK;
     body.shape = shape;
     body.disablePreStep = false;
-    if (deck) markRoadBody(body);
+    if (deck) {
+      markRoadBody(body);
+      markSolidGround(body);
+    }
     return { node, body, shape, parked: true };
   }
 

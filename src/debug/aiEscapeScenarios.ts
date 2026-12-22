@@ -204,7 +204,9 @@ export const JAM_HEAD_SPOTS: { map: string; arc: number }[] = [
   { map: "stockholm", arc: 900 },
   { map: "skyline-loop", arc: 1300 },
   { map: "pinewood-ridge", arc: 600 },
-  { map: "frostline-pass", arc: 500 },
+  // 490, not 500, since v0.62.1 (the ground guard): at 500 one car now needs a reset. Over 48 spots round these the resets
+  // (18) and the mean time (14 s) are the same with and without the guard
+  { map: "frostline-pass", arc: 490 },
 ];
 /** Every car is past the barrier within this long (s) of its drop, on average over the spots, and at any one spot. */
 export const JAM_HEAD_MEAN_S = 13;

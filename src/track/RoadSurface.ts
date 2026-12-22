@@ -93,6 +93,17 @@ function pavedHit(body: PhysicsBody, x: number, z: number): boolean {
   return true;
 }
 
+const solidBodies = new WeakSet<object>();
+
+/** Ground that is one solid convex shape (CollisionGroup.SOLID: jump ramps, moving bridge decks): no seams, so the ground guard leaves it to Havok. */
+export function markSolidGround(body: PhysicsBody): void {
+  solidBodies.add(body);
+}
+
+export function isSolidGround(body: PhysicsBody | undefined): boolean {
+  return body !== undefined && solidBodies.has(body);
+}
+
 const rampBodies = new WeakSet<object>();
 
 /** Jump ramps (src/track/Ramps.ts): road bodies a car can take off from. A car whose last grounded wheels were on a
@@ -100,6 +111,7 @@ const rampBodies = new WeakSet<object>();
 export function markRampBody(body: PhysicsBody): void {
   roadBodies.add(body);
   rampBodies.add(body);
+  solidBodies.add(body);
 }
 
 export function isRampBody(body: PhysicsBody | undefined): boolean {

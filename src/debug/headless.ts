@@ -12,6 +12,7 @@ import { runIceScenarios } from "./iceScenarios";
 import { runIceHoleScenarios } from "./iceHoleScenarios";
 import { runPredictScenarios } from "./predictScenarios";
 import { runRampScenarios } from "./rampScenarios";
+import { runLandingScenarios } from "./landingScenarios";
 import { runWallScenarios } from "./wallScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
 import { runTunnelScenarios } from "./tunnelScenarios";
@@ -110,6 +111,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["ice holes", runIceHoleScenarios],
     // Ramps: every map ramp launched by every class ("ramps:").
     ["ramps", runRampScenarios],
+    // Landings: no invisible wall where a jump comes down on the road ("landing:").
+    ["landing", runLandingScenarios],
     // Stuck hint and manual reset ("stuck:").
     ["stuck", runStuckScenarios],
     // Walls: sliding along parapets and barriers never catches on a seam ("walls:").

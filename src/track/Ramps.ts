@@ -265,7 +265,7 @@ export class Ramps {
     const body = new PhysicsBody(mesh, PhysicsMotionType.STATIC, false, this.scene);
     const shape = new PhysicsShapeConvexHull(mesh, this.scene);
     shape.material = { friction: FRICTION, restitution: 0 };
-    shape.filterMembershipMask = CollisionGroup.GROUND;
+    shape.filterMembershipMask = CollisionGroup.GROUND | CollisionGroup.SOLID;
     shape.filterCollideMask = CollisionGroup.CAR | CollisionGroup.PROJECTILE | CollisionGroup.PROP;
     body.shape = shape;
     markRampBody(body);

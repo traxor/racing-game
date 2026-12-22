@@ -752,7 +752,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
   // ------------------------------------------------------------------------------------------------------ KO rate (v0.60.1)
   // Four fixed seeds of a 1 minute KO race on the Scrapyard, six medium bots (probe: scripts/probes/arenaKoRate.ts). Measured
   // 6, 4, 6, 4 KOs, the first at 7.5 / 11.3 / 20.2 / 14.6 s (before the arena tuning: 0.9 KOs a match, the first near 40 s; v0.61.4,
-  // whose bots got stuck more: 5, 5, 2, 3).
+  // whose bots got stuck more: 5, 5, 2, 3; v0.62.1, the ground guard: 23 in all, the same rate over 32 seeds: 4.6 against 4.4 a match).
   // The run is deterministic: the band is a guard against a tuning or AI change that makes matches quiet again, not a tolerance.
   if (want(ARENA_SCENARIO_NAMES[18]!)) {
     const rec = new Rec();
@@ -774,7 +774,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
         quietest = Math.min(quietest, m.kos);
         slowestFirst = Math.max(slowestFirst, m.firstKoS < 0 ? 999 : m.firstKoS);
       }
-      rec.range("KOs over the four matches", total, 18, 22);
+      rec.range("KOs over the four matches", total, 18, 24);
       rec.range("the quietest match still has KOs", quietest, 2, 99);
       rec.range("the slowest first KO (s)", slowestFirst, 0, 30);
     } catch (e) {

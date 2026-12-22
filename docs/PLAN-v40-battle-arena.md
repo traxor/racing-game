@@ -244,7 +244,7 @@ Last car standing (6 bots, 3 lives, 4 seeds): medium 8.5 KOs and never over befo
 | 5 | hard | 3.13 | 8 / 8 | 22.4 s |
 | 7 | hard | 3.88 | 8 / 8 | 19.6 s |
 
-A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 18..22 KOs since v0.61.5, 13..17 before; quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
+A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 18..24 KOs since v0.62.1, 18..22 since v0.61.5, 13..17 before; quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
 
 **Still open:** Last car standing with 6 bots and 3 lives still runs to the 6:00 cap in about half the matches (average end 338 s of 360): the last two or three cars fetch and flee more than they hunt. The front items and the powerslide are still unused by the bots. Online arena (WP5) waits.
 

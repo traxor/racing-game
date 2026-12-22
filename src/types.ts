@@ -78,6 +78,11 @@ export const CollisionGroup = {
    * drop-point rays) asks for `GROUND_QUERY` = GROUND | ICE.
    */
   ICE: 64,
+  /**
+   * Ground made of one solid shape (jump ramps, moving bridge decks), always together with GROUND: a car the ground guard holds off
+   * the road drops GROUND | ICE from its collide mask for the tick (the seams of the road mesh) and still hits these.
+   */
+  SOLID: 128,
 } as const;
 
 /** Mask of every walkable surface for ground queries: the terrain and road (GROUND) and ice. */
