@@ -24,6 +24,11 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    date: "2026-12-23",
+    version: "0.62.2",
+    fixes: ["Grand Prix menu: the text sits on dark panels, so it is readable on every background."],
+  },
+  {
     date: "2026-12-22",
     version: "0.62.1",
     gameplay: [
