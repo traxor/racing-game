@@ -117,39 +117,43 @@ export function cupPickerScreen(input: CupPickerInput): HTMLElement {
       "div",
       { class: "cup-body" },
       h(
-        "p",
-        { class: "cup-intro" },
-        `Race four maps back to back against the same ${input.botCount} bots (${input.difficulty}). Points for every finish, plus bonuses for knock-outs, damage and the fastest lap. You race your ${car}: it is locked for the whole cup.`,
-      ),
-      input.upgrades === null
-        ? null
-        : h(
-            "div",
-            { class: "cup-upgrades" },
-            h("span", { class: "opt-label" }, "Upgrades"),
-            segmented({
-              fid: "cup-upgrades",
-              label: "Upgrades",
-              options: [
-                { value: "on", label: "On" },
-                { value: "stock", label: "Stock" },
-              ],
-              value: input.upgrades ? "on" : "stock",
-              onPick: (x) => input.onUpgrades(x === "on"),
-            }),
-            h(
-              "span",
-              { class: "cup-upgrades-note" },
-              "Chosen per cup and locked for it. Stock cups keep their own records.",
+        "div",
+        { class: "cup-top" },
+        h(
+          "p",
+          { class: "cup-intro" },
+          `Race four maps back to back against the same ${input.botCount} bots (${input.difficulty}). Points for every finish, plus bonuses for knock-outs, damage and the fastest lap. You race your ${car}: it is locked for the whole cup.`,
+        ),
+        input.upgrades === null
+          ? null
+          : h(
+              "div",
+              { class: "cup-upgrades" },
+              h("span", { class: "opt-label" }, "Upgrades"),
+              segmented({
+                fid: "cup-upgrades",
+                label: "Upgrades",
+                options: [
+                  { value: "on", label: "On" },
+                  { value: "stock", label: "Stock" },
+                ],
+                value: input.upgrades ? "on" : "stock",
+                onPick: (x) => input.onUpgrades(x === "on"),
+              }),
+              h(
+                "span",
+                { class: "cup-upgrades-note" },
+                "Chosen per cup and locked for it. Stock cups keep their own records.",
+              ),
             ),
-          ),
-      input.hintSeen
-        ? null
-        : h(
-            "ul",
-            { class: "cup-hint", role: "note", "aria-label": "How a cup scores" },
-            ...cupHintLines().map((l) => h("li", {}, l)),
-          ),
+        input.hintSeen
+          ? null
+          : h(
+              "ul",
+              { class: "cup-hint", role: "note", "aria-label": "How a cup scores" },
+              ...cupHintLines().map((l) => h("li", {}, l)),
+            ),
+      ),
       saved
         ? h(
             "div",
