@@ -1,8 +1,8 @@
 // Minimap: a track map drawn by a custom GUI control (world +X right, +Z up). Two modes: "fixed" (the whole track, north-up,
 // the desktop default) and "rotating" (a round radar centred on the player, heading-up, the touch default: the map rotates
 // around the car; markers are bigger and clamp to the rim as chevrons when out of range).
-// The panel is a Rectangle (background / rounded border come from Rectangle._localDraw); on top of
-// that we draw the cached road Path2D, start line, bridges, boost pads, pickups and car markers in
+// The full map has no panel (a white line with a dark edge straight on the picture); the radar is a dark see-through disc. On it
+// we draw the cached road Path2D, start line, bridges, boost pads, pickups and car markers in
 // "panel units" (1080p px), scaled by the control's measured size so it follows the HUD scale.
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { Measure } from "@babylonjs/gui/2D/measure";
@@ -11,7 +11,8 @@ import type { HudOptions } from "./Hud";
 import { pulseStepOf, redrawDue } from "./redrawThrottle";
 import { TUNING } from "../../config/tuning";
 import { HUD_FONT } from "./hudFont";
-import { PANEL_BG, PANEL_BORDER, PANEL_RADIUS, PANEL_THICKNESS } from "./hudStyle";
+import { PANEL_RADIUS } from "./hudStyle";
+import { INK, ORANGE } from "./strikeDraw";
 import { clampToRim, northOnRim, radarScale, worldToRadar } from "./minimapMath";
 import { ringPoint, roundRectPieces, roundRectPoint } from "./courseProgress";
 import type { CoursePt } from "./courseProgress";
@@ -21,8 +22,16 @@ export type MinimapMode = "fixed" | "rotating";
 const R = TUNING.hud.minimap;
 
 const PAD = 14;
-const ACCENT = "#ff9a1f";
-const PICKUP = "#7fd4ff";
+/** Road line of the full map, in panel units (about 7 px on the desktop, where the map is shown smaller). */
+const FIXED_ROAD = 10;
+const PICKUP = "#ffd23a";
+const ROAD = "#ffffff";
+/** The dark edge that keeps the white road readable on snow. */
+const ROAD_EDGE = "rgba(13,15,19,0.7)";
+const DISC = "rgba(13,15,19,0.55)";
+/** The other cars: pale on the full map, blue on the radar. */
+const CAR_DOT = "#c3cfdd";
+const CAR_DOT_RADAR = "#8fb4dc";
 const MOVE_EPS = 0.5;
 /** Dynamic layer (cars, gate ring) redraws at most this often. */
 const REDRAW_MS = 1000 / 30;
@@ -62,7 +71,6 @@ interface Pt {
 
 /** The static drawing of one map layout (the fixed full map, or the world layer of the radar). `u` scales the constants. */
 interface Geom {
-  boundary: Path2D | null;
   road: Path2D;
   /** v31 WP4b: route branches (open polylines), drawn like the road. */
   branches: Path2D[];
@@ -149,10 +157,7 @@ export class Minimap extends Rectangle {
     this.opts = opts;
     this.width = `${size}px`;
     this.height = `${size}px`;
-    this.cornerRadius = PANEL_RADIUS;
-    this.thickness = PANEL_THICKNESS;
-    this.color = PANEL_BORDER;
-    this.background = PANEL_BG;
+    this.thickness = 0;
     this.isHitTestVisible = false;
     this.clipContent = false; // the course dot reaches past the edge (the radar clips its own drawing to the rim)
 
@@ -187,9 +192,7 @@ export class Minimap extends Rectangle {
     this.ox = PAD + (inner - spanX * this.k) / 2;
     this.oy = PAD + (inner - spanZ * this.k) / 2;
 
-    const mapWidth = opts.roadHalfWidth * 2 * this.k;
-    const fixedInner = Math.min(Math.max(mapWidth, 5), 9);
-    this.fixedGeom = this.buildGeom((x, z) => this.toMap(x, z), fixedInner, fixedInner + 4, 1, true);
+    this.fixedGeom = this.buildGeom((x, z) => this.toMap(x, z), FIXED_ROAD, FIXED_ROAD + 5, 1);
     this.gatePx = opts.checkpoints.map((g) => this.toMap(g.x, g.z));
 
     // radar: the world layer is drawn at tpm texels per metre; its constants are in panel units x u (texels per unit)
@@ -209,7 +212,6 @@ export class Minimap extends Rectangle {
       radarInner * u,
       (radarInner + 6) * u,
       u,
-      false,
     );
     if (typeof document !== "undefined") {
       const cv = document.createElement("canvas");
@@ -239,13 +241,7 @@ export class Minimap extends Rectangle {
   }
 
   /** Builds the static geometry through `map` (world x, z -> layer point). */
-  private buildGeom(
-    map: (x: number, z: number) => Pt,
-    inner: number,
-    outer: number,
-    u: number,
-    withBoundary: boolean,
-  ): Geom {
+  private buildGeom(map: (x: number, z: number) => Pt, inner: number, outer: number, u: number): Geom {
     const opts = this.opts;
     const wp = opts.waypoints;
     const n = wp.length;
@@ -286,18 +282,6 @@ export class Minimap extends Rectangle {
       const to = t.to < t.from ? t.to + n * step : t.to;
       tunnels.push(closed(Math.floor(t.from / step), Math.ceil(to / step)));
     }
-    let boundary: Path2D | null = null;
-    if (withBoundary) {
-      boundary = new Path2D();
-      for (const loop of opts.boundary) {
-        loop.forEach((q, i) => {
-          const m = map(q.x, q.z);
-          if (i === 0) boundary!.moveTo(m.x, m.y);
-          else boundary!.lineTo(m.x, m.y);
-        });
-        if (loop.length > 0) boundary.closePath();
-      }
-    }
     const p0 = pts[0] ?? { x: 0, y: 0 };
     const p1 = pts[1] ?? { x: p0.x + 1, y: p0.y };
     let dx = p1.x - p0.x;
@@ -312,7 +296,6 @@ export class Minimap extends Rectangle {
       pads.push({ x: q.x, y: q.y, heading: sp.heading });
     }
     return {
-      boundary,
       road,
       branches,
       bridges,
@@ -407,10 +390,8 @@ export class Minimap extends Rectangle {
     const rot = mode === "rotating" && this.worldLayer !== null;
     if (rot === this.rotating) return;
     this.rotating = rot;
-    this.cornerRadius = rot ? this.size / 2 : PANEL_RADIUS;
-    this.thickness = PANEL_THICKNESS;
-    this.color = PANEL_BORDER;
-    this.background = PANEL_BG;
+    this.cornerRadius = rot ? this.size / 2 : 0;
+    this.background = rot ? DISC : "transparent";
     this.pending = true;
     this.lastRedraw = -1e9;
   }
@@ -604,7 +585,7 @@ export class Minimap extends Rectangle {
           else c.arc(pc.cx, pc.cy, pc.r, pc.a0, pc.a1);
         }
       }
-      c.strokeStyle = ACCENT;
+      c.strokeStyle = ORANGE;
       c.stroke();
     }
 
@@ -637,7 +618,7 @@ export class Minimap extends Rectangle {
     c.strokeStyle = "rgba(10,14,22,0.95)";
     c.lineWidth = 3;
     c.stroke();
-    c.fillStyle = this.opts.cars[this.focusIdx]?.color ?? "#ffffff";
+    c.fillStyle = ORANGE;
     c.fill();
     c.strokeStyle = "#ffffff";
     c.lineWidth = 1.5;
@@ -652,25 +633,18 @@ export class Minimap extends Rectangle {
     context.lineJoin = "round";
     setCap(context, "round");
 
-    // boundary: thin outline of the invisible wall
-    if (g.boundary) {
-      context.strokeStyle = "rgba(255,110,80,0.45)";
-      context.lineWidth = 1.25;
-      context.stroke(g.boundary);
-    }
-
     // road: dark outline, then lighter inner stroke
-    context.strokeStyle = "rgba(10,14,22,0.95)";
+    context.strokeStyle = ROAD_EDGE;
     context.lineWidth = g.outer;
     context.stroke(g.road);
-    context.strokeStyle = "#b9c3d1";
+    context.strokeStyle = ROAD;
     context.lineWidth = g.inner;
     context.stroke(g.road);
     for (const b of g.branches) {
-      context.strokeStyle = "rgba(10,14,22,0.95)";
+      context.strokeStyle = ROAD_EDGE;
       context.lineWidth = g.outer;
       context.stroke(b);
-      context.strokeStyle = "#b9c3d1";
+      context.strokeStyle = ROAD;
       context.lineWidth = g.inner;
       context.stroke(b);
     }
@@ -680,7 +654,7 @@ export class Minimap extends Rectangle {
       context.strokeStyle = "rgba(10,14,22,1)";
       context.lineWidth = g.outer + 3 * u;
       context.stroke(b);
-      context.strokeStyle = "#e4eaf2";
+      context.strokeStyle = ROAD;
       context.lineWidth = g.inner;
       context.stroke(b);
     }
@@ -717,8 +691,9 @@ export class Minimap extends Rectangle {
     context.setLineDash([]);
     setCap(context, "round");
 
-    // boost pads: orange chevrons along the heading (0 = up, clockwise positive)
-    context.strokeStyle = ACCENT;
+    // boost pads: orange chevrons along the heading (0 = up, clockwise positive), on the zoomed-in map only
+    if (g === this.fixedGeom) return;
+    context.strokeStyle = ORANGE;
     context.lineWidth = 2.5 * u * (u > 1 ? 1.4 : 1);
     const cs = u > 1 ? 1.6 : 1;
     for (const p of g.pads) {
@@ -852,14 +827,14 @@ export class Minimap extends Rectangle {
       worldToRadar(cp.x - this.focusX, cp.z - this.focusZ, h, kR, px, py, rp);
       const clamped = clampToRim(rp.x, rp.y, px, py, half, half, markR - 2, this.rp2);
       if (clamped) {
-        this.chevron(c, this.rp2.x, this.rp2.y, Math.atan2(this.rp2.y - py, this.rp2.x - px), 11, cars[i]!.color, 3.5);
+        this.chevron(c, this.rp2.x, this.rp2.y, Math.atan2(this.rp2.y - py, this.rp2.x - px), 11, CAR_DOT_RADAR, 3.5);
         continue;
       }
       c.beginPath();
       c.arc(rp.x, rp.y, R.carDotR, 0, Math.PI * 2);
-      c.fillStyle = cars[i]!.color;
+      c.fillStyle = CAR_DOT_RADAR;
       c.fill();
-      c.strokeStyle = "rgba(10,14,22,0.95)";
+      c.strokeStyle = INK;
       c.lineWidth = 4;
       c.stroke();
     }
@@ -872,8 +847,8 @@ export class Minimap extends Rectangle {
     c.lineTo(px, py + L * 0.42);
     c.lineTo(px - L * 0.72, py + L * 0.76);
     c.closePath();
-    c.fillStyle = cars[this.focusIdx]?.color ?? "#ffffff";
-    c.strokeStyle = "rgba(10,14,22,0.95)";
+    c.fillStyle = ORANGE;
+    c.strokeStyle = INK;
     c.lineWidth = 8;
     c.stroke();
     c.fill();
@@ -894,7 +869,7 @@ export class Minimap extends Rectangle {
     c.strokeStyle = "rgba(255,255,255,0.9)";
     c.lineWidth = 2;
     c.stroke();
-    c.fillStyle = "#ff5a4a";
+    c.fillStyle = ORANGE;
     c.font = `800 19px ${HUD_FONT}`;
     c.textAlign = "center";
     c.textBaseline = "middle";
@@ -975,7 +950,11 @@ export class Minimap extends Rectangle {
       if (!this.pickupActive[i]) continue;
       const q = this.pickupPx[i]!;
       context.beginPath();
-      context.arc(q.x, q.y, 3.5, 0, Math.PI * 2);
+      context.moveTo(q.x, q.y - 4);
+      context.lineTo(q.x + 3.4, q.y);
+      context.lineTo(q.x, q.y + 4);
+      context.lineTo(q.x - 3.4, q.y);
+      context.closePath();
       context.fill();
       context.stroke();
     }
@@ -991,11 +970,11 @@ export class Minimap extends Rectangle {
       if (this.carHidden[i] === 1) continue;
       const q = this.carPx[i]!;
       context.beginPath();
-      context.arc(q.x, q.y, 3.5, 0, Math.PI * 2);
-      context.fillStyle = cars[i]!.color;
+      context.arc(q.x, q.y, 6.5, 0, Math.PI * 2);
+      context.fillStyle = CAR_DOT;
       context.fill();
-      context.strokeStyle = "rgba(10,14,22,0.95)";
-      context.lineWidth = 1.5;
+      context.strokeStyle = INK;
+      context.lineWidth = 2;
       context.stroke();
     }
     if (player >= 0) {
@@ -1004,16 +983,16 @@ export class Minimap extends Rectangle {
       context.translate(q.x, q.y);
       context.rotate(this.carHeading[player]!);
       context.beginPath();
-      context.moveTo(0, -9);
-      context.lineTo(6.5, 7);
-      context.lineTo(0, 3.5);
-      context.lineTo(-6.5, 7);
+      context.moveTo(0, -16);
+      context.lineTo(12, 12);
+      context.lineTo(0, 5);
+      context.lineTo(-12, 12);
       context.closePath();
-      context.fillStyle = cars[player]!.color;
-      context.fill();
-      context.strokeStyle = "#ffffff";
-      context.lineWidth = 2;
+      context.strokeStyle = INK;
+      context.lineWidth = 5;
       context.stroke();
+      context.fillStyle = ORANGE;
+      context.fill();
       context.restore();
     }
   }

@@ -68,7 +68,7 @@ function statDetail(k: StatKey, s: CarStats): string {
     case "offRoad":
       return `${Math.round(r.offRoadKmh)} km/h on grass`;
     case "durability":
-      return `${Math.round(r.effectiveHp)} HP · wrecked by ${r.missilesToWreck} missiles`;
+      return `${Math.round(r.effectiveHp)} health · wrecked by ${r.missilesToWreck} missiles`;
   }
 }
 

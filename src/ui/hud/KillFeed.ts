@@ -1,6 +1,6 @@
-// The kill feed's view: Counter-Strike style lines at the top right, under the lap / position block. "KILLER [icon] VICTIM"
-// (names in their paint colour), or "[icon] VICTIM" when nobody is credited (a crash, a train, deep water ...). A line with
-// the local player gets a red frame. DOM like the scoreboard and the hazard strip: nothing exists before the first wreck,
+// The kill feed's view: Counter-Strike style lines at the top right (touch: under the position board). "KILLER [icon] VICTIM",
+// or "[icon] VICTIM" when nobody is credited (a crash, a train, deep water ...), in the HUD's slanted white lettering without
+// panels; the local player reads YOU in orange. DOM like the scoreboard and the hazard strip: nothing exists before the first wreck,
 // rows are reused by line id, and the frame only rewrites what changed. The list itself is race/killFeed.ts (pure).
 import type { KillCause, KillFeedLine } from "../../race/killFeed";
 import { isWeaponCause } from "../../race/killFeed";
@@ -9,19 +9,19 @@ import { killCauseIconUrl } from "./icons/killCauses";
 
 const STYLE_ID = "kill-feed-style";
 const CSS = `
-.kill-feed{position:fixed;right:24px;top:220px;z-index:5;pointer-events:none;user-select:none;display:flex;
-  flex-direction:column;align-items:flex-end;gap:4px;font:600 clamp(12px,1.6vh,20px)/1 var(--tf-font-ui,system-ui,sans-serif);
+.kill-feed{position:fixed;right:24px;top:24px;z-index:5;pointer-events:none;user-select:none;display:flex;
+  flex-direction:column;align-items:flex-end;gap:.35em;font:800 clamp(13px,2.3vh,34px)/1 var(--tf-font-ui,system-ui,sans-serif);
   -webkit-font-smoothing:antialiased}
 .kill-feed[hidden]{display:none}
+html[data-touch] .kill-feed{font-size:clamp(12px,3.4vh,24px)}
 html[data-touch] .kill-line:nth-child(n+4){display:none}
-.kill-line{display:flex;align-items:center;gap:.45em;padding:.22em .55em;border-radius:.3em;
-  background:rgba(8,13,22,.62);border:1px solid rgba(255,255,255,.08);white-space:nowrap;
-  text-shadow:0 1px 2px rgba(0,0,0,.8);animation:kill-line-in 160ms ease-out}
-.kill-line[data-mine="1"]{border-color:var(--tf-bad,#ff5a6b);background:rgba(40,10,14,.7)}
-.kill-line .kf-name{max-width:11em;overflow:hidden;text-overflow:ellipsis}
-.kill-line .kf-out{color:var(--tf-bad,#ff5a6b);letter-spacing:.08em;font-size:.82em}
-.kill-line img{height:1.55em;width:auto;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.7))}
-.kill-line img[data-env="1"]{height:1.35em}
+.kill-line{display:flex;align-items:center;gap:.5em;white-space:nowrap;color:#fff;text-transform:uppercase;
+  text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 4px rgba(0,0,0,.6),0 0 14px rgba(0,0,0,.45);animation:kill-line-in 160ms ease-out}
+.kill-line .kf-name{max-width:11em;overflow:hidden;text-overflow:ellipsis;padding:.12em .2em;margin:-.12em -.2em;transform:skewX(-12deg)}
+.kill-line .kf-name[data-own="1"]{color:#ff8a63}
+.kill-line .kf-out{color:#ff4d4d;letter-spacing:.06em;font-size:.82em;transform:skewX(-12deg)}
+.kill-line img{height:1.28em;width:auto;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.85))}
+.kill-line img[data-env="1"]{height:1.2em}
 @keyframes kill-line-in{from{transform:translateX(.8em);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){.kill-line{animation:none}}
 `;
@@ -29,8 +29,8 @@ html[data-touch] .kill-line:nth-child(n+4){display:none}
 /** What the feed needs to know about a racer to draw its name. */
 export interface KillFeedNames {
   name(car: number): string;
-  /** CSS colour (the car's paint). */
-  color(car: number): string;
+  /** Is this the local player? Shown as YOU. */
+  own(car: number): boolean;
 }
 
 interface Row {
@@ -55,8 +55,7 @@ export class KillFeed {
   private shown = false;
 
   /**
-   * Draws `lines` (newest first) with their `alpha`. `anchor` = the lap / position block on screen (the feed sits under it,
-   * right-aligned with it), null keeps the last place. `visible` false hides the whole feed (tutorial, hidden HUD).
+   * Draws `lines` (newest first) with their `alpha`. `anchor` = what the feed hangs under, right-aligned with it (Hud.killFeedAnchor), null keeps the last place. `visible` false hides the whole feed (tutorial, hidden HUD).
    */
   render(
     lines: readonly KillFeedLine[],
@@ -110,7 +109,6 @@ export class KillFeed {
   }
 
   private fill(el: HTMLDivElement, l: KillFeedLine, names: KillFeedNames): void {
-    el.dataset.mine = l.mine ? "1" : "0";
     el.textContent = "";
     if (l.killer >= 0) el.appendChild(this.name(l.killer, names));
     const img = document.createElement("img");
@@ -130,8 +128,9 @@ export class KillFeed {
   private name(car: number, names: KillFeedNames): HTMLSpanElement {
     const s = document.createElement("span");
     s.className = "kf-name";
-    s.textContent = names.name(car);
-    s.style.color = `color-mix(in srgb, ${names.color(car)} 55%, #ffffff)`; // the paint, lifted: dark paints stay readable
+    const own = names.own(car);
+    s.textContent = own ? "You" : names.name(car);
+    s.dataset.own = own ? "1" : "0";
     return s;
   }
 

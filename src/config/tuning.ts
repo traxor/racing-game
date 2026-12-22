@@ -2418,7 +2418,10 @@ export const TUNING = {
 
   hud: {
     lapToastSeconds: 2.5, // lap split toast after each completed lap
-    minimapSizePx: 280, // 1080p units, bottom-left
+    minimapSizePx: 280, // 1080p units the map is drawn in; the desktop shows it at minimapShownPx
+    minimapShownPx: { fixed: 200, rotating: 232 }, // desktop size on screen, bottom-left: the whole track / the round zoomed map
+    /** The item's name (and what it does) over its tile after a pickup. */
+    pickupLabel: { seconds: 2, fadeS: 0.25, hintTimes: 3 }, // hintTimes: the hint shows for an item's first pickups only
     incomingMissileM: 60, // a homing projectile aimed at the player this close raises the MISSILE warning
     /** Spectator mode (race/spectate.ts, v19): a finished / retired player watches the cars still racing. */
     spectate: {

@@ -2963,26 +2963,24 @@ export class RaceSession implements GameContext {
     if (this.tut) return; // the tutorial wrecks parked targets on purpose: no feed
     this.killModel.push(k, this.localRacer());
   }
-  /** Per frame (browser): ages the feed and draws it under the lap / position block. */
+  /** Per frame (browser): ages the feed and draws it in the top right corner. */
   private killFeedFrame(dt: number): void {
     const m = this.killModel;
     if (m.lines.length === 0 && !this.killFeedView) return;
     if (!this.paused) m.update(dt);
     this.killFeedView ??= new KillFeed();
-    if (this.cssColors.length !== this.carColors.length)
-      this.cssColors = this.carColors.map((c) => c.toGammaSpace().toHexString());
     this.killFeedView.render(
       m.lines,
       (l) => m.alpha(l),
       this.killNames,
-      this.hud?.topRightRect() ?? null,
+      this.hud?.killFeedAnchor() ?? null,
       !!this.hud && !this.tut,
     );
   }
   private readonly killNames = {
     name: (car: number): string =>
       car < 0 ? "" : car < this.specs.length ? this.specs[car]!.name : driverName(car - this.specs.length),
-    color: (car: number): string => this.cssColors[car] ?? "#eef3fb",
+    own: (car: number): boolean => car >= 0 && car === this.localRacer(),
   };
   private readonly wreckAt = new Vector3();
   private readonly wreckDir = new Vector3();
@@ -4561,6 +4559,7 @@ export class RaceSession implements GameContext {
     h.gear = view.gear;
     h.shiftSeq = view.shiftSeq;
     h.shifting = view.shifting;
+    h.rev = view.rpm / view.spec.gearbox.limiterRpm;
     h.health = view.health;
     h.damage = view.damage;
     h.maxHealth = view.spec.damage.maxHealth;
