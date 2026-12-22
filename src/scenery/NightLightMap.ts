@@ -41,6 +41,8 @@ export class NightLightHub {
   readonly fillGround: [number, number, number] = [0, 0, 0];
   private readonly placeholder: RawTexture;
   private owned: RawTexture | null = null;
+  /** Which install is current: the token `setMap` returned for it. */
+  private installed = 0;
 
   constructor(scene: Scene) {
     this.placeholder = RawTexture.CreateRGBATexture(
@@ -56,7 +58,8 @@ export class NightLightHub {
     this.texture = this.placeholder;
   }
 
-  /** Installs a baked tunnel map (a day map with tunnels; the same texture path as the night lamp map). */
+  /** Installs a baked tunnel map (a day map with tunnels; the same texture path as the night lamp map). It stays for the
+   *  scene's life: the track dressing that installs it never clears it. */
   setTunnelMap(m: TunnelLightMap, scene: Scene): void {
     this.setMap(m, scene);
     this.tunnelReady = true;
@@ -64,9 +67,10 @@ export class NightLightHub {
     this.heightRange = m.heightRange;
   }
 
-  /** Installs a baked map (the hub takes ownership of the texture it creates). */
-  setMap(m: Pick<LampLightMap, "data" | "width" | "height" | "originX" | "originZ" | "texel">, scene: Scene): void {
-    this.clear();
+  /** Installs a baked map (the hub takes ownership of the texture it creates). Returns the token `clear` wants: a live
+   *  graphics change builds the new city (and installs its map) before the old one is disposed. */
+  setMap(m: Pick<LampLightMap, "data" | "width" | "height" | "originX" | "originZ" | "texel">, scene: Scene): number {
+    this.release();
     const t = RawTexture.CreateRGBATexture(
       m.data,
       m.width,
@@ -85,10 +89,16 @@ export class NightLightHub {
     this.frame.originZ = m.originZ;
     this.frame.invWidth = 1 / (m.width * m.texel);
     this.frame.invHeight = 1 / (m.height * m.texel);
+    return ++this.installed;
   }
 
-  /** Back to the black placeholder (the city scenery was disposed). */
-  clear(): void {
+  /** Back to the black placeholder (the city scenery that installed `token` was disposed). Nothing to do when a later
+   *  map has replaced it, or for a build that never installed one (undefined). */
+  clear(token: number | undefined): void {
+    if (token === this.installed) this.release();
+  }
+
+  private release(): void {
     this.tunnelReady = false;
     this.texture = this.placeholder;
     this.owned?.dispose();

@@ -13,6 +13,7 @@ import {
   INPUT_FUTURE_WINDOW,
   INPUT_REDUNDANCY,
   PROTOCOL_VERSION,
+  SNAPSHOT_EVERY,
   TICK_RATE,
   decode,
   encode,
@@ -769,6 +770,10 @@ export class NetClient implements ReplicaSource {
     if (t < this.syncEpoch) return;
     const rtt = Math.max(0, now - t);
     this.rttFilter.add(rtt, now);
+    // A tick behind a state we already hold is not this race's clock (messages arrive in order): once the race is over
+    // the server answers with tick 0, and following it would rewind the replica behind the results. Only the RTT is news.
+    const newest = this.snaps[this.snaps.length - 1];
+    if (newest && tick < newest.tick - SNAPSHOT_EVERY) return;
     // server tick at receipt ≈ pong.tick + half the RTT
     const sampleOffset = tick + ((rtt / 2) * TICK_RATE) / 1000 - (now * TICK_RATE) / 1000;
     if (this.awaitingStart) {
@@ -793,10 +798,10 @@ export class NetClient implements ReplicaSource {
       this.targetOffset += err * w;
     }
     // never below the newest snapshot
-    const newest = this.snaps[this.snaps.length - 1];
     if (newest) {
       const floor = newest.tick - (now * TICK_RATE) / 1000;
       if (this.targetOffset < floor) this.targetOffset = floor;
+      if (this.offset < floor) this.offset = floor;
     }
   }
 

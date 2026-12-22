@@ -130,25 +130,33 @@ export class ArenaGraph {
     return -1;
   }
 
-  /** Is the straight segment free of blocked cells (sampled every half cell)? */
-  clearLine(ax: number, az: number, bx: number, bz: number): boolean {
+  /** Is the straight segment free of blocked cells (sampled every half cell)? `avoid`: one bot's extra cells (1 = not through here). */
+  clearLine(ax: number, az: number, bx: number, bz: number, avoid: Uint8Array | null = null): boolean {
     const len = Math.hypot(bx - ax, bz - az);
     const n = Math.max(1, Math.ceil(len / (this.cell * 0.5)));
     for (let k = 1; k <= n; k++) {
       const t = k / n;
-      if (this.blockedAt(ax + (bx - ax) * t, az + (bz - az) * t)) return false;
+      const x = ax + (bx - ax) * t;
+      const z = az + (bz - az) * t;
+      if (this.blockedAt(x, z) || (avoid !== null && avoid[this.index(x, z)] === 1)) return false;
     }
     return true;
   }
 
-  /** Cost field (metres of path) to the nearest of `points` (a blocked point snaps to the nearest free cell). Cached per `key` when given. */
-  field(points: readonly { x: number; z: number }[], key?: string): Float32Array {
+  /**
+   * Cost field (metres of path) to the nearest of `points` (a blocked point snaps to the nearest free cell). Cached per `key` when given.
+   * `avoid`: one bot's blocker memory. A step into such a cell costs `TUNING.ai.arena.blockCost` times as much (dear, not closed, so
+   * nothing becomes unreachable); such a field is the bot's own and is never read from or written to the shared cache.
+   */
+  field(points: readonly { x: number; z: number }[], key?: string, avoid: Uint8Array | null = null): Float32Array {
+    if (avoid !== null) key = undefined;
     if (key !== undefined) {
       const c = this.fields.get(key);
       if (c) return c;
     }
     const out = new Float32Array(this.cols * this.rows).fill(Infinity);
     this.heapN = 0;
+    const blockCost = TUNING.ai.arena.blockCost;
     for (const p of points) {
       const i = this.nearestFree(p.x, p.z);
       if (i < 0 || out[i] === 0) continue;
@@ -172,7 +180,7 @@ export class ArenaGraph {
         // no corner cutting: a diagonal needs both orthogonal cells free
         if (nb[2] !== 1 && (this.blocked[cz * this.cols + nx] === 1 || this.blocked[nz * this.cols + cx] === 1))
           continue;
-        const nc = c + nb[2] * this.cell;
+        const nc = c + nb[2] * this.cell * (avoid !== null && avoid[j] === 1 ? blockCost : 1);
         if (nc < out[j]!) {
           out[j] = nc;
           this.push(nc, j);
@@ -195,7 +203,14 @@ export class ArenaGraph {
    * The point to steer at on the way down `field` from (x, z): follow the cheapest neighbours for up to `lookM` metres, then take the
    * furthest point of that walk the car can see in a straight line. `out.left` = the cost left from the car's cell.
    */
-  waypoint(field: Float32Array, x: number, z: number, lookM: number, out: PathPoint): PathPoint {
+  waypoint(
+    field: Float32Array,
+    x: number,
+    z: number,
+    lookM: number,
+    out: PathPoint,
+    avoid: Uint8Array | null = null,
+  ): PathPoint {
     let i = this.index(x, z);
     if (this.blocked[i] === 1) {
       const f = this.nearestFree(x, z);
@@ -229,7 +244,7 @@ export class ArenaGraph {
       walked += this.cell;
       i = next;
       best = i;
-      if (this.clearLine(x, z, this.centreX(i), this.centreZ(i))) bestSeen = i;
+      if (this.clearLine(x, z, this.centreX(i), this.centreZ(i), avoid)) bestSeen = i;
       if (walked >= lookM) break;
     }
     // aim at the furthest cell in sight; when nothing past the first step is, the walk's first step

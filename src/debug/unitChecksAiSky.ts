@@ -1,12 +1,16 @@
 // unit: checks for the bots' Skyhammer logic (docs/PLAN-v26-skyhammer.md WP3, ai/coverMap.ts): the covered-range merge, the cover map of a
 // small synthetic track (a tunnel and an overpass), the landing-arc hold decision and the world view of Skyhammers in flight.
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { buildCoverMap, coveredIn, mergeCoverSamples, skyFlightTime, skyShouldHold } from "../ai/coverMap";
 import type { CoverMap } from "../ai/coverMap";
-import { WorldView } from "../ai/Perception";
+import { HZ_BARRIER, HZ_SKY, WorldView } from "../ai/Perception";
 import { TUNING } from "../config/tuning";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
 import { planFlight } from "../weapons/skyFlight";
+import { SkyMissile } from "../weapons/SkyMissile";
 import type { TrackLayout } from "../track/TrackLayout";
-import type { UnitSuite } from "./unitChecks";
+import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function merge(r: UnitRecorder): void {
@@ -120,6 +124,59 @@ function world(r: UnitRecorder): void {
   r.eq("world: cleared each tick", w.skyCount, 0);
 }
 
+/** What the session hands the bots (RaceSession.captureWorld) with a Skyhammer in flight and no chain, without and with a
+ *  barrier on the road. */
+async function capture(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+    dummies: false,
+    racers: ["a", "b"].map((name) => ({ name, control: "external" as const, carClass: "striker" as const })),
+  });
+  try {
+    const world = new WorldView();
+    const look = (): void =>
+      (session as unknown as { captureWorld(t: { world: WorldView }): void }).captureWorld({ world });
+    const listed = (kind: number): number[] =>
+      Array.from({ length: world.hazardCount }, (_, k) => k).filter((k) => world.hKind[k] === kind);
+    session.debug.reset();
+    while (session.debug.snapshot().phase !== "racing") session.debug.advance(TUNING.sim.fixedDt);
+    const [target, owner] = [session.racers[0]!, session.racers[1]!];
+    const missile = new SkyMissile(session, owner, target);
+    session.spawnWeapon(missile);
+    look();
+    r.eq(
+      "bot view: a Skyhammer is listed with no chain in flight, aimed at its car",
+      [world.skyCount, world.skyOn(0)],
+      [1, true],
+    );
+    r.eq("bot view: both racers are listed as still racing", Array.from(world.racerLive), [1, 1]);
+    for (let t = 0; t < 8 && !missile.done && missile.phase !== "dive"; t += TUNING.sim.fixedDt)
+      session.debug.advance(TUNING.sim.fixedDt);
+    r.eq("bot view: the missile reaches its dive", [missile.phase, missile.done], ["dive", false]);
+    look();
+    r.eq("bot view: a dive with no barrier marks the reticle", listed(HZ_SKY).length, 1);
+    const spot = session.track.spotAt(100, 0);
+    const b = session.spawnBarrier(
+      { x: spot.position.x, y: spot.position.y, z: spot.position.z, yaw: spot.heading },
+      1,
+    );
+    look();
+    const bar = listed(HZ_BARRIER);
+    r.eq("bot view: barrier and reticle are both listed", [bar.length, listed(HZ_SKY).length], [1, 1]);
+    r.eq(
+      "bot view: the barrier entry keeps its id, owner and place",
+      [world.hId[bar[0]!], world.hOwner[bar[0]!], world.hx[bar[0]!], world.hz[bar[0]!]],
+      [b.id, 1, b.position.x, b.position.z],
+    );
+  } finally {
+    session.dispose();
+  }
+}
+
 export function aiSkySuites(): UnitSuite[] {
   return [
     { name: "unit: ai skyhammer cover merge", run: merge },
@@ -127,5 +184,6 @@ export function aiSkySuites(): UnitSuite[] {
     { name: "unit: ai skyhammer hold decision", run: hold },
     { name: "unit: ai skyhammer cover map build", run: build },
     { name: "unit: ai skyhammer world view", run: world },
+    { name: "unit: ai skyhammer session capture", run: capture },
   ];
 }

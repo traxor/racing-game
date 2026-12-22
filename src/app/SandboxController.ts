@@ -362,23 +362,26 @@ export class SandboxController {
       this.emit();
       return;
     }
-    await this.app.startRace({
-      mapId: this.def.map,
-      laps: this.def.laps ?? 1,
-      mode: "sandbox",
-      sandbox: { def: this.def, serverUrl: this.serverUrl },
-    });
+    await this.reload(this.def);
   }
 
   /** Starts another scenario (a copy) in a fresh session. */
   async load(def: ScenarioDef): Promise<void> {
-    const copy = structuredClone(def);
-    await this.app.startRace({
-      mapId: copy.map,
-      laps: copy.laps ?? 1,
-      mode: "sandbox",
-      sandbox: { def: copy, serverUrl: this.serverUrl },
-    });
+    await this.reload(structuredClone(def));
+  }
+
+  /** The panel's buttons don't wait: a failed load (the App is back on the menu, with its message) ends here. */
+  private async reload(def: ScenarioDef): Promise<void> {
+    try {
+      await this.app.startRace({
+        mapId: def.map,
+        laps: def.laps ?? 1,
+        mode: "sandbox",
+        sandbox: { def, serverUrl: this.serverUrl },
+      });
+    } catch (e) {
+      console.error("[sandbox] could not load the scenario", e);
+    }
   }
 
   // ------------------------------------------------------------------ actions and recording

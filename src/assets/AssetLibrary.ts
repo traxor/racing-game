@@ -10,8 +10,17 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { Scene } from "@babylonjs/core/scene";
+import { isTransientStatus } from "./mapAssets";
 
 export const MODEL_DIR = "/assets/models/";
+
+/** Waits before the retries of a fetch that failed for a passing reason: short, a loading screen is up. */
+const RETRY_DELAYS_MS: readonly number[] = [300, 900];
+
+export interface AssetLibraryOptions {
+  /** Tests: the retry backoff. */
+  retryDelaysMs?: readonly number[];
+}
 
 /** A model baked into world-space vertex data, ready to be cloned / used as a thin-instance source. */
 export interface ModelTemplate {
@@ -45,33 +54,69 @@ export class AssetLibrary {
   /** Settled fetchBuffer results, for synchronous use (texture creation from the bytes). */
   private readonly loaded = new Map<string, ArrayBuffer>();
   private readonly scenes = new WeakMap<Scene, SceneCache>();
+  /** Served as a stand-in: definite misses, and transient failures until a later attempt succeeds. */
   private readonly missing = new Set<string>();
+  /** The part of `missing` that isn't cached: the next fetchBuffer asks the network again. */
+  private readonly transient = new Set<string>();
+  /** Counts transient give-ups, so a memo computed during one can be recomputed later. */
+  private transientFailures = 0;
   private readonly memos = new Map<string, Promise<unknown>>();
   private readonly memoGroups = new Map<string, string[]>();
   private readonly warned = new Set<string>();
 
+  constructor(private readonly options: AssetLibraryOptions = {}) {}
+
   /** Fetches bytes once for the lifetime of the library. A dev server answers unknown paths with
-   *  index.html, so a text/html content type counts as missing. */
+   *  index.html, so a text/html content type counts as missing. A definite miss stays cached; after a transient
+   *  failure (and its retries) the result is null but nothing is cached, so the next load tries again. */
   fetchBuffer(url: string): Promise<ArrayBuffer | null> {
     let p = this.buffers.get(url);
     if (!p) {
-      p = (async () => {
-        try {
-          const res = await fetch(url);
-          if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html"))
-            throw new Error(`HTTP ${res.status}`);
-          const buf = await res.arrayBuffer();
-          this.loaded.set(url, buf);
-          return buf;
-        } catch (e) {
-          this.missing.add(url);
-          this.warnOnce(url, `[AssetLibrary] missing asset ${url} (${String(e)}); using a stand-in`);
-          return null;
-        }
-      })();
+      p = this.download(url);
       this.buffers.set(url, p);
     }
     return p;
+  }
+
+  private async download(url: string): Promise<ArrayBuffer | null> {
+    const delays = this.options.retryDelaysMs ?? RETRY_DELAYS_MS;
+    for (let attempt = 0; ; attempt++) {
+      let retry = true;
+      let error: string;
+      try {
+        const res = await fetch(url);
+        const html = (res.headers.get("content-type") ?? "").includes("text/html");
+        if (res.ok && !html) {
+          const buf = await res.arrayBuffer();
+          this.loaded.set(url, buf);
+          this.missing.delete(url);
+          this.transient.delete(url);
+          return buf;
+        }
+        error = `HTTP ${res.status}`;
+        if (!isTransientStatus(res.status)) {
+          this.missing.add(url);
+          this.transient.delete(url);
+          this.warnOnce(url, `[AssetLibrary] missing asset ${url} (${error}); using a stand-in`);
+          return null;
+        }
+      } catch (e) {
+        error = String(e);
+        // an abort is someone's decision, not a blip
+        retry = !(e instanceof Error && e.name === "AbortError");
+      }
+      const delay = delays[attempt];
+      if (retry && delay !== undefined) {
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+      this.missing.add(url);
+      this.transient.add(url);
+      this.transientFailures++;
+      this.buffers.delete(url);
+      this.warnOnce(`${url}:transient`, `[AssetLibrary] could not load ${url} (${error}); using a stand-in for now`);
+      return null;
+    }
   }
 
   private warnOnce(key: string, msg: string): void {
@@ -98,6 +143,11 @@ export class AssetLibrary {
 
   isMissing(url: string): boolean {
     return this.missing.has(url);
+  }
+
+  /** True when the last attempt failed for a passing reason: worth asking again. */
+  isRetryable(url: string): boolean {
+    return this.transient.has(url);
   }
 
   private cache(scene: Scene): SceneCache {
@@ -227,8 +277,17 @@ export class AssetLibrary {
   memo<T>(key: string, make: () => Promise<T>, group?: { name: string; max: number }): Promise<T> {
     let p = this.memos.get(key) as Promise<T> | undefined;
     if (!p) {
-      p = make();
+      const before = this.transientFailures;
+      const made = make();
+      p = made;
       this.memos.set(key, p);
+      // neither a rejection nor a result built around a stand-in that a retry could replace may stay cached
+      made.then(
+        () => {
+          if (this.transientFailures !== before) this.forgetMemo(key, made);
+        },
+        () => this.forgetMemo(key, made),
+      );
       if (group) {
         const keys = this.memoGroups.get(group.name) ?? [];
         keys.push(key);
@@ -251,5 +310,6 @@ export class AssetLibrary {
     this.memos.clear();
     this.memoGroups.clear();
     this.missing.clear();
+    this.transient.clear();
   }
 }

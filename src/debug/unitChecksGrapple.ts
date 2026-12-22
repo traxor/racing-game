@@ -2,8 +2,11 @@
 // list, the HUD mode glyph and the roll bands with the new item). Pure logic: no scene, no Havok.
 import { computeGrappleCorners, cornerAtEntry, grappleCorners } from "../ai/GrappleCorners";
 import { TUNING } from "../config/tuning";
-import { ITEMS } from "../pickups/ItemTypes";
+import { ITEMS, tickItems } from "../pickups/ItemTypes";
 import { ITEM_IDS } from "../types";
+import type { GameContext } from "../types";
+import type { Car } from "../vehicle/Car";
+import { grappleState, PHASE_FLIGHT, PHASE_IDLE, PHASE_LATCHED } from "../weapons/grappleItem";
 import { slotNum, slotView } from "../ui/hud/slotView";
 import type { SlotViewCtx } from "../ui/hud/slotView";
 import { Concealment } from "../weapons/concealment";
@@ -17,7 +20,7 @@ import {
 } from "../weapons/grappleMath";
 import type { GrappleCar, GrappleWorld } from "../weapons/grappleMath";
 import { harpoonLockTarget } from "../weapons/locks";
-import { itemMeta, mountItem } from "../weapons/loadout";
+import { emptyLoadout, itemMeta, mountItem, replaceItem } from "../weapons/loadout";
 import { DEFENSIVE_ITEMS, OFFENSIVE_ITEMS, rollShares, rollWeight } from "../weapons/rollWeights";
 import { defaultAnchorSearch, pickAnchor, newAnchorHit } from "../weapons/tether";
 import type { AnchorHit, AnchorSearch } from "../weapons/tether";
@@ -286,6 +289,53 @@ async function cornerChecks(r: UnitRecorder, ctx: UnitContext): Promise<void> {
   r.ok("pinewood-ridge lists at least one anchor corner for the bots", pinewood >= 1, String(pinewood), ">= 1");
 }
 
+/** A box that swaps the Grapple off the mount mid-throw, and a restart: the throw ends, nothing stays behind. */
+function staleChecks(r: UnitRecorder): void {
+  const released: number[] = [];
+  const car = { loadout: emptyLoadout(), gun: {} } as unknown as Car;
+  const ctx = {
+    cars: [car],
+    predicting: false,
+    tethers: {
+      get: (id: number) => (id === 7 ? { id, state: "live", owner: 0 } : null),
+      release: (id: number) => released.push(id),
+    },
+  } as unknown as GameContext;
+  const st = grappleState(car);
+  const throwOn = (phase: number) => {
+    car.loadout = emptyLoadout();
+    car.loadout.front = mountItem("grapple");
+    st.phase = phase;
+    st.tether = phase === PHASE_LATCHED ? 7 : 0;
+    st.held = true;
+    released.length = 0;
+  };
+  let disposed = 0;
+  throwOn(PHASE_LATCHED);
+  replaceItem(car.loadout, "ramplate");
+  tickItems(ctx, car, 1 / 60);
+  r.eq("a box swaps the item with the cable on: the cable is let go", released, [7]);
+  r.eq("... and the state is idle", [st.phase, st.tether, st.held], [PHASE_IDLE, 0, false]);
+  throwOn(PHASE_FLIGHT);
+  st.bolt = { dispose: () => disposed++ } as unknown as NonNullable<typeof st.bolt>;
+  replaceItem(car.loadout, "ramplate");
+  tickItems(ctx, car, 1 / 60);
+  r.eq("with the bolt in flight: it goes, the state is idle", [disposed, st.phase, st.bolt], [1, PHASE_IDLE, null]);
+  throwOn(PHASE_LATCHED);
+  car.loadout = emptyLoadout(); // what a Restart does
+  tickItems(ctx, car, 1 / 60);
+  r.eq("an emptied loadout (Restart): idle", [st.phase, st.tether], [PHASE_IDLE, 0]);
+  throwOn(PHASE_FLIGHT);
+  const bolt = { result: "flying", dispose: () => disposed++ } as unknown as NonNullable<typeof st.bolt>;
+  st.bolt = bolt;
+  car.loadout.front = mountItem("grapple"); // the tutorial's refill: a fresh item of the same kind
+  tickItems(ctx, car, 1 / 60);
+  r.ok(
+    "a fresh Grapple in the mount carries the throw on",
+    st.phase === PHASE_FLIGHT && st.bolt === bolt && disposed === 1,
+  );
+}
+
 export function grappleSuites(): UnitSuite[] {
   return [
     { name: "unit: grapple mode selection (harpoon / anchor / miss, smoke)", run: modeChecks },
@@ -294,6 +344,7 @@ export function grappleSuites(): UnitSuite[] {
     { name: "unit: grapple bolt aim maths", run: aimChecks },
     { name: "unit: grapple HUD mode glyph", run: hudChecks },
     { name: "unit: grapple roll bands", run: rollChecks },
+    { name: "unit: grapple a swapped item ends its throw", run: staleChecks },
     { name: "unit: grapple corner list helpers", run: cornerChecks },
   ];
 }

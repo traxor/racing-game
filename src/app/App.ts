@@ -16,10 +16,10 @@ import { selectionAfterStart } from "./mapSelection";
 import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { dealBots } from "../race/botField";
-import { applyRace, cupDefOf, cupSetupFor, isCupDone, newCupRun, playerPlace } from "../race/cup";
+import { applyRace, cupBotCount, cupSetupFor, isCupDone, newCupRun } from "../race/cup";
 import type { CupRun } from "../race/cup";
 import { getCup } from "../race/cups";
-import { clearCupRun, cupHintSeen, loadCupRun, markCupHintSeen, saveCupRun } from "./cupStore";
+import { clearCupRun, cupHintSeen, loadCupRun, finishCup, markCupHintSeen, saveCupRun } from "./cupStore";
 import type { AssetLibrary } from "../assets/AssetLibrary";
 import { commonAssets, mapAssets } from "../assets/mapAssets";
 import { Prefetcher } from "../assets/Prefetcher";
@@ -68,8 +68,7 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { cupEarnings } from "../race/cupCash";
-import { getCupRecord, getRecord, memoryStore, submitCup, submitResult } from "./Records";
+import { getCupRecord, getRecord, memoryStore, submitResult } from "./Records";
 import type { CupRecord } from "./Records";
 import { awardCash as awardCashTo, buyStage as buyStageIn, readProgress, tuneOf } from "./Progress";
 import type { BuyResult } from "./Progress";
@@ -146,6 +145,9 @@ const GRAPHICS_APPLY_DEBOUNCE_MS = 250;
 
 /** Online: the longest the loading screen waits for the server's race to start after our own load is done, ms. */
 const WAIT_FOR_PLAYERS_MS = 20000;
+
+/** Shown on the main menu when an offline race could not be built. */
+const LOAD_FAILED_MESSAGE = "The race could not be loaded. Check your connection and try again.";
 
 const NEUTRAL: InputState = {
   throttle: 0,
@@ -767,7 +769,12 @@ export class App {
 
   /** Asset cache shared by race sessions and the menu backdrop (loaded lazily: it pulls in the glTF loaders). */
   getAssets(): Promise<AssetLibrary> {
-    this.assets ??= import("../assets/AssetLibrary").then((m) => new m.AssetLibrary());
+    this.assets ??= import("../assets/AssetLibrary")
+      .then((m) => new m.AssetLibrary())
+      .catch((e: unknown) => {
+        this.assets = null; // a later load asks again
+        throw e;
+      });
     return this.assets;
   }
 
@@ -973,7 +980,7 @@ export class App {
     this.nextRaceTimer = setTimeout(() => {
       this.nextRaceTimer = null;
       this._nextRaceAt = 0;
-      void this.startNextRace();
+      this.startNextRace().catch((e: unknown) => console.error("[App] next race failed to start", e));
     }, ms);
   }
   /** Stay: cancel the automatic next race (the results stay up; Next race / Restart / Back to Menu still work). */
@@ -1021,7 +1028,7 @@ export class App {
     const def = getCup(cupId);
     if (!def) throw new Error(`Unknown cup "${cupId}"`);
     const car = this.sessionCar;
-    const count = this._settings.botCount;
+    const count = cupBotCount(this._settings.botCount); // the saved setting stays as it is
     const run = newCupRun(def, {
       runId: `${cupId}-${Date.now().toString(36)}`,
       fieldSeed: Math.floor(Math.random() * 0x100000000), // app code: Math.random is fine here
@@ -1067,18 +1074,10 @@ export class App {
     this._cupRun = next;
     result.cup = { run: next, before: run };
     if (isCupDone(next)) {
-      clearCupRun(recordStore());
-      const me = next.rows.find((r) => r.isPlayer);
-      const place = playerPlace(next);
-      if (me && cupDefOf(next)) {
-        const rec = submitCup(recordStore(), next, me.points, place);
-        result.cup.record = {
-          isBest: rec.isBest,
-          bestPoints: rec.record.bestPoints,
-          previousBestPoints: rec.previousBestPoints,
-        };
-      }
-      result.cup.cash = this.awardCash(`cup:${next.runId}`, cupEarnings(place, next.difficulty));
+      Object.assign(
+        result.cup,
+        finishCup(recordStore(), next, (key, lines) => this.awardCash(key, lines)),
+      );
     } else saveCupRun(recordStore(), next);
   }
 
@@ -1128,7 +1127,7 @@ export class App {
     const map = getMap(setup.mapId);
     if (!map) {
       this.loadProfiler.abort();
-      this.dispatch({ type: "loadFailed" });
+      this.dispatch({ type: "loadFailed", message: LOAD_FAILED_MESSAGE });
       throw new Error(`Unknown map "${setup.mapId}"`);
     }
     if (sandbox?.def.mode === "online") {
@@ -1191,7 +1190,7 @@ export class App {
       if (e instanceof SliceCancelled) return; // superseded while loading: the session freed itself, nothing to show
       if (token === this.raceToken) {
         this.loadProfiler.abort();
-        this.dispatch({ type: "loadFailed" });
+        this.dispatch({ type: "loadFailed", message: LOAD_FAILED_MESSAGE });
       }
       throw e;
     }

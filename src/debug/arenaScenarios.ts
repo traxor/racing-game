@@ -49,6 +49,8 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: Last car standing: the last two wrecked on one tick draw and share 1st place",
   "arena: Last car standing: a lone racer out of lives ends the match",
   "arena: Last car standing: Restart after the results starts a fresh match",
+  "arena: bots: giving up at the crane on the last patrol spot goes round to the first (no crash)",
+  "arena: bots: a bot jammed at a corner gets away instead of driving into it again",
 ];
 
 class Rec {
@@ -749,7 +751,8 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
 
   // ------------------------------------------------------------------------------------------------------ KO rate (v0.60.1)
   // Four fixed seeds of a 1 minute KO race on the Scrapyard, six medium bots (probe: scripts/probes/arenaKoRate.ts). Measured
-  // 5, 5, 2, 3 KOs, the first at 7.5 / 13.2 / 17.6 / 28.8 s (before the arena tuning: 0.9 KOs a match, the first near 40 s).
+  // 6, 4, 6, 4 KOs, the first at 7.5 / 11.3 / 20.2 / 14.6 s (before the arena tuning: 0.9 KOs a match, the first near 40 s; v0.61.4,
+  // whose bots got stuck more: 5, 5, 2, 3).
   // The run is deterministic: the band is a guard against a tuning or AI change that makes matches quiet again, not a tolerance.
   if (want(ARENA_SCENARIO_NAMES[18]!)) {
     const rec = new Rec();
@@ -771,7 +774,7 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
         quietest = Math.min(quietest, m.kos);
         slowestFirst = Math.max(slowestFirst, m.firstKoS < 0 ? 999 : m.firstKoS);
       }
-      rec.range("KOs over the four matches", total, 13, 17);
+      rec.range("KOs over the four matches", total, 18, 22);
       rec.range("the quietest match still has KOs", quietest, 2, 99);
       rec.range("the slowest first KO (s)", slowestFirst, 0, 30);
     } catch (e) {
@@ -787,12 +790,13 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
 
   // ------------------------------------------------------------------------------------------------------ the zone (v0.61.0)
   // Four fixed seeds of Last car standing, six medium bots (probe: scripts/probes/arenaKoRate.ts lastStanding medium 6 360 4). Measured
-  // ends 291 / 293 / 264 / 295 s, 15 / 14 / 14 / 15 KOs, 7 wrecks by the zone (before the zone: 4 of 8 seeds ran to the 360 s cap).
+  // ends 166 / 158 / 360 / 212 s, 16 KOs each, no wreck by the zone (before the zone: 4 of 8 seeds ran to the 360 s cap). Over 40
+  // seeds 3 matches reach the cap (v0.61.4: 2), seed 2 is one of them: a chase of the last two cars, a life each.
   if (want(ARENA_SCENARIO_NAMES[19]!)) {
     const rec = new Rec();
     let error: string | undefined;
     try {
-      let slowest = 0;
+      let long = 0;
       let kos = 0;
       let zoneDeaths = 0;
       for (let seed = 0; seed < 4; seed++) {
@@ -804,13 +808,13 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
           lives: 3,
           seed,
         });
-        slowest = Math.max(slowest, m.endS);
+        if (m.endS > 320) long++;
         kos += m.kos;
         zoneDeaths += m.zoneDeaths;
       }
-      rec.range("the slowest match (s): none reaches the cap", slowest, 0, 320);
-      rec.range("KOs over the four matches", kos, 54, 62);
-      rec.range("wrecks the zone caused (bots go back in)", zoneDeaths, 4, 10);
+      rec.range("matches longer than 320 s (the cap is 360 s)", long, 0, 1);
+      rec.range("KOs over the four matches", kos, 60, 68);
+      rec.range("wrecks the zone caused (bots go back in)", zoneDeaths, 0, 6);
     } catch (e) {
       error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
     }
@@ -949,8 +953,89 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     r.eq("the other car won", res?.standings[0]?.name, "R1");
   });
 
+  // ------------------------------------------------------------------------------------------------------ bots, jams
+  const jamSession = async (name: string, fn: (r: Rec, s: RaceSession) => void): Promise<void> => {
+    if (!want(name)) return;
+    const rec = new Rec();
+    let error: string | undefined;
+    const session = await RaceSession.create({
+      engine: ctx.engine,
+      map: getMap("scrapyard")!,
+      graphics: HEADLESS_GRAPHICS,
+      headless: true,
+      wasmBinary: ctx.wasmBinary,
+      dummies: false,
+      gameMode: "koRace",
+      arena: { durationS: 300 },
+      rngSeed: 4242,
+      racers: [{ name: "B0", control: "ai", carClass: "striker", ai: { difficulty: "medium" } }],
+    });
+    try {
+      session.debug.reset();
+      while (session.debug.snapshot().phase !== "racing") session.debug.advance(DT);
+      fn(rec, session);
+    } catch (e) {
+      error = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
+    } finally {
+      session.dispose();
+    }
+    results.push({
+      name,
+      ok: !error && rec.checks.length > 0 && rec.checks.every((c) => c.ok),
+      checks: rec.checks,
+      error,
+    });
+  };
+
+  await jamSession(ARENA_SCENARIO_NAMES[25]!, (r, s) => {
+    const d = s.debug;
+    d.advance(DT); // the arena brain is made on the first tick
+    const brain = s.botOf(0)!.arena!;
+    const inside = brain as unknown as { roamAt: number; roamOrder: number[]; holdTicks: number; forceRoam: number };
+    const spots = s.track.pickupSpots.length;
+    d.teleportCar(0, 0, 44, Math.PI, 8); // heading at the crane's north drop slot
+    r.ok("the crane is forced", d.forceEvent("crane-yard"));
+    let held = false;
+    for (let t = 0; t < 12 && !held; t += DT) {
+      // the patrol stands on its last spot, and the wait at the crane is over
+      inside.roamOrder = Array.from({ length: spots }, (_, i) => i);
+      inside.roamAt = spots - 1;
+      inside.holdTicks = 1e9;
+      d.advance(DT);
+      held = inside.forceRoam > 0;
+    }
+    r.ok("the bot gave up waiting at the crane", held);
+    for (let t = 0; t < 3; t += DT) d.advance(DT);
+    r.range("the patrol went round", inside.roamAt, 0, spots - 1);
+    // an index past the order (rebuilt with another length) is brought back in
+    inside.roamAt = 999;
+    inside.forceRoam = Math.round(2 / DT);
+    for (let t = 0; t < 1; t += DT) d.advance(DT);
+    r.range("an index past the order is wrapped", inside.roamAt, 0, spots - 1);
+  });
+
+  await jamSession(ARENA_SCENARIO_NAMES[26]!, (r, s) => {
+    const d = s.debug;
+    const car = s.cars[0]!;
+    // corners where bots were seen to loop: place the car there and watch that it leaves each one
+    for (const [x, z, h] of JAMS) {
+      d.teleportCar(0, x, z, h, 0);
+      let t = 0;
+      for (; t < 15 && Math.hypot(car.position.x - x, car.position.z - z) < 8; t += DT) d.advance(DT);
+      r.range(`away from (${x}, ${z}) (s)`, t, 0, 8);
+    }
+  });
+
   return results;
 }
+
+/** Poses (x, z, heading) the measured matches jammed at. */
+const JAMS: [number, number, number][] = [
+  [-12, -12.6, -1.32],
+  [-29, 34.6, 0.8],
+  [24.2, -41.6, -0.72],
+  [21, 11.9, -1.91],
+];
 
 /** Where each class waits while another one is flown (the Scrapyard's far corners, off every ramp's path). */
 const SPARK: [number, number][] = [

@@ -17,6 +17,8 @@ import { duckCurve, kickTimes, makeImpulse } from "../audio/music/render";
 import { ALL_TRACKS, MUSIC_SAMPLE_RATE, RACE_TRACKS, STING_STYLE, STYLES, trackIdForMap } from "../audio/music/styles";
 import { inKey, stepToMidi, voiceLead, chordNotes } from "../audio/music/theory";
 import type { Song } from "../audio/music/types";
+import { MusicPlayer } from "../audio/music/MusicPlayer";
+import { AppAudio } from "../audio/AppAudio";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -437,12 +439,59 @@ function rendererPureChecks(r: UnitRecorder): void {
   );
 }
 
+/** A Restart during the final lap takes the running track back off the final-lap mix. */
+function restartChecks(r: UnitRecorder): void {
+  const param = () => {
+    const p = {
+      value: 0,
+      setValueAtTime(v: number) {
+        p.value = v;
+      },
+      linearRampToValueAtTime(v: number) {
+        p.value = v;
+      },
+      setTargetAtTime() {},
+      cancelScheduledValues() {},
+    };
+    return p;
+  };
+  const gains: ReturnType<typeof param>[] = [];
+  const node = (extra: object = {}): object => ({ connect: (to: unknown) => to, disconnect() {}, ...extra });
+  const ctx = {
+    currentTime: 1,
+    createGain: () => {
+      const gain = param();
+      gains.push(gain);
+      return node({ gain });
+    },
+    createDynamicsCompressor: () =>
+      node({ threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() }),
+    createBufferSource: () => node({ start() {}, stop() {} }),
+  };
+  const m = new MusicPlayer(ctx as never, node() as never);
+  (m as unknown as { cache: Map<string, object> }).cache.set("menu", { id: "menu", stems: [{}, {}, {}], bpm: 120 });
+  m.play("menu", { intensity: 0.3 });
+  const stems = gains.slice(-3);
+  const mix = (): number[] => stems.map((g) => g.value);
+  const before = mix();
+  r.eq("the mix is the plain one", before, stemTargets(0.3, false));
+  m.finalLap();
+  r.eq("the final lap lifts it", mix(), stemTargets(FINAL_LAP_FLOOR, true));
+  const app = { finalLapPending: true, finalLapSent: true, raceIntensity: FINAL_LAP_FLOOR, musicPlayer: m };
+  AppAudio.prototype.resetFinalLap.call(app as never);
+  r.eq("a restart puts the plain mix back", mix(), before);
+  r.eq("and the flags are clear", [app.finalLapPending, app.finalLapSent], [false, false]);
+  m.setIntensity(0.3);
+  r.eq("it stays plain", mix(), before);
+}
+
 export function musicSuites(): UnitSuite[] {
   return [
     { name: "unit: music theory", run: theoryChecks },
     { name: "unit: music composer", run: composerChecks },
     { name: "unit: music sting and cues", run: oneShotChecks },
     { name: "unit: music adaptive mix", run: mixChecks },
+    { name: "unit: music restart", run: restartChecks },
     { name: "unit: music renderer (pure parts)", run: rendererPureChecks },
   ];
 }

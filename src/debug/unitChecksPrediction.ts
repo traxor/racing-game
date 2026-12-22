@@ -15,6 +15,7 @@ import {
   newCorrection,
 } from "../net/correctionSmoothing";
 import { TELEPORT_DISTANCE } from "../net/Interpolator";
+import { NetClient } from "../net/NetClient";
 import { Prediction, aheadJumpSnaps, defaultPredictionConfig, firstReachableKey, stateMismatch } from "../net/Prediction";
 import { advanceInputClock, clockError, clockMode, clockRate, inputPosition } from "../net/inputClock";
 import type { InputClockState } from "../net/inputClock";
@@ -916,8 +917,66 @@ function inputClockChecks(r: UnitRecorder): void {
   r.eq("a two-frame dt advances two ticks at no error", advanceInputClock(s2, 2, 100 - 1 + 0.5 + 2), 2);
 }
 
+/** A client whose race has ended is answered with tick 0; its clock must run on, not rewind behind the results. */
+async function pongAfterRaceChecks(r: UnitRecorder): Promise<void> {
+  let now = 1_000_000;
+  let recv: (t: string) => void = () => {};
+  let open: () => void = () => {};
+  const net = new NetClient({
+    now: () => now,
+    inputSource: () => ({ ...NEUTRAL_INPUT }),
+    createTransport: () => ({
+      send: () => {},
+      close: () => {},
+      onMessage: (cb) => (recv = cb),
+      onOpen: (cb) => (open = cb),
+      onClose: () => {},
+    }),
+  });
+  const msg = (m: object): void => recv(JSON.stringify(m));
+  const connected = net.connect("x", "n");
+  open();
+  msg({ type: "welcome", playerId: 1 });
+  msg({ type: "lobby", players: [], hostId: 1, mapId: "test-oval", laps: 1, phase: "race" });
+  await connected;
+  const racer = { index: 0, playerId: 1, name: "n", carClass: "striker", color: [0.1, 0.1, 0.1] };
+  msg({ type: "raceStart", mapId: "test-oval", laps: 1, startTick: 0, gridSeed: 1, racers: [racer] });
+  let tick = 0;
+  const frame = (racing: boolean): void => {
+    now += 1000 / 60;
+    if (racing) {
+      tick++;
+      if (tick % 2 === 0) {
+        const clock = { phase: "racing", countdown: 0, raceTime: tick / 60 };
+        const lists = { cars: [], racers: [], pickups: [], projectiles: [], hazards: [], holes: [], events: [] };
+        msg({ type: "snapshot", tick, ack: { lastInputTick: 0, late: 0 }, clock, ...lists });
+      }
+    }
+    net.serverTick();
+  };
+  const pong = (at: number): void => msg({ type: "pong", t: now - 40, tick: at });
+  for (let f = 1; f <= 600; f++) {
+    frame(true);
+    if (f % 30 === 0) pong(tick);
+  }
+  const atEnd = net.serverTick();
+  let lowest = Infinity;
+  let previous = atEnd;
+  for (let f = 1; f <= 390; f++) {
+    frame(false);
+    if (f % 30 === 0) pong(0);
+    const t = net.serverTick();
+    lowest = Math.min(lowest, t - previous);
+    previous = t;
+  }
+  r.ok("the estimate never goes back after the race's end", lowest >= 0, `smallest step ${lowest}`);
+  r.ok("... and runs on by the local clock", Math.abs(previous - atEnd - 390) < 10, `+${previous - atEnd} ticks`);
+  net.leave();
+}
+
 export function predictionSuites(): UnitSuite[] {
   return [
+    { name: "unit: net clock after the race (a tick 0 pong only measures the RTT)", run: pongAfterRaceChecks },
     { name: "unit: near cars (tier selection, repeated input, state from the wire, missile lead)", run: nearChecks },
     { name: "unit: prediction render correction (decay, snap, stacking, rotation)", run: smoothingChecks },
     { name: "unit: prediction state comparison tolerances", run: stateCompareChecks },

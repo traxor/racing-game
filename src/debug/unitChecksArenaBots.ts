@@ -1,5 +1,6 @@
 // unit: arena bots (src/ai/arena/, docs/PLAN-v40-battle-arena.md WP3): the grid the bots plan on and the state decisions.
 import { Scene } from "@babylonjs/core/scene";
+import { ArenaBrain } from "../ai/arena/ArenaBrain";
 import { arenaGraph, hotspotFields, type PathPoint } from "../ai/arena/ArenaGraph";
 import { decide, NO_CHOICE, pickTarget, type ArenaChoice, type ArenaSense } from "../ai/arena/arenaDecide";
 import { TUNING } from "../config/tuning";
@@ -246,10 +247,109 @@ function koTuning(r: UnitRecorder): void {
   r.ok("the scale is a lift, not a one-shot", TUNING.arena.damageScale > 1 && TUNING.arena.damageScale <= 2);
 }
 
+/** The private parts of the brain these checks drive. */
+interface BrainInside {
+  blocks: unknown[];
+  avoid: Uint8Array | null;
+  recoverTicks: number;
+  forceRoam: number;
+  goalX: number;
+  goalZ: number;
+  roamAt: number;
+  startRecovery(car: unknown, g: unknown, alpha: number, dt: number): void;
+  roamGoal(track: unknown, g: unknown, car: unknown, zone: unknown, outside: unknown): void;
+  fleeGoal(
+    track: unknown,
+    g: unknown,
+    mine: Float32Array,
+    car: unknown,
+    enemies: unknown,
+    zone: unknown,
+    outside: unknown,
+  ): void;
+}
+
+/** Blocker memory, and the patrol and the flight inside the shrunk safe zone. */
+async function memoryAndZone(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const scene = new Scene(ctx.engine);
+  try {
+    await initPhysics(scene, ctx.wasmBinary);
+    const tr = new Track(scene, SCRAPYARD, { lite: true });
+    const g = arenaGraph(tr);
+    const A = TUNING.ai.arena;
+    const DT = TUNING.sim.fixedDt;
+    const brain = (): BrainInside => {
+      let s = 0;
+      return new ArenaBrain(
+        0,
+        "medium",
+        () => (s = (s + 0.37) % 1),
+        () => 10,
+      ) as unknown as BrainInside;
+    };
+    // a car at (0, 56) heading +x is jammed
+    const car = { position: { x: 0, z: 56 }, heading: Math.PI / 2, spec: { length: 4.5 } };
+    const b = brain();
+    b.startRecovery(car, g, 0.5, DT);
+    const mask = b.avoid!;
+    r.ok("a recovery remembers what is ahead of the nose", mask !== null && mask[g.index(4, 56)] === 1);
+    r.ok("... not the floor under or behind the car", mask[g.index(0, 56)] === 0 && mask[g.index(-6, 56)] === 0);
+    const first = b.recoverTicks;
+    const cached = g.fieldCount;
+    const plain = g.field([{ x: 10, z: 56 }]);
+    const own = g.field([{ x: 10, z: 56 }], "blocked-test", mask);
+    r.ok("the path round a remembered blocker costs more", g.costAt(own, 0, 56) > g.costAt(plain, 0, 56) + 0.5);
+    r.ok("... and stays reachable", g.costAt(own, 4, 56) < Infinity);
+    r.eq("a bot's own field never enters the shared cache", g.fieldCount, cached);
+    b.startRecovery(car, g, 0.5, DT);
+    r.ok("the same spot again: a longer reverse", b.recoverTicks > first);
+    b.startRecovery(car, g, 0.5, DT);
+    r.ok("a third time: another errand", b.forceRoam > 0);
+    for (let k = 0; k < 8; k++) b.startRecovery(car, g, 0.5, DT);
+    r.ok("the memory is bounded", b.blocks.length <= 4);
+
+    // a zone tighter than the ring of boxes (at the final radius only a few are left inside): every item box lies outside it
+    const zone = { cx: 0, cz: 0, rLead: 26 };
+    const limit = zone.rLead - A.circleMarginM;
+    const outside = (x: number, z: number): boolean => Math.hypot(x, z) > limit;
+    r.ok(
+      "(every box is outside this zone)",
+      tr.pickupSpots.every((p) => outside(p.x, p.z)),
+    );
+    const me = { position: { x: 8, z: 0 }, heading: 0, spec: { length: 4.5 } };
+    const patrol = brain();
+    let worst = 0;
+    const seen = new Set<string>();
+    for (let k = 0; k < 12; k++) {
+      patrol.roamGoal(tr, g, me, zone, outside);
+      worst = Math.max(worst, Math.hypot(patrol.goalX, patrol.goalZ));
+      seen.add(`${patrol.goalX},${patrol.goalZ}`);
+      me.position.x = patrol.goalX; // arrived
+      me.position.z = patrol.goalZ;
+    }
+    r.range("the patrol stays in the zone (m from the middle)", worst, 0, limit + g.cell);
+    r.range("... and keeps moving (different goals)", seen.size, 3, 12);
+    const flee = brain();
+    const runner = { position: { x: 5, z: 0 }, heading: 0, spec: { length: 4.5 } };
+    const threat = { i: 1, x: 15, z: 0, dist: 10, hp: 1, protect: false };
+    flee.fleeGoal(tr, g, g.field([runner.position]), runner, [threat], zone, outside);
+    r.range("a flight stays in the zone (m from the middle)", Math.hypot(flee.goalX, flee.goalZ), 0, limit + g.cell);
+    r.range(
+      "... and still runs away from the threat (m further from it)",
+      Math.hypot(flee.goalX - threat.x, flee.goalZ - threat.z) - threat.dist,
+      5,
+      100,
+    );
+  } finally {
+    scene.dispose();
+  }
+}
+
 export function arenaBotSuites(): UnitSuite[] {
   return [
     { name: "unit: arena bots graph", run: graph },
     { name: "unit: arena bots decisions", run: decisions },
     { name: "unit: arena KO tuning", run: koTuning },
+    { name: "unit: arena bots blocker memory and the safe zone", run: memoryAndZone },
   ];
 }

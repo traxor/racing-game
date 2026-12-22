@@ -93,6 +93,25 @@ export function probeFor(ctx: GameContext, car: Car): GrappleProbe<Car> {
   return grappleProbe(worldOf(ctx), car, ctx.cars.indexOf(car), probeScratch);
 }
 
+/**
+ * A throw with no Grapple in the mount any more (a box swapped it, a restart emptied the loadout): the item's `tick` no longer
+ * runs for it, so the session's item tick ends it here. The own live cable is let go and a bolt in flight goes. A fresh Grapple in
+ * the mount (the tutorial's refill) carries the throw on.
+ */
+export function dropStaleThrow(ctx: GameContext, owner: Car): void {
+  const st = STATES.get(owner);
+  if (st === undefined || st.phase === PHASE_IDLE || owner.loadout.front?.id === "grapple") return;
+  const t = ctx.tethers.get(st.tether);
+  if (t !== null && t.state === "live" && t.owner === ctx.cars.indexOf(owner)) ctx.tethers.release(t.id, "manual");
+  st.bolt?.dispose();
+  st.phase = PHASE_IDLE;
+  st.bolt = null;
+  st.tether = 0;
+  st.target = -1;
+  st.tapTicks = 0;
+  st.held = false;
+}
+
 /** A throw is over: the state is idle again and an item with no charges left leaves the mount. */
 function endThrow(owner: Car, st: GrappleState): void {
   st.phase = PHASE_IDLE;
@@ -255,7 +274,8 @@ export function tickGrapple(ctx: GameContext, owner: Car, item: MountedItem, dt:
   const t = ctx.tethers.get(st.tether);
   if (t === null || t.state !== "live") {
     const target = st.target >= 0 ? ctx.cars[st.target] : undefined;
-    if (st.mode === "harpoon" && target !== undefined && !owner.wrecked && !target.wrecked) ramContact(ctx, owner, target, st);
+    if (st.mode === "harpoon" && target !== undefined && !owner.wrecked && !target.wrecked)
+      ramContact(ctx, owner, target, st);
     endThrow(owner, st);
     return;
   }
@@ -316,4 +336,3 @@ function clothesline(
     return;
   }
 }
-

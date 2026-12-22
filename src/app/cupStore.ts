@@ -1,6 +1,10 @@
 // The saved Grand Prix run (own localStorage key): written after each race, read by "Continue cup", cleared when the cup is done or abandoned.
-import { sanitizeCupRun } from "../race/cup";
+import { cupDefOf, cupHasOpponents, playerPlace, sanitizeCupRun } from "../race/cup";
 import type { CupRun } from "../race/cup";
+import { cupEarnings } from "../race/cupCash";
+import type { CashReceipt, EarningLine } from "../race/earnings";
+import type { RaceResult } from "./AppState";
+import { submitCup } from "./Records";
 import type { KeyValueStore } from "./Records";
 
 export const CUP_RUN_STORAGE_KEY = "racing-game.cup-run";
@@ -31,6 +35,29 @@ export function clearCupRun(store: KeyValueStore): void {
   } catch {
     /* nothing to clear */
   }
+}
+
+/** A finished cup: drops the save, stores the record and pays the cup's own cash (neither without opponents). */
+export function finishCup(
+  store: KeyValueStore,
+  run: CupRun,
+  pay: (key: string, lines: readonly EarningLine[]) => CashReceipt,
+): Pick<NonNullable<RaceResult["cup"]>, "cash" | "record"> {
+  clearCupRun(store);
+  const me = run.rows.find((r) => r.isPlayer);
+  if (!cupHasOpponents(run)) return {};
+  const place = playerPlace(run);
+  const out: Pick<NonNullable<RaceResult["cup"]>, "cash" | "record"> = {};
+  if (me && cupDefOf(run)) {
+    const rec = submitCup(store, run, me.points, place);
+    out.record = {
+      isBest: rec.isBest,
+      bestPoints: rec.record.bestPoints,
+      previousBestPoints: rec.previousBestPoints,
+    };
+  }
+  out.cash = pay(`cup:${run.runId}`, cupEarnings(place, run.difficulty));
+  return out;
 }
 
 export const CUP_HINT_STORAGE_KEY = "racing-game.cup-hint";

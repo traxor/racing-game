@@ -45,6 +45,10 @@ import { DEFENSIVE_ITEMS } from "../weapons/rollWeights";
 import { TUNING } from "../config/tuning";
 import {
   GLASS_DV,
+  alarmsHalted,
+  gunSound,
+  missileWarningLevel,
+  zoneAlarmOn,
   SHATTER_DV,
   LOOP_FLOOR,
   LOOP_QUIET_S,
@@ -849,17 +853,16 @@ export class RaceAudio {
     w.boosting = car.boosting;
 
     const gun = car.gun;
-    const firing = gun.firing;
+    const { firing, wound } = gunSound(car.wrecked, gun);
     // spin-up from the press (the barrels start turning; the first round comes ~0.3 s later). Replicas don't get the
     // spin, only the firing flag: there the spin-up plays when firing starts. Spin-down when the barrels stop driving.
-    const spinning = gun.spin > 0 && (gun.held || firing);
-    const wound = spinning || firing;
     if (wound && !w.gunFiring) this.playAt(car, "gatlingSpinUp");
     else if (!wound && w.gunFiring) this.playAt(car, "gatlingSpinDown");
     w.gunFiring = wound;
-    if (gun.locked && !w.gunLocked) this.playAt(car, "gatlingOverheat");
-    else if (!gun.locked && w.gunLocked) this.playAt(car, "gatlingCooled");
-    w.gunLocked = gun.locked;
+    const locked = gun.locked && !car.wrecked;
+    if (locked && !w.gunLocked) this.playAt(car, "gatlingOverheat");
+    else if (!locked && w.gunLocked && !car.wrecked) this.playAt(car, "gatlingCooled");
+    w.gunLocked = locked;
 
     // water entry
     const wet = car.waterDepth > 0.05;
@@ -1119,7 +1122,7 @@ export class RaceAudio {
       }
     }
     // (a Skyhammer the own car is covered from, "SAFE" on the HUD, sounds no alarm)
-    this.warningLoop.set(flow.incoming && !flow.incoming.safe && !this.view.wrecked ? 1 : 0, dt);
+    this.warningLoop.set(missileWarningLevel(flow.incoming, this.view.wrecked, this.halted), dt);
   }
 
   /** Skyhammers whose falling whistle has played (once each). */
@@ -1337,6 +1340,10 @@ export class RaceAudio {
 
   // ------------------------------------------------------------------ race flow
 
+  private get halted(): boolean {
+    return alarmsHalted(this.system.isPaused, this.host.replica);
+  }
+
   /** The Last car standing zone (v0.62): a cue when ZONE CLOSING IN starts, one when the shrink starts, and a pulse while the viewed
    *  car is outside it (the HUD's outsideM is the damage tick's own test, so the pulse stops the moment it is back in). */
   private updateZone(
@@ -1351,8 +1358,7 @@ export class RaceAudio {
       else if (phase === "closing") this.sfx.play("zoneClose");
     }
     this.prevZonePhase = phase;
-    const hurting = !!z && racing && !out && (phase === "closing" || phase === "closed") && z.outsideM > 0;
-    if (hurting && t - this.zoneAlarmT >= 0.9) {
+    if (zoneAlarmOn(z, out, racing, this.halted) && t - this.zoneAlarmT >= 0.9) {
       this.zoneAlarmT = t;
       this.sfx.play("zoneAlarm");
     }
