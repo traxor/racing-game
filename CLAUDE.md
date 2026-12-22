@@ -350,6 +350,12 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   damage. Bots avoid ramps off their line and take them for the air box (`docs/AI.md`). Pinewood: kicker (air box) and
   table; Canyon: half-width kicker (air box); oval: one test kicker. `npm run sim` checks it (`ramps:`, `unit:` ramp
   suites, `handling: <class> air control`).
+- **Ground guard (v0.62.1, no invisible wall on landing):** Havok looks ahead along a body's fall, and when a landing brings the chassis box
+  close to the road it takes the seam of the next road triangle (up to half a metre ahead) for a wall: the car stopped dead on a clear
+  road. `RaycastVehicle.guardGround` (after `update`, before the physics step; `TUNING.car.groundGuard`) holds the box's lower corners 3 cm
+  over road and terrain with impulses along the ground's normal, and `Car.setGuarded` takes `GROUND_QUERY` out of the chassis' collide mask for that tick.
+  Havok keeps the ground when a front corner is on a ramp or moving deck, a corner meets a step or a steep face, or the car is slow or tilted far over.
+  New seamed ground needs nothing; a new solid ground shape needs `CollisionGroup.SOLID` + `markSolidGround`. Checks: `landing:` (every menu map with a ramp), wide sweep `scripts/probes/landingWall.ts`.
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:

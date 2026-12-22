@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-22",
-    version: "0.62.0",
+    version: "0.62.1",
     gameplay: [
       "Bots defend against the Skyhammer: they use Flares or Smoke when it is aimed at them, and the best bots steer clear of where it lands on someone else.",
       "A Grand Prix always has opponents: with bots set to none, the cup uses five.",
@@ -38,6 +38,7 @@ export const RELEASE_NOTES: readonly ReleaseNote[] = [
       "The wrecks list at the top right is easier to read and calls you YOU.",
     ],
     fixes: [
+      "Landing a jump no longer stops the car dead, or throws it sideways, on a clear road as if it had hit an invisible wall.",
       "Battle arena: a match could freeze when a bot waited too long at the crane. Bots also get away from an obstacle they are stuck on, and stay inside the safe zone.",
       "Flares now also stop the Hornet rockets that have not left the launcher yet, and a blast no longer pushes a car that is protected after a respawn.",
       "A race that cannot be loaded says so and can be tried again, and a short network drop no longer leaves plain stand-in graphics until you reload.",

@@ -14,7 +14,7 @@ import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { TUNING } from "../config/tuning";
 import { suspensionFullLength } from "./CarClass";
 import type { CarSpec } from "./CarClass";
-import { isIceBody, isIceSheetBody, isRampBody, surfaceOfHit } from "../track/RoadSurface";
+import { isIceBody, isIceSheetBody, isRampBody, isSolidGround, surfaceOfHit } from "../track/RoadSurface";
 import type { WheelSurface } from "../track/RoadSurface";
 import { CollisionGroup, GROUND_QUERY } from "../types";
 import type { IceHoleQuery } from "../race/IceHoles";
@@ -155,6 +155,17 @@ export class RaycastVehicle {
   private readonly contact: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly normals: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
   private readonly loads = [0, 0, 0, 0];
+  // ground guard, per lower body corner (same order as the wheels): where it is, the ground normal under it, the speed it must
+  // leave the ground with, the impulse so far, and whether it is close enough to matter this tick
+  private readonly guardAt: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+  private readonly guardN: Vector3[] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+  private readonly guardV = [0, 0, 0, 0];
+  private readonly guardJ = [0, 0, 0, 0];
+  private readonly guardOn = [false, false, false, false];
+  /** The strongest ground guard impulse of this tick (N s, 0 = none), where it struck and the ground's normal there. */
+  guardHit = 0;
+  readonly guardHitPoint = new Vector3();
+  readonly guardHitNormal = new Vector3();
   private readonly comLocal: Vector3;
   private readonly spec: CarSpec;
   /** The off-road numbers in force: the class's, or its snow version on alpine maps (setSnowSurface). */
@@ -908,6 +919,131 @@ export class RaycastVehicle {
 
     this.boostTimeLeft = Math.max(0, this.boostTimeLeft - dt);
     this.pushLeft = Math.max(0, this.pushLeft - dt);
+  }
+
+  /**
+   * Holds the body box off the ground on a landing (TUNING.car.groundGuard). Call after update(), right before the physics step:
+   * each lower corner that this step would carry into the ground gets the impulse, along the ground's normal, that leaves it just
+   * above the surface (never a pull, at most `pushOut` of separating speed). Returns true when the guard answers for the ground
+   * this tick: the caller then takes the seamed ground meshes out of the body's collisions, so Havok cannot stop the car at the
+   * edge of a road triangle ahead of it. False (Havok's contacts as usual) while the body is clear of the ground, slow, tilted far over, or
+   * when a corner meets a step, a steep face or a front corner is on solid ground (a ramp, a moving deck).
+   */
+  guardGround(dt: number): boolean {
+    const G = TUNING.car.groundGuard;
+    const c = this.spec;
+    const up = this.up;
+    this.guardHit = 0;
+    if (up.y < G.minUpY) return false;
+    const { vel, angVel, com, rel, vP, force } = this;
+    this.body.getLinearVelocityToRef(vel);
+    if (vel.x * vel.x + vel.z * vel.z < G.minSpeed * G.minSpeed) return false;
+    this.body.getAngularVelocityToRef(angVel);
+    vel.y -= this.gravity * dt; // the step adds gravity before it moves the body
+    const pos = this.chassis.position;
+    const bottom = c.chassisCenterY - c.height / 2;
+    // cheap way out while driving: every wheel's own ground plane says its corner stays clear
+    let clear = this.wheelsGrounded === 4;
+    for (let i = 0; i < 4; i++) {
+      const sx = i % 2 === 0 ? -c.width / 2 : c.width / 2;
+      const sz = FRONT[i] ? c.length / 2 : -c.length / 2;
+      const corner = this.guardAt[i]!;
+      corner.copyFrom(this.right).scaleInPlace(sx).addInPlace(up.scaleToRef(bottom, this.sc));
+      corner.addInPlace(this.fwd.scaleToRef(sz, this.sc)).addInPlace(pos);
+      if (!clear) continue;
+      corner.subtractToRef(this.contact[i]!, this.tmp);
+      if (this.nextGap(i, Vector3.Dot(this.tmp, this.normals[i]!), this.normals[i]!, dt) < G.near) clear = false;
+    }
+    if (clear) return false;
+    let near = false;
+    for (let i = 0; i < 4; i++) {
+      const corner = this.guardAt[i]!;
+      corner.subtractToRef(com, rel);
+      Vector3.CrossToRef(angVel, rel, vP);
+      vP.addInPlace(vel);
+      // the ground where the corner will be after the step
+      this.to.copyFrom(vP).scaleInPlace(dt).addInPlace(corner);
+      this.from.copyFrom(this.to);
+      this.from.y = Math.max(this.to.y, corner.y) + G.reach;
+      const cornerY = this.to.y;
+      this.to.y -= G.depth;
+      const ray = this.ray;
+      this.castGround(ray);
+      this.guardOn[i] = false;
+      this.guardJ[i] = 0;
+      if (!ray.hasHit) {
+        // over a drop (a jump's gap, the side of a deck): only what lies on the corner's way there counts, the road it is about to
+        // leave or the face of a bank
+        this.from.copyFrom(corner);
+        this.to.copyFrom(vP).scaleInPlace(dt).addInPlace(corner);
+        this.castGround(ray);
+        if (!ray.hasHit) continue;
+      }
+      const n = this.guardN[i]!.copyFrom(ray.hitNormalWorld);
+      if (isSolidGround(ray.body)) {
+        // the nose on a ramp: a take-off stays exactly what Havok makes of it. A tail still over the ramp's end is Havok's too
+        // (the body always collides with solid ground), but it does not stop the guard from holding the nose off the road.
+        corner.subtractToRef(ray.hitPointWorld, this.tmp);
+        if (FRONT[i] && this.nextGap(i, Vector3.Dot(this.tmp, n), n, dt) < G.near) return false;
+        continue;
+      }
+      if (n.y < G.minNormalY) {
+        // a steep face at the corner's height is a wall; one well below it (a bank beside the road) is a drop
+        if (ray.hitPointWorld.y > cornerY - G.near) return false;
+        continue;
+      }
+      corner.subtractToRef(ray.hitPointWorld, this.tmp);
+      const gap = Vector3.Dot(this.tmp, n);
+      if (gap < -G.below) return false;
+      this.guardV[i] = Math.min((G.margin - gap) / dt, G.pushOut); // the least separating speed that ends the step at the margin
+      this.guardOn[i] = true;
+      if (this.nextGap(i, gap, n, dt) < G.near) near = true;
+    }
+    if (!near) return false;
+    for (let pass = 0; pass < G.iterations; pass++) {
+      for (let i = 0; i < 4; i++) {
+        if (!this.guardOn[i]) continue;
+        const n = this.guardN[i]!;
+        this.guardAt[i]!.subtractToRef(com, rel);
+        Vector3.CrossToRef(angVel, rel, vP);
+        vP.addInPlace(vel);
+        const short = this.guardV[i]! - Vector3.Dot(vP, n);
+        // response of the corner's normal speed to a unit impulse along n
+        const arm = Vector3.CrossToRef(rel, n, this.tmp);
+        const p = Vector3.Dot(arm, this.right);
+        const y = Vector3.Dot(arm, up);
+        const r = Vector3.Dot(arm, this.fwd);
+        const k = 1 / c.mass + (p * p) / this.inertiaPitch + (y * y) / this.inertiaYaw + (r * r) / this.inertiaRoll;
+        const before = this.guardJ[i]!;
+        const j = Math.max(0, before + short / k); // the summed impulse only ever pushes
+        this.guardJ[i] = j;
+        const dj = j - before;
+        if (dj === 0) continue;
+        vel.addInPlace(n.scaleToRef(dj / c.mass, this.sc));
+        angVel.addInPlace(this.right.scaleToRef((p * dj) / this.inertiaPitch, this.sc));
+        angVel.addInPlace(up.scaleToRef((y * dj) / this.inertiaYaw, this.sc));
+        angVel.addInPlace(this.fwd.scaleToRef((r * dj) / this.inertiaRoll, this.sc));
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const j = this.guardJ[i]!;
+      if (!this.guardOn[i] || j === 0) continue;
+      this.body.applyImpulse(force.copyFrom(this.guardN[i]!).scaleInPlace(j), this.guardAt[i]!);
+      if (j > this.guardHit) {
+        this.guardHit = j;
+        this.guardHitPoint.copyFrom(this.guardAt[i]!);
+        this.guardHitNormal.copyFrom(this.guardN[i]!);
+      }
+    }
+    return true;
+  }
+
+  /** The smaller gap of corner `i` after the step, by its own speed and by the body's (Havok looks ahead along the latter). */
+  private nextGap(i: number, gap: number, n: Vector3, dt: number): number {
+    this.guardAt[i]!.subtractToRef(this.com, this.rel);
+    Vector3.CrossToRef(this.angVel, this.rel, this.vP);
+    const vn = Vector3.Dot(this.vel, n);
+    return gap + Math.min(vn, vn + Vector3.Dot(this.vP, n)) * dt;
   }
 
   /** Refills the reused drift phase input (targetBeta and yawErr reset to 0; the caller sets them when it has them). */

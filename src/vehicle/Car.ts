@@ -138,6 +138,7 @@ export interface ShieldEvent {
 /** What the chassis collides with; a car that falls through an ice hole drops ICE from it (setIceCollide). */
 const CHASSIS_COLLIDE =
   GROUND_QUERY |
+  CollisionGroup.SOLID |
   CollisionGroup.WALL |
   CollisionGroup.CAR |
   CollisionGroup.PROJECTILE |
@@ -291,6 +292,9 @@ export class Car {
   readonly mods: DamageMods = neutralMods();
   // strongest chassis contact of the current tick (impact attribution), car-local; cleared in postPhysics
   private contactImpulse = 0;
+  /** Why the chassis' collide mask is not the full CHASSIS_COLLIDE: falling through an ice hole, or held by the ground guard. */
+  private iceCollide = true;
+  private guarded = false;
   private readonly contactLocal = new Vector3();
   private contactNormalUp = 0;
   /** The car the strongest contact of this tick struck, or null (wall, scenery, ground). */
@@ -812,18 +816,23 @@ export class Car {
 
   /** Keeps the strongest chassis contact of this tick (car-local point, vertical share of the normal). */
   private onContact(e: IPhysicsCollisionEvent): void {
-    if (!e.point || e.impulse <= this.contactImpulse) return;
-    this.contactImpulse = e.impulse;
-    this.contactCar = CAR_BY_BODY.get(e.collidedAgainst) ?? null;
+    if (e.point) this.noteContact(e.impulse, e.point, e.normal, CAR_BY_BODY.get(e.collidedAgainst) ?? null);
+  }
+
+  /** Keeps the strongest body contact of the tick (Havok's, or the ground guard's push on a landing). */
+  private noteContact(impulse: number, point: Vector3, normal: Vector3 | null, other: Car | null): void {
+    if (impulse <= this.contactImpulse) return;
+    this.contactImpulse = impulse;
+    this.contactCar = other;
     const q = this.root.rotationQuaternion as Quaternion;
-    const rel = this.tmpV.copyFrom(e.point).subtractInPlace(this.root.position);
+    const rel = this.tmpV.copyFrom(point).subtractInPlace(this.root.position);
     const r = AXIS_RIGHT.rotateByQuaternionToRef(q, this.contactLocal);
     const x = Vector3.Dot(rel, r);
     const f = AXIS_FORWARD.rotateByQuaternionToRef(q, this.contactLocal);
     const z = Vector3.Dot(rel, f);
     const u = AXIS_UP.rotateByQuaternionToRef(q, this.contactLocal);
     const y = Vector3.Dot(rel, u);
-    this.contactNormalUp = e.normal ? Math.abs(Vector3.Dot(e.normal, u)) : 0;
+    this.contactNormalUp = normal ? Math.abs(Vector3.Dot(normal, u)) : 0;
     this.contactLocal.set(x, y, z);
   }
 
@@ -946,6 +955,9 @@ export class Car {
     this.vehicle.phaseSurface = this.env?.phaseSurface ? this.env.phaseSurface(this.position.x, this.position.z) : null;
     this.vehicle.oilInSlick = this.oilNow.inSlick;
     this.vehicle.update(dt, input, this.mods, this.oil);
+    this.setGuarded(this.vehicle.guardGround(dt));
+    if (this.vehicle.guardHit > 0)
+      this.noteContact(this.vehicle.guardHit, this.vehicle.guardHitPoint, this.vehicle.guardHitNormal, null);
     this.braking = input.brake > 0.05;
     this.throttle = engineThrottle ?? input.throttle;
     this.stepGears(dt, this.throttle, input.brake);
@@ -1044,7 +1056,20 @@ export class Car {
 
   /** The chassis collides with ice (default) or not (falling through a hole). */
   private setIceCollide(on: boolean): void {
-    this.chassisShape.filterCollideMask = on ? CHASSIS_COLLIDE : CHASSIS_COLLIDE & ~CollisionGroup.ICE;
+    this.iceCollide = on;
+    this.applyCollideMask();
+  }
+
+  /** The ground guard answers for the ground this tick: Havok leaves out the seamed road and terrain meshes. */
+  private setGuarded(on: boolean): void {
+    if (on === this.guarded) return;
+    this.guarded = on;
+    this.applyCollideMask();
+  }
+
+  private applyCollideMask(): void {
+    const off = this.guarded ? GROUND_QUERY : this.iceCollide ? 0 : CollisionGroup.ICE;
+    this.chassisShape.filterCollideMask = CHASSIS_COLLIDE & ~off;
   }
 
   /** Back on the ice for good: a respawn / teleport / restore. */

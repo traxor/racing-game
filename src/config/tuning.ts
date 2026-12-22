@@ -152,6 +152,22 @@ export const TUNING = {
       landingGraceDv: 8.3, // m/s per tick
       landingGraceSeconds: 0.3, // the grace runs this long after the first wheel touches down
     },
+    // Ground guard (RaycastVehicle.guardGround): a landing that uses up the suspension is stopped at the body's lower corners along
+    // the ground's own normal, just above the surface, and for that tick Havok does not test the body against the road and terrain
+    // meshes. Havok looks ahead along the fall, and close to the surface it takes the seam of the next road triangle, up to half a
+    // metre in front of the car, for something to stop at: an invisible wall on a smooth road.
+    groundGuard: {
+      margin: 0.03, // m kept between a body corner and the ground
+      near: 0.09, // m: the guard takes over when a corner would come this close (well under the ride height; 0.05 lets some seams through)
+      reach: 0.6, // m above a corner where its ground ray starts
+      depth: 2.5, // m below a corner where it ends (a nose-down landing: the tail is still high up)
+      below: 0.2, // m a corner may be under the surface and still be guarded: a curb or the verge beside the road (deeper = the side of something: Havok's)
+      minNormalY: 0.7, // steeper ground is a wall (Havok's)
+      minUpY: 0.8, // a car tilted further (a tumble, on its side or roof) is Havok's: body contacts drive the roof damage and the flip recovery
+      minSpeed: 8, // m/s along the ground: below it no seam is in reach within a tick (a car leaning on something stays with Havok)
+      pushOut: 0.5, // m/s at most to lift a corner that is already inside the margin (no kick)
+      iterations: 6, // passes over the corners (they share one body)
+    },
     // boost
     boostForce: 16000,
     boostMaxSpeedKmh: 250, // [spec] hard-ish cap while boosting
