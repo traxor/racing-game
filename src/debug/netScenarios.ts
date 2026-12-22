@@ -7891,7 +7891,92 @@ const nextRaceNet: ScenarioFn = async (env, c) => {
   });
 };
 
+/**
+ * awayNet: the next race only starts by itself while somebody is at the keyboard. A lone player who gives no input gets
+ * exactly one race from one Start; with a second player who drives, or after the (idle-retired) host pressed End race,
+ * the countdown is armed.
+ */
+const awayNet: ScenarioFn = async (env, c) => {
+  await withRig(env, { nextRaceS: 1, resultsToLobbySeconds: 1 }, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Away", LAN_LINK);
+    await startRace(a, [a], "test-oval", 1);
+    await until(() => rig.ended.length === 1, 20000, "race end");
+    await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
+    // well past the countdown an armed next race would have had
+    await new Promise((r) => setTimeout(r, 4000));
+    c.check(
+      "a lone away player: no countdown, no second race",
+      a.lobby!.phase === "lobby" && a.lobby!.nextRace === undefined && !rig.server.game.currentRace,
+      `${a.lobby!.phase}, ${rig.ended.length} race(s), nextRace ${a.lobby!.nextRace?.inMs}`,
+    );
+    c.check(
+      "... and the log says why",
+      rig.logs.some((l) => l.startsWith("no next race armed")),
+      "",
+    );
+  });
+  await withRig(env, { nextRaceS: 60, resultsToLobbySeconds: 1, gridSeed: gridSeedFor(2, { 0: 0 }) }, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Alice", LAN_LINK);
+    const b = await rig.connect("Away", LAN_LINK);
+    await startRace(a, [a, b], "test-oval", 1);
+    void a.driveWithAutopilot(env);
+    await until(() => rig.ended.length === 1, 150000, "race end");
+    await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
+    c.check(
+      "one active player: the countdown is armed",
+      rig.ended[0]!.awayPlayers.length === 1 && !!a.lobby!.nextRace,
+      `away ${rig.ended[0]!.awayPlayers.join(",")}, nextRace ${a.lobby!.nextRace?.inMs}`,
+    );
+  });
+  await withRig(env, { nextRaceS: 60, resultsToLobbySeconds: 1 }, async (rig) => {
+    rig.server.game.idleRetire = SHORT_IDLE;
+    const a = await rig.connect("Host", LAN_LINK);
+    a.send({ type: "setBots", count: 1, difficulty: "easy" });
+    await until(() => aiBots(a).length === 1, 3000, "a bot seat");
+    await startRace(a, [a], "test-oval", 2);
+    await until(() => a.lastSnap?.racers[a.myIndex]?.retired === true, 30000, "host retired");
+    a.send({ type: "endRace" });
+    await until(() => rig.ended.length === 1, 15000, "race end");
+    await until(() => a.lobby?.phase === "lobby", 3000, "lobby after race");
+    c.check(
+      "the host who pressed End race counts as present",
+      rig.ended[0]!.awayPlayers.length === 1 && !!a.lobby!.nextRace,
+      `away ${rig.ended[0]!.awayPlayers.join(",")}, nextRace ${a.lobby!.nextRace?.inMs}`,
+    );
+  });
+};
+
+/** startFailNet: a player who joins while a race that then fails to build must be in the next one. */
+const startFailNet: ScenarioFn = async (env, c) => {
+  await withRig(env, {}, async (rig) => {
+    const a = await rig.connect("Alice", LAN_LINK);
+    const create = ServerRace.create.bind(ServerRace);
+    let fail: (e: Error) => void = () => {};
+    ServerRace.create = () => new Promise<ServerRace>((_, reject) => (fail = reject));
+    try {
+      a.send({ type: "start" });
+      await until(() => a.lobby?.phase === "race", 3000, "building");
+      const b = await rig.connect("Late", LAN_LINK);
+      const late = () => b.lobby?.players.find((p) => p.id === b.playerId);
+      await until(() => !!late(), 3000, "joined");
+      c.check("joined during the build: not in that race", late()!.inRace === false, `${late()!.inRace}`);
+      fail(new Error("injected"));
+      await until(() => b.lobby?.phase === "lobby", 3000, "lobby again");
+      c.check("after the failed start they are in", late()!.inRace === true, `${late()!.inRace}`);
+      ServerRace.create = create;
+      await startRace(a, [a, b], "test-oval", 1);
+      c.check("... and race in the next one", b.myIndex >= 0, `index ${b.myIndex}`);
+    } finally {
+      ServerRace.create = create;
+    }
+  });
+};
+
 const SCENARIOS: Record<string, ScenarioFn> = {
+  awayNet,
+  startFailNet,
   backwardGateNet,
   ironGorgeNet,
   meridianNet,

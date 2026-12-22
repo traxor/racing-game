@@ -29,10 +29,19 @@ export function homingOn(
   return out;
 }
 
-/** Flares: every homing projectile aimed at `car` loses its lock. Returns how many did. Projectiles on other cars are untouched. */
+/** A launcher with rockets still to come (HornetSwarm): it drops `car` from their targets. */
+function holdsLocks(w: Weapon): w is Weapon & { dropTarget(car: object): void } {
+  return typeof (w as { dropTarget?: unknown }).dropTarget === "function";
+}
+
+/**
+ * Flares: every homing projectile aimed at `car` loses its lock, and a Hornet ripple in progress forgets it. Returns how many
+ * projectiles did. Projectiles on other cars are untouched.
+ */
 export function breakLocks(weapons: readonly Weapon[], car: object): number {
   const hit = homingOn(weapons, car);
   for (const w of hit) w.clearTarget();
+  for (const w of weapons) if (!w.done && holdsLocks(w)) w.dropTarget(car);
   return hit.length;
 }
 

@@ -8,7 +8,8 @@ export type AppEvent =
   | { type: "showMenu"; screen?: MenuScreen }
   | { type: "startRace"; setup: RaceSetup }
   | { type: "raceReady" }
-  | { type: "loadFailed" }
+  /** `message`: shown on the main menu (absent: a silent return). */
+  | { type: "loadFailed"; message?: string }
   | { type: "pause" }
   | { type: "resume" }
   | { type: "openPauseSettings" }
@@ -51,7 +52,9 @@ export function transition(state: AppState, event: AppEvent): AppState {
     case "raceReady":
       return state.kind === "loading" ? { kind: "race", setup: state.setup } : state;
     case "loadFailed":
-      return state.kind === "loading" ? { kind: "menu", screen: "main" } : state;
+      return state.kind === "loading"
+        ? { kind: "menu", screen: "main", ...(event.message ? { notice: event.message } : {}) }
+        : state;
     case "pause":
       return state.kind === "race" ? { kind: "paused", setup: state.setup, screen: "pause" } : state;
     case "resume":

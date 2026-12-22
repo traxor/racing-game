@@ -1683,6 +1683,16 @@ export const TUNING = {
       dartConeDeg: 6, // degrees: the cone Darts are fired in (arena only; the race value is `combat.dartConeDeg`)
       hurtWeight: 0.7, // how much a target's missing health shortens its hunt score: score = dist x (1 - hurtWeight x (1 - hp))
       holdMaxS: 2.5, // s a bot waits at the crane's drop zone before it picks another errand
+      // blocker memory: what a bot backed away from, it plans round for a while (else it drives into the same corner again)
+      recoverReverseS: 1.5, // s a jammed bot reverses (`reverseS` stays the back-off from the crane): 1 s ended too close to clear the corner
+      blockAheadM: 1.5, // m ahead of the nose: the centre of the remembered blocker
+      blockRadiusM: 2.5, // m: its radius
+      blockS: 8, // s it is remembered
+      blockCost: 8, // a path step through a remembered cell costs this many times as much
+      noProgressM: 4, // m: a car that wants to move and stays this close to one spot ...
+      noProgressS: 3, // s: ... this long is stuck too (to and fro never counts as standing)
+      repeatM: 8, // m: a recovery this close to the last one is a repeat (a longer reverse; the third: another errand) ...
+      repeatS: 12, // s: ... when it comes this soon after
       circleLeadS: 3, // s: a bot treats the safe zone (arena/zone.ts) as the radius it will have this far ahead
       circleMarginM: 6, // m: a bot keeps this far inside that radius, and goes back in when it is outside it
       huntKeep: 1.3, // x huntRangeM: a hunted target is kept until it is this far (hysteresis)

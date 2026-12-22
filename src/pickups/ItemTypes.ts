@@ -21,7 +21,14 @@ import { pressDarts } from "../weapons/Darts";
 import { pressDeploy } from "../weapons/deploy";
 import { pressFlares } from "../weapons/flares";
 import { holdSmoke, pressSmoke, tickSmoke } from "../weapons/smokeItem";
-import { holdGrapple, predictedPressGrapple, pressGrapple, releaseGrapple, tickGrapple } from "../weapons/grappleItem";
+import {
+  dropStaleThrow,
+  holdGrapple,
+  predictedPressGrapple,
+  pressGrapple,
+  releaseGrapple,
+  tickGrapple,
+} from "../weapons/grappleItem";
 import { gatlingTick, resetGun } from "../weapons/gatling";
 import { HomingMissile } from "../weapons/HomingMissile";
 import { pressHornet } from "../weapons/Hornet";
@@ -332,6 +339,7 @@ export function routeItemInput(
 
 /** Per racing tick: cooldowns, lifetimes (an item whose ttl runs out falls off) and each item's `tick` hook. */
 export function tickItems(ctx: GameContext, car: Car, dt: number): void {
+  if (!ctx.predicting) dropStaleThrow(ctx, car);
   for (const slot of MOUNT_SLOTS) {
     const item = car.loadout[slot];
     if (item === null) continue;

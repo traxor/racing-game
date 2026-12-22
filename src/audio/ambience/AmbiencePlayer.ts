@@ -21,7 +21,43 @@ export interface EmitterHandle {
   remove(): void;
 }
 
-interface Emitter {
+/** Emitter loops at once: the player's other voices are for the details. */
+export const MAX_EMITTER_LOOPS = 6;
+/** A running loop stops only beyond its range times this (it is silent from the range on), so the edge does not restart it. */
+const STOP_RANGE = 1.15;
+/** A running loop counts as this much nearer, so two emitters about equally far do not trade the last place. */
+const KEEP_BIAS = 0.85;
+
+export interface EmitterPick {
+  /** Distance to the listener and audible range (m). */
+  d: number;
+  range: number;
+  /** Its loop runs now. */
+  playing: boolean;
+  /** Out: its loop should run. */
+  want: boolean;
+}
+
+/** Sets `want` on the (at most `max`) nearest emitters in range. Allocates nothing. */
+export function pickEmitters(list: readonly EmitterPick[], max: number): void {
+  for (const e of list) e.want = false;
+  for (let n = 0; n < max; n++) {
+    let best: EmitterPick | null = null;
+    let bestScore = Infinity;
+    for (const e of list) {
+      if (e.want || e.d >= e.range * (e.playing ? STOP_RANGE : 1)) continue;
+      const score = e.playing ? e.d * KEEP_BIAS : e.d;
+      if (score < bestScore) {
+        best = e;
+        bestScore = score;
+      }
+    }
+    if (!best) return;
+    best.want = true;
+  }
+}
+
+interface Emitter extends EmitterPick {
   kind: EmitterKind;
   pos: Vec3Like;
   loop: LoopHandle | null;
@@ -39,6 +75,8 @@ export function emitterFade(distance: number, range: number): number {
 
 export class AmbiencePlayer {
   private readonly sfx: SfxPlayer;
+  /** The bed has its own player: nothing can steal its voice. */
+  private readonly bedSfx: SfxPlayer;
   private readonly scheduler: DetailScheduler;
   private bed: LoopHandle | null = null;
   private emitters: Emitter[] = [];
@@ -52,6 +90,7 @@ export class AmbiencePlayer {
     seed = 1,
   ) {
     this.sfx = new SfxPlayer(system, 12);
+    this.bedSfx = new SfxPlayer(system, 1);
     this.scheduler = new DetailScheduler(THEME_DETAILS[theme], seed * 7919 + 17);
   }
 
@@ -59,23 +98,28 @@ export class AmbiencePlayer {
     if (this.started || this.disposed) return;
     this.started = true;
     const bedCue = THEME_BED[this.theme];
-    await this.sfx.preload([bedCue], { includeHeavy: true });
+    await this.bedSfx.preload([bedCue], { includeHeavy: true });
+    // the emitter loops start mid-race, when the listener comes near: render them now
+    await this.sfx.preload([...new Set(this.emitters.map((e) => EMITTER_CUE[e.kind]))]);
     for (const d of THEME_DETAILS[this.theme]) void this.sfx.preload([d.cue]);
     if (this.disposed) return;
-    this.bed = this.sfx.loop(bedCue, { gain: 0 });
+    this.bed = this.bedSfx.loop(bedCue, { gain: 0 });
     this.bed.setGain(this.level, 1.5);
-    for (const e of this.emitters) this.startEmitter(e);
-  }
-
-  private startEmitter(e: Emitter): void {
-    if (e.loop || !this.started) return;
-    e.loop = this.sfx.loop(EMITTER_CUE[e.kind], { position: e.pos, gain: 0 });
   }
 
   addEmitter(kind: EmitterKind, position: Vec3Like): EmitterHandle {
-    const e: Emitter = { kind, pos: { x: position.x, y: position.y, z: position.z }, loop: null, gain: 0 };
+    const e: Emitter = {
+      kind,
+      pos: { x: position.x, y: position.y, z: position.z },
+      loop: null,
+      gain: 0,
+      d: Infinity,
+      range: EMITTER_RANGE[kind],
+      playing: false,
+      want: false,
+    };
     this.emitters.push(e);
-    this.startEmitter(e);
+    if (this.started) void this.sfx.preload([EMITTER_CUE[kind]]);
     return {
       remove: () => {
         e.loop?.stop(0.3);
@@ -90,7 +134,7 @@ export class AmbiencePlayer {
     this.bed?.setGain(this.level, 0.3);
   }
 
-  /** Per frame: details around the listener, emitter fades. */
+  /** Per frame: details around the listener, which emitter loops run, their fades. */
   update(listener: Vec3Like, dt: number): void {
     if (!this.started || this.disposed) return;
     for (const ev of this.scheduler.step(dt)) {
@@ -102,9 +146,22 @@ export class AmbiencePlayer {
       this.sfx.play(ev.spec.cue, { position, gain: this.level });
     }
     for (const e of this.emitters) {
-      if (!e.loop) continue;
-      const d = Math.hypot(e.pos.x - listener.x, e.pos.y - listener.y, e.pos.z - listener.z);
-      const g = emitterFade(d, EMITTER_RANGE[e.kind]) * this.level;
+      e.d = Math.hypot(e.pos.x - listener.x, e.pos.y - listener.y, e.pos.z - listener.z);
+      e.playing = e.loop?.active === true;
+    }
+    pickEmitters(this.emitters, MAX_EMITTER_LOOPS);
+    for (const e of this.emitters) {
+      if (!e.want) {
+        e.loop?.stop(0.3);
+        e.loop = null;
+        continue;
+      }
+      if (!e.loop?.active) {
+        // new in range, or its voice was stolen
+        e.loop = this.sfx.loop(EMITTER_CUE[e.kind], { position: e.pos, gain: 0 });
+        e.gain = 0;
+      }
+      const g = emitterFade(e.d, e.range) * this.level;
       if (Math.abs(g - e.gain) > 0.01) {
         e.gain = g;
         e.loop.setGain(g, 0.25);
@@ -118,6 +175,9 @@ export class AmbiencePlayer {
     for (const e of this.emitters) e.loop?.stop(0.3);
     this.emitters = [];
     // let the fades finish before the player releases its voices
-    setTimeout(() => this.sfx.dispose(), 600);
+    setTimeout(() => {
+      this.sfx.dispose();
+      this.bedSfx.dispose();
+    }, 600);
   }
 }

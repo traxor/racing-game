@@ -16,13 +16,19 @@ function loadHavok(wasmBinary?: ArrayBuffer): Promise<HavokInstance> {
     if (!p) {
       p = HavokPhysics({ wasmBinary });
       instances.set(wasmBinary, p);
+      p.catch(() => instances.delete(wasmBinary));
     }
     return p;
   }
-  browserInstance ??= import("@babylonjs/havok/lib/esm/HavokPhysics.wasm?url").then((mod) => {
-    const url = mod.default as string;
-    return HavokPhysics({ locateFile: () => url });
-  });
+  browserInstance ??= import("@babylonjs/havok/lib/esm/HavokPhysics.wasm?url")
+    .then((mod) => {
+      const url = mod.default as string;
+      return HavokPhysics({ locateFile: () => url });
+    })
+    .catch((e: unknown) => {
+      browserInstance = null; // a failed download must not fail every later race
+      throw e;
+    });
   return browserInstance;
 }
 
@@ -30,7 +36,7 @@ function loadHavok(wasmBinary?: ArrayBuffer): Promise<HavokInstance> {
 export function warmHavok(): Promise<void> {
   return loadHavok().then(
     () => undefined,
-    (e: unknown) => console.warn("[Physics] Havok warm-up failed (a race will retry the same cached promise)", e),
+    (e: unknown) => console.warn("[Physics] Havok warm-up failed (a race will try again)", e),
   );
 }
 

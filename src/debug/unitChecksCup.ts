@@ -1,14 +1,16 @@
 // Unit suites: the Grand Prix model (race/cup.ts, cups.ts), its saved run and records, and the same field across races.
-import { cupSetupFor } from "../race/cup";
+import { cupBotCount, cupHasOpponents, cupSetupFor } from "../race/cup";
 import { memoryStore, getCupRecord, submitCup, cupRecordKey, CUP_RECORDS_STORAGE_KEY } from "../app/Records";
 import {
   clearCupRun,
   CUP_RUN_STORAGE_KEY,
+  finishCup,
   cupHintSeen,
   loadCupRun,
   markCupHintSeen,
   saveCupRun,
 } from "../app/cupStore";
+import { DEFAULT_SETTINGS } from "../app/AppState";
 import type { RaceResult, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
@@ -607,6 +609,53 @@ function saveAndStore(run: CupRun): ReturnType<typeof memoryStore> {
   return s;
 }
 
+function opponents(r: UnitRecorder): void {
+  r.eq("no bots in the settings: a cup takes the default field, else the player's count", [0, 1, 7].map(cupBotCount), [
+    DEFAULT_SETTINGS.botCount,
+    1,
+    7,
+  ]);
+  r.ok("... and the default is a field", DEFAULT_SETTINGS.botCount > 0);
+
+  const maps = getCup("rookie")!.mapIds;
+  const finish = (names: string[]): { run: CupRun; paid: string[]; store: ReturnType<typeof memoryStore> } => {
+    let run = newCupRun(getCup("rookie")!, {
+      runId: "solo",
+      fieldSeed: 1,
+      botNames: names,
+      difficulty: "expert",
+      carClass: "striker",
+    });
+    const field = ["You", ...names].map((n, i) => standing(n, i + 1));
+    maps.forEach((id, i) => (run = applyRace(run, result(id, field), i)));
+    return { run, paid: [], store: saveAndStore(run) };
+  };
+  const pay =
+    (paid: string[], store: ReturnType<typeof memoryStore>) =>
+    (key: string, lines: Parameters<typeof awardCash>[2]) => {
+      paid.push(key);
+      return awardCash(store, key, lines);
+    };
+
+  // a run saved with no bots before the rule: still loads and finishes
+  const solo = finish([]);
+  r.eq("a saved run without bots can still be continued", loadCupRun(solo.store)?.botCount, 0);
+  r.ok("... but has no opponents", !cupHasOpponents(solo.run));
+  const none = finishCup(solo.store, solo.run, pay(solo.paid, solo.store));
+  r.eq("no bots: no cup cash, no record", [none, solo.paid], [{}, []]);
+  r.eq(
+    "... nothing stored, the save is gone",
+    [getCupRecord(solo.store, "rookie", "expert"), loadCupRun(solo.store)],
+    [null, null],
+  );
+
+  const field = finish(NAMES);
+  const won = finishCup(field.store, field.run, pay(field.paid, field.store));
+  r.eq("with bots: paid once under the run and recorded", [field.paid, won.record?.isBest], [["cup:solo"], true]);
+  r.ok("... the receipt is returned", (won.cash?.total ?? 0) > 0);
+  r.eq("... the record is stored", getCupRecord(field.store, "rookie", "expert")?.timesWon, 1);
+}
+
 function gating(r: UnitRecorder): void {
   r.eq("grandPrix is shown to players", featureVisible("grandPrix", false), !FEATURE_PREVIEW.grandPrix);
   r.ok("... and in debug", featureVisible("grandPrix", true));
@@ -627,6 +676,7 @@ export function cupSuites(): UnitSuite[] {
     { name: "unit: cup podium and pay", run: podiumAndCash },
     { name: "unit: cup first-time hint", run: hint },
     { name: "unit: cup upgrades choice", run: upgradesChoice },
+    { name: "unit: cup opponents", run: opponents },
     { name: "unit: cup feature gating", run: gating },
   ];
 }

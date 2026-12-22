@@ -17,9 +17,11 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture";
 import { initPhysics } from "../core/Physics";
 import { CubeView } from "../effects/Environment";
+import { CarReflectionProbe } from "../effects/CarReflectionProbe";
 import { mulberry32 } from "../core/rng";
 import { getMap } from "../maps";
 import { cloneForInstancing } from "../scenery/cloneMesh";
+import { NightLightHub } from "../scenery/NightLightMap";
 import { mirrorKeepIndices, REFLECT_TERRAIN_RANGE, WetMap } from "../scenery/Water";
 import { Track } from "../track/Track";
 import type { UnitContext, UnitSuite } from "./unitChecks";
@@ -451,6 +453,47 @@ function skyViewChecks(r: UnitRecorder, ctx: UnitContext): void {
   }
 }
 
+// ------------------------------------------------------------------ live rebuilds (a graphics change mid-race)
+
+/** A rebuild installs the new city's lamp map before it disposes the old city: the old one must not clear it. */
+function hubChecks(r: UnitRecorder, ctx: UnitContext): void {
+  const scene = new Scene(ctx.engine);
+  try {
+    const hub = new NightLightHub(scene);
+    const black = hub.texture;
+    const map = { data: new Uint8Array(4), width: 1, height: 1, originX: 0, originZ: 0, texel: 1 };
+    const old = hub.setMap(map, scene);
+    const next = hub.setMap(map, scene);
+    const lit = hub.texture;
+    hub.clear(old);
+    r.ok("light hub: disposing the old city keeps the new lamp map", hub.texture === lit && lit !== black);
+    hub.clear(undefined);
+    r.ok("light hub: a build that installed nothing clears nothing", hub.texture === lit);
+    hub.clear(next);
+    r.ok("light hub: the current owner clears it", hub.texture === black);
+  } finally {
+    scene.dispose();
+  }
+}
+
+/** The track materials are rebuilt: the car probe's coarse terrain copy must follow the terrain to its new material. */
+function probeProxyChecks(r: UnitRecorder, ctx: UnitContext): void {
+  const scene = new Scene(ctx.engine);
+  try {
+    const terrain = boxMesh(scene, "terrain");
+    const proxy = boxMesh(scene, "terrain_probeLod");
+    const before = new PBRMaterial("before", scene);
+    terrain.material = proxy.material = before;
+    terrain.material = new PBRMaterial("after", scene);
+    before.dispose(false, false); // what the old dressing's dispose does
+    r.ok("probe proxy: disposing the old material takes it off the copy", proxy.material === null);
+    CarReflectionProbe.prototype.refreshProxyMaterials.call({ proxies: [proxy], proxySources: [terrain] });
+    r.ok("probe proxy: it takes the terrain's new material", proxy.material === terrain.material);
+  } finally {
+    scene.dispose();
+  }
+}
+
 export function sceneryBuildSuites(): UnitSuite[] {
   return [
     { name: "unit: water mirror near mask", run: (r) => waterChecks(r) },
@@ -459,5 +502,7 @@ export function sceneryBuildSuites(): UnitSuite[] {
     { name: "unit: water mirror near mask on the long-haul tiles", run: waterRealMap("long-haul") },
     { name: "unit: scenery mesh clone helper", run: cloneChecks },
     { name: "unit: sky survives a disposed car", run: skyViewChecks },
+    { name: "unit: night light hub ownership", run: hubChecks },
+    { name: "unit: probe terrain copy follows rebuilt materials", run: probeProxyChecks },
   ];
 }

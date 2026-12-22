@@ -187,6 +187,8 @@ export class AppAudio {
   resetFinalLap(): void {
     this.finalLapPending = false;
     this.finalLapSent = false;
+    this.raceIntensity = 0.3; // the grid's, as at a load: the race view sends its own within half a second
+    this.musicPlayer?.resetFinalLap(this.raceIntensity);
   }
 
   private syncMusic(): void {

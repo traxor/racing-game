@@ -24,6 +24,25 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    date: "2026-12-22",
+    version: "0.61.5",
+    gameplay: [
+      "Bots defend against the Skyhammer: they use Flares or Smoke when it is aimed at them, and the best bots steer clear of where it lands on someone else.",
+      "A Grand Prix always has opponents: with bots set to none, the cup uses five.",
+      "Online, the next race no longer starts by itself when nobody touched the controls in the last one.",
+    ],
+    fixes: [
+      "Battle arena: a match could freeze when a bot waited too long at the crane. Bots also get away from an obstacle they are stuck on, and stay inside the safe zone.",
+      "Flares now also stop the Hornet rockets that have not left the launcher yet, and a blast no longer pushes a car that is protected after a respawn.",
+      "A race that cannot be loaded says so and can be tried again, and a short network drop no longer leaves plain stand-in graphics until you reload.",
+      "Online: the cars behind the results no longer jump back and freeze.",
+      "Changing graphics settings during a night race keeps the street lights on.",
+      "Restarting a race on a long map starts the sector times from zero, and the music leaves its final-lap mix.",
+      "Sound: engines no longer go silent after a wreck, a wrecked car's Gatling stops, canals and fountains are heard all round the track, and alarms stop while the game is paused.",
+      "Last standing: a car that is out reads ELIMINATED instead of a respawn countdown.",
+    ],
+  },
+  {
     date: "2026-12-21",
     version: "0.61.4",
     fixes: [

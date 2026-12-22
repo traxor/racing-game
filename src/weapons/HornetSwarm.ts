@@ -6,7 +6,7 @@ import { TUNING } from "../config/tuning";
 import type { GameContext } from "../types";
 import type { Car } from "../vehicle/Car";
 import { HomingMissile, hornetVariant } from "./HomingMissile";
-import { hornetLockTargets, roundRobin } from "./locks";
+import { hornetLockTargets, lockHidden, roundRobin } from "./locks";
 
 /** Launch yaw (radians) of rocket `i` of `count`, spread evenly over `fanDeg` and centred on the launch direction. */
 export function fanOffset(i: number, count: number, fanDeg: number): number {
@@ -30,6 +30,9 @@ export class HornetSwarm implements Weapon {
   private age = 0;
   private launched = 0;
   private readonly targets: (Car | null)[];
+  private readonly locked: boolean;
+  /** Cars whose flares broke this swarm: no rocket of it locks them again. */
+  private readonly shaken = new Set<object>();
 
   /** `targets`: one entry per rocket (round robin over the locked cars, null = fly straight). */
   constructor(
@@ -39,6 +42,7 @@ export class HornetSwarm implements Weapon {
     targets: (Car | null)[],
   ) {
     this.targets = targets;
+    this.locked = targets.some((x) => x !== null);
   }
 
   get ownerCar(): Car {
@@ -59,18 +63,28 @@ export class HornetSwarm implements Weapon {
   /**
    * Rocket `i`'s target: its live lock (liveHornetTarget). A swarm that left with a lock and whose locked cars are all
    * wrecked mid-ripple locks afresh (the first car in the cone now) instead of sending the rest straight; a swarm fired
-   * with no lock stays unguided.
+   * with no lock stays unguided. A car in smoke is passed over, as a new lock would be.
    */
   private targetFor(i: number): Car | null {
-    const t = liveHornetTarget(this.targets, i);
-    if (t || !this.leftWithLock) return t;
+    const veil = this.ctx.concealment;
+    const open = this.targets.map((c) => (c && !lockHidden(veil, this.owner, c) ? c : null));
+    const t = liveHornetTarget(open, i);
+    if (t || !this.locked) return t;
     const cone = this.aim === "front" ? "front" : "rear";
-    return hornetLockTargets(this.owner, this.ctx.cars, cone, this.ctx.concealment).find((c) => !c.wrecked) ?? null;
+    return (
+      hornetLockTargets(this.owner, this.ctx.cars, cone, veil).find((c) => !c.wrecked && !this.shaken.has(c)) ?? null
+    );
   }
 
   /** True when the swarm left with at least one locked car (its later rockets may still lose every lock mid-ripple). */
   get leftWithLock(): boolean {
-    return this.targets.some((x) => x !== null);
+    return this.locked;
+  }
+
+  /** Flares (weapons/flares.ts breakLocks): the rockets still in the launcher lose `car` for good; other locks stay. */
+  dropTarget(car: object): void {
+    this.shaken.add(car);
+    for (let i = 0; i < this.targets.length; i++) if (this.targets[i] === car) this.targets[i] = null;
   }
 
   /** Rockets still to come (tests). */

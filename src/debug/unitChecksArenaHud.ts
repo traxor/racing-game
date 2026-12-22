@@ -3,6 +3,7 @@
 import { arenaCashKey, earningsForResult, raceCashKey } from "../app/raceCash";
 import type { RaceResult } from "../app/AppState";
 import { arenaBoardText, clockText } from "../ui/hud/arenaBoard";
+import { wreckBannerSub } from "../ui/hud/Hud";
 import { arenaLivesText, buildScoreboardRows } from "../ui/hud/scoreboardModel";
 import { arenaHeadline, arenaResultCells, arenaResultColumns } from "../ui/menu/arenaResultsModel";
 import { buildSetupModel, setupMapOf } from "../ui/menu/raceSetupModel";
@@ -43,6 +44,16 @@ function board(r: UnitRecorder): void {
   r.ok("and not at zero", !arenaBoardText(hud({ mode: "koRace", clockS: 0 })).urgent);
   r.eq("clock rounds up", [clockText(0.2), clockText(61), clockText(-3)], ["0:01", "1:01", "0:00"]);
   r.eq("no rank yet reads a dash", arenaBoardText(hud({ rank: 0 })).rank, "-");
+}
+
+function wreckBanner(r: UnitRecorder): void {
+  const s = { wrecked: true, wreckRespawnIn: 1.4, phase: "racing" };
+  r.eq("a race wreck counts down", wreckBannerSub(s), "Respawning in 2...");
+  r.eq("with lives left it counts down too", wreckBannerSub({ ...s, arena: { out: false } }), "Respawning in 2...");
+  const out = { ...s, wreckRespawnIn: -5, arena: { out: true } };
+  r.eq("out of lives: no countdown", wreckBannerSub(out), "ELIMINATED");
+  r.eq("out of lives, match over: no banner under FINISH", wreckBannerSub({ ...out, phase: "finished" }), null);
+  r.eq("not wrecked: no banner", wreckBannerSub({ ...s, wrecked: false }), null);
 }
 
 function scoreboard(r: UnitRecorder): void {
@@ -268,6 +279,7 @@ function cash(r: UnitRecorder): void {
 export function arenaHudSuites(): UnitSuite[] {
   return [
     { name: "unit: arena HUD board", run: board },
+    { name: "unit: arena HUD wreck banner", run: wreckBanner },
     { name: "unit: arena HUD scoreboard", run: scoreboard },
     { name: "unit: arena HUD results", run: results },
     { name: "unit: arena HUD setup", run: setup },

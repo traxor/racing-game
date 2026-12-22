@@ -39,8 +39,9 @@ import {
   shieldCovers,
 } from "../weapons/loadout";
 import type { Loadout, ShieldEntry } from "../weapons/loadout";
+import { Concealment } from "../weapons/concealment";
 import { breakLocks, homingOn, incomingSide } from "../weapons/flares";
-import { fanOffset, liveHornetTarget } from "../weapons/HornetSwarm";
+import { fanOffset, HornetSwarm, liveHornetTarget } from "../weapons/HornetSwarm";
 import { gatlingStep, newGunState, slewAngle } from "../weapons/gatling";
 import { rayObb, spreadDir } from "../weapons/hitscan";
 import type { Obb, RayHit } from "../weapons/hitscan";
@@ -1292,6 +1293,47 @@ function fakeHoming(target: object | null) {
   return w;
 }
 
+/** Flares and smoke against a Hornet ripple still in the launcher. */
+function rippleFlares(r: UnitRecorder): void {
+  const at = (name: string, x: number, z: number) => ({
+    name,
+    position: { x, y: 0, z },
+    forward: { x: 0, z: 1 },
+    wrecked: false,
+  });
+  const owner = at("owner", 0, 0);
+  const a = at("a", 0, 30);
+  const b = at("b", 18, 50);
+  const concealment = new Concealment();
+  const ctx = { cars: [owner, a, b], concealment } as unknown as GameContext;
+  const swarmOf = (targets: ReturnType<typeof at>[]) => {
+    const s = new HornetSwarm(ctx, owner as unknown as Car, "front", targets as unknown as Car[]);
+    const next = (i: number) =>
+      (s as unknown as { targetFor(i: number): { name: string } | null }).targetFor(i)?.name ?? null;
+    return { s, next };
+  };
+  const two = swarmOf([a, b, a, b]);
+  breakLocks([two.s], a);
+  r.eq(
+    "flares: the ripple's later rockets drop the flared car for the other lock",
+    [two.next(2), two.next(3)],
+    ["b", "b"],
+  );
+  const one = swarmOf([a, a, a]);
+  breakLocks([one.s], a);
+  r.ok("flares: a swarm still counts as having left with a lock", one.s.leftWithLock);
+  r.eq("flares: no fresh lock on the flared car mid-ripple", one.next(1), "b");
+  b.wrecked = true;
+  r.eq("flares: with nobody else the rest fly straight", one.next(2), null);
+  b.wrecked = false;
+  // smoke: the same hole (a rocket launched at a car that can no longer be locked)
+  const smoked = swarmOf([a, b]);
+  concealment.spawn(9, 0, 1, 30, 0, 0, 6, TUNING.weapons.smoke.burstTtlS, false, 1); // round a only: the way to b is open
+  concealment.step(0.5);
+  r.ok("smoke: (the car is hidden)", concealment.isHidden(0, 0, 30));
+  r.eq("smoke: a rocket still in the launcher does not lock a hidden car", smoked.next(0), "b");
+}
+
 function flareChecks(r: UnitRecorder): void {
   const me = {};
   const other = {};
@@ -1319,6 +1361,8 @@ function flareChecks(r: UnitRecorder): void {
   );
   r.eq("a second burst finds nothing left", breakLocks(all, me), 0);
   r.eq("breakLocks with no weapons", breakLocks([], me), 0);
+
+  rippleFlares(r);
 
   // incoming side: a car at the origin facing +Z (right = +X)
   const side = (x: number, z: number) => incomingSide(0, 0, 0, 1, x, z);

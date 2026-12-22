@@ -37,6 +37,9 @@ function wrapAngle(a: number): number {
 
 export type ArenaDrive = "drive" | "recover" | "hold";
 
+/** Blockers one bot remembers at once (the oldest goes). */
+const BLOCKS = 4;
+
 export class ArenaBrain {
   private choice: ArenaChoice = NO_CHOICE;
   private ticksToDecide = 0;
@@ -55,6 +58,16 @@ export class ArenaBrain {
   private forceRoam = 0;
   private recoverTicks = 0;
   private recoverSide = 1;
+  /** Ticks stepped: the clock of the memory below. */
+  private tick = 0;
+  private readonly blocks: { x: number; z: number; until: number }[] = [];
+  /** The remembered blockers as grid cells, null when there are none. */
+  private avoid: Uint8Array | null = null;
+  private avoidBuf: Uint8Array | null = null;
+  private anchorX = 0;
+  private anchorZ = 0;
+  private anchorTicks = 0;
+  private lastStuck = { x: 0, z: 0, until: 0, n: 0 };
   /** Counters (tests and tuning). */
   readonly counts = {
     decisions: 0,
@@ -125,6 +138,7 @@ export class ArenaBrain {
     this.holdTicks = 0;
     this.forceRoam = 0;
     this.recoverTicks = 0;
+    this.forgetBlockers();
     this.drive = "drive";
     this.counts.decisions = this.counts.recoveries = this.counts.holds = this.counts.roamLegs = 0;
     this.counts.byState = { roam: 0, hunt: 0, fetch: 0, flee: 0 };
@@ -140,7 +154,71 @@ export class ArenaBrain {
     this.holdTicks = 0;
     this.forceRoam = 0;
     this.recoverTicks = 0;
+    this.forgetBlockers();
     this.drive = "drive";
+  }
+
+  private forgetBlockers(): void {
+    this.blocks.length = 0;
+    this.avoid = null;
+    this.anchorTicks = 0;
+    this.lastStuck.until = 0;
+  }
+
+  /** Remembered blockers as cells of the grid (rebuilt when one comes or goes). */
+  private markBlockers(g: ArenaGraph): void {
+    if (this.blocks.length === 0) {
+      this.avoid = null;
+      return;
+    }
+    const size = g.cols * g.rows;
+    if (this.avoidBuf?.length !== size) this.avoidBuf = new Uint8Array(size);
+    const mask = this.avoidBuf;
+    mask.fill(0);
+    const r = TUNING.ai.arena.blockRadiusM;
+    for (const b of this.blocks) {
+      for (let iz = g.cellZ(b.z - r); iz <= g.cellZ(b.z + r); iz++)
+        for (let ix = g.cellX(b.x - r); ix <= g.cellX(b.x + r); ix++) {
+          const i = iz * g.cols + ix;
+          if (Math.hypot(g.centreX(i) - b.x, g.centreZ(i) - b.z) <= r) mask[i] = 1;
+        }
+    }
+    this.avoid = mask;
+  }
+
+  /**
+   * Jammed: remember what is in front of the nose and back off. The same spot again soon: reverse longer; a third
+   * time: another errand (the one behind that corner is not worth it now).
+   */
+  private startRecovery(car: Car, g: ArenaGraph, alpha: number, dt: number): void {
+    const A = TUNING.ai.arena;
+    const px = car.position.x;
+    const pz = car.position.z;
+    const last = this.lastStuck;
+    const repeat = this.tick < last.until && Math.hypot(px - last.x, pz - last.z) < A.repeatM;
+    last.n = repeat ? last.n + 1 : 1;
+    last.x = px;
+    last.z = pz;
+    last.until = this.tick + Math.round(A.repeatS / dt);
+    const ahead = car.spec.length / 2 + A.blockAheadM;
+    if (this.blocks.length >= BLOCKS) this.blocks.shift();
+    this.blocks.push({
+      x: px + Math.sin(car.heading) * ahead,
+      z: pz + Math.cos(car.heading) * ahead,
+      until: this.tick + Math.round(A.blockS / dt),
+    });
+    this.markBlockers(g);
+    this.recoverTicks = Math.round((A.recoverReverseS * Math.min(2, 1 + 0.5 * (last.n - 1))) / dt);
+    this.recoverSide = alpha >= 0 ? 1 : -1;
+    if (last.n >= 3) {
+      last.n = 0;
+      this.forceRoam = Math.round(6 / dt);
+      this.nextRoamSpot();
+    }
+    this.stillTicks = 0;
+    this.anchorTicks = 0;
+    this.counts.recoveries++;
+    this.goalValid = false; // plan again, round the blocker
   }
 
   /** A neutral command (a wrecked car): the scratch the human model shapes. */
@@ -182,6 +260,11 @@ export class ArenaBrain {
       combat.idle();
       return human.post(ideal, dt, true);
     }
+    this.tick++;
+    if (this.blocks.length > 0 && this.tick >= this.blocks[0]!.until) {
+      this.blocks.shift();
+      this.markBlockers(g);
+    }
     // ---- decide
     if (this.ticksToDecide-- <= 0 || !this.goalValid) {
       this.ticksToDecide = this.decideTicks;
@@ -201,8 +284,8 @@ export class ArenaBrain {
         goalDist = Math.hypot(ax - px, az - pz);
       }
     }
-    if (this.goalField && !g.clearLine(px, pz, ax, az)) {
-      g.waypoint(this.goalField, px, pz, A.lookM, this.pp);
+    if (this.goalField && !g.clearLine(px, pz, ax, az, this.avoid)) {
+      g.waypoint(this.goalField, px, pz, A.lookM, this.pp, this.avoid);
       if (this.pp.left < Infinity) {
         ax = this.pp.x;
         az = this.pp.z;
@@ -294,7 +377,7 @@ export class ArenaBrain {
         // waiting for the crane is fine for a moment; after that another errand, backing away from the zone first
         this.holdTicks = 0;
         this.forceRoam = Math.round(6 / dt);
-        this.roamAt++;
+        this.nextRoamSpot();
         this.recoverTicks = Math.round(A.reverseS / dt);
         this.recoverSide = 1;
         this.goalValid = false;
@@ -304,19 +387,23 @@ export class ArenaBrain {
     const wanting = !hold && vWant > 1;
     if (wanting && Math.abs(vFwd) < A.stuckKmh / 3.6) this.stillTicks++;
     else if (Math.abs(vFwd) > (A.stuckKmh / 3.6) * 1.5 || !wanting) this.stillTicks = 0;
+    // ... or wanting to move and getting nowhere (nosing to and fro never stands for long)
+    if (!wanting || this.recoverTicks > 0 || Math.hypot(px - this.anchorX, pz - this.anchorZ) > A.noProgressM) {
+      this.anchorX = px;
+      this.anchorZ = pz;
+      this.anchorTicks = 0;
+    } else this.anchorTicks++;
     if (this.recoverTicks > 0) {
       this.recoverTicks--;
+      // a reverse into something stands too: counted here, it would start the next reverse at once and forward is never tried
+      this.stillTicks = 0;
       this.drive = "recover";
       // reverse (brake held at a stand), the nose swings toward the goal with the opposite lock
       ideal.steer = -Math.sign(alpha || this.recoverSide);
       ideal.brake = 1;
       ideal.throttle = 0;
-    } else if (this.stillTicks > A.stuckS / dt) {
-      this.stillTicks = 0;
-      this.recoverTicks = Math.round(A.reverseS / dt);
-      this.recoverSide = alpha >= 0 ? 1 : -1;
-      this.counts.recoveries++;
-      this.goalValid = false; // plan again from where it ends up
+    } else if (this.stillTicks > A.stuckS / dt || this.anchorTicks > A.noProgressS / dt) {
+      this.startRecovery(car, g, alpha, dt);
     } else {
       const err = vWant - vFwd;
       ideal.steer = steer;
@@ -444,14 +531,14 @@ export class ArenaBrain {
         this.enemyId = e.i;
         this.goalX = e.x;
         this.goalZ = e.z;
-        this.goalField = g.field([{ x: e.x, z: e.z }]);
+        this.goalField = this.plan(g, e.x, e.z);
         break;
       }
       case "fetch": {
         const p = next.kit ? track.repairKitSpots[next.target]! : track.pickupSpots[next.target]!;
         this.goalX = p.x;
         this.goalZ = p.z;
-        this.goalField = g.field([{ x: p.x, z: p.z }], `${next.kit ? "kit" : "box"}:${next.target}`);
+        this.goalField = this.plan(g, p.x, p.z, `${next.kit ? "kit" : "box"}:${next.target}`);
         break;
       }
       case "flee": {
@@ -459,12 +546,12 @@ export class ArenaBrain {
           const p = track.repairKitSpots[next.target]!;
           this.goalX = p.x;
           this.goalZ = p.z;
-          this.goalField = g.field([{ x: p.x, z: p.z }], `kit:${next.target}`);
-        } else this.fleeGoal(track, g, mine, car, S.enemies);
+          this.goalField = this.plan(g, p.x, p.z, `kit:${next.target}`);
+        } else this.fleeGoal(track, g, mine, car, S.enemies, zone, outsideZone);
         break;
       }
       default:
-        this.roamGoal(track, g, car);
+        this.roamGoal(track, g, car, zone, outsideZone);
     }
     if (zone && outsideZone(px, pz)) this.retreatIntoZone(g, zone, px, pz);
     this.goalValid = true;
@@ -483,16 +570,31 @@ export class ArenaBrain {
     this.enemyId = -1;
     this.goalX = gx;
     this.goalZ = gz;
-    this.goalField = g.field([{ x: gx, z: gz }], `zone:${i}`);
+    this.goalField = this.plan(g, gx, gz, `zone:${i}`);
   }
 
-  /** Away from the nearest enemy: the reachable hotspot furthest from it (a box / kit spot), else straight away. */
+  /** The cost field to a goal: the shared cached one, or this bot's own while it remembers a blocker. */
+  private plan(g: ArenaGraph, x: number, z: number, key?: string): Float32Array {
+    return g.field([{ x, z }], key, this.avoid);
+  }
+
+  /** Sets the goal to the free floor at (x, z). */
+  private goTo(g: ArenaGraph, x: number, z: number): void {
+    const i = g.nearestFree(x, z);
+    this.goalX = i >= 0 ? g.centreX(i) : x;
+    this.goalZ = i >= 0 ? g.centreZ(i) : z;
+    this.goalField = this.plan(g, this.goalX, this.goalZ, `floor:${i}`);
+  }
+
+  /** Away from the nearest enemy: the reachable hotspot furthest from it (a box / kit spot), else straight away. In the zone only. */
   private fleeGoal(
     track: TrackLayout,
     g: ArenaGraph,
     mine: Float32Array,
     car: Car,
     enemies: readonly ArenaEnemy[],
+    zone: BotRaceView["arenaZone"] | null,
+    outsideZone: (x: number, z: number) => boolean,
   ): void {
     const px = car.position.x;
     const pz = car.position.z;
@@ -501,20 +603,42 @@ export class ArenaBrain {
     const tz = threat ? threat.z : pz;
     let bi = -1;
     let bs = -Infinity;
+    let away = false; // a spot found that is further from the threat than the car is now
     track.pickupSpots.forEach((p, i) => {
       const cost = g.costAt(mine, p.x, p.z);
-      if (cost > 80) return;
-      const score = Math.hypot(p.x - tx, p.z - tz) - cost * 0.4;
+      if (cost > 80 || outsideZone(p.x, p.z)) return;
+      const d = Math.hypot(p.x - tx, p.z - tz);
+      if (d > Math.hypot(px - tx, pz - tz)) away = true;
+      const score = d - cost * 0.4;
       if (score > bs) {
         bs = score;
         bi = i;
       }
     });
+    if (zone && !away) {
+      // the zone holds no spot away from the threat: the best of a ring of points inside it
+      const r = Math.max(0, zone.rLead - TUNING.ai.arena.circleMarginM) * 0.8;
+      let fx = zone.cx;
+      let fz = zone.cz;
+      let fs = -Infinity;
+      for (let k = 0; k < 8; k++) {
+        const x = zone.cx + Math.sin((k * Math.PI) / 4) * r;
+        const z = zone.cz + Math.cos((k * Math.PI) / 4) * r;
+        const score = Math.hypot(x - tx, z - tz) - g.costAt(mine, x, z) * 0.4;
+        if (score > fs) {
+          fs = score;
+          fx = x;
+          fz = z;
+        }
+      }
+      this.goTo(g, fx, fz);
+      return;
+    }
     if (bi >= 0) {
       const p = track.pickupSpots[bi]!;
       this.goalX = p.x;
       this.goalZ = p.z;
-      this.goalField = g.field([{ x: p.x, z: p.z }], `box:${bi}`);
+      this.goalField = this.plan(g, p.x, p.z, `box:${bi}`);
       return;
     }
     const dx = px - tx;
@@ -525,8 +649,19 @@ export class ArenaBrain {
     this.goalField = null;
   }
 
-  /** Patrol the item boxes in a seeded order. */
-  private roamGoal(track: TrackLayout, g: ArenaGraph, car: Car): void {
+  /** On to the next spot of the patrol (wrapped: an index past the order would read no spot and throw inside the tick). */
+  private nextRoamSpot(): void {
+    this.roamAt = (this.roamAt + 1) % Math.max(1, this.roamOrder.length);
+  }
+
+  /** Patrol the item boxes in a seeded order; those outside the safe zone are passed over. */
+  private roamGoal(
+    track: TrackLayout,
+    g: ArenaGraph,
+    car: Car,
+    zone: BotRaceView["arenaZone"] | null,
+    outsideZone: (x: number, z: number) => boolean,
+  ): void {
     const spots = track.pickupSpots;
     if (spots.length === 0) {
       const b = track.arena!.bounds;
@@ -541,18 +676,46 @@ export class ArenaBrain {
         [this.roamOrder[i], this.roamOrder[j]] = [this.roamOrder[j]!, this.roamOrder[i]!];
       }
     }
+    // the order may have been rebuilt with another length
+    this.roamAt %= this.roamOrder.length;
+    const passOutside = (): void => {
+      for (let k = 0; k < spots.length; k++) {
+        const q = spots[this.roamOrder[this.roamAt]!]!;
+        if (!outsideZone(q.x, q.z)) return;
+        this.nextRoamSpot();
+      }
+    };
+    passOutside();
     this.roamTicks += this.decideTicks;
-    const cur = spots[this.roamOrder[this.roamAt]!]!;
+    // no spot is left inside the zone: patrol a ring within it, one bearing per leg
+    const ring = (): { x: number; z: number } => {
+      const r = Math.max(0, zone!.rLead - TUNING.ai.arena.circleMarginM) * 0.6;
+      const a = this.roamAt * 2.4 + this.racerIndex;
+      const i = g.nearestFree(zone!.cx + Math.sin(a) * r, zone!.cz + Math.cos(a) * r);
+      return { x: g.centreX(i), z: g.centreZ(i) };
+    };
+    let cur: { x: number; z: number } = spots[this.roamOrder[this.roamAt]!]!;
+    let inside = !outsideZone(cur.x, cur.z);
+    if (!inside) cur = ring();
+    const late = this.roamTicks * TUNING.sim.fixedDt > 15;
     const arrived = Math.hypot(cur.x - car.position.x, cur.z - car.position.z) < 9;
-    if (arrived || this.roamTicks * TUNING.sim.fixedDt > 15 || !this.goalValid) {
-      if (arrived || this.roamTicks * TUNING.sim.fixedDt > 15) this.roamAt = (this.roamAt + 1) % this.roamOrder.length;
+    if (arrived || late || !this.goalValid) {
+      if (arrived || late) {
+        this.nextRoamSpot();
+        passOutside();
+        cur = spots[this.roamOrder[this.roamAt]!]!;
+        inside = !outsideZone(cur.x, cur.z);
+        if (!inside) cur = ring();
+      }
       this.roamTicks = 0;
       this.counts.roamLegs++;
     }
-    const idx = this.roamOrder[this.roamAt]!;
-    const p = spots[idx]!;
-    this.goalX = p.x;
-    this.goalZ = p.z;
-    this.goalField = g.field([{ x: p.x, z: p.z }], `box:${idx}`);
+    if (!inside) {
+      this.goTo(g, cur.x, cur.z);
+      return;
+    }
+    this.goalX = cur.x;
+    this.goalZ = cur.z;
+    this.goalField = this.plan(g, cur.x, cur.z, `box:${this.roamOrder[this.roamAt]!}`);
   }
 }

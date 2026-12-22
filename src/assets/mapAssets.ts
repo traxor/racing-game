@@ -45,6 +45,10 @@ const MODEL_OF: Partial<Record<SceneryKind, string>> = {
   deadTree: "dead_tree",
 };
 
+/** A status the server may answer differently in a moment (every other error status is a definite miss). Here, not in
+ *  AssetLibrary: the Prefetcher is in the boot bundle and must not pull in the glTF loaders. */
+export const isTransientStatus = (status: number): boolean => status >= 500 || status === 408 || status === 429;
+
 /** x.hdr -> x.ibl (Environment.skyEnvUrl), null for another extension. */
 const bakedSky = (hdr: string): string | null => (/\.hdr$/i.test(hdr) ? hdr.replace(/\.hdr$/i, ".ibl") : null);
 

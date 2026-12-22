@@ -374,3 +374,34 @@ export function iceEventPlan(kind: IceEventKind, isViewCar: boolean): IceStep[] 
           ];
   }
 }
+
+/** The gatling's sounds for one car. A car wrecked while firing keeps `gun.firing` until it respawns, so it counts as off. */
+export function gunSound(
+  wrecked: boolean,
+  gun: { firing: boolean; held: boolean; spin: number },
+): { firing: boolean; wound: boolean } {
+  const firing = !wrecked && gun.firing;
+  // wound: the barrels are driven, from the press on
+  const wound = firing || (!wrecked && gun.spin > 0 && gun.held);
+  return { firing, wound };
+}
+
+/** The alarms stop behind the offline pause menu. An online race goes on behind it, so there they keep sounding. */
+export function alarmsHalted(paused: boolean, online: boolean): boolean {
+  return paused && !online;
+}
+
+/** Level of the missile warning loop: none for a wreck, nor for a Skyhammer the car is covered from. */
+export function missileWarningLevel(incoming: { safe?: boolean } | null, wrecked: boolean, halted: boolean): number {
+  return incoming && !incoming.safe && !wrecked && !halted ? 1 : 0;
+}
+
+/** True while the zone alarm should pulse: the viewed car takes zone damage. */
+export function zoneAlarmOn(
+  z: { phase: string; outsideM: number } | undefined,
+  out: boolean,
+  racing: boolean,
+  halted: boolean,
+): boolean {
+  return !!z && racing && !out && !halted && (z.phase === "closing" || z.phase === "closed") && z.outsideM > 0;
+}
