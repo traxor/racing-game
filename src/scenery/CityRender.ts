@@ -224,6 +224,8 @@ export async function buildCity(
   let sceneryMats: SceneryMaterials | null = null;
   let disposed = false;
   let observer: Observer<Scene> | null = null;
+  /** The hub's token for this build's lamp map (undefined until it installs one). */
+  let lampMap: number | undefined;
 
   // time slicing: a superseded build (SliceCancelled from a pause) frees what it created so far
   const basePause = makePause(pacing);
@@ -241,7 +243,7 @@ export async function buildCity(
         }
       }
       idTexture?.dispose();
-      hub?.clear();
+      hub?.clear(lampMap);
       for (const t of textures) t.dispose();
       owned.length = 0;
       materials.length = 0;
@@ -386,7 +388,7 @@ export async function buildCity(
     const lm = cityLampLightMap(map, layout, { texel: low ? 1 : 0.5, maxSize: low ? 1024 : 2048 });
     const t1 = performance.now();
     if (lm) {
-      hub.setMap(lm, scene);
+      lampMap = hub.setMap(lm, scene);
       devLog(
         `[CityRender] night lamp light map: ${lm.lamps} lamps, ${lm.width}x${lm.height} texels at ${lm.texel} m (${((lm.width * lm.height * 4) / 1048576).toFixed(1)} MB), bake ${(t1 - t0).toFixed(0)} ms (cached after the first build), texture ${(performance.now() - t1).toFixed(0)} ms`,
       );
@@ -1355,7 +1357,7 @@ export async function buildCity(
         }
       }
       idTexture?.dispose();
-      hub?.clear();
+      hub?.clear(lampMap);
       for (const t of textures) t.dispose();
       items.length = 0;
       owned.length = 0;

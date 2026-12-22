@@ -3,7 +3,8 @@
 import { SAMPLE_RATE, levels, seamJump } from "../audio/dsp";
 import { dopplerRatio } from "../audio/Listener";
 import { volumeToGain } from "../audio/AudioSystem";
-import { emitterFade } from "../audio/ambience/AmbiencePlayer";
+import { AmbiencePlayer, MAX_EMITTER_LOOPS, emitterFade, pickEmitters } from "../audio/ambience/AmbiencePlayer";
+import type { EmitterPick } from "../audio/ambience/AmbiencePlayer";
 import { DetailScheduler } from "../audio/ambience/detailScheduler";
 import { ambienceThemeForMap, EMITTER_CUE, THEME_BED, THEME_DETAILS } from "../audio/ambience/themes";
 import type { AmbienceTheme } from "../audio/ambience/themes";
@@ -528,8 +529,104 @@ function mathChecks(r: UnitRecorder): void {
   );
 }
 
+function emitterPickChecks(r: UnitRecorder): void {
+  const e = (d: number, playing = false): EmitterPick => ({ d, range: 100, playing, want: false });
+  const picked = (list: EmitterPick[], max: number): number[] => {
+    pickEmitters(list, max);
+    return list.filter((x) => x.want).map((x) => x.d);
+  };
+  r.eq("the nearest ones, up to the cap", picked([e(80), e(10), e(50), e(30)], 2), [10, 30]);
+  r.eq("out of range stays off", picked([e(100), e(130)], 4), []);
+  r.eq("a running loop holds on a little past its range", picked([e(110, true), e(116, true)], 4), [110]);
+  r.eq("a slightly nearer car does not take a running loop's place", picked([e(50, true), e(45)], 1), [50]);
+  r.eq("a clearly nearer one does", picked([e(50, true), e(30)], 1), [30]);
+}
+
+/** The player against a stand-in for the Web Audio context: which emitter loops are alive as the listener moves. */
+async function emitterLoopChecks(r: UnitRecorder): Promise<void> {
+  const param = (): object => ({
+    value: 0,
+    setTargetAtTime() {},
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    cancelScheduledValues() {},
+  });
+  const sources: { stopped: boolean; loop: boolean; buffer: { length: number } | null }[] = [];
+  const node = (extra: object = {}): object => ({ connect: (to: unknown) => to, disconnect() {}, ...extra });
+  const ctx = {
+    currentTime: 0,
+    sampleRate: 44100,
+    createBuffer: (channels: number, length: number, rate: number) => {
+      const data = Array.from({ length: channels }, () => new Float32Array(length));
+      return {
+        length,
+        duration: length / rate,
+        numberOfChannels: channels,
+        getChannelData: (c: number) => data[c],
+        copyToChannel: (x: Float32Array, c: number) => data[c]!.set(x),
+      };
+    },
+    createBufferSource: () => {
+      const s = {
+        ...node(),
+        stopped: false,
+        loop: false,
+        buffer: null,
+        playbackRate: param(),
+        start() {},
+        stop() {
+          s.stopped = true;
+        },
+        onended: null,
+      };
+      sources.push(s);
+      return s;
+    },
+    createGain: () => node({ gain: param() }),
+    createBiquadFilter: () => node({ frequency: param(), Q: param(), type: "" }),
+    createPanner: () => node({ positionX: param(), positionY: param(), positionZ: param() }),
+    listener: {},
+  };
+  const system = {
+    context: ctx,
+    running: true,
+    bus: () => node(),
+    counters: { voices: 0, buffers: 0, dropped: 0, stolen: 0 },
+  };
+  const amb = new AmbiencePlayer(system as never, "test");
+  // 40 fountains 30 m apart along x
+  for (let i = 0; i < 40; i++) amb.addEmitter("fountain", { x: i * 30, y: 0, z: 0 });
+  await amb.start();
+  const live = (): number => sources.filter((s) => s.loop && !s.stopped).length;
+  const at = (x: number): void => amb.update({ x, y: 0, z: 0 }, 0.016);
+  at(0);
+  // fountain range 90 m: those at 0, 30, 60 are in; plus the bed
+  r.eq("only the emitters in range play, and the bed", live(), 4);
+  at(600);
+  r.eq("moving on: the old ones stop, the new ones start", live(), 6);
+  r.ok("never more than the cap", live() <= MAX_EMITTER_LOOPS + 1);
+  // back and forth across the range of the emitters at 510 and 690 m
+  const edge = (): void => {
+    at(601);
+    at(599);
+  };
+  edge();
+  const started = sources.length;
+  const running = live();
+  edge();
+  edge();
+  r.eq("a car on the edge restarts nothing", sources.length, started);
+  // steal every voice of the emitter player
+  (amb as unknown as { sfx: { stopAll(): void } }).sfx.stopAll();
+  r.eq("the bed is not the emitters' to lose", live(), 1);
+  at(599);
+  r.eq("stolen loops restart", live(), running);
+}
+
 export function sfxSuites(): UnitSuite[] {
   return [
+    { name: "unit: ambience emitter selection", run: emitterPickChecks },
+    { name: "unit: ambience emitter loops", run: emitterLoopChecks },
     { name: "unit: sfx recipes", run: recipeChecks },
     { name: "unit: sfx ambience bed", run: bedChecks },
     { name: "unit: sfx snow and ice", run: snowChecks },

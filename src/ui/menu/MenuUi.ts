@@ -32,7 +32,7 @@ import type { UpgradesOpts } from "./upgradesView";
 import { renderResultsPanels, resultsUpgradesCar } from "./resultsPanels";
 import { cupPickerScreen } from "./cupView";
 import { continueLabel, cupBestText, cupResultsActions } from "./cupModel";
-import { cupReplayArgs } from "../../race/cup";
+import { cupBotCount, cupReplayArgs } from "../../race/cup";
 import "./resultsPanelsAll";
 import { CAR_CLASS_INFO, PadNav, bestLapIndex, formatDelta, formatTime, moveFocus, ordinal } from "./menuLogic";
 import type { Dir, PadAction, PadSnapshot } from "./menuLogic";
@@ -659,7 +659,8 @@ export class MenuUi {
   /** The Grand Prix cup picker. */
   private cupsScreen(): HTMLElement {
     const sc = this.app.sessionCar;
-    const { botCount, botDifficulty } = this.app.settings;
+    const { botDifficulty } = this.app.settings;
+    const botCount = cupBotCount(this.app.settings.botCount);
     // the Upgrades choice of a new cup: the picker's own pick, else the setting; stock while the upgrades feature is hidden
     const showUp = featureVisible("upgrades", this.app.debug);
     const up = showUp ? (this.cupUpgradesPick ?? this.app.settings.upgrades) : false;
@@ -898,6 +899,10 @@ export class MenuUi {
   /** Pause / results / tutorial-done "Restart": a failed load already returned to the main menu (loadFailed). */
   private restart(): void {
     this.app.restart().catch((e) => console.error("[menu] restart failed", e));
+  }
+
+  private startNextRace(): void {
+    this.app.startNextRace().catch((e) => console.error("[menu] next race failed to start", e));
   }
 
   private startTutorial(run?: TutorialRun, since?: number): void {
@@ -1942,7 +1947,7 @@ export class MenuUi {
           online
             ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
             : next
-              ? this.button("Next race", () => void this.app.startNextRace(), "btn--primary", "next")
+              ? this.button("Next race", () => this.startNextRace(), "btn--primary", "next")
               : null,
           online ? this.resultsCountdown() : this.nextRaceCountdown(),
           next && this.app.nextRaceAt

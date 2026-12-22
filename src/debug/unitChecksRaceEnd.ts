@@ -1,5 +1,6 @@
 // Unit suites: the race end rules (race/raceEnd.ts, v0.48): who the race waits for, the next map and the vote.
 import { UI_KEY_BINDINGS, UI_PAD_BINDINGS } from "../input/bindings";
+import { anyonePresent } from "../server/nextRace";
 import { humansDone, nextMapId, onlyBotsLeft, raceDone, votedNextMap } from "../race/raceEnd";
 import type { EndRacer } from "../race/raceEnd";
 import { uiActionPrompt } from "../ui/hud/itemPrompt";
@@ -32,6 +33,17 @@ function doneChecks(r: UnitRecorder): void {
   r.ok("old rule: no humans, bots racing: open", !raceDone([B(true), B()], false));
   r.ok("old rule: no humans, all finished: done", raceDone([B(true), B(true)], false));
   r.ok("no humans, wait or not: same", raceDone([B(true)], true) && !raceDone([B()], true));
+}
+
+function presentChecks(r: UnitRecorder): void {
+  r.ok("present: a human who was not retired", anyonePresent([1, 2], [1], null));
+  r.ok("present: nobody retired", anyonePresent([1], [], null));
+  r.ok("away: the only human retired for no input", !anyonePresent([1], [1], null));
+  r.ok("away: every human retired", !anyonePresent([1, 2], [2, 1], null));
+  r.ok("present: joined meanwhile (not a racer)", anyonePresent([1, 3], [1], null));
+  r.ok("present: retired, but pressed End race", anyonePresent([1], [1], 1));
+  r.ok("away: the one who ended it has left", !anyonePresent([2], [1, 2], 1));
+  r.ok("away: no human connected", !anyonePresent([], [], null));
 }
 
 const ORDER = ["a", "b", "c", "d"];
@@ -68,6 +80,7 @@ export function raceEndSuites(): UnitSuite[] {
   return [
     { name: "unit: race end rules (onlyBotsLeft, humansDone, raceDone)", run: doneChecks },
     { name: "unit: next map and the vote", run: mapChecks },
+    { name: "unit: next race only with a player at the keyboard", run: presentChecks },
     { name: "unit: end race bindings and prompts", run: bindingChecks },
   ];
 }

@@ -246,6 +246,21 @@ export interface HudOptions {
   concealed?: (car: Car) => boolean;
 }
 
+/**
+ * The line under WRECKED, or null for no banner. A car out of lives (Last car standing) never respawns: it reads ELIMINATED,
+ * and once the match is over the FINISH banner stands alone.
+ */
+export function wreckBannerSub(s: {
+  wrecked: boolean;
+  wreckRespawnIn: number;
+  phase: string;
+  arena?: { out: boolean };
+}): string | null {
+  if (!s.wrecked) return null;
+  if (s.arena?.out) return s.phase === "finished" ? null : "ELIMINATED";
+  return `Respawning in ${Math.max(1, Math.ceil(s.wreckRespawnIn))}...`;
+}
+
 const H_ALIGN = {
   left: Control.HORIZONTAL_ALIGNMENT_LEFT,
   center: Control.HORIZONTAL_ALIGNMENT_CENTER,
@@ -1637,12 +1652,13 @@ export class Hud {
     this.damageDiagram.setShields(shieldFrac(s.loadout.front, s.perk), shieldFrac(s.loadout.rear, s.perk));
 
     // wrecked banner + respawn countdown
-    if (s.wrecked !== this.wreckBox.isVisible) this.wreckBox.isVisible = s.wrecked;
-    if (s.wrecked) {
+    const sub = wreckBannerSub(s);
+    const wreckShown = sub !== null;
+    if (wreckShown !== this.wreckBox.isVisible) this.wreckBox.isVisible = wreckShown;
+    if (sub !== null) {
       // a touch screen's spectate bar (SPEC_TOP_TOUCH) sits in the middle of the screen: the banner drops below it (and below the zone plate)
       const wreckTop = this.layoutMode === "touch" ? (s.spectating ? "85px" : "25px") : "-45px";
       if (this.wreckBox.top !== wreckTop) this.wreckBox.top = wreckTop;
-      const sub = `Respawning in ${Math.max(1, Math.ceil(s.wreckRespawnIn))}...`;
       if (sub !== this.lastWreckSub) {
         this.lastWreckSub = sub;
         this.wreckSub.text = sub;

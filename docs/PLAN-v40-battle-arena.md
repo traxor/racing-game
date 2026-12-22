@@ -244,7 +244,7 @@ Last car standing (6 bots, 3 lives, 4 seeds): medium 8.5 KOs and never over befo
 | 5 | hard | 3.13 | 8 / 8 | 22.4 s |
 | 7 | hard | 3.88 | 8 / 8 | 19.6 s |
 
-A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 13..17 KOs, quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
+A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too much. Item weights and bot tweaks alone (scale 1) moved the rate only from about 0.9 to 1.0-2.1. Checks: `arena: KO rate` (four fixed seeds, 18..22 KOs since v0.61.5, 13..17 before; quietest match at least 2, first KO inside 30 s), `unit: arena KO tuning`.
 
 **Still open:** Last car standing with 6 bots and 3 lives still runs to the 6:00 cap in about half the matches (average end 338 s of 360): the last two or three cars fetch and flee more than they hunt. The front items and the powerslide are still unused by the bots. Online arena (WP5) waits.
 
@@ -268,8 +268,21 @@ A damage scale of 2 gave 6 KOs a minute and a first KO at 7 s in some seeds: too
 - **Tried and dropped.** End radius 24 and 18: the last cars sit in a circle with no item boxes and only the blocked table, unarmed bots cannot hurt each other and the match stalls (hard seeds 3 and 5 at the cap). 34 holds the two item rows (radius 30). Starting at 75 s with a 135 s shrink was no better than 90 / 150.
 - **Bots** (`ArenaBrain.decideNow`, `BotRaceView.arenaZone`, told from `startS` on): enemies, boxes and kits outside the radius the zone will have in `TUNING.ai.arena.circleLeadS` (3 s) minus `circleMarginM` (6 m) are not worth a trip; a bot outside that radius drops its errand and drives to a free spot well inside (`retreatIntoZone`). A respawn is on the ring road, outside a closed zone: 2 s of protection and a spawn that faces in.
 - **HUD:** the minimap (round radar and square map) tints the outside red and draws the ring (`Minimap.setZone`, from `ArenaHud.zone`); the hazard plate under the top bar says ZONE CLOSING IN 12 / ZONE CLOSING 90s / OUTSIDE THE ZONE (red pulse) (`zoneWarningText`, `RaceSession.arenaZoneFrame`). No new sound.
-- **Checks:** `unit: arena zone maths / words / in the match`, `arena: zone ... end well before the cap` (four fixed medium seeds: slowest end under 320 s, 54..62 KOs, 4..10 zone wrecks) and `arena: zone ... costs nothing before it closes in` (idle externals lose nothing before the zone reaches the ring road, then lose a life each, no KO credit). The probe takes `ARENA_END=1` (end state) and `ARENA_TRACE=<s>` (every 10 s).
+- **Checks:** `unit: arena zone maths / words / in the match`, `arena: zone ... end well before the cap` (four fixed medium seeds; since v0.61.5: at most one longer than 320 s, 60..68 KOs, 0..6 zone wrecks) and `arena: zone ... costs nothing before it closes in` (idle externals lose nothing before the zone reaches the ring road, then lose a life each, no KO credit). The probe takes `ARENA_END=1` (end state) and `ARENA_TRACE=<s>` (every 10 s).
 - **WP5 (online arena) note:** the zone is computed from the match clock alone, so the server can run it and a replica can draw it from `raceTime`; the only wire needs are the zone numbers (or the tuning) in the arena snapshot block and the "world" kill cause, which already exists. `ArenaHud.zone` is data a client can rebuild.
+
+## Stuck bots and the zone (v0.61.5)
+
+Bots remember what they backed away from and plan round it (`ArenaBrain.startRecovery`, `TUNING.ai.arena.block*` / `repeat*` / `noProgress*`), and roam and flee goals stay inside the safe zone. Measured before -> after, 6 bots, 40 seeds each (`runKoMatch`):
+
+| | medium | hard |
+|---|---|---|
+| KOs per 1 minute KO race | 4.0 -> 4.5 | 4.0 -> 4.4 |
+| Last car standing, average end | 258 -> 247 s | 259 -> 240 s |
+| ... at the 6:00 cap | 2 -> 3 of 40 | 2 -> 1 of 40 |
+| ... wrecks by the zone per match | 1.7 -> 1.1 | 1.6 -> 0.9 |
+
+**Still open:** a bot crosswise in the 5 m gap of the L-shaped container corner near (-31, 34.7) can wiggle for up to 35 s; the fix is probably a wider gap in `maps/scrapyardArena.ts`.
 
 ## Spectating and zone sound (v0.61.1)
 

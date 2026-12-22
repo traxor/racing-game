@@ -211,6 +211,8 @@ export class CarReflectionProbe {
   private view: Car;
   private readonly fixed: AbstractMesh[];
   private readonly proxies: Mesh[] = [];
+  /** The mesh each proxy (same index) stands in for. */
+  private readonly proxySources: AbstractMesh[] = [];
   private readonly flat = new Set<AbstractMesh>();
   private scenery: Scenery | null;
   private readonly master: AbstractMesh[] = [];
@@ -257,6 +259,7 @@ export class CarReflectionProbe {
       const proxy = coarseGridCopy(scene, m as Mesh, TERRAIN_STEP);
       if (!proxy) return m;
       this.proxies.push(proxy);
+      this.proxySources.push(m);
       return proxy;
     });
     for (const m of this.fixed) if (FLAT_NAME.test(m.name)) this.flat.add(m);
@@ -385,6 +388,12 @@ export class CarReflectionProbe {
   /** The cube (assigned to the car materials once it is ready). */
   get texture(): BaseTexture {
     return this.probe.cubeTexture;
+  }
+
+  /** The track materials were rebuilt (live settings change): disposing the old ones took them off the coarse copies
+   *  too, so these take their source's new one. */
+  refreshProxyMaterials(): void {
+    this.proxies.forEach((p, i) => (p.material = this.proxySources[i]!.material));
   }
 
   /** The scenery was rebuilt (live settings change): take its chunks from now on. */
@@ -610,5 +619,6 @@ export class CarReflectionProbe {
     this.standIn.dispose();
     for (const p of this.proxies) p.dispose();
     this.proxies.length = 0;
+    this.proxySources.length = 0;
   }
 }

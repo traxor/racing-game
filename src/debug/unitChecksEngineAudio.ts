@@ -4,6 +4,8 @@ import { SAMPLE_RATE } from "../audio/dsp";
 import { estimateFiring, renderStats } from "../audio/engine/analysis";
 import { dopplerRatio } from "../audio/engine/doppler";
 import { EngineModel } from "../audio/engine/EngineModel";
+import { EngineVoice } from "../audio/engine/EngineVoice";
+import type { EngineWorkletMessage } from "../audio/engine/workletProtocol";
 import type { EngineParams } from "../audio/engine/EngineModel";
 import { RPM_WANDER, atTopSpeed, createRpmWander, stepRpmWander } from "../audio/engine/rpmWander";
 import { ENGINE_PROFILES, firingHz } from "../audio/engine/profiles";
@@ -31,7 +33,11 @@ function profileTables(r: UnitRecorder): void {
   for (const id of CAR_CLASSES) {
     const p = ENGINE_PROFILES[id];
     const g = resolveCarSpec(id).gearbox;
-    r.eq(`${id} idle / redline / limiter = the class gearbox`, [p.idleRpm, p.redlineRpm, p.limiterRpm], [g.idleRpm, g.redlineRpm, g.limiterRpm]);
+    r.eq(
+      `${id} idle / redline / limiter = the class gearbox`,
+      [p.idleRpm, p.redlineRpm, p.limiterRpm],
+      [g.idleRpm, g.redlineRpm, g.limiterRpm],
+    );
     r.eq(`${id} one firing slot per cylinder`, p.fire.length, p.cylinders);
     const sorted = p.fire.every((s, i) => s.angle >= 0 && s.angle < 1 && (i === 0 || s.angle > p.fire[i - 1]!.angle));
     r.ok(`${id} firing angles ascend in [0, 1)`, sorted);
@@ -226,11 +232,92 @@ function wanderChecks(r: UnitRecorder): void {
   );
 }
 
+type ModelState = { running: boolean; ignitionCut: boolean; limiter: boolean; damage: number };
+
+const update = (running: boolean, damage = 0, onLimiter = false) => ({
+  rpm: 3000,
+  load: 0.5,
+  throttle: 0.5,
+  shifting: false,
+  shiftDir: 0,
+  shiftSeq: 0,
+  onLimiter,
+  damage,
+  running,
+});
+
+/** A voice against a stand-in context, on either backend: the model's state after parking and reassigning. */
+async function reassignChecks(r: UnitRecorder): Promise<void> {
+  const fresh = (): ModelState => ({ running: true, ignitionCut: false, limiter: false, damage: 0 });
+  const param = (): object => ({ value: 0, setTargetAtTime() {}, setValueAtTime() {}, cancelScheduledValues() {} });
+  const node = (extra: object = {}): object => ({ connect: (to: unknown) => to, disconnect() {}, ...extra });
+  const g = globalThis as { AudioWorkletNode?: unknown };
+  const saved = g.AudioWorkletNode;
+  for (const worklet of [true, false]) {
+    const name = worklet ? "worklet" : "script";
+    let model = fresh(); // what the backend's model holds
+    let starters = 0;
+    const apply = (m: EngineWorkletMessage): void => {
+      if (m.t === "profile") model = fresh();
+      else if (m.t === "state") {
+        if (m.running && !model.running) starters++;
+        const { t: _t, ...state } = m;
+        Object.assign(model, state);
+      }
+    };
+    g.AudioWorkletNode = class {
+      readonly parameters = new Map(["rpm", "load", "throttle", "timeScale"].map((k) => [k, param()]));
+      readonly port = { postMessage: apply };
+      connect(): void {}
+      disconnect(): void {}
+    };
+    let script: { onaudioprocess: ((e: unknown) => void) | null } | null = null;
+    const ctx = {
+      currentTime: 0,
+      sampleRate: SR,
+      createGain: () => node({ gain: param() }),
+      createScriptProcessor: () => (script = node({ onaudioprocess: null }) as never),
+      audioWorklet: worklet ? { addModule: () => Promise.resolve() } : undefined,
+    };
+    const warn = console.warn;
+    console.warn = () => {};
+    const voice = new EngineVoice(ctx as never, node() as never, ENGINE_PROFILES.striker, { spatial: false });
+    for (let i = 0; i < 20 && !voice.ready; i++) await new Promise((res) => setTimeout(res, 0));
+    console.warn = warn;
+    r.ok(`${name}: voice ready`, voice.ready);
+    // the script backend keeps its model to itself: listen to what it renders
+    const loud = (): number => {
+      const l = new Float32Array(2048);
+      for (let k = 0; k < 12; k++) {
+        script!.onaudioprocess!({ outputBuffer: { numberOfChannels: 1, getChannelData: () => l } });
+      }
+      return Math.sqrt(l.reduce((s, v) => s + v * v, 0) / l.length);
+    };
+    voice.update(update(true));
+    const onLevel = worklet ? 0 : loud();
+    voice.update(update(false, 0.6, true)); // the car is wrecked
+    voice.park();
+    voice.reassign(ENGINE_PROFILES.striker); // the next car of the same class
+    voice.update(update(true));
+    if (worklet) {
+      r.eq(`${name}: the next car's engine runs`, model, fresh());
+      r.eq(`${name}: and no starter for it`, starters, 0);
+      voice.update(update(true, 0.6, true));
+      voice.reassign(ENGINE_PROFILES.striker); // running, damaged, on the limiter: the same model lives on
+      voice.update(update(true));
+      r.eq(`${name}: a kept model loses the old car's limiter and damage`, model, fresh());
+    } else r.ok(`${name}: the next car's engine sounds`, loud() > onLevel * 0.5, `${loud()} / ${onLevel}`);
+    voice.dispose();
+  }
+  g.AudioWorkletNode = saved;
+}
+
 export function engineAudioSuites(): UnitSuite[] {
   return [
     { name: "unit: engine audio profiles", run: profileTables },
     { name: "unit: engine audio synth", run: synthChecks },
     { name: "unit: engine audio doppler", run: dopplerChecks },
     { name: "unit: engine audio rpm wander", run: wanderChecks },
+    { name: "unit: engine audio voice reassign", run: reassignChecks },
   ];
 }

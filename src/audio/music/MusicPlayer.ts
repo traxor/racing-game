@@ -241,6 +241,14 @@ export class MusicPlayer {
     };
   }
 
+  /** Takes the running track back off the final-lap mix (a race restarted in place), at `intensity`. */
+  resetFinalLap(intensity: number): void {
+    const s = this.session;
+    if (!s?.finalLap) return;
+    s.finalLap = false;
+    this.setIntensity(intensity); // finalLap() may have raised it to the floor
+  }
+
   /** Fades the current track out and stops it. */
   stop(fadeOut = 1): void {
     this.stopSession(fadeOut);

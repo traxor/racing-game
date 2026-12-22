@@ -568,6 +568,11 @@ export class ServerRace {
     }
   }
 
+  /** Players the activity rule retired for giving no input ("stalled" ones did drive, so they are not listed). */
+  get awayPlayers(): PlayerId[] {
+    return this.idleRetired.filter((r) => r.reason === "idle").map((r) => this.slots[r.index]!.player.id);
+  }
+
   /** Logs (once) each racer the activity rule has just retired. Its player stays connected and gets the result (DNF). */
   private noteIdleRetired(): void {
     for (const s of this.slots) {

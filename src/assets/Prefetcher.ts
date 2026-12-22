@@ -9,7 +9,7 @@
 // requests in flight (they return to the front of the queue) and holds the low queue: the loading race owns the network.
 // `resume()` continues. High work always runs, even while paused (it is what the race itself is about to ask for).
 import type { AssetLibrary } from "./AssetLibrary";
-import { prefetchMode } from "./mapAssets";
+import { isTransientStatus, prefetchMode } from "./mapAssets";
 
 export type PrefetchPriority = "high" | "low";
 
@@ -127,10 +127,16 @@ export class Prefetcher {
   private async run(job: Job): Promise<void> {
     try {
       if (prefetchMode(job.url) === "buffer") {
-        const buf = await (await this.opts.getAssets()).fetchBuffer(job.url);
-        if (buf) this.bytes += buf.byteLength;
-        else this.failed.add(job.url);
-        this.done.add(job.url);
+        const assets = await this.opts.getAssets();
+        const buf = await assets.fetchBuffer(job.url);
+        if (buf) {
+          this.bytes += buf.byteLength;
+          this.settle(job.url);
+        } else {
+          this.failed.add(job.url);
+          // a transient failure isn't done: the next request for the url asks again
+          if (!assets.isRetryable(job.url)) this.done.add(job.url);
+        }
         return;
       }
       job.abort = new AbortController();
@@ -139,7 +145,7 @@ export class Prefetcher {
       if (!res.ok || (res.headers.get("content-type") ?? "").includes("text/html")) {
         await res.body?.cancel();
         this.failed.add(job.url);
-        this.done.add(job.url);
+        if (!isTransientStatus(res.status)) this.done.add(job.url);
         return;
       }
       const reader = res.body?.getReader();
@@ -152,14 +158,18 @@ export class Prefetcher {
       } else {
         this.bytes += (await res.arrayBuffer()).byteLength;
       }
-      this.done.add(job.url);
+      this.settle(job.url);
     } catch {
       if (job.abort?.signal.aborted && !this.disposed) {
         this.queue.unshift({ url: job.url, priority: job.priority }); // aborted by pause: try again on resume
         return;
       }
-      this.failed.add(job.url);
-      this.done.add(job.url);
+      this.failed.add(job.url); // thrown (network, body read): left out of `done`
     }
+  }
+
+  private settle(url: string): void {
+    this.failed.delete(url);
+    this.done.add(url);
   }
 }

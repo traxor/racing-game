@@ -66,6 +66,16 @@ export class NextRacePlan {
   }
 }
 
+/**
+ * Whether the next race may start by itself: at least one connected human was at the keyboard. `away` are the players
+ * the race just ended retired for giving no input; `endedBy` pressed End race, so is there whatever the rule said.
+ * Without this an away player whose tab still answers pings keeps the server racing for ever. A human who was not a
+ * racer (joined meanwhile) counts as present: the next race retires them if they are away too.
+ */
+export function anyonePresent(humans: readonly number[], away: readonly number[], endedBy: number | null): boolean {
+  return humans.some((id) => id === endedBy || !away.includes(id));
+}
+
 export function clampLaps(laps: number): number {
   return Math.max(1, Math.min(MAX_LAPS, Math.round(laps)));
 }

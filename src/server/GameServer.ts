@@ -31,7 +31,7 @@ import type { DebugCommand, NetProbe, ScenarioProbe, ServerProbe } from "../sand
 import type { IdleRetireLimits } from "../race/activity";
 import { LAT_LEFT, PING_TIMEOUT_MS, PingTracker, SPING_INTERVAL_MS } from "./pingTracker";
 import { FINISH_LINGER_MS, MAX_BUFFERED_BYTES, ServerRace } from "./ServerRace";
-import { NextRacePlan, nextRaceDelayMs } from "./nextRace";
+import { NextRacePlan, anyonePresent, nextRaceDelayMs } from "./nextRace";
 import { TUNING } from "../config/tuning";
 import type { ServerRacePlayer } from "./ServerRace";
 import { ChatHistory, ChatRateLimiter, cleanChatText } from "./chat";
@@ -185,6 +185,8 @@ export class GameServer {
   private closedDown = false;
   /** v0.48: the automatic start of the next race (lobby countdown) and its timer. */
   private readonly nextRace = new NextRacePlan();
+  /** The host who pressed End race in the current race, for the away rule of the next one. */
+  private endedBy: PlayerId | null = null;
   private nextRaceTimer: ReturnType<typeof setTimeout> | null = null;
   /** Totals for tests/monitoring. */
   kickedCount = 0;
@@ -460,7 +462,10 @@ export class GameServer {
         }
         if (msg.type === "cancelNextRace") return this.cancelNextRace();
         if (this.phase !== "race" || !this.race) return this.error(c, "badMessage", "no race is running");
-        if (this.race.endRace()) this.log(`#${c.id} ${c.name} ended the race`);
+        if (this.race.endRace()) {
+          this.endedBy = c.id;
+          this.log(`#${c.id} ${c.name} ended the race`);
+        }
         return;
       case "lobby":
       case "start":
@@ -943,11 +948,16 @@ export class GameServer {
     this.nextRaceTimer = null;
   }
 
-  /** After a normal race end: pick the next map and arm the start. Nothing without a human in the lobby, or when off. */
+  /** After a normal race end: pick the next map and arm the start. Nothing without a human at the keyboard, or when off. */
   private armNextRace(race: ServerRace): void {
     const seconds = this.opts.nextRaceS ?? TUNING.race.nextRaceSeconds;
     if (seconds <= 0 || this.closedDown || race.aborted) return;
-    if (!this.clients.some((c) => c.id !== null && !c.closed && !c.dropping && !c.isBot)) return;
+    const humans = this.clients.filter((c) => c.id !== null && !c.closed && !c.dropping && !c.isBot).map((c) => c.id!);
+    if (humans.length === 0) return;
+    if (!anyonePresent(humans, race.awayPlayers, this.endedBy)) {
+      this.log("no next race armed: every connected player was away (no input); the host can start one");
+      return;
+    }
     const resultsS = this.opts.resultsToLobbySeconds ?? TUNING.race.resultsToLobbySeconds;
     const delay = nextRaceDelayMs(resultsS, seconds, FINISH_LINGER_MS);
     this.nextRace.arm(performance.now(), delay, race.mapId);
@@ -1000,6 +1010,7 @@ export class GameServer {
     if (members.length < MIN_PLAYERS_TO_START) return;
     this.clearNextRace();
     this.starting = true;
+    this.endedBy = null;
     for (const x of this.clients) x.vote = null; // votes are for the next race only
     const players: ServerRacePlayer[] = members.map((c) => ({
       id: c.id!,
@@ -1057,6 +1068,8 @@ export class GameServer {
       },
       (err: unknown) => {
         this.starting = false;
+        // no race, so no onRaceEnd: whoever joined while it was building must not stay out of the next one
+        for (const c of this.clients) c.inRace = true;
         this.log(`race failed to start: ${String(err)}`);
         this.broadcastLobby();
       },

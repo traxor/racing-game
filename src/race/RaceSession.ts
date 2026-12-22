@@ -2184,6 +2184,8 @@ export class RaceSession implements GameContext {
         const old = this.trackDressing;
         this.trackDressing = dressing;
         old?.dispose();
+        this.carProbe?.refreshProxyMaterials();
+        this.nightLevelApplied = -1; // dressTrack reset the hub to full night: reapply the race's blend level
         assets.pruneTextures(scene); // textures of the previous quality
       }
       if (parts.scenery) {
@@ -2208,6 +2210,7 @@ export class RaceSession implements GameContext {
         this.carProbe?.setScenery(scenery);
         scenery.setShadowGenerator(this.env?.shadows ?? null, this.env?.shadowCasterRange);
         old?.dispose();
+        this.nightLevelApplied = -1; // the new city starts at full night
       }
     } catch (e) {
       if (e instanceof SliceCancelled) return; // the session was disposed meanwhile
@@ -3874,6 +3877,14 @@ export class RaceSession implements GameContext {
     if (w.repairActive.length !== this.repairKits.length) w.repairActive = new Uint8Array(this.repairKits.length);
     for (let i = 0; i < this.repairKits.length; i++) w.repairActive[i] = this.repairKits[i]!.active ? 1 : 0;
     w.beginMissiles();
+    // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
+    if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
+    for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile)) continue;
+      const t = wp.targetCar;
+      w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
+    }
     for (const wp of this.weapons) {
       if (wp.done || !(wp instanceof HomingMissile)) continue;
       const p = wp.position;
@@ -3887,14 +3898,6 @@ export class RaceSession implements GameContext {
       if (wp.done || !(wp instanceof ChainWeights)) continue;
       const d = wp.direction;
       const t = chainThreatened(this.cars, wp.ownerCar, wp.position, d.x, d.z);
-      // v26: the bots' view of Skyhammers in flight (aimed at whom, which phase) and of who is still racing (their target pick)
-      if (w.racerLive.length !== this.racers.length) w.racerLive = new Uint8Array(this.racers.length);
-      for (let i = 0; i < this.racers.length; i++) w.racerLive[i] = this.racerActive(this.racers[i]!) ? 1 : 0;
-      for (const wp of this.weapons) {
-        if (wp.done || !(wp instanceof SkyMissile)) continue;
-        const t = wp.targetCar;
-        w.addSky(t ? this.cars.indexOf(t) : -1, wp.phase === "climb" ? 0 : wp.phase === "cruise" ? 1 : 2);
-      }
       if (t === null) continue;
       w.addMissile(
         wp.position.x,
@@ -3948,25 +3951,6 @@ export class RaceSession implements GameContext {
       hz.kind = HZ_BARRIER;
       hz.owner = b.owner;
       hz.x = b.position.x;
-      // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
-      for (const wp of this.weapons) {
-        if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
-        const t = wp.targetCar;
-        if (!t) continue;
-        const a = wp.aimPoint;
-        hz.id = SKY_HAZARD_ID + w.hazardCount;
-        hz.kind = HZ_SKY;
-        hz.owner = this.cars.indexOf(t);
-        hz.x = a.x;
-        hz.y = t.position.y;
-        hz.z = a.z;
-        hz.yaw = 0;
-        hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
-        hz.vx = t.velocity.x;
-        hz.vz = t.velocity.z;
-        hz.age = 0;
-        w.addHazard(hz, this.track);
-      }
       hz.y = b.position.y;
       hz.z = b.position.z;
       hz.yaw = b.yaw;
@@ -3975,6 +3959,25 @@ export class RaceSession implements GameContext {
       hz.vx = b.velocity.x;
       hz.vz = b.velocity.z;
       hz.age = b.age;
+      w.addHazard(hz, this.track);
+    }
+    // the reticle of a Skyhammer in its dive: a short-lived soft hazard for the cars beside the target (expert bots steer round it)
+    for (const wp of this.weapons) {
+      if (wp.done || !(wp instanceof SkyMissile) || wp.phase !== "dive") continue;
+      const t = wp.targetCar;
+      if (!t) continue;
+      const a = wp.aimPoint;
+      hz.id = SKY_HAZARD_ID + w.hazardCount;
+      hz.kind = HZ_SKY;
+      hz.owner = this.cars.indexOf(t);
+      hz.x = a.x;
+      hz.y = t.position.y;
+      hz.z = a.z;
+      hz.yaw = 0;
+      hz.halfAlong = hz.halfAcross = TUNING.ai.combat.skyBystanderRadiusM;
+      hz.vx = t.velocity.x;
+      hz.vz = t.velocity.z;
+      hz.age = 0;
       w.addHazard(hz, this.track);
     }
     if (this.worldHazards) {
@@ -8017,6 +8020,10 @@ export class RaceSession implements GameContext {
     this.wreckSeen.fill(false);
     this.killModel.clear();
     this.kills.length = 0;
+    this.wreckBlasts.length = 0; // a wreck of the old run must not blow up in the new one
+    this.sectorTimer = null;
+    this.lastBellTick = -1000;
+    this.worldCued.clear();
     this.worldKillCause.fill(null);
     this.wreckingHeld.fill(false);
     this.clock.reset(opts.countdown && !this.tutorialOpt ? TUNING.race.countdownSeconds : 0);

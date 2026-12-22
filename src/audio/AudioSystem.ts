@@ -167,6 +167,11 @@ export class AudioSystem {
     return this.ctx?.state === "running";
   }
 
+  /** The pause menu is up (also online, where the race goes on behind it). */
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
   private ensure(): { ctx: AudioContext; n: NonNullable<AudioSystem["nodes"]> } {
     if (this.ctx && this.nodes) return { ctx: this.ctx, n: this.nodes };
     const Ctor =

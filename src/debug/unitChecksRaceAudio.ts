@@ -1,7 +1,11 @@
 // Unit suite: the pure decisions of the race audio view (audio/mixLogic.ts): engine voice selection with hysteresis,
 // tyre / surface / wind levels, impact and explosion classification.
 import {
+  alarmsHalted,
   chooseEngines,
+  gunSound,
+  missileWarningLevel,
+  zoneAlarmOn,
   explosionLayers,
   soundArrived,
   iceEventPlan,
@@ -253,7 +257,11 @@ function raceAudio(r: UnitRecorder): void {
     [cues(0.4, 20), cues(1, 20), cues(1.5, 20)],
     [["explosionSmall"], ["explosionMedium"], ["explosionBig"]],
   );
-  r.eq("half way both recordings play, far away only the distant one", [cues(1.5, 155), cues(1.5, 300)], [["explosionBig", "explosionBigFar"], ["explosionBigFar"]]);
+  r.eq(
+    "half way both recordings play, far away only the distant one",
+    [cues(1.5, 155), cues(1.5, 300)],
+    [["explosionBig", "explosionBigFar"], ["explosionBigFar"]],
+  );
   let dull = true;
   for (let d = 0; d < 600; d += 10) {
     const a = explosionLayers(1, d);
@@ -263,7 +271,12 @@ function raceAudio(r: UnitRecorder): void {
   r.ok("explosions only get duller and deeper with distance", dull);
   // the level at the ear: the layers' gains, the cues' own and the panner's inverse distance law, summed as power
   const level = (scale: number, d: number): number =>
-    Math.sqrt(explosionLayers(scale, d).reduce((p, l) => p + (l.gain * CUES[l.cue].gain * Math.min(1, CUES[l.cue].ref / d)) ** 2, 0));
+    Math.sqrt(
+      explosionLayers(scale, d).reduce(
+        (p, l) => p + (l.gain * CUES[l.cue].gain * Math.min(1, CUES[l.cue].ref / d)) ** 2,
+        0,
+      ),
+    );
   let falls = true;
   let smoothly = true;
   for (const scale of [0.4, 1.2, 1.6])
@@ -281,7 +294,11 @@ function raceAudio(r: UnitRecorder): void {
   r.ok("a blast beside the car keeps its crack", at(10).cutoff > 15000 && at(10).pitch === 1);
   r.ok("a blast 300 m away is a dull, deep boom", at(300).cutoff < 600 && at(300).pitch < 0.9);
   r.ok("... and 1 km away only a rumble", at(1000).cutoff < 300 && at(1000).pitch < 0.6);
-  r.eq("sound travels 343 m/s", [soundArrived(0.99, 343), soundArrived(1, 343), soundArrived(0, 0)], [false, true, true]);
+  r.eq(
+    "sound travels 343 m/s",
+    [soundArrived(0.99, 343), soundArrived(1, 343), soundArrived(0, 0)],
+    [false, true, true],
+  );
   // driving toward the blast the sound is met earlier
   const heardAt = (v: number): number => {
     let t = 0;
@@ -291,6 +308,45 @@ function raceAudio(r: UnitRecorder): void {
   r.ok("... and is met sooner when driving toward it", heardAt(50) < heardAt(0) - 0.08);
 }
 
+function wreckAndPause(r: UnitRecorder): void {
+  const gun = { firing: true, held: true, spin: 1 };
+  r.eq("gatling: firing sounds", gunSound(false, gun), { firing: true, wound: true });
+  r.eq("gatling: wrecked while firing is silent", gunSound(true, gun), { firing: false, wound: false });
+  r.eq("gatling: spinning up, no round yet", gunSound(false, { ...gun, firing: false }), {
+    firing: false,
+    wound: true,
+  });
+  r.eq(
+    "alarms halt behind the offline pause only",
+    [alarmsHalted(true, false), alarmsHalted(true, true)],
+    [true, false],
+  );
+  r.eq(
+    "missile warning: on, off when paused, wrecked or covered",
+    [
+      missileWarningLevel({}, false, false),
+      missileWarningLevel({}, false, true),
+      missileWarningLevel({}, true, false),
+      missileWarningLevel({ safe: true }, false, false),
+    ],
+    [1, 0, 0, 0],
+  );
+  const z = { phase: "closing", outsideM: 4 };
+  r.eq(
+    "zone alarm: outside only, not while paused",
+    [
+      zoneAlarmOn(z, false, true, false),
+      zoneAlarmOn(z, false, true, true),
+      zoneAlarmOn({ ...z, outsideM: -1 }, false, true, false),
+      zoneAlarmOn(z, true, true, false),
+    ],
+    [true, false, false, false],
+  );
+}
+
 export function raceAudioSuites(): UnitSuite[] {
-  return [{ name: "unit: race audio logic", run: raceAudio }];
+  return [
+    { name: "unit: race audio logic", run: raceAudio },
+    { name: "unit: race audio wreck and pause", run: wreckAndPause },
+  ];
 }

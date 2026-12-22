@@ -2,6 +2,7 @@
 // points table. Pure and DOM-free: the App holds the only copy of a CupRun and saves it between races.
 import { isBotDifficulty } from "../ai/types";
 import type { BotDifficulty } from "../ai/types";
+import { DEFAULT_SETTINGS } from "../app/AppState";
 import type { RaceResult, RaceSetup, Standing } from "../app/AppState";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
@@ -78,6 +79,16 @@ export function cupUpgrades(run: Pick<CupRun, "upgrades">): boolean {
 /** What "Play again" on a finished run starts: the same cup with that run's own Stock / Upgrades choice (not the setting). */
 export function cupReplayArgs(run: Pick<CupRun, "cupId" | "upgrades">): [cupId: string, upgrades: boolean] {
   return [run.cupId, cupUpgrades(run)];
+}
+
+/** The bots a new cup starts with: a cup always has opponents, so "no bots" in the settings means the default field. */
+export function cupBotCount(setting: number): number {
+  return setting > 0 ? setting : DEFAULT_SETTINGS.botCount;
+}
+
+/** A run saved without bots (before `cupBotCount`) can be finished, but wins nothing. */
+export function cupHasOpponents(run: Pick<CupRun, "botCount">): boolean {
+  return run.botCount > 0;
 }
 
 export function cupDefOf(run: CupRun): CupDef | undefined {

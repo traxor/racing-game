@@ -2,6 +2,9 @@
 // speed zoom and the grand default, the overview fit, and the reduced-detail profile of a grand map on a phone.
 import { grandPhoneGraphics, grandPhoneProfile, grandPhoneRain } from "../app/mobilePerf";
 import { TUNING } from "../config/tuning";
+import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
+import { getMap } from "../maps";
+import { RaceSession } from "../race/RaceSession";
 import { LONG_TEST } from "../maps/longTest";
 import { PINEWOOD_RIDGE } from "../maps/pinewoodRidge";
 import { lodFarBase } from "../scenery/Scenery";
@@ -21,7 +24,7 @@ import { courseLabelPose } from "../ui/hud/hudLayout";
 import { effectiveMinimapModeFor, radarRadiusFor, stepRadarRadius } from "../ui/hud/minimapMode";
 import { fitOverview, overviewPoint } from "../ui/hud/overviewModel";
 import { SectorTimer, sectorText } from "../ui/hud/sectorModel";
-import type { UnitSuite } from "./unitChecks";
+import type { UnitContext, UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
 function sectorChecks(r: UnitRecorder): void {
@@ -219,6 +222,36 @@ function phoneChecks(r: UnitRecorder): void {
   );
 }
 
+/** A Restart must not carry the old run's sector times, crossing bell, horn cues or delayed wreck blasts into the new one. */
+async function restartChecks(r: UnitRecorder, ctx: UnitContext): Promise<void> {
+  const session = await RaceSession.create({
+    engine: ctx.engine,
+    map: getMap("test-oval")!,
+    graphics: HEADLESS_GRAPHICS,
+    headless: true,
+    wasmBinary: ctx.wasmBinary,
+  });
+  try {
+    const s = session as unknown as {
+      sectorTimer: object | null;
+      lastBellTick: number;
+      worldCued: Set<string>;
+      wreckBlasts: object[];
+    };
+    s.sectorTimer = {};
+    s.lastBellTick = 5000;
+    s.worldCued.add("train:0:0");
+    s.wreckBlasts.push({ car: session.cars[0], source: -1, item: undefined });
+    session.debug.reset();
+    r.eq("restart: sector times start over", s.sectorTimer, null);
+    r.ok("restart: the crossing bell may ring from tick 0", s.lastBellTick < 0, String(s.lastBellTick), "< 0");
+    r.eq("restart: the horn cues of the old run are forgotten", s.worldCued.size, 0);
+    r.eq("restart: no wreck blast is pending", s.wreckBlasts.length, 0);
+  } finally {
+    session.dispose();
+  }
+}
+
 export function longHudSuites(): UnitSuite[] {
   return [
     { name: "unit: sector times", run: sectorChecks },
@@ -227,5 +260,6 @@ export function longHudSuites(): UnitSuite[] {
     { name: "unit: scoreboard overview fit", run: overviewChecks },
     { name: "unit: grand map phone profile", run: phoneChecks },
     { name: "unit: course progress", run: courseProgressChecks },
+    { name: "unit: restart clears the hud and cue state", run: restartChecks },
   ];
 }

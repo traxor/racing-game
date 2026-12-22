@@ -6,6 +6,8 @@ import { HEADLESS_GRAPHICS } from "../app/GraphicsConfig";
 import { TUNING } from "../config/tuning";
 import { getMap } from "../maps";
 import { holeLive } from "../race/IceHoles";
+import type { GameContext } from "../types";
+import { detonate } from "../weapons/blast";
 import { RaceSession } from "../race/RaceSession";
 import { flightZonesOf, inFlightZone } from "../track/roadAnchor";
 import type { Car } from "../vehicle/Car";
@@ -434,6 +436,28 @@ export async function runRespawnScenarios(ctx: Ctx, filter?: string, verbose = f
     r.range("no tumble (min up.y)", minUp, 0.95, 1);
     r.range("no shove (m moved)", Math.hypot(car.position.x - p0.x, car.position.z - p0.z), 0, 0.6);
     r.ok("no knock, slide or wrap started", car.hp.knockLeft === 0 && car.hp.slideLeft === 0 && car.hp.wrapLeft === 0);
+    // a blast beside it (the splash branch): IMMUNE, no shove
+    r.ok("protected for the splash", car.isProtected);
+    session.captureNet();
+    const at3 = car.position.clone();
+    at3.x += 2;
+    car.body.setLinearVelocity(at3.scale(0));
+    detonate(session as unknown as GameContext, rammer, at3, rammer.forward, null, {
+      impulse: 20000,
+      radius: 8,
+      splashFactor: 1,
+      upFraction: 0.3,
+      splashHp: 0.5,
+      fxScale: 1,
+    });
+    const v = car.body.getLinearVelocity();
+    r.range("a splash does not shove a protected car (m/s)", Math.hypot(v.x, v.y, v.z), 0, 0.2);
+    d.advance(DT);
+    r.ok(
+      "... and still shows IMMUNE",
+      session.captureNet().events.some((e) => e.type === "dmg" && e.car === 0 && e.im === 1),
+    );
+    for (let t = 0; t < 0.2; t += DT) d.advance(DT);
     // a contact still pushes (the rammer is not protected; the crash costs the protected car nothing)
     const s = car.spot;
     void s;

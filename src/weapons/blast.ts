@@ -153,8 +153,11 @@ export function detonate(
           if (segmentHitsWorld(ctx, LOS_FROM, car.position, CollisionGroup.WALL | GROUND_QUERY)) continue;
         }
         const f = (1 - d / B.radius) * B.splashFactor;
-        car.body.applyImpulse(IMPULSE.copyFrom(dirI).scaleInPlace(B.impulse * f), car.position);
-        car.ignoreImpact(2); // the shove is not a crash
+        if (!car.isProtected) {
+          // spawn protection: no shove either (applyHit below still shows IMMUNE)
+          car.body.applyImpulse(IMPULSE.copyFrom(dirI).scaleInPlace(B.impulse * f), car.position);
+          car.ignoreImpact(2); // the shove is not a crash
+        }
         const hp = splashHpAt(B.hit?.hp ?? TUNING.damage.missileDamage, B.splashHp ?? 0, d, B.radius);
         if (hp >= SPLASH_MIN_HP && !car.hp.wrecked) {
           // splash damage: no impulse here (the shove above), a "rocket" hit starts no knock; shields intercept by sector
@@ -179,5 +182,10 @@ export function detonate(
   ctx.particles?.explosion(at, B.fxScale, struck?.velocity ?? null);
   ctx.explosionAt(at, struck, B.fxScale);
   if (B.ice) ctx.breakIce(at, B.ice, B.iceOwner ?? ctx.cars.indexOf(owner));
-  ctx.worldBlast?.(at, B.radius, B.hit?.hp ?? TUNING.world.rockfall.blastHpDefault, B.source ?? ctx.cars.indexOf(owner));
+  ctx.worldBlast?.(
+    at,
+    B.radius,
+    B.hit?.hp ?? TUNING.world.rockfall.blastHpDefault,
+    B.source ?? ctx.cars.indexOf(owner),
+  );
 }

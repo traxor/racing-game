@@ -51,7 +51,7 @@ Working names; numbers are first drafts for `TUNING.weapons`, tuned by the `weap
 | **Spike strip** | 5 m strip across the road, lasts 15 s or until 3 cars cross it. Each wheel rolling over it takes puncture damage (+45 to that wheel part, reusing the wheel damage handling in `vehicle/Damage.ts`). |
 | **Barrier** | A procedural crash barrier block (2.5 × 0.9 × 0.8 m, 1200 kg) dropped behind the car: a dynamic Havok body that stops a car (a 38 m/s hit loses over half the speed) and moves only about 13 m. Despawns after 20 s or when knocked far off the road. Normal crash damage applies. |
 | **Proximity mine** (stretch) | Arms after 1 s, triggers when a car is within 2.5 m: blast like a Seeker hit, splash. Lasts 30 s. |
-| **Flares** | Countermeasure, not a hazard: breaks the lock of every missile currently homing on the car (they fly on straight). Bots and players fire it when warned. 2 charges. |
+| **Flares** | Countermeasure, not a hazard: breaks the lock of every missile currently homing on the car (they fly on straight), and Hornet rockets still in the ripple do not lock it (nor do they lock a car hidden in smoke). Bots and players fire it when warned. 2 charges. |
 
 ## 2. Core model: mounts instead of one held item
 
@@ -359,7 +359,7 @@ Each phase ends with `typecheck`, `lint`, `sim` and `netsim` green and a browser
 - **Replacement:** empty mounts come first (0.26): while any mount is empty, `rollItem` rolls only items for the empty
   mounts (`pickupFactor` 0 for a top-up or a replacement then). With every mount filled it rolls over the whole roster: a
   top-up weight x 1, a different item in that mount weight x `TUNING.weapons.replaceWeight` (0.5), the same item at its cap 0. `pickUpItem` (`pickups/ItemTypes.ts`) adds or swaps with
-  the pure `replaceItem` (`weapons/loadout.ts`): a replaced gatling is reset, a replaced shield drops as debris (`expireShield`).
+  the pure `replaceItem` (`weapons/loadout.ts`): a replaced gatling is reset, a replaced shield drops as debris (`expireShield`), a replaced Grapple's throw ends at the next item tick (cable let go, bolt gone).
   The HUD tags the mount SWAPPED for 0.9 s. Checks: `unit: weapons replace and repeats`, `fullLoadoutSwapsAtBox`.
 - **Own hazards:** they can hit their owner 1.5 s after the drop.
 

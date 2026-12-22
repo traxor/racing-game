@@ -218,16 +218,18 @@ export class EngineVoice {
       this.out.connect(this.destination);
       this.parked = false;
     }
-    if (profile !== this.profile) {
+    // `sent` mirrors the model: it is reset only together with a new model. A voice parked while its car was wrecked gets
+    // one too, as switching the old model back on would sound its starter for another car.
+    if (profile !== this.profile || !this.sent.running) {
       this.profile = profile;
       this.seed = ++voiceCounter * 7919 + 13;
       this.backend?.post({ t: "profile", profile, seed: this.seed }); // not started yet: start() reads this.profile
+      this.sent = { cut: false, limiter: false, damage: -1, running: true }; // the fresh model knows none of it
     }
     this.lastSeq = Number.NaN;
     this.cutUntil = 0;
     this.prevCut = false;
     this.upshiftCut = false;
-    this.sent = { cut: false, limiter: false, damage: -1, running: true }; // the fresh model knows none of it
     this.lastPos.x = Number.NaN;
   }
 

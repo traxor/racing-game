@@ -471,7 +471,7 @@ export class SfxPlayer {
 
   /** Stops every voice (the race ends) but keeps the player usable. */
   stopAll(fadeS = 0.05): void {
-    for (const v of this.voices) v.stop(fadeS);
+    for (const v of [...this.voices]) v.stop(fadeS); // a loop's stop takes itself out of the list
     this.voices = [];
     this.syncCount();
   }
