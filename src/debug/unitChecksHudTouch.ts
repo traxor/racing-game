@@ -2,12 +2,17 @@
 // the touch HUD layout poses and the safe-area conversion. Pure logic.
 import { HUD_IDEAL_HEIGHT, NO_SAFE_AREA, safeAreaToHud } from "../ui/hud/safeArea";
 import type { SafeArea } from "../ui/hud/safeArea";
-import { SPEED_FIT, TOUCH, fitSpeedPose, touchPoses } from "../ui/hud/hudLayout";
+import { SPEED_FIT, TOUCH, fitSpeedPose, touchClockDrop, touchPoses } from "../ui/hud/hudLayout";
 import type { Pose } from "../ui/hud/hudLayout";
 import { HUD_MARGIN, SPEED_BOX_H, SPEED_BOX_W } from "../ui/hud/hudStyle";
 import { cornerButtonBoxes, cornerButtonCss, stickCentre } from "../input/touchLayout";
 import type { TouchLayoutOptions, Viewport } from "../input/touchLayout";
-import { ITEM_COLOR, ITEM_NAMES, chargesText, slotNum, slotView } from "../ui/hud/slotView";
+import { ITEM_COLOR, ITEM_HINTS, ITEM_NAMES, chargesText, countText, slotNum, slotView } from "../ui/hud/slotView";
+import { DIAGRAM_HEIGHT } from "../ui/hud/DamageDiagram";
+import { hintDue } from "../ui/hud/itemStrip";
+import { REV_BARS, revBars } from "../ui/hud/strikePanels";
+import { ITEM_ICONS } from "../ui/hud/icons";
+import { ITEM_KIND, KIND_COLORS } from "../ui/hud/icons/glyphs";
 import type { SlotViewCtx } from "../ui/hud/slotView";
 import { TouchSlotFeeder, frontChip, touchSlotView } from "../ui/hud/touchSlots";
 import type { SlotSink } from "../ui/hud/touchSlots";
@@ -39,7 +44,8 @@ function slotViewChecks(r: UnitRecorder): void {
     r.ok(`${id}: not dim while racing`, !v.dim);
     r.ok(`${id}: no prompt on touch`, v.prompt === null);
     r.eq(`${id}: dim when inactive`, slotView(mount, m, ctx({ inactive: true })).dim, true);
-    const kind = id === "gatling" ? "heat" : id === "boost" ? "fuel" : itemMeta(id).shield ? "shield" : null;
+    const kind =
+      id === "gatling" ? "heat" : id === "boost" || id === "smoke" ? "fuel" : itemMeta(id).shield ? "shield" : null;
     r.eq(`${id}: bar kind`, v.bar?.kind ?? null, kind);
     if (v.bar) r.ok(`${id}: bar fraction in 0..1`, v.bar.fraction >= 0 && v.bar.fraction <= 1);
     // keyboard / pad contexts still produce the desktop prompt (desktop HUD unchanged)
@@ -91,6 +97,29 @@ function slotViewChecks(r: UnitRecorder): void {
   d3.charges -= 1;
   r.ok("slotNum changes with charges", slotNum(d3) !== n3);
   r.eq("slotNum of empty", slotNum(null), 0);
+}
+
+/** The desktop tiles: icons and colours by kind, counts, pickup hints, rev bars. */
+function tileChecks(r: UnitRecorder): void {
+  for (const id of ITEM_IDS) {
+    const svg = ITEM_ICONS[id];
+    r.ok(`${id}: icon drawn, no colour left open`, svg.startsWith("<svg") && !svg.includes("@"));
+    r.ok(`${id}: icon in the colour of what it does`, svg.includes(KIND_COLORS[ITEM_KIND[id]].main));
+    r.ok(`${id}: has a short hint`, ITEM_HINTS[id].length > 0 && ITEM_HINTS[id].length <= 32, ITEM_HINTS[id]);
+  }
+  const count = (id: (typeof ITEM_IDS)[number]): string => countText(mountItem(id));
+  r.eq("tile counts: shots and rounds", [count("darts"), count("gatling"), count("missile")], ["3", "80", ""]);
+  r.eq("tile counts: a shield's seconds", count("rearguard"), "25s");
+  r.eq("tile counts: fuel is a level", [count("boost"), count("smoke"), countText(null)], ["", "", ""]);
+  const counts = new Map<(typeof ITEM_IDS)[number], number>();
+  const due = Array.from({ length: 5 }, () => hintDue("oil", counts));
+  r.eq("pickup hint: the first pickups only", due.filter(Boolean).length, TUNING.hud.pickupLabel.hintTimes);
+  r.ok("pickup hint: counted per item", hintDue("mine", counts));
+  r.eq(
+    "rev bars",
+    [revBars(0), revBars(0.5), revBars(1), revBars(1.4), revBars(NaN)],
+    [0, REV_BARS / 2, REV_BARS, REV_BARS, 0],
+  );
 }
 
 class Sink implements SlotSink {
@@ -235,6 +264,11 @@ function layoutChecks(r: UnitRecorder): void {
     "minimap is top-left, right of the pause button",
     p.minimap.h === "left" && p.minimap.v === "top" && p.minimap.left >= 170,
   );
+  r.eq(
+    "race clock: beside the health on phones, under it on a 4:3 tablet",
+    [touchClockDrop(844, 390, NO_SAFE_AREA), touchClockDrop(1024, 768, NO_SAFE_AREA) > 0],
+    [0, true],
+  );
   r.ok("fixed minimap is smaller", touchPoses(NO_SAFE_AREA, d, false).minimap.scale < 1);
   const diameter = TUNING.hud.minimapSizePx * p.minimap.scale;
   r.ok("radar is 300-340 HUD units across", diameter >= 300 && diameter <= 340, String(diameter), "300..340");
@@ -247,7 +281,8 @@ function layoutChecks(r: UnitRecorder): void {
   r.ok("HP bar is at the top", p.health.v === "top" && p.health.h === "right");
   r.ok("HP bar is right of centre", rbLeft > W / 2 + 100, String(rbLeft), `> ${W / 2 + 100}`);
   r.ok("HP bar ends before the lap block", W + p.health.left <= lapLeft, String(W + p.health.left), `<= ${lapLeft}`);
-  r.ok("damage diagram is at the top", p.damage.v === "top" && p.damage.scale < 1);
+  const carBottom = p.damage.top + DIAGRAM_HEIGHT * p.damage.scale;
+  r.ok("damage diagram is at the top", p.damage.v === "top" && carBottom < 1080 * 0.3, String(carBottom), "< 324");
   r.ok(
     "nothing moved into the bottom corners",
     [p.health, p.healthText, p.damage, p.repair, p.minimap, p.topRight].every((x) => x.v === "top"),
@@ -479,6 +514,7 @@ export function hudTouchSuites(): UnitSuite[] {
     { name: "unit: hud minimap setting", run: minimapSettingChecks },
     { name: "unit: touch reset button", run: resetButtonChecks },
     { name: "unit: hud slot view (every item, empty mounts)", run: slotViewChecks },
+    { name: "unit: hud weapon tiles", run: tileChecks },
     { name: "unit: hud touch slot feeder", run: feederChecks },
     { name: "unit: hud touch layout poses", run: layoutChecks },
     { name: "unit: hud touch speed readout clear of the controls", run: speedFitChecks },

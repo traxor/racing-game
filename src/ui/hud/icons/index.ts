@@ -1,44 +1,16 @@
-// Hand-authored HUD item artwork (inline SVG strings, 128x128). See docs/PLAN-v5-inventory-hud.md, WP4.
+// HUD item artwork (inline SVG strings, 128x128): the colour-coded glyphs (glyphs.ts), the Grapple's mode badges and the
+// outlines of empty mounts.
 import type { ItemId } from "../../../types";
-import { BARRIER_SVG } from "./barrier";
-import { BOOST_SVG } from "./boost";
-import { DARTS_SVG } from "./darts";
-import { FLARES_SVG } from "./flares";
-import { GATLING_SVG } from "./gatling";
-import { GRAPPLE_MODE_SVG, GRAPPLE_SVG } from "./grapple";
-import { HORNET_SVG } from "./hornet";
-import { MINE_SVG } from "./mine";
-import { MISSILE_SVG } from "./missile";
-import { OIL_SVG } from "./oil";
-import { RAMPLATE_SVG } from "./ramplate";
-import { REARGUARD_SVG } from "./rearguard";
-import { CHAINSHOT_SVG } from "./chainshot";
-import { SKYHAMMER_SVG } from "./skyhammer";
-import { SMOKE_SVG } from "./smoke";
-import { SPIKES_SVG } from "./spikes";
-import { TAILGUNNER_SVG } from "./tailgunner";
+import { ITEM_IDS } from "../../../types";
+import { GRAPPLE_MODE_SVG } from "./grapple";
+import { glyphBody, wrapSvg } from "./glyphs";
 
 export type MountKind = "roof" | "front" | "rear";
 
-export const ITEM_ICONS: Record<ItemId, string> = {
-  missile: MISSILE_SVG,
-  darts: DARTS_SVG,
-  tailgunner: TAILGUNNER_SVG,
-  hornet: HORNET_SVG,
-  flares: FLARES_SVG,
-  gatling: GATLING_SVG,
-  ramplate: RAMPLATE_SVG,
-  rearguard: REARGUARD_SVG,
-  oil: OIL_SVG,
-  spikes: SPIKES_SVG,
-  barrier: BARRIER_SVG,
-  mine: MINE_SVG,
-  boost: BOOST_SVG,
-  smoke: SMOKE_SVG,
-  chainshot: CHAINSHOT_SVG,
-  grapple: GRAPPLE_SVG,
-  skyhammer: SKYHAMMER_SVG,
-};
+export const ITEM_ICONS = Object.fromEntries(ITEM_IDS.map((id) => [id, wrapSvg(glyphBody(id))])) as Record<
+  ItemId,
+  string
+>;
 
 /** The front slot's artwork per Grapple mode (what a press would do right now). */
 export const GRAPPLE_MODE_ICONS: Record<"harpoon" | "anchor" | "miss", string> = GRAPPLE_MODE_SVG;

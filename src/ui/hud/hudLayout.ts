@@ -21,7 +21,7 @@ export interface Pose {
   /** transform centre (0..1) the scale is about */
   cx: number;
   cy: number;
-  /** only the controls that resize (the HP bar) */
+  /** only the controls that resize (the health bar) */
   width?: number;
 }
 
@@ -31,21 +31,20 @@ export const TOUCH = {
   /** The pause button sits at ~16 css px + safe area with a ~44 css px diameter (about 44..163 HUD units at 390 px tall). */
   minimapLeft: 176,
   minimapTop: 28,
-  minimapScale: 0.62,
+  minimapScale: 0.72,
   /** The rotating radar: 336 HUD units across (the Minimap control is 280 units). */
   radarScale: 1.2,
   speedScale: 0.9,
-  /** HP bar width in the top bar. */
+  /** Health bar width in the top bar. */
   healthWidth: 280,
-  /** HP text ("HP 100"): font size in HUD units and its box width (desktop 24 / 70). */
-  healthTextSize: 34,
+  /** The wrench and the health left of the bar: the room they take. */
   healthTextWidth: 110,
-  damageScale: 0.9,
+  damageScale: 1.4,
   topRightScale: 1.2,
   /** the top-right lap / position block (desktop right margin, width) */
   topRightMargin: HUD_MARGIN,
   topRightWidth: 360,
-  /** gap between the HP bar and the lap / position block */
+  /** gap between the health bar and the lap / position block */
   barGap: 30,
 };
 
@@ -54,14 +53,28 @@ export interface DesktopRefs {
   topRightTop: number;
 }
 
+/** Half the race clock's width, with some air. */
+const CLOCK_HALF_W = 120;
+
+/** Touch: how far the race clock moves down: nothing on a wide screen, under the health row on a narrow one (4:3 tablets),
+ *  where the two would overlap. `widthPx` x `heightPx` is the viewport. */
+export function touchClockDrop(widthPx: number, heightPx: number, safe: SafeArea): number {
+  if (!(heightPx > 0)) return 0;
+  const w = (widthPx / heightPx) * 1080;
+  const T = TOUCH;
+  const healthW =
+    T.topRightMargin + T.topRightWidth * T.topRightScale + T.barGap + T.healthWidth + T.healthTextWidth + 8;
+  return w / 2 + CLOCK_HALF_W > w - healthW - safe.right ? 60 : 0;
+}
+
 /** The pose of each moved control in the touch layout, for the given safe area. */
 export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record<PoseKey, Pose> {
   const T = TOUCH;
-  // right edge of the HP bar, measured from the right screen edge
+  // right edge of the health bar, measured from the right screen edge
   const rb = T.topRightMargin + T.topRightWidth * T.topRightScale + T.barGap + safe.right;
   const speedH = SPEED_BOX_H;
   return {
-    // lower centre, a little right of centre so the bar clears the stick zone (x < 45%)
+    // lower centre, a little right of centre so it clears the stick zone (x < 45%)
     speed: {
       h: "center",
       v: "bottom",
@@ -82,7 +95,7 @@ export function touchPoses(safe: SafeArea, d: DesktopRefs, radar = true): Record
       cy: 0.5,
       width: T.healthTextWidth,
     },
-    // left of the HP text, same row
+    // left of the health number, same row
     shield: {
       h: "right",
       v: "top",

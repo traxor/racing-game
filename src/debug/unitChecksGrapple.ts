@@ -220,7 +220,7 @@ function hudChecks(r: UnitRecorder): void {
   r.eq(
     "slot view: the name and colour",
     [slotView("front", it, ctx("miss")).name, slotView("front", it, ctx("miss")).color],
-    ["GRAPPLE", "#7fe0a8"],
+    ["GRAPPLE", "#ff7a45"],
   );
   r.eq("slot view: an empty mount has none", slotView("front", null, ctx("harpoon")).grappleMode, null);
   const keys = new Set(["harpoon", "anchor", "miss", null].map((m) => slotNum(it, m as never)));

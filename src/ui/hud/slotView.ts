@@ -6,6 +6,7 @@ import type { CarPerk } from "../../config/tuning";
 import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { MountedItem } from "../../weapons/loadout";
 import type { GrappleMode } from "../../weapons/grappleMath";
+import { ITEM_KIND, KIND_COLORS } from "./icons/glyphs";
 import { promptFor } from "./itemPrompt";
 import type { Mount, Prompt } from "./itemPrompt";
 
@@ -29,26 +30,34 @@ export const ITEM_NAMES: Record<ItemId, string> = {
   skyhammer: "SKYHAMMER",
 };
 
-/** Border / accent colour of each item. */
-export const ITEM_COLOR: Record<ItemId, string> = {
-  missile: "#ff6a2b",
-  darts: "#ffd24a",
-  tailgunner: "#5ad0ff",
-  hornet: "#ffc83a",
-  flares: "#fff0b0",
-  gatling: "#ff9a3a",
-  ramplate: "#c8ced6",
-  rearguard: "#9fb4c8",
-  oil: "#8a8fa0",
-  spikes: "#b8bcc4",
-  barrier: "#f2f2ee",
-  mine: "#ff4a3a",
-  boost: "#4ad8ff",
-  smoke: "#b7bcc4",
-  chainshot: "#9aa4b4",
-  grapple: "#7fe0a8",
-  skyhammer: "#ff5a3a",
+/** What each item does, in a few words: shown beside its name the first times it is picked up. */
+export const ITEM_HINTS: Record<ItemId, string> = {
+  missile: "Homes in on the car ahead",
+  tailgunner: "Homes in on the car behind",
+  darts: "Three rockets, straight ahead",
+  hornet: "Six small homing missiles",
+  skyhammer: "Hits the leader from above",
+  gatling: "Hold to fire, aims itself",
+  chainshot: "Tangles a car\u2019s wheels",
+  grapple: "Hook a car or swing off a post",
+  ramplate: "Front shield that rams",
+  rearguard: "Shield behind you",
+  smoke: "Hides you from missiles",
+  flares: "Throws off missiles",
+  oil: "Makes the road slippery",
+  spikes: "Bursts tyres",
+  barrier: "Drops a block on the road",
+  mine: "Blows up when touched",
+  boost: "Hold to burn fuel",
 };
+
+/** Accent colour of each item: the main colour of what it does (attack, protect, trap, speed), like its icon. */
+export const ITEM_COLOR = Object.fromEntries(
+  Object.entries(ITEM_KIND).map(([id, kind]) => [id, KIND_COLORS[kind].main]),
+) as Record<ItemId, string>;
+
+/** Items whose charges are fuel in tenths of a second (shown as a level, never as a count). */
+export const isFuel = (id: ItemId): boolean => id === "boost" || id === "smoke";
 
 /** Border colour of the roof slot / the mini slots with nothing mounted. */
 export const EMPTY_BORDER = "rgba(255,255,255,0.75)";
@@ -70,7 +79,7 @@ export function slotNum(m: MountedItem | null, grapple: GrappleMode | null = nul
   if (m === null) return 0;
   if (m.id === "grapple") return m.charges + GRAPPLE_MODE_KEY[grapple ?? "none"];
   if (isShield(m)) return Math.ceil(m.hp) * 1000 + Math.ceil(m.ttl);
-  if (m.id === "boost") return Math.ceil(m.charges);
+  if (isFuel(m.id)) return Math.ceil(m.charges);
   return m.charges;
 }
 
@@ -78,8 +87,14 @@ export function slotNum(m: MountedItem | null, grapple: GrappleMode | null = nul
 export function chargesText(m: MountedItem | null): string {
   if (m === null || isShield(m)) return "";
   if (m.id === "gatling") return String(m.charges);
-  if (m.id === "boost") return ""; // fuel shows as a bar
+  if (isFuel(m.id)) return ""; // fuel shows as a level
   return m.charges > 1 ? `x${m.charges}` : "";
+}
+
+/** The count on a HUD tile: shots or rounds left, a shield's seconds; "" for one shot and for fuel. */
+export function countText(m: MountedItem | null): string {
+  if (m === null) return "";
+  return isShield(m) ? `${Math.ceil(m.ttl)}s` : chargesText(m).replace("x", "");
 }
 
 /** A mounted shield's hit points as a fraction of full, or null (nothing / not a shield). */
@@ -93,7 +108,7 @@ export function heatColor(pct: number, locked: boolean, flashOn: boolean): strin
 }
 
 export interface SlotBar {
-  /** heat: gatling (red while locked); shield: hit points; fuel: boost. */
+  /** heat: gatling (red while locked); shield: hit points; fuel: boost, smoke. */
   kind: "heat" | "shield" | "fuel";
   /** 0..1 */
   fraction: number;
@@ -163,7 +178,7 @@ export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCt
     };
   }
   const shield = isShield(item);
-  const fuel = item.id === "boost";
+  const fuel = isFuel(item.id);
   const gun = item.id === "gatling";
   const locked = gun && ctx.gunLocked && mount === "roof";
   const name = ITEM_NAMES[item.id];
@@ -180,8 +195,8 @@ export function slotView(mount: Mount, item: MountedItem | null, ctx: SlotViewCt
     const f = Math.max(0, Math.min(1, item.hp / itemMetaFor(item.id, ctx.perk).shield!.hp));
     bar = { kind: "shield", fraction: f, color: shieldCss(f) };
   } else if (fuel) {
-    const f = Math.max(0, Math.min(1, item.charges / itemMetaFor("boost", ctx.perk).maxCharges));
-    bar = { kind: "fuel", fraction: f, color: ITEM_COLOR.boost };
+    const f = Math.max(0, Math.min(1, item.charges / itemMetaFor(item.id, ctx.perk).maxCharges));
+    bar = { kind: "fuel", fraction: f, color: ITEM_COLOR[item.id] };
   }
   return {
     mount,

@@ -25,11 +25,17 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-22",
-    version: "0.61.5",
+    version: "0.62.0",
     gameplay: [
       "Bots defend against the Skyhammer: they use Flares or Smoke when it is aimed at them, and the best bots steer clear of where it lands on someone else.",
       "A Grand Prix always has opponents: with bots set to none, the cup uses five.",
       "Online, the next race no longer starts by itself when nobody touched the controls in the last one.",
+    ],
+    other: [
+      "A new race display: slimmer, slanted and without panels, so you see more of the road. Your place and lap are at the top left, your weapons sit next to the map at the bottom left, and the speed has rev bars.",
+      "New weapon icons, coloured by what they do: orange attacks, blue protects, yellow is a trap, purple is speed. Each weapon shows its name, and a pickup tells you what it does the first few times.",
+      "Health and damage are in one place under your weapons: the bar turns yellow, then red, and a small car shows which parts are hit. It says health instead of HP everywhere.",
+      "The wrecks list at the top right is easier to read and calls you YOU.",
     ],
     fixes: [
       "Battle arena: a match could freeze when a bot waited too long at the crane. Bots also get away from an obstacle they are stuck on, and stay inside the safe zone.",

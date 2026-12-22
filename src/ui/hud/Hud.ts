@@ -1,4 +1,5 @@
-// Hud: Babylon GUI overlay (speed, boost, item slots, lap, position, FPS).
+// Hud: Babylon GUI overlay (position, lap, race time, map, weapon tiles, health, speed, banners and warnings). The fixed readouts
+// are canvas-drawn controls in the slanted "Strike" look: strikeDraw.ts, strikePanels.ts, itemStrip.ts.
 //
 // Post-processing: AdvancedDynamicTexture.CreateFullscreenUI renders through a scene Layer. By
 // default a foreground layer is drawn BEFORE the camera's post-processes (so bloom/tone mapping/
@@ -13,7 +14,6 @@ import { Scene } from "@babylonjs/core/scene";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
-import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { TUNING } from "../../config/tuning";
@@ -21,19 +21,18 @@ import type { CarPerk } from "../../config/tuning";
 import { idleWarningText } from "../../race/idleWarning";
 import type { IdleWarning } from "../../race/idleWarning";
 import { formatTime } from "../menu/menuLogic";
-import { TimeCells } from "./TimeCells";
-import { DIAGRAM_HEIGHT, DIAGRAM_WIDTH, DamageDiagram } from "./DamageDiagram";
+import { DIAGRAM_WIDTH, DamageDiagram } from "./DamageDiagram";
 import {
-  HP_BAR_H,
-  HP_BAR_W,
+  HEALTH_BAR_H,
+  HEALTH_BAR_W,
   HUD_GAP,
-  HUD_MARGIN,
   PANEL_BG,
   PANEL_BORDER,
   PANEL_RADIUS,
   PANEL_THICKNESS,
   SPEED_BOX_H,
-  SPEED_BOX_W,
+  STRIP_BOTTOM,
+  STRIP_LEFT,
   TRACK_BG,
 } from "./hudStyle";
 import { ButtonPrompt, measureText } from "./ButtonPrompt";
@@ -41,15 +40,15 @@ import { HUD_DISPLAY_FONT, HUD_FONT } from "./hudFont";
 import { COLORS } from "../theme";
 import { grappleModeIcon, hudIcon, mountIcon } from "./iconCache";
 import type { GrappleMode } from "../../weapons/grappleMath";
-import { aimBackPrompt, promptFor, resetPrompt, uiActionPrompt } from "./itemPrompt";
-import type { Mount, Prompt } from "./itemPrompt";
+import { aimBackPrompt, resetPrompt, uiActionPrompt } from "./itemPrompt";
+import type { Mount } from "./itemPrompt";
 import { Minimap } from "./Minimap";
 import { DamageNumbers } from "./DamageNumbers";
 import type { DamageNumberInput } from "./DamageNumbers";
 import { Nametags } from "./Nametags";
 import type { TagRaceInfo } from "./Nametags";
 import { nametagsVisible } from "./nametagMode";
-import { TOUCH, courseLabelPose, fitSpeedPose, touchPoses } from "./hudLayout";
+import { touchClockDrop, courseLabelPose, fitSpeedPose, touchPoses } from "./hudLayout";
 import { DEFAULT_TOUCH_OPTIONS, sharedTouchControls } from "../../input/TouchControls";
 import type { TouchOptions } from "../../input/TouchControls";
 import { courseLeftText, showsCourseProgress } from "./courseProgress";
@@ -57,13 +56,23 @@ import { effectiveMinimapModeFor, minimapSetting, radarRadiusFor, stepRadarRadiu
 import type { Pose, PoseKey } from "./hudLayout";
 import { NO_SAFE_AREA, measureSafeAreaHud } from "./safeArea";
 import type { SafeArea } from "./safeArea";
-import { ITEM_COLOR, ITEM_NAMES, heatColor, shieldFrac, slotNum, slotView } from "./slotView";
+import { EMPTY_TILE, ItemStrip, STRIP_H } from "./itemStrip";
+import type { TileData } from "./itemStrip";
+import {
+  BOARD_PAD,
+  HealthBar,
+  HealthNumber,
+  PositionBoard,
+  RaceClockText,
+  SpeedReadout,
+  revBars,
+} from "./strikePanels";
+import { countText, shieldFrac, slotNum, slotView } from "./slotView";
 import type { SlotViewCtx } from "./slotView";
 import type { HazardMark } from "./Minimap";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Checkpoint, SolidObstacle } from "../../track/TrackLayout";
 import type { ItemId, RacePhase, Spot } from "../../types";
-import { isShield, itemMetaFor } from "../../weapons/loadout";
 import type { Loadout, MountedItem } from "../../weapons/loadout";
 import type { Car } from "../../vehicle/Car";
 import type { ArenaHud } from "../../arena/arenaMatch";
@@ -80,6 +89,8 @@ export interface HudState {
   /** Increments at every shift (the gear digit flashes) and a shift is in progress. */
   shiftSeq: number;
   shifting: boolean;
+  /** Engine speed as a share of the limiter (0..1): the bars over the speed. */
+  rev: number;
   /** Player hit points and the maximum (health bar). */
   health: number;
   maxHealth: number;
@@ -303,22 +314,25 @@ const WHITE = COLORS.ink;
 const DIM = COLORS.inkDim;
 const ACCENT = COLORS.accent; // boost / highlights
 const SHIFT_FLASH_MS = 220;
-const SLOT_SIZE = 168;
-/** Top of the lap / best line under the race clock. */
-const LAP_ROW_TOP = HUD_MARGIN + 56;
-const SPEED_FONT = 124;
 /** The course progress label next to the minimap (one-lap grand maps): font size, box height, gap to the minimap. */
 const COURSE_LABEL_FONT = 26;
 const COURSE_LABEL_H = 32;
 const COURSE_LABEL_GAP = 4;
-/** Width of the unit column (gear digit over KM/H) right of the digits. */
-const SPEED_UNIT_W = 112;
-/** The stencil digits sit this far (px, +down) below the UI-face unit's baseline: tuned so both share one baseline. */
-const SPEED_DIGIT_DROP = 34;
-const DAMAGE_PANEL_W = DIAGRAM_WIDTH + 28;
-const DAMAGE_PANEL_H = DIAGRAM_HEIGHT + 28;
-/** Right edge of the damage panel from the screen edge: margin + HP bar + HP text + gap. */
-const DAMAGE_PANEL_RIGHT = HUD_MARGIN + HP_BAR_W + 12 + 70 + HUD_GAP;
+/** Desktop: the damage car right of the tiles, then the health number (HUD units from the left edge). */
+const DAMAGE_LEFT = 642;
+const HEALTH_NUM_LEFT = DAMAGE_LEFT + DIAGRAM_WIDTH + 10;
+/** Desktop corners: the race clock's middle line, the position board and the kill feed. */
+const CLOCK_TOP = 41;
+/** The lap toast, under the clock. */
+const TOAST_TOP = 106;
+const BOARD_LEFT = 60;
+const BOARD_TOP = 44;
+const FEED_RIGHT = 56;
+const FEED_TOP = 46;
+/** Touch: the board hangs in the top right corner. */
+const TOUCH_BOARD_TOP = 30;
+const MAP_LEFT = 44;
+const MAP_BOTTOM = 40;
 /** Spectate banner: width and top (1080p units; the touch layout adds the top safe-area inset). */
 const SPEC_W = 900;
 /** Touch: narrower, and below the radar minimap (top left) so a 4:3 tablet keeps both clear. */
@@ -334,7 +348,7 @@ const SPEC_TOP_TOUCH = 380;
 /** Idle warning (online): desktop just above the stuck hint at the bottom centre (clear of the MISSILE warning above
  *  it); touch where the spectate banner would be (the two never show together: the warning is only for a racing own
  *  car), above the thumb zones. Font size and the widest the line may get (it shrinks to fit). */
-const IDLE_BOTTOM = 178;
+const IDLE_BOTTOM = 246;
 const IDLE_H = 56;
 const IDLE_FONT = 38;
 const IDLE_MAX_W = 1500;
@@ -345,32 +359,7 @@ const IDLE_MAX_W_TOUCH = 1300;
 /** The "CHECKPOINT +split" flash stays up this long (sim seconds). */
 const CP_FLASH_SECONDS = 2;
 
-function hexAlpha(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
-}
-
 const INCOMING_ARROW = { front: "\u25B2", left: "\u25C4", right: "\u25BA", rear: "\u25BC" } as const;
-
-/** One small mount slot of the item panel. */
-interface MiniSlot {
-  box: Rectangle;
-  label: TextBlock;
-  name: TextBlock;
-  charges: TextBlock;
-  image: Image;
-  flash: Rectangle;
-  prompt: ButtonPrompt;
-  /** Shield hit point bar (shown while a shield is mounted). */
-  track: Rectangle;
-  fill: Rectangle;
-  /** Bar width in px (set with the layout). */
-  barW: number;
-}
-
-const MINI_W = 150;
-const MINI_H = 76;
-const MINI_ICON = 52;
 
 const MOUNTS: readonly Mount[] = ["roof", "front", "rear"];
 /** The icons the roof slot flicks through while a box's item is rolled. */
@@ -406,19 +395,14 @@ function ordinal(n: number): string {
 export class Hud {
   private readonly adt: AdvancedDynamicTexture;
 
-  private readonly speedText: TextBlock;
-  private readonly unitText: TextBlock;
-  private readonly damagePanel: Rectangle;
+  private readonly speedo = new SpeedReadout();
+  private readonly board = new PositionBoard();
+  private readonly clock = new RaceClockText();
+  private readonly strip = new ItemStrip();
   /** The repair note's resting top in the current layout (it floats up from here). */
   private repairBaseTop = 0;
-  private readonly gearText: TextBlock;
-  private lastGear = -99;
   private lastShiftSeq = -1;
   private shiftFlashAt = -1e9;
-  private readonly lapText: TextBlock;
-  private readonly posText: TextBlock;
-  private readonly posSuffix: TextBlock;
-  private readonly posOf: TextBlock;
   private readonly fpsText: TextBlock;
   /** Nametags over the other cars (null without race info). */
   private readonly nametags: Nametags | null;
@@ -427,22 +411,9 @@ export class Hud {
   /** The Tab scoreboard is open (nametags and damage numbers are hidden meanwhile). */
   private scoreboardOpen = false;
   private tutorial = false;
-  private lapLineShown = true;
-  private lastOfText = "";
   private lastTagMs = 0;
-  private readonly slot: Rectangle;
-  private readonly slotLabel: TextBlock;
-  private readonly roofImage: Image;
-  private readonly roofFlash: Rectangle;
-  private readonly roofBadge: TextBlock;
-  private readonly roofBadgeBox: Rectangle;
-  private readonly roofPrompt: ButtonPrompt;
-  private readonly aimBox: Rectangle;
-  private readonly aimPrompt: ButtonPrompt;
-  private readonly aimText: TextBlock;
-  private lastAimRoofId: string | null = "\0";
-  private lastAimLit = false;
-  private lastAimTail = false;
+  /** False until the item tiles were drawn once: what was mounted by then is no pickup to announce. */
+  private itemsPrimed = false;
   private lastCtxDevice = "";
   private lastCtxPad = "";
   private lastCtxLoaded = false;
@@ -451,17 +422,14 @@ export class Hud {
   /** Per mount: what the slot showed last (id, a number for charges / shield hp / ttl, icons loaded). NaN forces a redraw. */
   private readonly lastSlotId: (string | null)[] = [null, null, null];
   private readonly lastSlotNum: number[] = [NaN, NaN, NaN];
-  private readonly lastSlotLoaded: boolean[] = [false, false, false];
   private readonly mountedBuf: (MountedItem | null)[] = [null, null, null];
   private readonly poseCtl: Partial<Record<PoseKey, Control>> = {};
   private readonly desktopPose: Partial<Record<PoseKey, Pose>> = {};
-  private hideInTouch: Control[] = [];
   private layoutMode: HudLayout = "desktop";
   /** What the touch speed readout was last placed for (null before the first touch layout). */
   private fitted: { width: number; height: number; options: Readonly<TouchOptions> } | null = null;
   private safe: SafeArea = NO_SAFE_AREA;
   private fixedSafe = false;
-  private perk: CarPerk | null = null;
   private readonly svCtx: SlotViewCtx = {
     device: "kbm",
     padStyle: "generic",
@@ -469,10 +437,6 @@ export class Hud {
     gunLocked: false,
     flashOn: false,
   };
-  private popBoxes: Rectangle[] | null = null;
-  private flashBoxes: Rectangle[] | null = null;
-  private lastGearColor = "";
-  private readonly lastHas: boolean[] = [false, false, false];
   private readonly stuckParts: { pre: TextBlock; prompt: ButtonPrompt; post: TextBlock; box: Rectangle };
   private lastStuckKey = "";
   private readonly armBox: Rectangle;
@@ -502,21 +466,13 @@ export class Hud {
   private lastSpecTitle = "";
   private lastSpecSub = "";
   private lastSpecCtx = "";
-  /** Gatling heat bar in the roof slot (track, fill) and the overheat label. */
-  private readonly heatTrack: Rectangle;
-  private readonly heatFill: Rectangle;
-  private lastHeatPct = -1;
-  /** The small FRONT / REAR slots next to the big ROOF slot. */
-  private readonly miniSlots: MiniSlot[] = [];
   private readonly minimap: Minimap;
   private lastMinimapSetting = minimapSetting();
   /** Grand map (plan v31 WP7): radar by default with a speed zoom, plus the sector / gap readout. */
   private readonly grand: boolean;
   private radarRadius: number = TUNING.longMap.radar.radiusSlow;
-  private grandBox: TextBlock | null = null;
-  private lastGrandText = "";
   private lastGrandMs = 0;
-  /** One-lap grand maps: "5.8 KM LEFT" just outside the minimap (above it on desktop, under the radar on touch). */
+  /** Round maps over several laps: "5.8 KM LEFT" just outside the minimap (above it on desktop, under the radar on touch). */
   private readonly courseText: TextBlock;
   private lastCourseText = "";
 
@@ -527,11 +483,6 @@ export class Hud {
   /** "WAITING FOR PLAYERS…" in the countdown's place while an online race waits for everybody to load. */
   private readonly waitText: TextBlock;
   private readonly goText: TextBlock;
-  private readonly timerCells: TimeCells;
-  private readonly lapCells: TimeCells;
-  private readonly lapLabel: TextBlock;
-  private lapCellBase: number[] = [];
-  private readonly bestText: TextBlock;
   private readonly toast: Rectangle;
   private readonly toastText: TextBlock;
   private readonly toastDelta: TextBlock;
@@ -539,7 +490,6 @@ export class Hud {
   private readonly finishSub: TextBlock;
   private lastCountN = -1;
   private lastLamps = "";
-  private lastSubTimer = "";
   private lastToastKey = "";
   private lastFinishKey = "";
 
@@ -566,44 +516,29 @@ export class Hud {
   private lastWrongTop = "";
 
   // health / wreck / water
-  private readonly healthFill: Rectangle;
+  private readonly healthBar = new HealthBar(HEALTH_BAR_W, HEALTH_BAR_H);
+  private readonly healthNum = new HealthNumber();
   /** Spawn-protection indicator above the HP bar: shield glyph, label and a draining bar (v28). */
   private readonly shieldBox: Rectangle;
   private readonly shieldFill: Rectangle;
   private lastShieldPct = -1;
-  private readonly healthText: TextBlock;
   private readonly hitFlash: Rectangle;
   private readonly damageDiagram: DamageDiagram;
   private readonly wreckBox: Rectangle;
   /** "+REPAIR" above the damage diagram (a repair kit was taken). */
   private readonly repairText: TextBlock;
   private repairUntil = 0;
-  /** "NO TARGET" / "NO SKY" over the item slot (a refused Skyhammer press). */
-  private readonly refuseText: TextBlock;
-  private refuseUntil = 0;
   private readonly wreckSub: TextBlock;
   private readonly stuckBox: Rectangle;
   private readonly waterBox: Rectangle;
   private readonly waterGlow: Rectangle;
   private lastHealth = -1;
-  private lastHealthPct = -1;
   private lastWreckSub = "";
   private flashUntil = 0;
 
   // change-detection caches: controls are only touched when the displayed value changes
-  private lastSpeed = -1;
-  private lastBoost: boolean | null = null;
-  /** Per mount (roof, front, rear): what the slot shows ("" empty), null before the first update. */
-  private lastLap = "";
-  private lastPos = -1;
   private lastFps = -1;
   private fpsShown = false;
-  /** Pickup "pop" per mount: when it ends (performance.now ms; 0 = idle). */
-  private readonly popUntil = [0, 0, 0];
-  /** Per mount: the item id shown last (to spot a swap: a box replaced one item with another) and when the SWAPPED tag ends. */
-  private readonly lastItemId: (string | null)[] = [null, null, null];
-  private readonly swapUntil = [0, 0, 0];
-
   constructor(scene: Scene, opts: HudOptions) {
     const adt = AdvancedDynamicTexture.CreateFullscreenUI("hud", true, scene);
     this.adt = adt;
@@ -674,70 +609,29 @@ export class Hud {
     const L = Control.HORIZONTAL_ALIGNMENT_LEFT;
     const TOP = Control.VERTICAL_ALIGNMENT_TOP;
 
-    // ---------------- speed (bottom-right, above the HP bar) ----------------
-    // One outer margin (HUD_MARGIN) for all four corner groups. Bottom-right, from the bottom up: HP bar, gap, the speed
-    // block (digits + a unit column: gear digit over KM/H, all sharing the digits' baseline), then the spawn shield.
-    const M = HUD_MARGIN;
-    const speedBox = box(SPEED_BOX_W, SPEED_BOX_H);
-    speedBox.horizontalAlignment = R;
-    speedBox.verticalAlignment = BOT;
-    speedBox.left = `${-M}px`;
-    speedBox.top = `${-(M + HP_BAR_H + HUD_GAP)}px`;
-    adt.addControl(speedBox);
-    this.poseCtl.speed = speedBox;
+    // ---------------- speed (bottom-right) ----------------
+    const place = (c: Control, h: number, v: number, left: number, top: number): void => {
+      c.horizontalAlignment = h;
+      c.verticalAlignment = v;
+      c.left = `${left}px`;
+      c.top = `${top}px`;
+      adt.addControl(c);
+    };
+    place(this.speedo, R, BOT, -BOARD_LEFT, -STRIP_BOTTOM);
+    this.poseCtl.speed = this.speedo;
 
-    this.speedText = text("0", SPEED_FONT, {
-      h: R,
-      v: BOT,
-      display: true,
-      width: "320px",
-      height: `${SPEED_BOX_H}px`,
-    });
-    this.speedText.left = `${-SPEED_UNIT_W}px`; // leave room for the unit column
-    this.speedText.top = `${SPEED_DIGIT_DROP}px`;
-    speedBox.addControl(this.speedText);
-
-    this.unitText = text("KM/H", 34, { h: R, v: BOT, color: DIM, width: `${SPEED_UNIT_W}px`, height: "44px" });
-    speedBox.addControl(this.unitText);
-
-    // the gear digit sits in the unit column above KM/H (the stencil face, like the speed)
-    this.gearText = text("N", 54, { h: R, v: BOT, display: true, width: `${SPEED_UNIT_W}px`, height: "66px" });
-    this.gearText.top = "-52px";
-    speedBox.addControl(this.gearText);
-
-    // ---------------- health (bottom-right, under the speed) ----------------
-    const healthTrack = box(HP_BAR_W, HP_BAR_H, TRACK_BG);
-    healthTrack.horizontalAlignment = R;
-    healthTrack.verticalAlignment = BOT;
-    healthTrack.left = `${-M}px`;
-    healthTrack.top = `${-M}px`;
-    healthTrack.cornerRadius = HP_BAR_H / 2;
-    adt.addControl(healthTrack);
-    this.poseCtl.health = healthTrack;
-    this.healthFill = box(0, HP_BAR_H, COLORS.ok);
-    this.healthFill.width = "100%";
-    this.healthFill.horizontalAlignment = L;
-    this.healthFill.cornerRadius = HP_BAR_H / 2;
-    healthTrack.addControl(this.healthFill);
-    this.healthText = text("HP 100", 24, {
-      h: R,
-      v: BOT,
-      color: DIM,
-      width: "70px",
-      height: "30px",
-      weight: "700",
-    });
-    this.healthText.left = `${-(M + HP_BAR_W + 12)}px`;
-    this.healthText.top = `${-(M - 10)}px`; // the text's centre on the bar's centre
-    this.healthText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-    adt.addControl(this.healthText);
+    // ---------------- health (bottom-left, under the weapon tiles) ----------------
+    place(this.healthBar, L, BOT, STRIP_LEFT, -STRIP_BOTTOM);
+    this.poseCtl.health = this.healthBar;
+    place(this.healthNum, L, BOT, HEALTH_NUM_LEFT, -STRIP_BOTTOM);
+    this.poseCtl.healthText = this.healthNum;
 
     // spawn protection (v28): a shield glyph + label above the speed block, with a draining bar under it
     this.shieldBox = box(190, 40);
     this.shieldBox.horizontalAlignment = R;
     this.shieldBox.verticalAlignment = BOT;
-    this.shieldBox.left = `${-M}px`;
-    this.shieldBox.top = `${-(M + HP_BAR_H + HUD_GAP + SPEED_BOX_H)}px`;
+    this.shieldBox.left = `${-BOARD_LEFT}px`;
+    this.shieldBox.top = `${-(STRIP_BOTTOM + SPEED_BOX_H + HUD_GAP)}px`;
     this.shieldBox.isVisible = false;
     adt.addControl(this.shieldBox);
     this.shieldBox.addControl(
@@ -762,253 +656,27 @@ export class Hud {
     shieldTrack.addControl(this.shieldFill);
     this.poseCtl.shield = this.shieldBox;
 
-    // per-part damage diagram on a glass panel: left of the HP text, its bottom on the HP bar's bottom
+    // per-part damage car: beside the health it belongs to
     this.damageDiagram = new DamageDiagram();
-    this.damageDiagram.root.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.damageDiagram.root.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.damagePanel = panel(DAMAGE_PANEL_W, DAMAGE_PANEL_H);
-    this.damagePanel.horizontalAlignment = R;
-    this.damagePanel.verticalAlignment = BOT;
-    this.damagePanel.left = `${-DAMAGE_PANEL_RIGHT}px`;
-    this.damagePanel.top = `${-M}px`;
-    this.damagePanel.addControl(this.damageDiagram.root);
-    adt.addControl(this.damagePanel);
-    this.repairText = text("+REPAIR", 34, {
-      h: R,
-      v: BOT,
-      weight: "800",
-      color: COLORS.ok,
-      width: "320px",
-      height: "44px",
-    });
-    this.repairText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.repairText.left = `${-(DAMAGE_PANEL_RIGHT + DAMAGE_PANEL_W / 2 - 160)}px`; // centred over the panel
-    this.repairText.top = `${-(M + DAMAGE_PANEL_H + 6)}px`;
+    place(this.damageDiagram.root, L, BOT, DAMAGE_LEFT, -STRIP_BOTTOM);
+    this.repairText = text("+REPAIR", 34, { weight: "800", color: COLORS.ok, width: "320px", height: "44px" });
+    place(this.repairText, L, BOT, HEALTH_NUM_LEFT, -(STRIP_BOTTOM + 44));
     this.repairText.isVisible = false;
-    adt.addControl(this.repairText);
 
-    // ---------------- item slot (top-left) ----------------
-    const slot = panel(SLOT_SIZE, SLOT_SIZE);
-    slot.horizontalAlignment = L;
-    slot.verticalAlignment = TOP;
-    slot.left = `${M}px`;
-    slot.top = `${M}px`;
-    adt.addControl(slot);
-    this.slot = slot;
+    // ---------------- weapon tiles (bottom-left, on the health bar) ----------------
+    place(this.strip, L, BOT, STRIP_LEFT - 4, -(STRIP_BOTTOM + HEALTH_BAR_H + 6));
 
-    this.slotLabel = text("ROOF", 22, {
-      h: Control.HORIZONTAL_ALIGNMENT_CENTER,
-      top: 10,
-      color: DIM,
-      width: "168px",
-      height: "28px",
-    });
-    slot.addControl(this.slotLabel);
-
-    // refused press note (v26 Skyhammer): across the artwork, hidden unless flashed (itemRefused)
-    this.refuseText = text("NO TARGET", 24, {
-      h: Control.HORIZONTAL_ALIGNMENT_CENTER,
-      v: Control.VERTICAL_ALIGNMENT_CENTER,
-      weight: "800",
-      color: COLORS.bad,
-      width: "168px",
-      height: "40px",
-    });
-    this.refuseText.isVisible = false;
-    slot.addControl(this.refuseText);
-
-    // item artwork: one Image whose element is swapped when the item changes
-    const img = (size: number): Image => {
-      const i = new Image();
-      i.width = `${size}px`;
-      i.height = `${size}px`;
-      i.stretch = Image.STRETCH_UNIFORM;
-      i.horizontalAlignment = L;
-      i.verticalAlignment = TOP;
-      i.isHitTestVisible = false;
-      i.isVisible = false;
-      return i;
-    };
-    const flash = (size: number, radius: number): Rectangle => {
-      const r = box(size, size, "#ffffff");
-      r.cornerRadius = radius;
-      r.horizontalAlignment = L;
-      r.verticalAlignment = TOP;
-      r.alpha = 0;
-      r.isVisible = false;
-      return r;
-    };
-    this.roofImage = img(104);
-    this.roofImage.left = "50px";
-    this.roofImage.top = "32px";
-    slot.addControl(this.roofImage);
-    this.roofFlash = flash(104, 18);
-    this.roofFlash.left = "50px";
-    this.roofFlash.top = "32px";
-    slot.addControl(this.roofFlash);
-
-    // charges badge (bottom right; gatling: rounds, above its heat bar)
-    this.roofBadgeBox = box(30, 26, "rgba(8, 12, 20, 0.8)");
-    this.roofBadgeBox.cornerRadius = 13;
-    this.roofBadgeBox.horizontalAlignment = R;
-    this.roofBadgeBox.verticalAlignment = BOT;
-    this.roofBadgeBox.left = "-10px";
-    this.roofBadgeBox.top = "-10px";
-    this.roofBadgeBox.isVisible = false;
-    slot.addControl(this.roofBadgeBox);
-    this.roofBadge = text("", 22, {
-      h: Control.HORIZONTAL_ALIGNMENT_CENTER,
-      v: Control.VERTICAL_ALIGNMENT_CENTER,
-      width: "80px",
-      height: "26px",
-    });
-    this.roofBadge.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    this.roofBadge.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.roofBadgeBox.addControl(this.roofBadge);
-
-    // gatling heat bar along the bottom of the roof slot, right of the fire prompt (shown only while a gatling is mounted)
-    const heatTrack = box(64, 12, "rgba(255,255,255,0.18)");
-    heatTrack.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-    heatTrack.horizontalAlignment = L;
-    heatTrack.left = "88px";
-    heatTrack.top = "-19px";
-    heatTrack.cornerRadius = 6;
-    heatTrack.isVisible = false;
-    slot.addControl(heatTrack);
-    const heatFill = box(0, 12, COLORS.accent2);
-    heatFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    heatFill.cornerRadius = 6;
-    heatTrack.addControl(heatFill);
-    this.heatTrack = heatTrack;
-    this.heatFill = heatFill;
-
-    // fire prompt: inside the roof slot, bottom-left
-    this.roofPrompt = new ButtonPrompt("roofPrompt", 30, true);
-    this.roofPrompt.left = "10px";
-    this.roofPrompt.verticalAlignment = BOT;
-    this.roofPrompt.top = "-10px";
-    slot.addControl(this.roofPrompt);
-
-    // aim-back strip under the roof slot
-    this.aimBox = box(168, 30);
-    this.aimBox.cornerRadius = PANEL_RADIUS / 2;
-    this.aimBox.horizontalAlignment = L;
-    this.aimBox.verticalAlignment = TOP;
-    this.aimBox.left = `${M}px`;
-    this.aimBox.top = `${M + SLOT_SIZE + HUD_GAP}px`;
-    adt.addControl(this.aimBox);
-    this.aimPrompt = new ButtonPrompt("aimPrompt", 24);
-    this.aimPrompt.left = "6px";
-    this.aimPrompt.top = "3px";
-    this.aimBox.addControl(this.aimPrompt);
-    this.aimText = text("AIM BACK", 22, {
-      v: Control.VERTICAL_ALIGNMENT_CENTER,
-      color: DIM,
-      width: "110px",
-      height: "28px",
-    });
-    this.aimText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    this.aimBox.addControl(this.aimText);
-
-    // FRONT / REAR mounts: two slots to the right of the roof slot
-    [
-      ["FRONT", M],
-      ["REAR", M + SLOT_SIZE - MINI_H],
-    ].forEach(([title, top]) => {
-      const box = panel(MINI_W, MINI_H);
-      box.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      box.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-      box.left = `${M + SLOT_SIZE + 10}px`;
-      box.top = `${top as number}px`;
-      box.isHitTestVisible = false;
-      adt.addControl(box);
-      const label = text(title as string, 16, {
-        h: L,
-        top: 4,
-        left: 10,
-        color: DIM,
-        width: `${MINI_W - 14}px`,
-        height: "22px",
-      });
-      box.addControl(label);
-      const image = img(MINI_ICON);
-      image.top = "17px";
-      image.left = "6px";
-      box.addControl(image);
-      const mflash = flash(MINI_ICON, 10);
-      mflash.top = "17px";
-      mflash.left = "6px";
-      box.addControl(mflash);
-      const name = text("", 16, { h: L, top: 24, left: 66, color: WHITE, width: "80px", height: "22px" });
-      box.addControl(name);
-      const charges = text("", 16, { h: L, top: 44, left: 66, color: DIM, width: "80px", height: "22px" });
-      box.addControl(charges);
-      const prompt = new ButtonPrompt(`${title as string}Prompt`, 24);
-      prompt.left = "6px";
-      prompt.top = "31px";
-      box.addControl(prompt);
-      const track = new Rectangle();
-      track.width = "70px";
-      track.height = "9px";
-      track.thickness = 0;
-      track.cornerRadius = 4;
-      track.background = "rgba(255,255,255,0.18)";
-      track.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      track.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-      track.left = "66px";
-      track.top = "-6px";
-      track.isVisible = false;
-      track.isHitTestVisible = false;
-      box.addControl(track);
-      const fill = new Rectangle();
-      fill.width = "0px";
-      fill.height = "9px";
-      fill.thickness = 0;
-      fill.cornerRadius = 4;
-      fill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      fill.isHitTestVisible = false;
-      track.addControl(fill);
-      this.miniSlots.push({ box, label, name, charges, image, flash: mflash, prompt, track, fill, barW: 70 });
-    });
-
-    // ---------------- lap + position (top-right) ----------------
-    const topRight = box(360, 200);
-    topRight.horizontalAlignment = R;
-    topRight.verticalAlignment = TOP;
-    topRight.left = `${-M}px`;
-    topRight.top = `${M - 16}px`;
-    adt.addControl(topRight);
-    this.poseCtl.topRight = topRight;
-
-    this.lapText = text("LAP 1/3", 46, { h: R, top: 0, width: "320px", height: "56px" });
-    topRight.addControl(this.lapText);
-
-    this.posText = text("1", 112, { h: R, top: 40, display: true, width: "170px", height: "150px" });
-    this.posText.left = "-120px";
-    topRight.addControl(this.posText);
-
-    this.posSuffix = text("st", 46, { h: R, top: 70, color: WHITE, width: "70px", height: "56px" });
-    this.posSuffix.left = "-52px";
-    topRight.addControl(this.posSuffix);
-
-    this.posOf = text("/ 4", 36, { h: R, top: 118, color: DIM, width: "110px", height: "46px" });
-    topRight.addControl(this.posOf);
-    if (this.grand) {
-      this.grandBox = text("", 26, { h: R, top: 170, color: DIM, width: "320px", height: "70px" });
-      this.grandBox.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-      topRight.addControl(this.grandBox);
-    }
+    // ---------------- position, lap (top-left; touch: top-right) ----------------
+    place(this.board, L, TOP, BOARD_LEFT - BOARD_PAD, BOARD_TOP);
+    this.poseCtl.topRight = this.board;
 
     // ---------------- minimap (bottom-left) ----------------
     this.minimap = new Minimap(TUNING.hud.minimapSizePx, opts);
-    this.minimap.horizontalAlignment = L;
-    this.minimap.verticalAlignment = BOT;
-    this.minimap.left = `${M}px`;
-    this.minimap.top = `${-M}px`;
-    adt.addControl(this.minimap);
+    place(this.minimap, L, BOT, MAP_LEFT, -MAP_BOTTOM);
     this.courseText = text("", COURSE_LABEL_FONT, {
       width: `${TUNING.hud.minimapSizePx}px`,
       height: `${COURSE_LABEL_H}px`,
+      weight: "800",
     });
     this.courseText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
     this.courseText.textVerticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
@@ -1018,56 +686,13 @@ export class Hud {
     // ---------------- timer (top centre) ----------------
     const C = Control.HORIZONTAL_ALIGNMENT_CENTER;
     const MID = Control.VERTICAL_ALIGNMENT_CENTER;
-    // the running clock: milliseconds counting, in fixed-width cells so no digit moves
-    const cell =
-      (size: number, color: string, weight: string) =>
-      (txt: string, w: number): TextBlock => {
-        const t = text(txt, size, {
-          h: C,
-          top: 0,
-          color,
-          weight,
-          width: `${w}px`,
-          height: `${Math.ceil(size * 1.25)}px`,
-        });
-        t.textHorizontalAlignment = C;
-        return t;
-      };
-    this.timerCells = new TimeCells(cell(72, WHITE, "800"), `800 72px ${FONT}`);
-    this.timerCells.attach(adt, 0);
-    for (const t of this.timerCells.cells) t.topInPixels = HUD_MARGIN - 28;
-    // lap line: "LAP" + running lap cells + "BEST x" (laid out from the best string when it changes)
-    this.lapCells = new TimeCells(cell(32, DIM, "700"), `700 32px ${FONT}`);
-    this.lapCells.attach(adt, 0);
-    this.lapCellBase = this.lapCells.cells.map((t) => t.leftInPixels);
-    for (const t of this.lapCells.cells) t.topInPixels = LAP_ROW_TOP;
-    this.lapLabel = text("LAP", 32, {
-      h: C,
-      top: LAP_ROW_TOP,
-      color: DIM,
-      weight: "700",
-      width: "60px",
-      height: "40px",
-    });
-    this.lapLabel.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-    adt.addControl(this.lapLabel);
-    this.bestText = text("BEST -:--.---", 32, {
-      h: C,
-      top: LAP_ROW_TOP,
-      color: DIM,
-      weight: "700",
-      width: "300px",
-      height: "40px",
-    });
-    this.bestText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    adt.addControl(this.bestText);
-    this.layoutLapLine("BEST -:--.---");
+    place(this.clock, C, TOP, 0, CLOCK_TOP);
 
     // lap split toast
     this.toast = box(520, 64);
     this.toast.horizontalAlignment = C;
     this.toast.verticalAlignment = TOP;
-    this.toast.top = "158px";
+    this.toast.top = `${TOAST_TOP}px`;
     this.toast.isVisible = false;
     adt.addControl(this.toast);
     this.toastText = text("", 40, { h: C, top: 8, width: "520px", height: "50px" });
@@ -1245,7 +870,7 @@ export class Hud {
     this.incomingBox = box(700, 90);
     this.incomingBox.horizontalAlignment = C;
     this.incomingBox.verticalAlignment = BOT;
-    this.incomingBox.top = "-230px";
+    this.incomingBox.top = "-240px";
     this.incomingBox.isVisible = false;
     adt.addControl(this.incomingBox);
     this.incomingText = text("MISSILE", 72, {
@@ -1262,7 +887,7 @@ export class Hud {
     this.stuckBox = box(760, 56);
     this.stuckBox.horizontalAlignment = C;
     this.stuckBox.verticalAlignment = BOT;
-    this.stuckBox.top = "-120px";
+    this.stuckBox.top = "-186px"; // over the weapon tiles, which reach under it on narrow windows
     this.stuckBox.isVisible = false;
     adt.addControl(this.stuckBox);
     const stuckPre = text("STUCK?  Press", 40, { weight: "800", width: "10px", height: "56px" });
@@ -1440,11 +1065,11 @@ export class Hud {
     this.wreckSub = text("", 64, { h: C, top: 190, color: WHITE, width: "1000px", height: "96px" });
     this.wreckBox.addControl(this.wreckSub);
 
-    // ---------------- fps (top-left, under the slot) ----------------
+    // ---------------- fps (top-left, over the position board) ----------------
     this.fpsText = text("", 20, {
       h: L,
-      top: M + SLOT_SIZE + HUD_GAP + 30 + 12,
-      left: M,
+      top: 10,
+      left: BOARD_LEFT,
       color: DIM,
       width: "160px",
       height: "26px",
@@ -1454,12 +1079,10 @@ export class Hud {
     adt.addControl(this.fpsText);
 
     // ---------------- layouts: capture the desktop pose, apply the requested one ----------------
-    this.poseCtl.healthText = this.healthText;
-    this.poseCtl.damage = this.damagePanel;
+    this.poseCtl.damage = this.damageDiagram.root;
     this.poseCtl.repair = this.repairText;
     this.poseCtl.minimap = this.minimap;
     for (const k of Object.keys(this.poseCtl) as PoseKey[]) this.desktopPose[k] = capturePose(this.poseCtl[k]!);
-    this.hideInTouch = [this.slot, this.aimBox, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
     this.safe = opts.safeArea ?? measureSafeAreaHud();
     this.fixedSafe = opts.safeArea !== undefined;
     if (typeof window !== "undefined") window.addEventListener("resize", this.onResize);
@@ -1515,17 +1138,27 @@ export class Hud {
     this.minimap.setMode(mode);
     this.nametags?.setScale(touch ? TUNING.hud.nametags.touchScale : 1);
     this.damageNumbers.setScale(touch ? TUNING.hud.damageNumbers.touchScale : 1);
-    this.healthText.fontSize = touch ? TOUCH.healthTextSize : 24;
-    this.healthText.heightInPixels = touch ? Math.ceil(TOUCH.healthTextSize * 1.25) : 30;
+    this.healthNum.setAtTop(touch);
+    this.board.setSide(touch);
+    this.repairText.textHorizontalAlignment = touch
+      ? Control.HORIZONTAL_ALIGNMENT_CENTER
+      : Control.HORIZONTAL_ALIGNMENT_LEFT;
+    let clockDrop = 0;
     if (touch) {
-      const poses = touchPoses(this.safe, { topRightTop: this.desktopPose.topRight!.top }, mode === "rotating");
+      const poses = touchPoses(this.safe, { topRightTop: TOUCH_BOARD_TOP }, mode === "rotating");
       // the speed readout stays clear of the overlay's buttons and stick (they depend on the screen and the settings)
       this.fitted = { ...viewportSize(), options: touchOptions() };
       poses.speed = fitSpeedPose(poses.speed, this.fitted, this.safe, this.fitted.options);
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, poses[k]);
+      clockDrop = touchClockDrop(this.fitted.width, this.fitted.height, this.safe);
     } else {
       for (const k of Object.keys(this.poseCtl) as PoseKey[]) applyPose(this.poseCtl[k]!, this.desktopPose[k]!);
+      // the map is drawn at one size and shown smaller here: the whole track, or the round zoomed-in map
+      const shown = TUNING.hud.minimapShownPx[this.minimap.mode] / TUNING.hud.minimapSizePx;
+      applyPose(this.minimap, { ...this.desktopPose.minimap!, scale: shown, cx: 0, cy: 1 });
     }
+    this.clock.top = `${CLOCK_TOP + clockDrop}px`;
+    this.toast.top = `${TOAST_TOP + clockDrop}px`;
     applyPose(this.courseText, courseLabelPose(capturePose(this.minimap), TUNING.hud.minimapSizePx, COURSE_LABEL_GAP));
     this.repairBaseTop = this.repairText.topInPixels;
     this.applyItemPanel();
@@ -1553,25 +1186,6 @@ export class Hud {
     this.lastIdleText = ""; // re-measure for the layout's font size
   }
 
-  /** Places "LAP" + the lap cells + the best-lap text as one centred line; the lap cells keep their x while it runs
-   *  (the line only re-lays out when the best lap changes). */
-  private layoutLapLine(best: string): void {
-    const gap = 22;
-    const labelW = 56;
-    const bestW = Math.ceil(measureText(best, `700 32px ${FONT}`)) + 2;
-    const total = labelW + 6 + this.lapCells.width + gap + bestW;
-    let x = -total / 2;
-    this.lapLabel.leftInPixels = x + labelW / 2;
-    x += labelW + 6;
-    // the lap cells were attached centred on 0: move them as a block to start at x
-    const shift = x + this.lapCells.width / 2;
-    const base = this.lapCellBase;
-    for (let i = 0; i < this.lapCells.cells.length; i++) this.lapCells.cells[i]!.leftInPixels = base[i]! + shift;
-    x += this.lapCells.width + gap;
-    this.bestText.widthInPixels = bestW;
-    this.bestText.leftInPixels = x + bestW / 2;
-  }
-
   /** The idle warning banner: shown while `s.idleWarning` is set; the text (and the plate's width) change only when the
    *  count or the reason does, once a second. */
   private updateIdleWarning(s: HudState): void {
@@ -1591,15 +1205,16 @@ export class Hud {
     this.idleBox.width = `${Math.min(maxW, Math.ceil((tw * fit) / size) + 48)}px`;
   }
 
-  /** The item panel and the AIM BACK strip show in the desktop layout while not spectating; when they come back they
-   *  redraw every slot and prompt (they were not updated while hidden). */
+  /** The weapon tiles show in the desktop layout while not spectating; when they come back they
+   *  redraw every tile (they were not updated while hidden) and announce nothing. */
   private applyItemPanel(): void {
     const shown = this.layoutMode === "desktop" && !this.spectatingShown;
-    for (const c of this.hideInTouch) c.isVisible = shown;
+    this.strip.isVisible = shown;
     if (shown) {
       this.lastSlotNum.fill(NaN);
       this.lastCtxDevice = "";
-      this.lastAimRoofId = "\0";
+      this.itemsPrimed = false;
+      this.strip.clearLabel();
     }
   }
 
@@ -1707,10 +1322,9 @@ export class Hud {
     this.setLayout(this.layoutMode, next);
   };
 
-  /** A press of the roof item did nothing (v26 Skyhammer: "NO TARGET" / "NO SKY"): a short red note over the item slot. */
+  /** A press of the roof item did nothing (v26 Skyhammer: "NO TARGET" / "NO SKY"): a short red plate over the roof tile. */
   itemRefused(label: string): void {
-    this.refuseText.text = label;
-    this.refuseUntil = performance.now() + 1100;
+    this.strip.refuse(label, performance.now());
   }
 
   /** A repair kit was taken by the view car: the damage diagram flashes green and "+REPAIR" floats up beside it. */
@@ -1729,32 +1343,20 @@ export class Hud {
     this.repairUntil = now + TUNING.repair.textS * 1000;
   }
 
-  /** The gear digit and its shift highlight. */
-  private updateGearbox(s: HudState): void {
-    const g = s.gear;
-    if (g !== this.lastGear) {
-      this.lastGear = g;
-      this.gearText.text = g < 0 ? "R" : g === 0 ? "N" : String(g);
-    }
+  /** Speed, gear with its shift flash, and the rev bars. */
+  private updateSpeed(s: HudState): void {
+    const now = performance.now();
     if (s.shiftSeq !== this.lastShiftSeq) {
-      if (this.lastShiftSeq >= 0) this.shiftFlashAt = performance.now();
+      if (this.lastShiftSeq >= 0) this.shiftFlashAt = now;
       this.lastShiftSeq = s.shiftSeq;
     }
-    const hot = s.shifting || performance.now() - this.shiftFlashAt < SHIFT_FLASH_MS;
-    const gearColor = hot ? ACCENT : g === 0 ? DIM : WHITE;
-    if (gearColor !== this.lastGearColor) {
-      this.lastGearColor = gearColor;
-      this.gearText.color = gearColor;
-    }
+    const hot = s.shifting || now - this.shiftFlashAt < SHIFT_FLASH_MS;
+    const gear = s.gear < 0 ? "R" : s.gear === 0 ? "N" : String(s.gear);
+    this.speedo.set(String(Math.max(0, Math.round(s.speedKmh))), gear, hot, s.boosting, revBars(s.rev));
   }
 
-  /** Grand maps: the sector / gap text and the radar zoom by speed. */
+  /** Grand maps: the radar zoom by speed. */
   private updateGrand(s: HudState): void {
-    const t = s.grandText ?? "";
-    if (this.grandBox && t !== this.lastGrandText) {
-      this.lastGrandText = t;
-      this.grandBox.text = t;
-    }
     const nowMs = performance.now();
     const dt = Math.min(0.1, (nowMs - this.lastGrandMs) / 1000);
     this.lastGrandMs = nowMs;
@@ -1762,34 +1364,38 @@ export class Hud {
     this.minimap.setRadarRadius(this.radarRadius);
   }
 
-  /** The race progress round the minimap and the km label: every round minimap, the square one on a one-lap grand map. */
-  private updateCourse(s: HudState): void {
+  /** The race progress round the minimap: every round minimap, the square one on a one-lap grand map. The km left stand
+   *  in the lap's place on a one-lap race (returned), else in a label at the minimap. */
+  private updateCourse(s: HudState): string {
     const raw = s.courseFraction ?? -1;
     const f = raw >= 0 && showsCourseProgress(this.grand, s.totalLaps, this.minimap.mode === "rotating") ? raw : -1;
     this.minimap.setCourse(f);
-    const t = f >= 0 ? courseLeftText(s.courseLeftM ?? 0) : "";
+    const km = f >= 0 ? courseLeftText(s.courseLeftM ?? 0) : "";
+    const t = s.totalLaps > 1 ? km : "";
     if (t !== this.lastCourseText) {
       this.lastCourseText = t;
       this.courseText.text = t;
       this.courseText.isVisible = t !== "";
     }
+    return s.totalLaps > 1 ? "" : km;
+  }
+
+  /** The position board: place, lap (or the km left) and the field; a battle arena shows lives or KOs and the clock. */
+  private updateBoard(s: HudState, km: string): void {
+    const arena = s.arena ? arenaBoardText(s.arena) : null;
+    const lap = `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
+    this.board.set({
+      rank: arena ? arena.rank : String(s.position),
+      suffix: (arena ? arena.rankSuffix : ordinal(s.position)).toUpperCase(),
+      top: arena ? arena.top : km || lap,
+      line: arena ? arena.line : `OF ${s.totalCars}`,
+      urgent: arena?.urgent ?? false,
+      extra: s.grandText ?? "",
+    });
   }
 
   update(s: HudState): void {
-    // speed number; boosting turns the digits and the unit to the accent colour
-    const speed = Math.max(0, Math.round(s.speedKmh));
-    if (speed !== this.lastSpeed) {
-      this.lastSpeed = speed;
-      this.speedText.text = String(speed);
-    }
-
-    if (s.boosting !== this.lastBoost) {
-      this.lastBoost = s.boosting;
-      this.speedText.color = s.boosting ? ACCENT : WHITE;
-      this.unitText.color = s.boosting ? ACCENT : DIM;
-    }
-
-    this.updateGearbox(s);
+    this.updateSpeed(s);
     const spectating = !!s.spectating;
     if (spectating !== this.spectatingShown) {
       this.spectatingShown = spectating;
@@ -1799,34 +1405,12 @@ export class Hud {
     this.updateSpectate(s);
     this.updateIdleWarning(s);
 
-    // lap: show the lap being driven (completed + 1), clamped; a battle arena has no laps: the arena block takes the place
-    const board = s.arena ? arenaBoardText(s.arena) : null;
-    const lapStr = board ? board.top : `LAP ${Math.min(s.lap + 1, s.totalLaps)}/${s.totalLaps}`;
-    if (lapStr !== this.lastLap) {
-      this.lastLap = lapStr;
-      this.lapText.text = lapStr;
-    }
-
-    const rankNow = board ? (s.arena!.rank > 0 ? s.arena!.rank : 0) : s.position;
-    if (rankNow !== this.lastPos) {
-      this.lastPos = rankNow;
-      this.posText.text = board && rankNow === 0 ? "-" : String(rankNow);
-      this.posSuffix.text = rankNow === 0 ? "" : ordinal(rankNow);
-    }
-    const ofText = board ? board.line : `/ ${s.totalCars}`;
-    if (ofText !== this.lastOfText) {
-      this.lastOfText = ofText;
-      this.posOf.text = ofText;
-      this.posOf.width = board ? "320px" : "110px";
-      this.posOf.color = board?.urgent ? ACCENT : DIM;
-    }
-
     this.updateHealth(s);
     this.updateRaceFlow(s);
     this.updateWarnings(s);
     if (minimapSetting() !== this.lastMinimapSetting || this.touchFitStale()) this.setLayout(this.layoutMode);
     if (this.grand) this.updateGrand(s);
-    this.updateCourse(s);
+    this.updateBoard(s, this.updateCourse(s));
     const zn = s.arena?.zone;
     this.minimap.setZone(zn && (zn.phase === "closing" || zn.phase === "closed") ? zn : null);
     this.minimap.update(s.nextCheckpoint, s.missedCheckpoint, s.hazards);
@@ -1854,244 +1438,102 @@ export class Hud {
 
   private rollShown = false;
   private rollIndex = -1;
+  /** What the gatling's heat bar shows (-1 without one). */
+  private lastHeat = -1;
 
-  /** The roof slot while an item box's item is rolled (the server has not named it yet): the item icons flick past. */
+  /** The roof tile while an item box's item is rolled (the server has not named it yet): the item icons flick past. */
   private showRoll(): void {
     const n = ROLL_ITEMS.length;
     const idx = Math.floor(performance.now() / (TUNING.net.prediction.fire.rollStepS * 1000)) % n;
     if (this.rollShown && idx === this.rollIndex) return;
     this.rollShown = true;
     this.rollIndex = idx;
-    const id = ROLL_ITEMS[idx]!;
-    const icon = hudIcon(id);
-    if (icon) this.roofImage.domImage = icon;
-    this.roofImage.isVisible = icon !== null;
-    this.slotLabel.text = "ROLLING";
-    this.slotLabel.color = WHITE;
-    this.slot.color = ITEM_COLOR[id];
-    this.roofBadgeBox.isVisible = false;
+    this.strip.setTile(0, { ...EMPTY_TILE, icon: hudIcon(ROLL_ITEMS[idx]!), name: "ROLLING", empty: false });
   }
 
-  /** Item panel: artwork, names, charges, shields, button prompts, aim-back strip, pickup pop and flash. */
+  /** The weapon tiles: artwork, names, charges, levels, prompts; a new item is announced (pop, name, hint). */
   private updateItems(s: HudState): void {
+    const now = performance.now();
     const mounted = this.mountedBuf;
     mounted[0] = s.loadout.roof;
     mounted[1] = s.loadout.front;
     mounted[2] = s.loadout.rear;
-    const popBoxes = (this.popBoxes ??= [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box]);
     const loaded = hudIcon("missile") !== null;
     const inactive = s.wrecked || s.phase !== "racing";
+    const ctx = this.svCtx;
     const ctxChanged =
       s.inputDevice !== this.lastCtxDevice ||
       s.padStyle !== this.lastCtxPad ||
       loaded !== this.lastCtxLoaded ||
       inactive !== this.lastCtxInactive ||
       s.gunLocked !== this.lastCtxGun;
-    const ctx = this.svCtx;
     ctx.device = s.inputDevice;
     ctx.padStyle = s.padStyle;
     ctx.inactive = inactive;
     ctx.gunLocked = s.gunLocked;
+    ctx.flashOn = s.gunLocked && Math.floor(now / 150) % 2 === 0;
     ctx.grappleMode = s.grappleMode ?? null;
     ctx.perk = s.perk ?? null;
-    this.perk = s.perk ?? null;
-    let promptsDirty = ctxChanged;
     if (ctxChanged) {
       this.lastCtxDevice = s.inputDevice;
       this.lastCtxPad = s.padStyle;
       this.lastCtxLoaded = loaded;
       this.lastCtxInactive = inactive;
       this.lastCtxGun = s.gunLocked;
+      this.lastSlotNum.fill(NaN);
     }
-    const mounts = MOUNTS;
     if (s.rolling) this.showRoll();
     else if (this.rollShown) {
       this.rollShown = false;
-      this.lastSlotNum[0] = NaN; // the roof slot draws itself again
+      this.lastSlotNum[0] = NaN; // the roof tile draws itself again
+    }
+    // the gatling's heat moves without its rounds changing (2% steps; the locked bar blinks)
+    const roof = s.loadout.roof;
+    const heat =
+      roof?.id === "gatling" ? Math.round(roof.heat * 50) + (s.gunLocked ? 100 + (ctx.flashOn ? 100 : 0) : 0) : -1;
+    if (heat !== this.lastHeat) {
+      this.lastHeat = heat;
+      this.lastSlotNum[0] = NaN;
     }
     for (let k = 0; k < 3; k++) {
       if (k === 0 && s.rolling) continue;
       const m = mounted[k]!;
       const id = m === null ? null : m.id;
       const num = slotNum(m, k === 1 ? (s.grappleMode ?? null) : null);
-      if (id === this.lastSlotId[k] && num === this.lastSlotNum[k] && loaded === this.lastSlotLoaded[k]) continue;
-      const had = this.lastHas[k]!;
+      if (id === this.lastSlotId[k] && num === this.lastSlotNum[k]) continue;
+      const prev = this.lastSlotId[k]!;
       this.lastSlotId[k] = id;
       this.lastSlotNum[k] = num;
-      this.lastSlotLoaded[k] = loaded;
-      const has = m !== null;
-      this.lastHas[k] = has;
-      const prevId = this.lastItemId[k]!;
-      this.lastItemId[k] = m ? m.id : null;
-      if (m !== null && prevId !== null && prevId !== m.id) {
-        this.swapUntil[k] = performance.now() + 900;
-        this.popUntil[k] = performance.now() + 260;
-      }
-      promptsDirty = true;
-      const v = slotView(mounts[k]!, m, this.svCtx);
-      const icon =
-        v.grappleMode !== null
-          ? (grappleModeIcon(v.grappleMode) ?? hudIcon(m!.id))
-          : m
-            ? hudIcon(m.id)
-            : mountIcon(mounts[k]!);
-      if (k === 0) {
-        if (icon) this.roofImage.domImage = icon;
-        this.roofImage.isVisible = icon !== null;
-        this.slotLabel.text = v.title;
-        this.slotLabel.color = has ? WHITE : DIM;
-        this.slot.color = v.color;
-        const badge = v.badge;
-        this.roofBadge.text = badge;
-        this.roofBadgeBox.isVisible = badge !== "";
-        this.roofBadgeBox.width = `${Math.ceil(measureText(badge, `700 22px ${FONT}`)) + 18}px`;
-        this.roofBadgeBox.top = m?.id === "gatling" ? "-34px" : "-10px";
-      } else {
-        const mini = this.miniSlots[k - 1]!;
-        const shield = m !== null && isShield(m);
-        if (icon) mini.image.domImage = icon;
-        mini.image.isVisible = icon !== null;
-        mini.name.text = v.name;
-        mini.charges.text = v.badge;
-        // a shield shows an HP bar under its name and its seconds left in the label
-        mini.charges.isVisible = !shield;
-        mini.label.text = v.title;
-        const color = m ? v.color : ACCENT;
-        mini.label.color = has ? color : DIM;
-        mini.charges.color = has ? color : DIM;
-        mini.box.color = v.color;
-        mini.track.isVisible = v.bar !== null;
-        if (v.bar !== null) {
-          mini.fill.width = `${Math.round(v.bar.fraction * mini.barW)}px`;
-          mini.fill.background = v.bar.color;
-        }
-      }
-      if (has && !had) this.popUntil[k] = performance.now() + 260; // little "pop" when an item is picked up
+      this.strip.setTile(k, this.tileOf(MOUNTS[k]!, m));
+      if (this.itemsPrimed && id !== null && id !== prev) this.strip.announce(k, id, now);
     }
-
-    if (promptsDirty) {
-      const gunOff = s.loadout.roof?.id === "gatling" && s.gunLocked;
-      for (let k = 0; k < 3; k++) {
-        const pr = promptFor(mounts[k]!, mounted[k]!, s.inputDevice, s.padStyle);
-        const dim = inactive || (k === 0 && gunOff);
-        if (k === 0) {
-          if (pr) this.roofPrompt.set(pr, dim);
-          this.roofPrompt.isVisible = pr !== null;
-        } else this.layoutMini(this.miniSlots[k - 1]!, pr, dim, mounted[k]!);
-      }
-    }
-
-    // aim-back strip: lit in the item's colour while Look back is held
-    const roof = s.loadout.roof;
-    const lit = s.lookBack && roof !== null;
-    const roofId = roof === null ? null : roof.id;
-    const tail = roofId === "tailgunner";
-    if (ctxChanged || lit !== this.lastAimLit || roofId !== this.lastAimRoofId || tail !== this.lastAimTail) {
-      this.lastAimLit = lit;
-      this.lastAimRoofId = roofId;
-      this.lastAimTail = tail;
-      const aim = aimBackPrompt(roof, s.inputDevice, s.padStyle);
-      this.aimPrompt.set(aim.prompt, inactive);
-      this.aimText.text = aim.text;
-      const textLeft = 6 + this.aimPrompt.contentWidth + 8;
-      const tw = Math.ceil(measureText(aim.text, `700 22px ${FONT}`));
-      this.aimText.left = `${textLeft}px`;
-      this.aimText.width = `${tw + 4}px`;
-      this.aimText.fontSize = 22;
-      this.aimBox.width = `${textLeft + tw + 12}px`;
-      const color = roof ? ITEM_COLOR[roof.id] : ACCENT;
-      this.aimText.color = lit ? WHITE : roof ? WHITE : DIM;
-      this.aimBox.background = lit ? hexAlpha(color, 0.55) : "rgba(8, 12, 20, 0.4)";
-      this.aimBox.thickness = lit ? 2 : 0;
-      this.aimBox.color = color;
-      this.aimBox.alpha = inactive ? 0.5 : 1;
-    }
-
-    // gatling heat bar: fill by heat, red and flashing while overheated
-    const gun = roof !== null && roof.id === "gatling" ? roof : null;
-    if (this.heatTrack.isVisible !== (gun !== null)) this.heatTrack.isVisible = gun !== null;
-    if (gun) {
-      const pct = Math.round(Math.min(1, Math.max(0, gun.heat)) * 100);
-      if (pct !== this.lastHeatPct) {
-        this.lastHeatPct = pct;
-        this.heatFill.width = `${Math.round(pct * 0.8)}px`;
-      }
-      const flashOn = s.gunLocked && Math.floor(performance.now() / 150) % 2 === 0;
-      this.heatFill.background = heatColor(pct, s.gunLocked, flashOn);
-      const label = s.gunLocked ? "OVERHEAT" : ITEM_NAMES.gatling;
-      if (label !== this.slotLabel.text) this.slotLabel.text = label;
-    } else this.lastHeatPct = -1;
-
-    // SWAPPED tag: a box replaced the item on this mount; the label says so for a moment, then the slot redraws itself
-    for (let k = 0; k < 3; k++) {
-      if (this.swapUntil[k]! === 0) continue;
-      if (performance.now() >= this.swapUntil[k]!) {
-        this.swapUntil[k] = 0;
-        this.lastSlotNum[k] = NaN; // forces the slot to redraw itself
-        continue;
-      }
-      const label = k === 0 ? this.slotLabel : this.miniSlots[k - 1]!.label;
-      if (label.text !== "SWAPPED") label.text = "SWAPPED";
-    }
-
-    const flashes = (this.flashBoxes ??= [this.roofFlash, this.miniSlots[0]!.flash, this.miniSlots[1]!.flash]);
-    for (let k = 0; k < 3; k++) {
-      if (this.popUntil[k]! === 0) continue;
-      const left = this.popUntil[k]! - performance.now();
-      const b = popBoxes[k]!;
-      const f = flashes[k]!;
-      if (left <= 0) {
-        this.popUntil[k] = 0;
-        b.scaleX = 1;
-        b.scaleY = 1;
-        f.isVisible = false;
-      } else {
-        const p = 1 + 0.18 * Math.sin((left / 260) * Math.PI);
-        b.scaleX = p;
-        b.scaleY = p;
-        f.isVisible = true;
-        f.alpha = 0.6 * (left / 260);
-      }
-    }
+    this.itemsPrimed = true;
+    this.strip.setAim(
+      s.lookBack && roof !== null && !inactive ? aimBackPrompt(roof, s.inputDevice, s.padStyle).text : "",
+    );
+    this.strip.tick(now);
   }
 
-  /** Places a FRONT / REAR slot's prompt, icon and text. A passive tag goes in the label row, a button before the icon. */
-  private layoutMini(mini: MiniSlot, pr: Prompt | null, dim: boolean, m: MountedItem | null): void {
-    const passive = pr !== null && pr.kind === "passive";
-    const shield = m !== null && isShield(m);
-    // a mini slot is too narrow for the HOLD tag next to the glyph: the slot's title line says HOLD instead
-    if (pr) mini.prompt.set(pr.hold ? { ...pr, hold: false } : pr, dim);
-    mini.prompt.isVisible = pr !== null && !(passive && m === null);
-    let iconLeft = 6;
-    if (pr && !passive) {
-      mini.prompt.left = "6px";
-      mini.prompt.top = "31px";
-      iconLeft = 6 + Math.max(24, mini.prompt.contentWidth) + 3;
-    }
-    const textLeft = iconLeft + MINI_ICON + 4;
-    if (passive) {
-      // the PASSIVE tag sits under the name, above the shield bar
-      mini.prompt.left = `${textLeft}px`;
-      mini.prompt.top = shield ? "36px" : "40px";
-    }
-    mini.name.top = shield ? "19px" : "24px";
-    mini.image.left = `${iconLeft}px`;
-    mini.flash.left = `${iconLeft}px`;
-    mini.name.left = `${textLeft}px`;
-    mini.charges.left = `${textLeft}px`;
-    mini.track.left = `${textLeft}px`;
-    mini.barW = Math.max(30, MINI_W - 10 - textLeft);
-    mini.track.width = `${mini.barW}px`;
-    const w = MINI_W - 4 - textLeft;
-    mini.name.width = `${w}px`;
-    // shrink long names to fit whatever font the browser ends up with
-    const nameW = mini.name.text ? measureText(mini.name.text, `700 16px ${FONT}`) : 0;
-    mini.name.fontSize = nameW > w ? Math.max(11, Math.floor((16 * w) / nameW)) : 16;
-    mini.charges.width = `${w}px`;
-    if (shield) {
-      const frac = Math.max(0, Math.min(1, m.hp / itemMetaFor(m.id, this.perk).shield!.hp));
-      mini.fill.width = `${Math.round(frac * mini.barW)}px`;
-    }
+  /** What the tile of `mount` shows for `m`. */
+  private tileOf(mount: Mount, m: MountedItem | null): TileData {
+    const v = slotView(mount, m, this.svCtx);
+    const fuel = v.bar?.kind === "fuel" ? v.bar.fraction : null;
+    return {
+      icon:
+        m === null
+          ? mountIcon(mount)
+          : ((v.grappleMode !== null ? grappleModeIcon(v.grappleMode) : null) ?? hudIcon(m.id)),
+      name: v.locked ? "OVERHEAT" : v.name,
+      empty: m === null,
+      count: countText(m),
+      fuel,
+      fuelColor: m?.id === "smoke" ? "rgba(37,131,196,0.4)" : "rgba(138,91,220,0.42)",
+      bar: fuel === null ? v.bar : null,
+      prompt: v.prompt,
+      hot: mount === "roof",
+      dim: v.dim,
+      alert: v.locked,
+    };
   }
 
   /** "STUCK?  Press [glyph] to reset": text, glyph, text laid out centred (re-laid only when the device changes). */
@@ -2175,17 +1617,10 @@ export class Hud {
   private updateHealth(s: HudState): void {
     const now = performance.now();
     const frac = Math.min(Math.max(s.health / s.maxHealth, 0), 1);
-    const pct = Math.round(frac * 200) / 2;
     if (this.lastHealth >= 0 && s.health < this.lastHealth - 0.5) this.flashUntil = now + 450;
     if (s.health > this.lastHealth + 0.5 || this.lastHealth < 0) this.flashUntil = Math.min(this.flashUntil, now);
     this.lastHealth = s.health;
-    const hpLabel = `HP ${s.wrecked ? 0 : Math.ceil(s.health)}`;
-    if (hpLabel !== this.healthText.text) this.healthText.text = hpLabel;
-    if (pct !== this.lastHealthPct) {
-      this.lastHealthPct = pct;
-      this.healthFill.width = `${pct}%`;
-      this.healthFill.background = frac > 0.5 ? COLORS.ok : frac > 0.25 ? COLORS.warn : COLORS.bad;
-    }
+    this.healthBar.set(s.wrecked ? 0 : frac);
     const prot = s.wrecked ? 0 : (s.protectLeft ?? 0);
     if (prot > 0 !== this.shieldBox.isVisible) this.shieldBox.isVisible = prot > 0;
     if (prot > 0) {
@@ -2200,12 +1635,15 @@ export class Hud {
     const flashing = left > 0;
     if (flashing !== this.hitFlash.isVisible) this.hitFlash.isVisible = flashing;
     if (flashing) this.hitFlash.alpha = 0.45 * Math.min(1, left / 450);
-    this.healthText.color = flashing ? COLORS.bad : DIM;
+    this.healthNum.set(s.wrecked ? 0 : Math.ceil(s.health), frac, flashing, frac <= 0.25 && !s.wrecked);
     this.damageDiagram.update(s.damage, s.wrecked, now);
-    const refuseLeft = this.refuseUntil - now;
-    if (refuseLeft > 0 !== this.refuseText.isVisible) this.refuseText.isVisible = refuseLeft > 0;
-    if (refuseLeft > 0) this.refuseText.alpha = Math.min(1, refuseLeft / 300);
     const repairLeft = this.repairUntil - now;
+    // the car and the number appear with the first damage (the tutorial explains them: always there)
+    const hurt = this.tutorial || s.wrecked || repairLeft > 0 || frac < 1 || s.damage.some((d) => d > 0.5);
+    if (hurt !== this.healthNum.isVisible) {
+      this.healthNum.isVisible = hurt;
+      this.damageDiagram.root.isVisible = hurt;
+    }
     if (repairLeft > 0 !== this.repairText.isVisible) this.repairText.isVisible = repairLeft > 0;
     if (repairLeft > 0) {
       this.repairText.alpha = Math.min(1, repairLeft / 400);
@@ -2393,24 +1831,7 @@ export class Hud {
 
     // timers
     const total = s.phase === "finished" && s.finishTime !== null ? s.finishTime : countdown ? 0 : s.raceTime;
-    this.timerCells.set(formatTime(total));
-    // an arena has no laps: the lap time, best lap and lap toast hide
-    const lapLine = !s.arena && !this.tutorial;
-    if (lapLine !== this.lapLineShown) {
-      this.lapLineShown = lapLine;
-      this.lapCells.setVisible(lapLine);
-      this.lapLabel.isVisible = lapLine;
-      this.bestText.isVisible = lapLine;
-    }
-    const lapT = countdown ? 0 : s.lapTime;
-    this.lapCells.set(formatTime(lapT));
-    const best = `BEST ${s.bestLap === null ? "-:--.---" : formatTime(s.bestLap)}`;
-    if (best !== this.lastSubTimer) {
-      this.lastSubTimer = best;
-      this.bestText.text = best;
-      this.layoutLapLine(best);
-    }
-
+    this.clock.set(formatTime(total));
     // lap split toast
     const ll = s.lastLap;
     const age = ll ? s.raceTime - ll.completedAt : Infinity;
@@ -2460,11 +1881,7 @@ export class Hud {
     this.tutorial = on;
     const topRight = this.poseCtl.topRight;
     if (topRight) topRight.isVisible = !on;
-    this.timerCells.setVisible(!on);
-    this.lapCells.setVisible(!on);
-    this.lapLabel.isVisible = !on;
-    this.bestText.isVisible = !on;
-    this.lapLineShown = !on;
+    this.clock.isVisible = !on;
     if (on) this.toast.isVisible = false;
     this.nametags?.setShowPosition(!on);
   }
@@ -2477,23 +1894,27 @@ export class Hud {
    * control's own scale applied (the touch layout scales the diagram and the minimap).
    */
   screenRect(part: HudSpot): { x: number; y: number; w: number; h: number } | null {
-    let controls: Control[];
-    if (part === "slots") {
-      if (this.layoutMode === "touch") return null;
-      controls = [this.slot, this.miniSlots[0]!.box, this.miniSlots[1]!.box];
-    } else if (part === "front") {
-      if (this.layoutMode === "touch") return null; // the FRONT touch button is spotlit by the touch overlay
-      controls = [this.miniSlots[0]!.box]; // mounts: roof (the big slot), front (mini 0), rear (mini 1)
-    } else if (part === "damage") controls = [this.damagePanel];
-    else if (part === "minimap") controls = [this.minimap];
-    else return null;
-    return this.rectOf(controls);
+    if (part === "slots" || part === "front") {
+      if (this.layoutMode === "touch") return null; // the touch overlay spotlights its own buttons
+      const r = this.rectOf([this.strip]);
+      if (!r) return null;
+      const t = part === "front" ? ItemStrip.tileBox(1, 1) : ItemStrip.tileBox(0, 2);
+      const k = r.h / STRIP_H;
+      return { x: r.x + t.x * k, y: r.y + t.y * k, w: t.w * k, h: t.h * k };
+    }
+    if (part === "damage") return this.rectOf([this.damageDiagram.root, this.healthNum]);
+    if (part === "minimap") return this.rectOf([this.minimap]);
+    return null;
   }
 
-  /** The lap / position block (top right) on screen, CSS pixels: the kill feed sits under it. null before the first layout. */
-  topRightRect(): { x: number; y: number; w: number; h: number } | null {
-    const c = this.poseCtl.topRight;
-    return c ? this.rectOf([c]) : null;
+  /** What the kill feed hangs under, CSS pixels: the top right corner on desktop, the position board there on touch. null
+   *  before the first layout. */
+  killFeedAnchor(): { x: number; y: number; w: number; h: number } | null {
+    if (this.layoutMode === "touch") return this.rectOf([this.board]);
+    const cr = this.adt.getScene()?.getEngine().getRenderingCanvas()?.getBoundingClientRect();
+    if (!cr) return null;
+    const k = cr.height / 1080;
+    return { x: cr.right - FEED_RIGHT * k, y: cr.top + FEED_TOP * k - 6, w: 0, h: 0 };
   }
 
   private rectOf(controls: readonly Control[]): { x: number; y: number; w: number; h: number } | null {

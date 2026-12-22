@@ -356,12 +356,12 @@ export const carClassStats = (id: CarClassId, tune?: CarTune | null): CarStats =
 /** Display data of the garage list. */
 export const CAR_CLASS_INFO: Record<CarClassId, { name: string; tagline: string; perk: string }> = {
   striker: { name: "Striker", tagline: "All-rounder", perk: "+20% Boost fuel" },
-  bulwark: { name: "Bulwark", tagline: "Heavy brawler", perk: "Rear guard shield 80 HP" },
+  bulwark: { name: "Bulwark", tagline: "Heavy brawler", perk: "Rear guard shield takes 80 damage" },
   wasp: { name: "Wasp", tagline: "Light & agile", perk: "+1 Flares, +1 Smoke burst" },
   lance: { name: "Lance", tagline: "Fast & fragile", perk: "3 s spawn protection" },
   hauler: { name: "Hauler", tagline: "Pickup brawler", perk: "+1 charge on Oil, Spikes, Mine, Barrier" },
   torque: { name: "Torque", tagline: "Muscle & drift", perk: "Speed push on a clean drift exit" },
-  interceptor: { name: "Interceptor", tagline: "The hunter", perk: "Takedown: +25 HP per wreck" },
+  interceptor: { name: "Interceptor", tagline: "The hunter", perk: "Takedown: +25 health per wreck" },
   courier: { name: "Courier", tagline: "Armoured van", perk: "+30% Gatling rounds, 7 Hornets" },
 };
 

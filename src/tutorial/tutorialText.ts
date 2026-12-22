@@ -418,11 +418,11 @@ const WORDS: Record<string, WordsFn> = {
   }),
   rearGuard: () => ({
     title: "REAR GUARD",
-    body: "A passive shield behind you: it absorbs 60 HP of hits from the rear for 25 s. The Rookie fires a missile at you: watch the shield take it.",
+    body: "A passive shield behind you: it absorbs 60 damage from the rear for 25 s. The Rookie fires a missile at you: watch the shield take it.",
   }),
   ramPlate: () => ({
     title: "RAM PLATE",
-    body: "A front shield, 60 HP for 25 s. It needs no button. It also rams: hit a car head-on.",
+    body: "A front shield that absorbs 60 damage for 25 s. It needs no button. It also rams: hit a car head-on.",
   }),
   smoke: (t) => ({
     title: "SMOKE",
@@ -444,7 +444,7 @@ const WORDS: Record<string, WordsFn> = {
   }),
   damage: () => ({
     title: "DAMAGE",
-    body: "Damage changes how the car handles. At 0 HP it is wrecked. The diagram shows each part.",
+    body: "Damage changes how the car handles. At 0 health it is wrecked. The small car shows each part.",
   }),
   repair: () => ({
     title: "REPAIR KIT",

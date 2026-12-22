@@ -5,96 +5,41 @@ import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { DAMAGE_PARTS, PART_MAX } from "../../vehicle/Damage";
 import { shieldCss } from "./slotView";
+import { INK, softShadow } from "./strikeDraw";
 
-/** The car drawing's size in GUI px. */
-export const DIAGRAM_WIDTH = 100;
-export const DIAGRAM_HEIGHT = 176;
+/** The car drawing's size in GUI px; it is drawn on an 80 x 134 box. */
+export const DIAGRAM_WIDTH = 64;
+export const DIAGRAM_HEIGHT = 106;
+const BOX_H = 134;
 
 const PULSE_MS = 400;
 const PULSE_STEPS = 6; // pulse fade quantised: 400 ms / 6 = 15 redraws a second at most
 const BLINK_HZ = 2;
-const NEUTRAL = "rgba(255,255,255,0.22)";
-const ENGINE_NEUTRAL = "rgba(255,255,255,0.4)";
+/** Undamaged: white wheels, see-through body parts. */
+const NEUTRAL = "rgba(255,255,255,0.38)";
+const WHEEL_NEUTRAL = "#ffffff";
 const YELLOW: readonly number[] = [255, 210, 58];
 const ORANGE: readonly number[] = [255, 138, 30];
 const RED: readonly number[] = [255, 59, 48];
 
-const CX = 50; // car centre line, car-local x
-const OY = 3; // car-local y offset inside the control
-const OUTLINE = "rgba(255,255,255,0.5)";
-const OUTLINE_WRECK = "rgba(255,59,48,0.9)";
+const OUTLINE = "#ffffff";
+const OUTLINE_WRECK = "rgba(255,59,48,0.95)";
 
 type Ctx = CanvasRenderingContext2D;
-type Node = readonly [number, number];
-/** One half-outline segment: control points c1, c2 and end node, as offsets from the centre line (right side). */
-type Seg = readonly [c1: Node, c2: Node, end: Node];
 
-/** Right half of the body silhouette from the nose tip to the tail centre, as bezier segments (dx, y). */
-const BODY_START: Node = [0, 10];
-const BODY_SEGS: readonly Seg[] = [
-  [
-    [12, 9],
-    [21, 12],
-    [24, 19],
-  ], // nose corner
-  [
-    [26, 25],
-    [27, 31],
-    [27, 38],
-  ], // front fender
-  [
-    [27, 43],
-    [30, 46],
-    [30, 52],
-  ], // front arch bulge
-  [
-    [30, 58],
-    [30, 62],
-    [29, 66],
-  ],
-  [
-    [28, 73],
-    [26, 78],
-    [25, 84],
-  ], // door waist
-  [
-    [25, 89],
-    [25, 94],
-    [25, 100],
-  ],
-  [
-    [25, 106],
-    [30, 107],
-    [30, 114],
-  ], // rear haunch
-  [
-    [31, 122],
-    [31, 130],
-    [30, 138],
-  ],
-  [
-    [30, 148],
-    [28, 155],
-    [23, 159],
-  ], // tail corner
-  [
-    [17, 163],
-    [8, 164.5],
-    [0, 164],
-  ], // tail
+const BODY = "M22 14Q40 4 58 14L62 50V112Q58 128 40 128Q22 128 18 112V50Z";
+const NOSE = "M25 17Q40 9 55 17L56 27Q40 21 24 27Z";
+const HOOD = "M30 31H50V44Q40 40 30 44Z";
+const GLASS = "M26 52Q40 45 54 52L51 64H29Z";
+const TAIL = "M23 106H57Q55 122 40 122Q25 122 23 106Z";
+/** Top left corners of the wheels (fl, fr, rl, rr), 12 x 28. */
+const WHEELS: readonly (readonly [number, number])[] = [
+  [3, 22],
+  [65, 22],
+  [3, 88],
+  [65, 88],
 ];
 
-/** Wheel rects {dx0, dx1, y0, y1} for fl, fr, rl, rr: mirrored in dx for the right side (tucked under the arches). */
-const WHEEL_Y: readonly (readonly [number, number])[] = [
-  [30, 60],
-  [30, 60],
-  [108, 142],
-  [108, 142],
-];
-const FRONT_WHEEL_DX: Node = [27, 42];
-const REAR_WHEEL_DX: Node = [28, 44];
-
-const RL = 2;
 const FRONT = 4;
 const REAR = 5;
 const ENGINE = 6;
@@ -127,7 +72,7 @@ interface DiagramState {
 
 class DiagramCanvas extends Control {
   state: DiagramState = {
-    fills: DAMAGE_PARTS.map((_, i) => (i === ENGINE ? ENGINE_NEUTRAL : NEUTRAL)),
+    fills: DAMAGE_PARTS.map((_, i) => (i < FRONT ? WHEEL_NEUTRAL : NEUTRAL)),
     wrecked: false,
     engineDead: false,
     shieldFront: null,
@@ -152,403 +97,85 @@ class DiagramCanvas extends Control {
     this._markAsDirty();
   }
 
+  /** The outline shapes, built at the first draw (Path2D is browser only). */
+  private paths: { body: Path2D; nose: Path2D; hood: Path2D; glass: Path2D; tail: Path2D } | null = null;
+
   override _draw(ctx: unknown): void {
     const c = ctx as Ctx;
     const m = this._currentMeasure;
-    const s = m.height / DIAGRAM_HEIGHT;
+    const s = m.height / BOX_H;
     const st = this.state;
+    const p = (this.paths ??= {
+      body: new Path2D(BODY),
+      nose: new Path2D(NOSE),
+      hood: new Path2D(HOOD),
+      glass: new Path2D(GLASS),
+      tail: new Path2D(TAIL),
+    });
     c.save();
-    c.translate(m.left, m.top + OY * s);
+    c.translate(m.left, m.top);
     c.scale(s, s);
-    c.translate(CX, 0);
     c.lineJoin = "round";
     c.lineCap = "round";
-    const line = st.wrecked ? OUTLINE_WRECK : OUTLINE;
-
-    this.drawWheels(c, st);
-    this.drawMirrors(c, line);
-    this.drawBody(c, line);
-    this.drawTrunk(c);
-    this.drawEngine(c, st);
-    this.drawHood(c);
-    this.drawGlass(c);
-    this.bodyPath(c);
-    c.strokeStyle = line;
-    c.lineWidth = 1.8;
-    c.stroke();
-    this.drawBumpers(c, st);
-    if (st.shieldFront) this.drawShield(c, st.shieldFront, true);
-    if (st.shieldRear) this.drawShield(c, st.shieldRear, false);
-    if (st.engineDead) this.drawSmoke(c);
-    if (st.repairGlow > 0) {
-      this.bodyPath(c);
-      c.fillStyle = `rgba(70,255,120,${(0.42 * st.repairGlow).toFixed(2)})`;
+    // the body, with the soft shadow that keeps the white outline readable on snow
+    c.save();
+    softShadow(c);
+    c.fillStyle = "rgba(13,15,19,0.6)";
+    c.fill(p.body);
+    c.restore();
+    c.strokeStyle = st.wrecked ? OUTLINE_WRECK : OUTLINE;
+    c.lineWidth = 3.5;
+    c.stroke(p.body);
+    c.fillStyle = NEUTRAL;
+    c.fill(p.glass);
+    c.fillStyle = st.fills[FRONT]!;
+    c.fill(p.nose);
+    c.fillStyle = st.fills[ENGINE]!;
+    c.fill(p.hood);
+    c.fillStyle = st.fills[REAR]!;
+    c.fill(p.tail);
+    WHEELS.forEach(([x, y], i) => {
+      c.beginPath();
+      c.rect(x, y, 12, 28);
+      c.fillStyle = st.fills[i]!;
       c.fill();
-      c.strokeStyle = `rgba(120,255,160,${(0.4 + 0.6 * st.repairGlow).toFixed(2)})`;
-      c.lineWidth = 3;
+      c.strokeStyle = INK;
+      c.lineWidth = 1.5;
       c.stroke();
+    });
+    if (st.engineDead) {
+      // a crack across the hood
+      c.strokeStyle = "#ffffff";
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(31, 32);
+      c.lineTo(38, 36);
+      c.lineTo(36, 39);
+      c.lineTo(47, 43);
+      c.stroke();
+    }
+    if (st.shieldFront) this.drawShield(c, st.shieldFront, 12, 4, -4);
+    if (st.shieldRear) this.drawShield(c, st.shieldRear, 124, 131, 136);
+    if (st.repairGlow > 0) {
+      c.fillStyle = `rgba(70,255,120,${(0.42 * st.repairGlow).toFixed(2)})`;
+      c.fill(p.body);
+      c.strokeStyle = `rgba(120,255,160,${(0.4 + 0.6 * st.repairGlow).toFixed(2)})`;
+      c.lineWidth = 4;
+      c.stroke(p.body);
     }
     c.restore();
   }
 
-  /** Closed silhouette path (mirror of the right half). */
-  private bodyPath(c: Ctx): void {
-    c.beginPath();
-    c.moveTo(BODY_START[0], BODY_START[1]);
-    for (const [c1, c2, e] of BODY_SEGS) c.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], e[0], e[1]);
-    for (let i = BODY_SEGS.length - 1; i >= 0; i--) {
-      const [c1, c2] = BODY_SEGS[i]!;
-      const start = i === 0 ? BODY_START : BODY_SEGS[i - 1]![2];
-      c.bezierCurveTo(-c2[0], c2[1], -c1[0], c1[1], -start[0], start[1]);
-    }
-    c.closePath();
-  }
-
-  private drawBody(c: Ctx, line: string): void {
-    this.bodyPath(c);
-    const g = c.createLinearGradient(-30, 0, 30, 0);
-    g.addColorStop(0, "rgba(34,42,56,0.86)");
-    g.addColorStop(0.5, "rgba(18,23,32,0.86)");
-    g.addColorStop(1, "rgba(34,42,56,0.86)");
-    c.fillStyle = g;
-    c.fill();
-    // door shut lines
-    c.strokeStyle = line === OUTLINE ? "rgba(255,255,255,0.14)" : "rgba(255,59,48,0.3)";
-    c.lineWidth = 1;
-    c.beginPath();
-    for (const sx of [-1, 1]) {
-      c.moveTo(sx * 23, 84);
-      c.lineTo(sx * 23, 100);
-    }
-    c.stroke();
-  }
-
-  private drawMirrors(c: Ctx, line: string): void {
-    c.fillStyle = "rgba(24,30,42,0.95)";
-    c.strokeStyle = line;
-    c.lineWidth = 1.3;
-    for (const sx of [-1, 1]) {
-      c.beginPath();
-      c.moveTo(sx * 25, 68);
-      c.quadraticCurveTo(sx * 31, 64.5, sx * 37, 66.5);
-      c.quadraticCurveTo(sx * 38.5, 70, sx * 35, 72.5);
-      c.quadraticCurveTo(sx * 30, 73.5, sx * 25, 72);
-      c.closePath();
-      c.fill();
-      c.stroke();
-    }
-  }
-
-  private drawWheels(c: Ctx, st: DiagramState): void {
-    for (let i = 0; i < 4; i++) {
-      const left = i % 2 === 0;
-      const [d0, d1] = i < RL ? FRONT_WHEEL_DX : REAR_WHEEL_DX;
-      const [y0, y1] = WHEEL_Y[i]!;
-      const x0 = left ? -d1 : d0;
-      const w = d1 - d0;
-      const h = y1 - y0;
-      rr(c, x0, y0, w, h, 4);
-      c.fillStyle = st.fills[i]!;
-      c.fill();
-      // tread lines
-      c.strokeStyle = "rgba(0,0,0,0.55)";
-      c.lineWidth = 1;
-      c.beginPath();
-      const n = i < RL ? 5 : 6;
-      for (let k = 1; k <= n; k++) {
-        const y = y0 + (h * k) / (n + 1);
-        c.moveTo(x0 + 1.5, y);
-        c.lineTo(x0 + w - 1.5, y);
-      }
-      c.stroke();
-      // rim stripe
-      c.strokeStyle = "rgba(255,255,255,0.6)";
-      c.lineWidth = 1.6;
-      const sx = left ? x0 + w * 0.3 : x0 + w * 0.7;
-      c.beginPath();
-      c.moveTo(sx, y0 + h * 0.2);
-      c.lineTo(sx, y0 + h * 0.8);
-      c.stroke();
-      rr(c, x0, y0, w, h, 4);
-      c.strokeStyle = "rgba(255,255,255,0.55)";
-      c.lineWidth = 1.4;
-      c.stroke();
-    }
-  }
-
-  /** Trunk lid and exhaust-side detail (rear deck). */
-  private drawTrunk(c: Ctx): void {
-    rr(c, -17, 124, 34, 26, 7);
-    c.strokeStyle = "rgba(255,255,255,0.2)";
-    c.lineWidth = 1;
-    c.stroke();
-  }
-
-  private drawEngine(c: Ctx, st: DiagramState): void {
-    const fill = st.fills[ENGINE]!;
-    const dark = "rgba(0,0,0,0.6)";
-    const light = "rgba(255,255,255,0.65)";
-    // belt from the pulley to the block
-    c.strokeStyle = dark;
-    c.lineWidth = 1.2;
-    c.beginPath();
-    c.moveTo(0, 33);
-    c.lineTo(0, 37);
-    c.stroke();
-    // block
-    rr(c, -12, 36, 24, 24, 4);
-    c.fillStyle = fill;
-    c.fill();
-    c.strokeStyle = light;
-    c.lineWidth = 1.4;
-    c.stroke();
-    // four cylinder heads (valve cover ribs)
-    for (let k = 0; k < 4; k++) {
-      const y = 38.2 + k * 5.4;
-      rr(c, -9, y, 10, 4.4, 1.4);
-      c.fillStyle = fill;
-      c.fill();
-      c.strokeStyle = dark;
-      c.lineWidth = 1;
-      c.stroke();
-      c.strokeStyle = "rgba(255,255,255,0.45)";
-      c.beginPath();
-      c.moveTo(-8, y + 0.9);
-      c.lineTo(0, y + 0.9);
-      c.stroke();
-      // spark plug dot
-      c.fillStyle = dark;
-      c.beginPath();
-      c.arc(-4, y + 2.2, 0.9, 0, Math.PI * 2);
-      c.fill();
-    }
-    // intake manifold ribs below the air filter
-    c.strokeStyle = dark;
-    c.lineWidth = 1.4;
-    c.beginPath();
-    for (let k = 0; k < 3; k++) {
-      c.moveTo(3.5, 51.5 + k * 2.6);
-      c.lineTo(10, 51.5 + k * 2.6);
-    }
-    c.stroke();
-    // air filter: ring over the intake
-    c.beginPath();
-    c.arc(7, 43.5, 4.3, 0, Math.PI * 2);
-    c.fillStyle = fill;
-    c.fill();
-    c.strokeStyle = light;
-    c.lineWidth = 1.3;
-    c.stroke();
-    c.beginPath();
-    c.arc(7, 43.5, 2, 0, Math.PI * 2);
-    c.strokeStyle = dark;
-    c.lineWidth = 1.1;
-    c.stroke();
-    // fan / pulley at the front
-    c.beginPath();
-    c.arc(0, 30.5, 3.9, 0, Math.PI * 2);
-    c.fillStyle = fill;
-    c.fill();
-    c.strokeStyle = light;
-    c.lineWidth = 1.3;
-    c.stroke();
-    c.strokeStyle = dark;
-    c.lineWidth = 1;
-    c.beginPath();
-    c.moveTo(-2.4, 30.5);
-    c.lineTo(2.4, 30.5);
-    c.moveTo(0, 28.1);
-    c.lineTo(0, 32.9);
-    c.stroke();
-    if (st.engineDead) {
-      // crack across the block
-      c.strokeStyle = "rgba(255,255,255,0.9)";
-      c.lineWidth = 1.5;
-      c.beginPath();
-      c.moveTo(-11, 40);
-      c.lineTo(-5, 46);
-      c.lineTo(-8, 50);
-      c.lineTo(0, 55);
-      c.lineTo(-2, 59);
-      c.stroke();
-    }
-  }
-
-  /** Translucent hood over the engine, with two crease lines. */
-  private drawHood(c: Ctx): void {
-    c.beginPath();
-    c.moveTo(-19, 25);
-    c.bezierCurveTo(-21, 40, -21, 52, -19, 64);
-    c.lineTo(19, 64);
-    c.bezierCurveTo(21, 52, 21, 40, 19, 25);
-    c.bezierCurveTo(11, 22, -11, 22, -19, 25);
-    c.closePath();
-    c.fillStyle = "rgba(255,255,255,0.06)";
-    c.fill();
-    c.strokeStyle = "rgba(255,255,255,0.42)";
-    c.lineWidth = 1.2;
-    c.stroke();
-    c.strokeStyle = "rgba(255,255,255,0.2)";
-    c.lineWidth = 1;
-    c.beginPath();
-    for (const sx of [-1, 1]) {
-      c.moveTo(sx * 7, 23.5);
-      c.lineTo(sx * 9.5, 63);
-    }
-    c.stroke();
-  }
-
-  private drawGlass(c: Ctx): void {
-    const glass = "rgba(60,96,132,0.78)";
-    const edge = "rgba(255,255,255,0.3)";
-    // windshield
-    c.beginPath();
-    c.moveTo(-19, 65);
-    c.quadraticCurveTo(0, 61.5, 19, 65);
-    c.lineTo(15, 81);
-    c.quadraticCurveTo(0, 79, -15, 81);
-    c.closePath();
-    c.fillStyle = glass;
-    c.fill();
-    c.strokeStyle = edge;
-    c.lineWidth = 1;
-    c.stroke();
-    // rear window
-    c.beginPath();
-    c.moveTo(-15, 104);
-    c.quadraticCurveTo(0, 106, 15, 104);
-    c.lineTo(19, 119);
-    c.quadraticCurveTo(0, 122.5, -19, 119);
-    c.closePath();
-    c.fillStyle = glass;
-    c.fill();
-    c.stroke();
-    // roof panel
-    rr(c, -16, 82, 32, 21, 4);
-    c.fillStyle = "rgba(255,255,255,0.1)";
-    c.fill();
-    c.strokeStyle = "rgba(255,255,255,0.32)";
-    c.stroke();
-    // glass highlights
-    c.strokeStyle = "rgba(255,255,255,0.4)";
-    c.lineWidth = 1.5;
-    c.beginPath();
-    c.moveTo(-12, 77);
-    c.lineTo(-4, 67.5);
-    c.moveTo(-7, 77.5);
-    c.lineTo(-3, 72.5);
-    c.moveTo(8, 117);
-    c.lineTo(14, 109);
-    c.stroke();
-  }
-
-  private drawBumpers(c: Ctx, st: DiagramState): void {
-    // front bumper strip
-    c.beginPath();
-    c.moveTo(-24, 19);
-    c.bezierCurveTo(-19, 8, -9, 4.5, 0, 4.5);
-    c.bezierCurveTo(9, 4.5, 19, 8, 24, 19);
-    c.lineTo(20, 22);
-    c.bezierCurveTo(14, 14.5, 6, 12, 0, 12);
-    c.bezierCurveTo(-6, 12, -14, 14.5, -20, 22);
-    c.closePath();
-    c.fillStyle = st.fills[FRONT]!;
-    c.fill();
-    c.strokeStyle = "rgba(255,255,255,0.6)";
-    c.lineWidth = 1.4;
-    c.stroke();
-    // headlights
-    for (const sx of [-1, 1]) {
-      c.beginPath();
-      c.moveTo(sx * 21, 24);
-      c.quadraticCurveTo(sx * 15, 21.5, sx * 9.5, 26.5);
-      c.quadraticCurveTo(sx * 14, 30, sx * 21, 28.5);
-      c.closePath();
-      c.fillStyle = "rgba(255,246,196,0.95)";
-      c.fill();
-      c.strokeStyle = "rgba(0,0,0,0.45)";
-      c.lineWidth = 0.9;
-      c.stroke();
-    }
-    // tail lights
-    for (const sx of [-1, 1]) {
-      rr(c, sx > 0 ? 9.5 : -21.5, 146, 12, 4.6, 2);
-      c.fillStyle = "rgba(255,70,60,0.8)";
-      c.fill();
-      c.strokeStyle = "rgba(0,0,0,0.45)";
-      c.lineWidth = 0.9;
-      c.stroke();
-    }
-    // rear bumper strip
-    c.beginPath();
-    c.moveTo(-24, 152.5);
-    c.bezierCurveTo(-14, 156.5, -7, 157.5, 0, 157.5);
-    c.bezierCurveTo(7, 157.5, 14, 156.5, 24, 152.5);
-    c.lineTo(23, 160);
-    c.bezierCurveTo(19, 167, 8, 168.5, 0, 168.5);
-    c.bezierCurveTo(-8, 168.5, -19, 167, -23, 160);
-    c.closePath();
-    c.fillStyle = st.fills[REAR]!;
-    c.fill();
-    c.strokeStyle = "rgba(255,255,255,0.6)";
-    c.lineWidth = 1.4;
-    c.stroke();
-    // exhaust tip
-    c.beginPath();
-    c.arc(11, 162, 2.7, 0, Math.PI * 2);
-    c.fillStyle = "rgba(0,0,0,0.7)";
-    c.fill();
-    c.strokeStyle = "rgba(200,205,215,0.95)";
-    c.lineWidth = 1.2;
-    c.stroke();
-  }
-
-  /** Shield arc around the nose (front) or tail (rear). */
-  private drawShield(c: Ctx, css: string, front: boolean): void {
+  /** Shield arc round the nose or the tail: from the side at `y0` through the middle. */
+  private drawShield(c: Ctx, css: string, y0: number, y1: number, y2: number): void {
     c.strokeStyle = css;
-    c.lineWidth = 3;
+    c.lineWidth = 4;
     c.beginPath();
-    if (front) {
-      c.moveTo(-29, 22);
-      c.bezierCurveTo(-25, 3, -10, -0.5, 0, -0.5);
-      c.bezierCurveTo(10, -0.5, 25, 3, 29, 22);
-    } else {
-      c.moveTo(-28, 154);
-      c.bezierCurveTo(-26, 168, -10, 172, 0, 172);
-      c.bezierCurveTo(10, 172, 26, 168, 28, 154);
-    }
+    c.moveTo(14, y0);
+    c.bezierCurveTo(20, y1, 30, (y1 + y2) / 2, 40, (y1 + y2) / 2);
+    c.bezierCurveTo(50, (y1 + y2) / 2, 60, y1, 66, y0);
     c.stroke();
   }
-
-  /** Smoke puffs above a destroyed engine. */
-  private drawSmoke(c: Ctx): void {
-    const puffs: readonly (readonly [number, number, number, number])[] = [
-      [-5, 22, 4.5, 0.5],
-      [3, 17, 5.5, 0.42],
-      [-2, 11, 4.2, 0.34],
-    ];
-    for (const [x, y, r, a] of puffs) {
-      c.beginPath();
-      c.arc(x, y, r, 0, Math.PI * 2);
-      c.fillStyle = `rgba(210,214,222,${a})`;
-      c.fill();
-    }
-  }
-}
-
-/** Rounded-rectangle path. */
-function rr(c: Ctx, x: number, y: number, w: number, h: number, r: number): void {
-  c.beginPath();
-  c.moveTo(x + r, y);
-  c.lineTo(x + w - r, y);
-  c.arcTo(x + w, y, x + w, y + r, r);
-  c.lineTo(x + w, y + h - r);
-  c.arcTo(x + w, y + h, x + w - r, y + h, r);
-  c.lineTo(x + r, y + h);
-  c.arcTo(x, y + h, x, y + h - r, r);
-  c.lineTo(x, y + r);
-  c.arcTo(x, y, x + r, y, r);
-  c.closePath();
 }
 
 export class DamageDiagram {
@@ -620,7 +247,7 @@ export class DamageDiagram {
     const fills: string[] = [];
     for (let i = 0; i < n; i++) {
       const pct = cur[i * 3]!;
-      let css = i === ENGINE ? ENGINE_NEUTRAL : NEUTRAL;
+      let css = i < FRONT ? WHEEL_NEUTRAL : NEUTRAL;
       const rgb = wrecked ? RED : damageRgb(pct);
       if (rgb) {
         let alpha = 0.92;
