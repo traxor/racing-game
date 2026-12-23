@@ -3,6 +3,7 @@
 // by scripts/server.mjs (and scripts/netsim.mjs).
 import "../babylonSideEffects";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import type { ClientAddressHeader } from "./clientAddress";
 import { GameServer } from "./GameServer";
 import type { GameServerOptions } from "./GameServer";
 import { startWsServer } from "./wsServer";
@@ -25,8 +26,8 @@ export async function startServer(opts: {
   maxConnections?: number;
   /** Open sockets per client address (default 0 = no cap). */
   maxConnectionsPerIp?: number;
-  /** Behind Fly's proxy: the client address is the `fly-client-ip` header (default false). */
-  trustFlyClientIp?: boolean;
+  /** Behind a proxy: the header that names the client address (default none). */
+  trustedAddressHeader?: ClientAddressHeader | null;
   log?: (msg: string) => void;
   recordInputs?: boolean;
   gridSeed?: number;
@@ -69,7 +70,7 @@ export async function startServer(opts: {
     allowedOrigins: opts.allowedOrigins,
     maxConnections: opts.maxConnections,
     maxConnectionsPerIp: opts.maxConnectionsPerIp,
-    trustFlyClientIp: opts.trustFlyClientIp,
+    trustedAddressHeader: opts.trustedAddressHeader,
     onConnection: (c) => game.accept(c),
   });
   boundPort = ws.port;

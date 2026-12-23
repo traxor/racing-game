@@ -32,21 +32,39 @@ export function normaliseAddress(raw: string): string | null {
     .join(":")}::/64`;
 }
 
+/** The proxy headers that can name the client; each needs its own explicit setting. */
+export type ClientAddressHeader = "fly-client-ip" | "cf-connecting-ip";
+
+/**
+ * The header the settings trust, or null for none (the default). TRUST_FLY_CLIENT_IP: behind Fly's proxy.
+ * TRUST_CF_CONNECTING_IP: behind a Cloudflare Tunnel. Throws when both are set: a server has one proxy in front, and the
+ * header that proxy does not write could be forged by the client.
+ */
+export function trustedHeaderFromEnv(env: Record<string, string | undefined>): ClientAddressHeader | null {
+  const on = (v: string | undefined): boolean => /^(1|true|yes)$/i.test(v ?? "");
+  const fly = on(env.TRUST_FLY_CLIENT_IP);
+  const cloudflare = on(env.TRUST_CF_CONNECTING_IP);
+  if (fly && cloudflare)
+    throw new Error("TRUST_FLY_CLIENT_IP and TRUST_CF_CONNECTING_IP are both set: trust only the proxy in front");
+  if (fly) return "fly-client-ip";
+  return cloudflare ? "cf-connecting-ip" : null;
+}
+
 /**
  * The key a connection is counted under, or null when it is not counted (exempt).
- * - `trustHeader` (the server runs behind Fly's proxy, whose address every socket shows): the `fly-client-ip` header
- *   names the client. Without the setting the header is ignored whatever it says: on a directly exposed server a client
- *   could write anything into it.
+ * - `trustedHeader` (the server runs behind that proxy, whose address every socket shows): the header names the client.
+ *   Any other header is ignored whatever it says: a client could write anything into it.
  * - Otherwise, or when the trusted header is missing or no address: the socket's address. Loopback is exempt (the
  *   server's own debug bots, netsim, a local dev server); an unknown address is not counted either.
  */
 export function clientKey(
   remoteAddress: string | undefined,
-  flyClientIp: string | string[] | undefined,
-  trustHeader: boolean,
+  headers: Record<string, string | string[] | undefined>,
+  trustedHeader: ClientAddressHeader | null,
 ): string | null {
-  if (trustHeader && typeof flyClientIp === "string") {
-    const k = normaliseAddress(flyClientIp);
+  const named = trustedHeader === null ? undefined : headers[trustedHeader];
+  if (typeof named === "string") {
+    const k = normaliseAddress(named);
     if (k !== null) return k;
   }
   if (!remoteAddress || isLoopback(remoteAddress)) return null;
