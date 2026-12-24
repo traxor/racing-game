@@ -102,7 +102,8 @@ function dive(r: UnitRecorder): void {
 }
 
 function fakeRacer(name: string, over: Partial<{ role: string; wrecked: boolean }> = {}): Car {
-  return { name, role: over.role ?? "racer", hp: { wrecked: over.wrecked ?? false } } as unknown as Car;
+  const position = { x: 0, y: 0, z: 0 };
+  return { name, role: over.role ?? "racer", hp: { wrecked: over.wrecked ?? false }, position } as unknown as Car;
 }
 
 function target(r: UnitRecorder): void {
@@ -122,6 +123,15 @@ function target(r: UnitRecorder): void {
   r.same("target: the leader is hit by a car behind", pickSkyTarget(cars, c, pos, all), a);
   r.same("target: the shooter is the leader: 2nd place", pickSkyTarget(cars, a, pos, all), b);
   r.same("target: a parked dummy is never the target", pickSkyTarget([d, b], c, pos, all), b);
+  {
+    // level racers (an arena before the first KO): the nearest to the shooter, not the first in the list
+    const at = (x: number, z: number) => ({ ...fakeRacer("r"), position: { x, y: 0, z } }) as unknown as Car;
+    const [far, near, me] = [at(0, 90), at(30, 0), at(0, 0)];
+    const level = (): number => 1;
+    r.same("target: level racers: the nearest", pickSkyTarget([far, near, me], me, level, all), near);
+    r.same("target: ... in any order", pickSkyTarget([near, me, far], me, level, all), near);
+    r.same("target: a better place beats a shorter way", pickSkyTarget([far, near, me], me, (x) => (x === far ? 1 : 2), all), far); // prettier-ignore
+  }
   r.same(
     "target: a finished leader is skipped",
     pickSkyTarget(cars, c, pos, (x) => x !== a),

@@ -661,7 +661,7 @@ export class Combat {
     const idx = world.cars.indexOf(target);
     const f = traffic.frameAt(0);
     let good = false;
-    if (f && idx >= 0 && idx < world.racers) {
+    if (!this.inArena && f && idx >= 0 && idx < world.racers) {
       const mine = f.racePos[this.selfIndex]!;
       const theirs = f.racePos[idx]!;
       const dist = Math.hypot(target.position.x - car.position.x, target.position.z - car.position.z);
@@ -836,10 +836,16 @@ export class Combat {
     let ti = -1;
     if (f) {
       let best = Infinity;
+      let bestD = Infinity;
+      const me = this.selfIndex;
       for (let j = 0; j < world.racers && j < f.count; j++) {
-        if (j === this.selfIndex || f.wrecked[j] === 1 || world.racerLive[j] === 0 || f.protect[j] === 1) continue; // the press skips a protected car (v28)
-        if (f.racePos[j]! < best) {
-          best = f.racePos[j]!;
+        if (j === me || f.wrecked[j] === 1 || world.racerLive[j] === 0 || f.protect[j] === 1) continue; // the press skips a protected car (v28)
+        const pos = f.racePos[j]!;
+        const d = Math.hypot(f.x[j]! - f.x[me]!, f.z[j]! - f.z[me]!);
+        // level racers (an arena): the nearest, as the press does (pickSkyTarget)
+        if (pos < best || (pos === best && d < bestD)) {
+          best = pos;
+          bestD = d;
           ti = j;
         }
       }

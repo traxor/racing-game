@@ -14,19 +14,43 @@ export function arenaOrder(
   racers: readonly ArenaRacer[],
   health: (i: number) => number = () => 1,
 ): number[] {
-  const idx = racers.map((_, i) => i);
-  const koTick = (r: ArenaRacer): number => (r.lastKoTick < 0 ? Infinity : r.lastKoTick);
-  idx.sort((a, b) => {
-    const ra = racers[a]!;
-    const rb = racers[b]!;
-    if (mode === "koRace") {
-      return rb.kos - ra.kos || ra.deaths - rb.deaths || koTick(ra) - koTick(rb) || a - b;
-    }
-    if (ra.out !== rb.out) return ra.out ? 1 : -1;
-    if (!ra.out) return rb.lives - ra.lives || health(b) - health(a) || rb.kos - ra.kos || a - b;
-    return rb.outTick - ra.outTick || rb.kos - ra.kos || a - b;
-  });
-  return idx;
+  return racers.map((_, i) => i).sort((a, b) => compare(mode, racers, health, a, b) || a - b);
+}
+
+/** < 0: racer `a` is ahead of `b`; 0: nothing separates them (`arenaOrder` then goes by index). */
+function compare(
+  mode: ArenaMode,
+  racers: readonly ArenaRacer[],
+  health: (i: number) => number,
+  a: number,
+  b: number,
+): number {
+  const ra = racers[a]!;
+  const rb = racers[b]!;
+  if (mode === "koRace") {
+    // (no KO yet = a tick no KO can have; two of them are level, and Infinity - Infinity is not 0)
+    const ta = ra.lastKoTick < 0 ? Number.MAX_SAFE_INTEGER : ra.lastKoTick;
+    const tb = rb.lastKoTick < 0 ? Number.MAX_SAFE_INTEGER : rb.lastKoTick;
+    return rb.kos - ra.kos || ra.deaths - rb.deaths || ta - tb;
+  }
+  if (ra.out !== rb.out) return ra.out ? 1 : -1;
+  if (!ra.out) return rb.lives - ra.lives || health(b) - health(a) || rb.kos - ra.kos;
+  return rb.outTick - ra.outTick || rb.kos - ra.kos;
+}
+
+/**
+ * 1-based place of `racer` during the match, level racers sharing one (1, 1, 3): what the weapons and the bots read as the race
+ * position. The standings have to put level racers in some order, but aiming at "the leader" by index would mean the player.
+ */
+export function arenaPlace(
+  mode: ArenaMode,
+  racers: readonly ArenaRacer[],
+  health: (i: number) => number,
+  racer: number,
+): number {
+  let place = 1;
+  for (let i = 0; i < racers.length; i++) if (i !== racer && compare(mode, racers, health, i, racer) < 0) place++;
+  return place;
 }
 
 /**

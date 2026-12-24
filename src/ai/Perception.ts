@@ -298,10 +298,16 @@ export class Traffic {
   }
 
   /**
-   * Records this tick. `racers` = how many leading cars are racers (they get a race position from `progress`);
-   * the cars after them are dummies.
+   * Records this tick. `racers` = how many leading cars are racers (they get a race position from `progress`, or from
+   * `place` where there is no course: an arena's place by score, shared by level racers); the cars after them are dummies.
    */
-  capture(cars: readonly Car[], racers: number, track: TrackLayout, progress: (car: Car) => number): void {
+  capture(
+    cars: readonly Car[],
+    racers: number,
+    track: TrackLayout,
+    progress: (car: Car) => number,
+    place?: (racer: number) => number,
+  ): void {
     const n = Math.min(cars.length, this.capacity);
     this.head = (this.head + 1) % this.frames.length;
     if (this.filled < this.frames.length) this.filled++;
@@ -345,6 +351,10 @@ export class Traffic {
     for (let i = 0; i < n; i++) {
       if (i >= racers) {
         f.racePos[i] = 0;
+        continue;
+      }
+      if (place) {
+        f.racePos[i] = place(i);
         continue;
       }
       const mine = progress(cars[i]!);

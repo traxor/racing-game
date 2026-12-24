@@ -105,6 +105,9 @@ export const WEAPON_SCENARIO_NAMES = [
   "weapons:dumbFireAfterFlares",
   "weapons:seekerOverCrest",
   "weapons:hornetOverCrest",
+  "weapons:lockedBelowZero",
+  "weapons:homingPointBlank",
+  "weapons:homingPastNeighbour",
   "weapons:gatlingHitsAhead",
   "weapons:gatlingBlockedByScenery",
   "weapons:gatlingRearWithLookBack",
@@ -458,6 +461,101 @@ export async function runWeaponScenarios(ctx: Ctx, filter?: string): Promise<Sce
   // a locked Seeker / Hornet swarm over a crest keeps off the road and still hits
   await run("weapons:seekerOverCrest", (r) => overCrest(ctx, r, "missile"));
   await run("weapons:hornetOverCrest", (r) => overCrest(ctx, r, "hornet"));
+
+  // The ground of a locked missile is the road under it, not y = 0: Pinewood's and Sunset Canyon's roads run metres below that.
+  await run("weapons:lockedBelowZero", async (r) => {
+    for (const mapId of ["pinewood-ridge", "sunset-canyon"]) {
+      await withScene(
+        ctx,
+        2,
+        ({ session, d, place }) => {
+          const { track } = session;
+          let shots = 0;
+          const missed: string[] = [];
+          for (let arc = 25; arc < track.length; arc += 100) {
+            if (track.spotAt(arc, 0).position.y > -2) continue;
+            for (const [item, dir] of [
+              ["missile", 1],
+              ["tailgunner", -1],
+            ] as const) {
+              d.reset({ laps: 3 });
+              place(0, arc - 30, 0, "fwd", 30); // place() counts from the scene origin, 30 m past the line
+              place(1, arc - 30 + dir * 40, 0, "fwd", 30);
+              for (let k = 2; k < session.cars.length; k++) place(k, arc - 400 - 30 * k, 0);
+              d.setRacerAutopilot(0, true, 108);
+              d.setRacerAutopilot(1, true, 108);
+              d.advance(DT);
+              d.giveItemTo(0, item);
+              d.pressUseItem(0, "primary");
+              d.advance(DT);
+              if (!session.liveMissiles()[0]?.targetCar) continue;
+              shots++;
+              d.advance(2.5);
+              if (hits(d, 1) === 0) missed.push(`${item} at ${arc} m`);
+            }
+          }
+          r.range(`${mapId}: locked shots fired below y = -2`, shots, 5, 200);
+          r.equal(`${mapId}: missed`, missed.join(", ") || "none", "none");
+        },
+        mapId,
+      );
+    }
+  });
+
+  // A homing missile hits the car right in front (behind) too: at speed it covers up to 16 m before it is armed.
+  await run("weapons:homingPointBlank", async (r) => {
+    await withScene(ctx, 2, ({ session, d, place }) => {
+      for (const [item, dir, n] of [
+        ["missile", 1, 1],
+        ["hornet", 1, TUNING.weapons.hornet.count],
+        ["tailgunner", -1, 1],
+      ] as const) {
+        const missed: string[] = [];
+        for (const v of [0, 20, 40]) {
+          for (const gap of [5, 7, 9, 12, 15]) {
+            d.reset({ laps: 3 });
+            place(0, 0, 0, "fwd", v);
+            place(1, dir * gap, 0, "fwd", v);
+            for (let k = 2; k < session.cars.length; k++) place(k, -200 - 40 * k, 3);
+            const own = hp(d, 0);
+            d.advance(DT);
+            d.giveItemTo(0, item);
+            d.pressUseItem(0, "primary");
+            d.advance(1.5);
+            if (hits(d, 1) !== n) missed.push(`${gap} m at ${v} m/s: ${hits(d, 1)} hits`);
+            if (hits(d, 0) !== 0 || hp(d, 0) !== own) missed.push(`${gap} m at ${v} m/s: the shooter was hurt`);
+          }
+        }
+        r.equal(`${item}: every missile hits at 5 to 15 m`, missed.join(", ") || "yes", "yes");
+      }
+    });
+  });
+
+  // ... and a car driving alongside does not catch the shot meant for the one ahead.
+  await run("weapons:homingPastNeighbour", async (r) => {
+    await withScene(ctx, 3, ({ d, place }) => {
+      for (const item of ["missile", "tailgunner"] as const) {
+        const dir = item === "missile" ? 1 : -1;
+        const bad: string[] = [];
+        for (const side of [-2.4, 2.4]) {
+          // further ahead the neighbour is inside the lock cone and is the target itself
+          for (const ahead of [0, 1, 1.8]) {
+            d.reset({ laps: 3 });
+            place(0, 0, 0);
+            place(1, dir * 60, 0);
+            place(2, dir * ahead, side);
+            d.advance(DT);
+            d.giveItemTo(0, item);
+            d.pressUseItem(0, "primary");
+            d.advance(1.5);
+            if (hits(d, 1) !== 1 || hits(d, 2) !== 0)
+              bad.push(`${ahead} m ahead, ${side} m aside: ${hits(d, 1)} / ${hits(d, 2)}`);
+          }
+        }
+        r.equal(`${item}: the target takes it, the neighbour nothing`, bad.join(", ") || "yes", "yes");
+      }
+    });
+  });
 
   // A dart hits a car straight ahead for about 15 HP, three of them for about 45.
   await run("weapons:dartHitsAhead", async (r) => {

@@ -4,7 +4,8 @@
 import { orientedBoxDistance } from "../track/City";
 import { placeWall } from "../track/boundaryWall";
 import type { WallBuilding, WallPiece } from "../track/boundaryWall";
-import type { BoundaryContour } from "../track/Boundary";
+import { computeBoundary } from "../track/Boundary";
+import type { BoundaryContour, BoundarySource } from "../track/Boundary";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
 
@@ -166,6 +167,30 @@ function wallChecks(r: UnitRecorder): void {
   r.ok("wall: a piece next to a blockade does not move", near.length > 0 && near.every((p) => Math.abs(p.offset - T / 2) < 1e-9));
 }
 
+/** A road that runs along the edge of the terrain square: the wall closes on the last ground, not past it. */
+function edgeChecks(r: UnitRecorder): void {
+  for (const size of [400, 1700, 402]) {
+    const half = size / 2;
+    // a ring road 10 m wide whose east side runs 6 m from the edge of the map, walled off 20 m from the road
+    const src: BoundarySource = {
+      size,
+      distanceToRoad: (x, z) => Math.abs(Math.max(Math.abs(x) - (half - 6), Math.abs(z) - half / 2)) - 5,
+    };
+    const contours = computeBoundary(src, 20);
+    const reach = Math.max(...contours.flat().map((p) => Math.max(Math.abs(p.x), Math.abs(p.z))));
+    r.ok(`edge, ${size} m map: there is a wall`, contours.length > 0);
+    r.ok(`edge, ${size} m map: no wall past the ground`, reach <= half, reach.toFixed(2), `<= ${half}`);
+    r.ok(`edge, ${size} m map: ... and none far inside it`, reach > half - 8, reach.toFixed(2), `> ${half - 8}`);
+    r.ok(
+      `edge, ${size} m map: the coarse pass gives the same wall`,
+      JSON.stringify(computeBoundary(src, 20, false)) === JSON.stringify(contours),
+    );
+  }
+}
+
 export function boundaryWallSuites(): UnitSuite[] {
-  return [{ name: "unit: boundary wall placement (face on the contour, facade slide, closed steps)", run: wallChecks }];
+  return [
+    { name: "unit: boundary wall placement (face on the contour, facade slide, closed steps)", run: wallChecks },
+    { name: "unit: boundary wall at the edge of the map stands on the ground", run: edgeChecks },
+  ];
 }

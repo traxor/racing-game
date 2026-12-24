@@ -262,6 +262,8 @@ export class Car {
   private readonly pushV = new Vector3();
   private readonly pushAt = new Vector3();
   private chassisShape!: PhysicsShapeBox;
+  /** A second box like `chassisShape`, swapped in when the body needs lost ground contacts back (see `restoreGround`). */
+  private spareShape!: PhysicsShapeBox;
   forwardSpeed = 0;
   lateralSpeed = 0;
   heading = 0;
@@ -295,6 +297,8 @@ export class Car {
   /** Why the chassis' collide mask is not the full CHASSIS_COLLIDE: falling through an ice hole, or held by the ground guard. */
   private iceCollide = true;
   private guarded = false;
+  /** The guard took the ground away since `chassisShape` was set: Havok may give this shape no contacts with it any more. */
+  private groundLost = false;
   private readonly contactLocal = new Vector3();
   private contactNormalUp = 0;
   /** The car the strongest contact of this tick struck, or null (wall, scenery, ground). */
@@ -407,17 +411,21 @@ export class Car {
 
     // physics body: one box, low friction so wall scrapes do not spin the car
     this.body = new PhysicsBody(this.root, PhysicsMotionType.DYNAMIC, false, scene);
-    const shape = new PhysicsShapeBox(
-      new Vector3(0, c.chassisCenterY, 0),
-      Quaternion.Identity(),
-      new Vector3(c.width, c.height, c.length),
-      scene,
-    );
-    shape.material = { friction: c.chassisFriction, restitution: c.chassisRestitution };
-    shape.filterMembershipMask = CollisionGroup.CAR;
-    shape.filterCollideMask = CHASSIS_COLLIDE;
-    this.chassisShape = shape;
-    this.body.shape = shape;
+    const chassisBox = (): PhysicsShapeBox => {
+      const shape = new PhysicsShapeBox(
+        new Vector3(0, c.chassisCenterY, 0),
+        Quaternion.Identity(),
+        new Vector3(c.width, c.height, c.length),
+        scene,
+      );
+      shape.material = { friction: c.chassisFriction, restitution: c.chassisRestitution };
+      shape.filterMembershipMask = CollisionGroup.CAR;
+      shape.filterCollideMask = CHASSIS_COLLIDE;
+      return shape;
+    };
+    this.chassisShape = chassisBox();
+    this.spareShape = chassisBox();
+    this.body.shape = this.chassisShape;
     const m = c.mass;
     // NB: Havok multiplies the inertia given here by the mass, so pass inertia per unit mass.
     this.body.setMassProperties({
@@ -956,6 +964,7 @@ export class Car {
     this.vehicle.oilInSlick = this.oilNow.inSlick;
     this.vehicle.update(dt, input, this.mods, this.oil);
     this.setGuarded(this.vehicle.guardGround(dt));
+    if (this.groundLost && this.vehicle.guardRefused && this.vehicle.bodyAtGround(dt)) this.restoreGround();
     if (this.vehicle.guardHit > 0)
       this.noteContact(this.vehicle.guardHit, this.vehicle.guardHitPoint, this.vehicle.guardHitNormal, null);
     this.braking = input.brake > 0.05;
@@ -1064,7 +1073,24 @@ export class Car {
   private setGuarded(on: boolean): void {
     if (on === this.guarded) return;
     this.guarded = on;
+    if (on) this.groundLost = true;
     this.applyCollideMask();
+  }
+
+  /**
+   * Gives the body its contacts with road and terrain back. The mask alone does not: Havok only looks at the filter when a pair of
+   * bodies first comes near, so a group given back to the same shape can stay without contacts for as long as the car is over that
+   * mesh, and a car that rolls after a landing sinks through the road. A shape Havok has not seen on this body makes it find every
+   * pair again, so the spare box takes over. Only when the body is about to touch the ground: the swap also drops the contacts the
+   * body has with everything else, and a car on its wheels does not need it.
+   */
+  private restoreGround(): void {
+    const spare = this.spareShape;
+    this.spareShape = this.chassisShape;
+    this.chassisShape = spare;
+    this.applyCollideMask();
+    this.body.shape = spare;
+    this.groundLost = false;
   }
 
   private applyCollideMask(): void {
@@ -1976,6 +2002,7 @@ export class Car {
     this.contactShadow = null;
     this.body.dispose();
     this.chassisShape.dispose();
+    this.spareShape.dispose();
     this.model.setProbeOverride(null, null);
     this.root.dispose(false, true); // children: model root, wheel pivots, meshes
     for (const m of this.materials) m.dispose();

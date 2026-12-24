@@ -152,7 +152,7 @@ export interface GameContext {
   worldBlast?(at: Vector3, radius: number, hp: number, owner: number): void;
   /** `car` fired flares (sim event: the burst behind it is presentation; replicas get it as a NetEvent). */
   flareAt(car: Car): void;
-  /** 1-based race position of a car (slice: by track progress). */
+  /** 1-based race position of a car (by track progress; in an arena the place by score, shared by level racers). */
   racePosition(car: Car): number;
   /** v26: the car is a racer still in the race: not finished, not retired / left (parked dummies: false). Wrecked cars count (they respawn). */
   racerActive(car: Car): boolean;

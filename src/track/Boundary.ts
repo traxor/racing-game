@@ -70,7 +70,9 @@ export function computeBoundary(src: BoundarySource, distance: number, coarse = 
 export function* computeBoundaryGen(src: BoundarySource, distance: number, coarse = true): Sliced<BoundaryContour[]> {
   const h = BOUNDARY_GRID;
   const half = src.size / 2;
-  // nodes cover the terrain square plus a one-node ring that is always blocked, so every contour closes
+  // nodes cover the terrain square plus a one-node ring. The ring and the outermost nodes of the square are always blocked, so
+  // every contour closes, and closes on the ground: with the ring alone the wall of a road that runs along the map's edge stood
+  // between the last ground and the ring, up to a node past it, and a car dropped out of the world in the gap (Iron Gorge).
   const n = Math.ceil(src.size / h) + 1; // nodes inside the square
   const W = n + 2;
   const x0 = -half - h; // x of node column 0
@@ -95,13 +97,7 @@ export function* computeBoundaryGen(src: BoundarySource, distance: number, coars
   for (let j = 0; j < W; j++) {
     yield 0.1 + (0.8 * j) / W;
     for (let i = 0; i < W; i++) {
-      if (
-        i === 0 ||
-        j === 0 ||
-        i === W - 1 ||
-        j === W - 1 ||
-        (coarse && far[((j / B) | 0) * nb + ((i / B) | 0)] === 1)
-      ) {
+      if (i <= 1 || j <= 1 || i >= W - 2 || j >= W - 2 || (coarse && far[((j / B) | 0) * nb + ((i / B) | 0)] === 1)) {
         field[j * W + i] = 1;
         continue;
       }
@@ -110,7 +106,8 @@ export function* computeBoundaryGen(src: BoundarySource, distance: number, coars
       field[j * W + i] = blockedField(src, distance, x, z);
     }
   }
-  const px = (i: number): number => x0 + i * h;
+  // (a side that is no multiple of the grid: the last column stands at the edge, where its field was read, not past it)
+  const px = (i: number): number => Math.min(half, x0 + i * h);
 
   // ---- marching squares: a contour point lives on a grid edge (id = 2 * node + (0: +x edge, 1: +z edge))
   const edgeId = (i: number, j: number, vertical: boolean): number => 2 * (j * W + i) + (vertical ? 1 : 0);
@@ -121,7 +118,10 @@ export function* computeBoundaryGen(src: BoundarySource, distance: number, coars
       const a = field[j * W + i]!;
       const b = vertical ? field[(j + 1) * W + i]! : field[j * W + i + 1]!;
       const t = a === b ? 0.5 : Math.min(1, Math.max(0, a / (a - b)));
-      pointOf.set(id, vertical ? { x: px(i), z: px(j) + t * h } : { x: px(i) + t * h, z: px(j) });
+      pointOf.set(
+        id,
+        vertical ? { x: px(i), z: px(j) + t * (px(j + 1) - px(j)) } : { x: px(i) + t * (px(i + 1) - px(i)), z: px(j) },
+      );
     }
     return id;
   };

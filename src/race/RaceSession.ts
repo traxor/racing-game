@@ -3384,9 +3384,12 @@ export class RaceSession implements GameContext {
     this.audio?.spectateSwitch();
   }
 
+  /** An arena has no course to be ahead on: there it is the place by score, shared by racers who are level. */
   racePosition(car: Car): number {
-    return this.raceManager.position(car);
+    const i = this.arena ? this.racers.indexOf(car) : -1;
+    return i >= 0 ? this.arenaPlace(i) : this.raceManager.position(car);
   }
+  private readonly arenaPlace = (i: number): number => this.arena!.place(i, (r) => this.arenaHealth(r));
 
   /** GameContext.arenaRoll: an arena match rolls its items from the arena table. */
   get arenaRoll(): boolean {
@@ -3428,7 +3431,8 @@ export class RaceSession implements GameContext {
     if (this.traffic) {
       const t0 = this.botTimer?.() ?? 0;
       const rm = this.raceManager;
-      this.traffic.capture(this.cars, this.racers.length, this.track, (c) => rm.progress(c));
+      const place = this.arena ? this.arenaPlace : undefined;
+      this.traffic.capture(this.cars, this.racers.length, this.track, (c) => rm.progress(c), place);
       this.captureWorld(this.traffic);
       if (this.botTimer) this.botMsTotal += this.botTimer() - t0;
     }
@@ -3545,6 +3549,7 @@ export class RaceSession implements GameContext {
     if (this.skyhammerLockS > 0) this.skyhammerLockS = Math.max(0, this.skyhammerLockS - dt);
     this.stepIce();
     this.jumps.stepFall(this.cars); // the chasm of a mandatory jump wrecks whoever fell into it (v31)
+    this.rescueFallen();
     this.stepArenaZone(dt, phase);
     this.drainShields();
     this.drainDamage();
@@ -4235,6 +4240,19 @@ export class RaceSession implements GameContext {
   }
 
   /**
+   * The player leaves (pause menu: Restart, Quit, Leave cup) with their own race already decided: they are done and only bots race
+   * on (where "End race" is offered), or it is over and its results are about to show. Ends it now and returns the result, without
+   * `onFinished`; null when there is nothing to keep (still driving, a result already given) and on a replica.
+   */
+  settle(): RaceResult | null {
+    if (this.disposed || this.replica || this.result) return null;
+    if (this.endRacePrompt === "end") this.endRace();
+    if (this.clock.phase !== "finished") return null;
+    this.result = this.buildResult(this.ownCar ?? this.racers[0]!);
+    return this.result;
+  }
+
+  /**
    * The activity rule (RaceSessionOptions.idleRetire, online server only; src/race/activity.ts), once per racing tick:
    * every human who has not finished or left steps their clocks (fresh non-neutral input this tick, a new gate passed,
    * held while wrecked) and is retired, the same as a player who left (DNF, neutral input), once idle or stalled after
@@ -4903,6 +4921,26 @@ export class RaceSession implements GameContext {
     if (car.role === "racer") car.startProtect(car.spec.perk.protectS ?? TUNING.respawn.protectS);
     this.hazards.clearOily(this.cars.indexOf(car));
     if (this.tut && car === this.racers[0]) this.tut.onPlayerRespawn();
+  }
+
+  /** Cars put back by `rescueFallen` since the session started: 0 in a healthy race (scenarios read it). */
+  worldFalls = 0;
+
+  /**
+   * Safety net, once per tick after the physics step: a car under the terrain (or past its edge, whose height goes on) falls for
+   * good, since nothing lies below the terrain on any map. It comes back where it last was on the road, as after a wreck but
+   * without one: the driver did nothing wrong, so no damage, death or lost life.
+   */
+  private rescueFallen(): void {
+    for (const car of this.cars) {
+      const p = car.position;
+      if (car.wrecked || p.y > this.track.terrain.terrainHeight(p.x, p.z) - TUNING.respawn.underM) continue;
+      this.worldFalls++;
+      this.tethers.releaseCar(this.cars.indexOf(car), "reset");
+      if (car.role !== "racer") car.teleport(car.spot, 0);
+      else if (this.arena) this.arenaTeleport(car);
+      else this.respawnOnRoad(car);
+    }
   }
 
   // ------------------------------------------------------------------ road anchor (v28, track/roadAnchor.ts)
