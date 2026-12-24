@@ -92,6 +92,7 @@ import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { rainSuites } from "./unitChecksRain";
 import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
+import { staleBuildSuite } from "./unitChecksStaleBuild";
 import { garageSuites } from "./unitChecksGarage";
 import { weaponModelSuites } from "./unitChecksWeaponModels";
 import { damagePartsSuites } from "./unitChecksDamageParts";
@@ -1247,6 +1248,7 @@ export function unitSuites(): UnitSuite[] {
     botFieldSuite(),
     lockSuite(),
     loadSuite(),
+    staleBuildSuite(),
     ...slicingSuites(),
     ...weaponsSuites(),
     ...concealmentSuites(),

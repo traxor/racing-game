@@ -483,6 +483,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
   opt-in, `ServerRace` sets 25 ms) so a slow or cold host keeps answering pings. Hashed build output lives in `dist/build/`
   (`public/_headers`: immutable), unhashed `public/assets/` under `/assets/`. Raspberry Pi notes: `docs/PLAN-v11-deploy.md`.
+  **Files gone after a deploy (v0.62.6):** `public/404.html` makes Pages answer a missing file with an uncached 404 (without it: `index.html`, kept for a year);
+  `app/staleBuild.ts` (self-contained, inlined into the built `index.html` by `vite.config.ts`) refetches wrong cached copies and reloads a stale page
+  once a minute at most, never during a race (`window.__raceRunning`). Checks: `unit: stale build guard`.
 - **Link preview (share card):** Open Graph tags in `index.html` (static, full https URLs: update them with a custom domain) and `public/share/card-v1.jpg`
   (1200 x 630, under 300 KB). The picture is a Blender render of the game's own models, not a screenshot: `node scripts/share-card/build.mjs [out.jpg]` (needs Blender
   and Chrome; `--draft` is quick) runs `scripts/share-card/` `export.ts` (car / weapon / damage geometry), `fire.py`, `scene.py`, `grade.py`, `compose.mjs` (logo). Apps cache
