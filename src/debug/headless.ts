@@ -12,6 +12,7 @@ import { runIceScenarios } from "./iceScenarios";
 import { runIceHoleScenarios } from "./iceHoleScenarios";
 import { runPredictScenarios } from "./predictScenarios";
 import { runRampScenarios } from "./rampScenarios";
+import { runGroundScenarios } from "./groundScenarios";
 import { runLandingScenarios } from "./landingScenarios";
 import { runWallScenarios } from "./wallScenarios";
 import { runStuckScenarios } from "./stuckScenarios";
@@ -113,6 +114,8 @@ export function headlessSections(filter?: string): HeadlessSection[] {
     ["ramps", runRampScenarios],
     // Landings: no invisible wall where a jump comes down on the road ("landing:").
     ["landing", runLandingScenarios],
+    // A car never leaves the world: rolling landings, walls past the last ground, the safety net ("ground:").
+    ["ground", runGroundScenarios],
     // Stuck hint and manual reset ("stuck:").
     ["stuck", runStuckScenarios],
     // Walls: sliding along parapets and barriers never catches on a seam ("walls:").

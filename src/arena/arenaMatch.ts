@@ -7,7 +7,7 @@ import type { ArenaEnding } from "./arenaRules";
 import type { ArenaMode, ArenaOptions } from "./arenaSetup";
 import { pickSpawn } from "./spawnPick";
 import type { Point } from "./spawnPick";
-import { arenaDraw, arenaOrder, arenaRanks } from "./standings";
+import { arenaDraw, arenaOrder, arenaPlace, arenaRanks } from "./standings";
 import { outsideBy, zoneAt } from "./zone";
 import type { ZoneState } from "./zone";
 
@@ -134,6 +134,11 @@ export class ArenaMatch {
   /** 1-based place of every racer (index = racer): the order, with the racers of a draw sharing place 1. */
   ranks(health: (i: number) => number): number[] {
     return arenaRanks(this.rules.mode, this.rules.racers, health);
+  }
+
+  /** 1-based place of `racer` now, level racers sharing one (see `arenaPlace`). */
+  place(racer: number, health: (i: number) => number): number {
+    return arenaPlace(this.rules.mode, this.rules.racers, health, racer);
   }
 
   /** Racer indices best first (the order of `RaceResult.standings`). */

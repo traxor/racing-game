@@ -18,6 +18,7 @@ export const RACE_END_SCENARIO_NAMES = [
   "race end: waits for the bots, ends when the last one finishes",
   "race end: endRace once only bots are left places them by progress",
   "race end: a bot that never finishes is not waited for beyond botWaitS",
+  "race end: leaving once the own racer is done gives the result End race gives",
 ];
 
 const STEP = 0.25;
@@ -81,6 +82,7 @@ export async function runRaceEndScenarios(ctx: Ctx, filter?: string): Promise<Sc
       speeds.forEach((v, i) => d.setRacerAutopilot(i, true, v));
       tick(1);
       ok("endRace() is refused while the own racer races", !session.endRace());
+      ok("nothing to keep while the own racer races", session.settle() === null && session.racePhase === "racing");
       eq("no prompt while the own racer races", session.endRacePrompt, null);
       ok(
         "the own racer finishes",
@@ -88,7 +90,29 @@ export async function runRaceEndScenarios(ctx: Ctx, filter?: string): Promise<Sc
       );
       tick(STEP);
 
-      if (n === 0) {
+      if (n === 3) {
+        tick(2);
+        let told = 0;
+        session.onFinished.add(() => void told++);
+        const res = session.settle();
+        ok("a result while the bots still race", res !== null && !finished(1));
+        eq("the own racer is first of four", [res?.position, res?.standings.length], [1, 4]);
+        ok("with its race time and lap", (res?.totalTime ?? 0) > 0 && res?.lapTimes.length === 1);
+        ok("with the numbers the cash is counted from", res?.myStats !== undefined);
+        ok("only once", session.settle() === null);
+        tick(TUNING.race.finishDelaySeconds + 1);
+        eq("and no results screen on top", told, 0);
+        // the few seconds between the end of the race and its results
+        session.debug.reset();
+        speeds.forEach((v, i) => d.setRacerAutopilot(i, true, v));
+        ok(
+          "the own racer finishes again",
+          until(() => finished(0), 240),
+        );
+        tick(STEP);
+        ok("End race", session.endRace() && d.raceResult() === null);
+        eq("leaving in the finish delay keeps it too", session.settle()?.position, 1);
+      } else if (n === 0) {
         tick(TUNING.race.finishDelaySeconds + 1);
         ok("the race does not end while bots race", d.raceResult() === null && !finished(3));
         eq("the END RACE prompt is up", session.endRacePrompt, "end");

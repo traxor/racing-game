@@ -166,6 +166,8 @@ export class RaycastVehicle {
   guardHit = 0;
   readonly guardHitPoint = new Vector3();
   readonly guardHitNormal = new Vector3();
+  /** The guard left the ground to Havok this tick although the body may be at it (tilted, slow, a step, a steep face, a ramp). */
+  guardRefused = false;
   private readonly comLocal: Vector3;
   private readonly spec: CarSpec;
   /** The off-road numbers in force: the class's, or its snow version on alpine maps (setSnowSurface). */
@@ -934,6 +936,7 @@ export class RaycastVehicle {
     const c = this.spec;
     const up = this.up;
     this.guardHit = 0;
+    this.guardRefused = true;
     if (up.y < G.minUpY) return false;
     const { vel, angVel, com, rel, vP, force } = this;
     this.body.getLinearVelocityToRef(vel);
@@ -954,7 +957,7 @@ export class RaycastVehicle {
       corner.subtractToRef(this.contact[i]!, this.tmp);
       if (this.nextGap(i, Vector3.Dot(this.tmp, this.normals[i]!), this.normals[i]!, dt) < G.near) clear = false;
     }
-    if (clear) return false;
+    if (clear) return (this.guardRefused = false);
     let near = false;
     for (let i = 0; i < 4; i++) {
       const corner = this.guardAt[i]!;
@@ -999,7 +1002,7 @@ export class RaycastVehicle {
       this.guardOn[i] = true;
       if (this.nextGap(i, gap, n, dt) < G.near) near = true;
     }
-    if (!near) return false;
+    if (!near) return (this.guardRefused = false);
     for (let pass = 0; pass < G.iterations; pass++) {
       for (let i = 0; i < 4; i++) {
         if (!this.guardOn[i]) continue;
@@ -1035,7 +1038,41 @@ export class RaycastVehicle {
         this.guardHitNormal.copyFrom(this.guardN[i]!);
       }
     }
+    this.guardRefused = false;
     return true;
+  }
+
+  /**
+   * Would the body box, left to Havok, touch road or terrain in this step (or is it tilted too far to tell by its lower corners)?
+   * Asked only for a car that has lost its ground contacts (Car.restoreGround), while `guardRefused`.
+   */
+  bodyAtGround(dt: number): boolean {
+    const G = TUNING.car.groundGuard;
+    const c = this.spec;
+    const up = this.up;
+    if (up.y < G.minUpY) return true;
+    const { vel, angVel, com, rel, vP } = this;
+    this.body.getLinearVelocityToRef(vel);
+    this.body.getAngularVelocityToRef(angVel);
+    vel.y -= this.gravity * dt;
+    const bottom = c.chassisCenterY - c.height / 2;
+    for (let i = 0; i < 4; i++) {
+      const corner = this.guardAt[i]!;
+      corner.copyFrom(this.right).scaleInPlace(i % 2 === 0 ? -c.width / 2 : c.width / 2);
+      corner.addInPlace(up.scaleToRef(bottom, this.sc));
+      corner.addInPlace(this.fwd.scaleToRef(FRONT[i] ? c.length / 2 : -c.length / 2, this.sc));
+      corner.addInPlace(this.chassis.position);
+      corner.subtractToRef(com, rel);
+      Vector3.CrossToRef(angVel, rel, vP);
+      vP.addInPlace(vel);
+      this.to.copyFrom(vP).scaleInPlace(dt).addInPlace(corner);
+      this.from.copyFrom(this.to);
+      this.from.y = Math.max(this.to.y, corner.y) + G.reach;
+      this.to.y -= G.near;
+      this.castGround(this.ray);
+      if (this.ray.hasHit && !isSolidGround(this.ray.body)) return true;
+    }
+    return false;
   }
 
   /** The smaller gap of corner `i` after the step, by its own speed and by the body's (Havok looks ahead along the latter). */

@@ -12,7 +12,8 @@ export type SkySolution = { ok: true; target: Car } | { ok: false; reason: SkyRe
 
 /**
  * The best-placed racer other than `owner` that is still racing: a racer (no parked dummy), not finished or retired
- * (`active`), not wrecked and not spawn-protected (v28). `position` is the 1-based race position. null = nobody (a solo race, everyone else done).
+ * (`active`), not wrecked and not spawn-protected (v28). `position` is the 1-based race position; of racers who share one (level in an
+ * arena) the nearest to `owner`. null = nobody (a solo race, everyone else done).
  */
 export function pickSkyTarget(
   cars: readonly Car[],
@@ -22,11 +23,14 @@ export function pickSkyTarget(
 ): Car | null {
   let best: Car | null = null;
   let bestPos = Infinity;
+  let bestD = Infinity;
   for (const c of cars) {
     if (c === owner || c.role !== "racer" || c.hp.wrecked || c.isProtected || !active(c)) continue;
     const p = position(c);
-    if (p < bestPos) {
+    const d = Math.hypot(c.position.x - owner.position.x, c.position.z - owner.position.z);
+    if (p < bestPos || (p === bestPos && d < bestD)) {
       bestPos = p;
+      bestD = d;
       best = c;
     }
   }
