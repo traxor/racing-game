@@ -3,19 +3,21 @@
 # in CI by default: run both locally before merging a pull request. A manual run with "full" ticked runs them on any
 # branch (on main the deploys then wait for them). On main the server (Fly.io) and then the client (Cloudflare Pages)
 # deploy after the quick checks pass. Pull requests from this repository get a Pages preview deploy. Docs-only pushes
-# and pull requests skip it all (paths-ignore; a manual run always runs). The token is read-only (permissions below): no
-# job writes to GitHub, the deploys use their own Fly.io / Cloudflare tokens. One-time setup: docs/DEPLOY.md.
+# and pull requests skip it all (paths-ignore; a manual run always runs). The token is read-only (permissions below); only
+# publish-home may write, and only packages: it publishes the server image that a self-hosted server fetches by itself
+# (this repository is public, so no runner of our own and no way in from here). The deploys use their own Fly.io /
+# Cloudflare tokens. publish-home runs beside the deploys and does not hold them up. One-time setup: docs/DEPLOY.md.
 #
-#   event                                  check  full-suite  deploy-server/-client  preview-client
-#   pull_request (draft or ready)          yes    no          no                     yes (not forks)
-#   pull_request from a fork               yes    no          no                     no (no secrets)
-#   push to main                           yes    no          yes, if check passed   no
+#   event                                  check  full-suite  deploys + publish-home  preview-client
+#   pull_request (draft or ready)          yes    no          no                      yes (not forks)
+#   pull_request from a fork               yes    no          no                      no (no secrets)
+#   push to main                           yes    no          yes, if check passed    no
 #   push to another branch                 (workflow not triggered)
 #   docs-only push or pull request         (workflow not triggered: paths-ignore)
-#   workflow_dispatch on main, not full    yes    no          yes, if check passed   no
-#   workflow_dispatch on main, full        yes    yes         yes, if both passed    no
-#   workflow_dispatch elsewhere, full      yes    yes         no                     no
-#   workflow_dispatch elsewhere, not full  yes    no          no                     no
+#   workflow_dispatch on main, not full    yes    no          yes, if check passed    no
+#   workflow_dispatch on main, full        yes    yes         yes, if both passed     no
+#   workflow_dispatch elsewhere, full      yes    yes         no                      no
+#   workflow_dispatch elsewhere, not full  yes    no          no                      no
 name: CI
 
 on:
@@ -127,6 +129,49 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT }} --branch=main --commit-hash=${{ github.sha }}
+
+  # The same server image for a self-hosted server: deploy/home/update.sh on that machine looks for a new `main` tag. The
+  # image has to start and report this commit before it is published. No third-party actions here: this job can write.
+  publish-home:
+    if: >-
+      !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.full-suite.result)
+    needs: [check, full-suite]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: publish-home
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/${{ github.repository_owner }}/racing-game-server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: >-
+          docker build --build-arg GIT_SHA="$GITHUB_SHA"
+          --label org.opencontainers.image.title=racing-game-server
+          --label org.opencontainers.image.revision="$GITHUB_SHA"
+          --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:main" .
+      - name: Start it once
+        run: |
+          docker run -d --name smoke --read-only --cap-drop ALL -p 127.0.0.1:8080:8080 "$IMAGE:$GITHUB_SHA"
+          for _ in $(seq 30); do
+            if curl -fsS -m 2 http://127.0.0.1:8080/healthz | grep -F "${GITHUB_SHA::7}"; then exit 0; fi
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:main"
 
   # Preview deploy at https://<branch>.<project>.pages.dev, talking to the production server (works while the
   # protocol version is unchanged). Skipped for pull requests from forks, which get no secrets.

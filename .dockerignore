@@ -10,3 +10,4 @@ docs
 Dockerfile
 fly.toml
 dist-server
+deploy
