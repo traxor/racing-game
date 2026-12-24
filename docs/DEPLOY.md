@@ -16,6 +16,8 @@
   full=true`); they run as two parallel jobs (limit 90 minutes), and on `main` the deploys wait for them.
 - **On `main`, after the quick checks:** deploys the server to Fly, then the client to Pages. The server goes first,
   so on a protocol change the new server is live before the new client.
+- **On `main`, beside the deploys:** publishes the server image to GitHub's registry for a self-hosted server (section 5).
+  It does not hold up Fly or Pages, and they do not wait for it.
 - **PRs from this repository:** a Pages preview at `https://<branch>.<project>.pages.dev`. It talks to the production
   server, so it works as long as the PR doesn't change `PROTOCOL_VERSION`.
 - **Docs-only changes** (`*.md`, `docs/`) skip CI.
@@ -98,6 +100,36 @@ Push to `main` (or run the workflow from the Actions tab: "Run workflow") and wa
 - **Server:** `fly certs add race.example.com`, then create the DNS record Fly prints (a CNAME to
   `racing-game-server.fly.dev`). If the domain is on Cloudflare, set that record to **DNS only** (grey cloud) so Fly
   can issue the certificate. Set `gh variable set VITE_GAME_SERVER --body "wss://race.example.com"` and push.
+
+## 5. Optional: your own server at home
+
+The CI job `publish-home` builds the same `Dockerfile`, starts the image once, and publishes it as
+`ghcr.io/<owner>/racing-game-server:main` (and `:<commit>`). The machine at home fetches it by itself, so GitHub gets no
+way in. Don't use a self-hosted Actions runner for this while the repository is public: a pull request could run code on it.
+
+1. After the first run on `main`, make the package public (GitHub -> your profile -> Packages -> `racing-game-server` ->
+   Package settings -> Change visibility). It holds only the server built from this public code. Then no login is needed.
+2. In the server's `compose.yaml`, the service must be called `server` and use `image: racing-game-server:home`, without
+   `build:`. Give that tag to the image you run now: `docker tag <current image> racing-game-server:home`.
+3. Install the updater from `deploy/home/` (as root; the project folder is `/opt/stacks/racing-game`, else set `GAME_DIR` in
+   the service):
+
+```bash
+install -m 755 update.sh /usr/local/sbin/racing-game-update
+install -m 644 racing-game-update.service racing-game-update.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now racing-game-update.timer
+```
+
+Every 5 minutes it looks for a new `main` image. A new one must answer `/healthz`, or the server goes back to the one before
+and waits for the next image. An update restarts the server, which ends the races on it. A green CI run means "published":
+`/healthz` shows what runs at home.
+
+| What | How |
+|---|---|
+| What the updater did | `journalctl -u racing-game-update` |
+| Update now | `systemctl start racing-game-update` |
+| Pause updates | `systemctl disable --now racing-game-update.timer` |
+| Go back by hand | pause updates, `docker tag racing-game-server:previous racing-game-server:home`, `docker compose up -d --no-deps server` |
 
 ## Day to day
 
