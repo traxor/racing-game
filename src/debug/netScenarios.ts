@@ -49,6 +49,7 @@ import type { RetireReason } from "../race/idleWarning";
 import { roundedStats } from "../race/DamageLedger";
 import { runOnlineScenario } from "../sandbox/OnlineTarget";
 import { scenarioLibrary } from "../sandbox/library";
+import type { ClientAddressHeader } from "../server/clientAddress";
 import { startServer } from "../server/main";
 import type { RunningServer } from "../server/main";
 import { PingTracker } from "../server/pingTracker";
@@ -152,9 +153,9 @@ async function withRig(
     allowedOrigins?: string[];
     /** Fixed start-grid seed for every race (default: random per race). */
     gridSeed?: number;
-    /** Open sockets per client address (default: no cap) and whether `fly-client-ip` names the client. */
+    /** Open sockets per client address (default: no cap) and the proxy header that names the client (default: none). */
     maxConnectionsPerIp?: number;
-    trustFlyClientIp?: boolean;
+    trustedAddressHeader?: ClientAddressHeader | null;
     /** v0.48: the lobby countdown to the next race (default 0 = off here, so a race that ends is followed by the lobby only). */
     nextRaceS?: number;
     resultsToLobbySeconds?: number;
@@ -176,7 +177,7 @@ async function withRig(
       if (env.verbose) console.log(`    [server] ${m}`);
     },
     maxConnectionsPerIp: opts.maxConnectionsPerIp,
-    trustFlyClientIp: opts.trustFlyClientIp,
+    trustedAddressHeader: opts.trustedAddressHeader,
     recordInputs: opts.recordInputs,
     debug: opts.debug,
     devMaps: opts.devMaps ?? true, // scenarios race on the test oval; the dev-map gate scenario turns it off
@@ -7472,7 +7473,7 @@ const inputBurst: ScenarioFn = async (env, c) => {
 /** perIpCap: MAX_CONNECTIONS_PER_IP with the proxy header trusted: a fourth socket of one address gets 429, another
  *  address and loopback clients without a header are not counted, a freed slot can be taken again. */
 const perIpCap: ScenarioFn = async (env, c) => {
-  await withRig(env, { maxConnectionsPerIp: 3, trustFlyClientIp: true }, async (rig) => {
+  await withRig(env, { maxConnectionsPerIp: 3, trustedAddressHeader: "fly-client-ip" }, async (rig) => {
     const port = rig.server.port;
     const ip = (a: string): Record<string, string> => ({ "fly-client-ip": a });
     const status = (p: WsPeer): string => p.head().split("\r\n")[0] ?? "";
@@ -7523,12 +7524,22 @@ const perIpCap: ScenarioFn = async (env, c) => {
     c.check("a closed socket frees its slot", freed, retries.map(status).join(" | "));
     for (const p of [...house, fourth, other, ...v6, v6x, ...retries]) p.socket.destroy();
   });
+  // behind a Cloudflare Tunnel: players share the tunnel's socket address but count one by one
+  await withRig(env, { maxConnectionsPerIp: 2, trustedAddressHeader: "cf-connecting-ip" }, async (rig) => {
+    const peers: WsPeer[] = [];
+    for (const a of ["203.0.113.7", "203.0.113.7", "203.0.113.8", "203.0.113.7"])
+      peers.push(await wsPeer(rig.server.port, { "cf-connecting-ip": a }));
+    const codes = peers.map((p) => p.head().split(" ")[1] ?? "").join(" ");
+    c.check("with cf-connecting-ip trusted, each address has its own cap", codes === "101 101 101 429", codes);
+    for (const p of peers) p.socket.destroy();
+  });
   // header not trusted: it counts for nothing (here every peer is loopback, so none is counted at all)
   await withRig(env, { maxConnectionsPerIp: 2 }, async (rig) => {
     const peers = [];
-    for (let i = 0; i < 4; i++) peers.push(await wsPeer(rig.server.port, { "fly-client-ip": "203.0.113.7" }));
+    for (let i = 0; i < 4; i++)
+      peers.push(await wsPeer(rig.server.port, { "fly-client-ip": "203.0.113.7", "cf-connecting-ip": "203.0.113.7" }));
     c.check(
-      "without TRUST_FLY_CLIENT_IP the header is ignored",
+      "without a trust setting both proxy headers are ignored",
       peers.every((p) => p.head().startsWith("HTTP/1.1 101")),
       peers.map((p) => p.head().split("\r\n")[0]).join(" | "),
     );

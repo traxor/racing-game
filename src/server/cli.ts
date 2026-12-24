@@ -3,6 +3,7 @@
 // (scripts/server.mjs, through Vite's SSR loader) and the bundled entry (src/server/bundleEntry.ts, scripts/build-server.mjs).
 import { readFileSync } from "node:fs";
 import { DEFAULT_PORT } from "../net/protocol";
+import { trustedHeaderFromEnv } from "./clientAddress";
 import { startServer } from "./main";
 import { parseAllowedOrigins } from "./origin";
 
@@ -31,8 +32,8 @@ export async function runServerCli(
   // 0 = no cap (a local server, netsim); Fly sets 6: friends in one household share an address, one address cannot fill 8 seats
   const maxConnectionsPerIp =
     Number(env.MAX_CONNECTIONS_PER_IP) > 0 ? Math.floor(Number(env.MAX_CONNECTIONS_PER_IP)) : 0;
-  // only an explicit setting makes the fly-client-ip header count (see clientAddress.ts)
-  const trustFlyClientIp = /^(1|true|yes)$/i.test(env.TRUST_FLY_CLIENT_IP ?? "");
+  // only an explicit setting makes a proxy's client address header count (see clientAddress.ts)
+  const trustedAddressHeader = trustedHeaderFromEnv(env);
 
   const realLog = console.log;
   console.log = (...a: unknown[]) => {
@@ -51,7 +52,7 @@ export async function runServerCli(
     allowedOrigins,
     maxConnections,
     maxConnectionsPerIp,
-    trustFlyClientIp,
+    trustedAddressHeader,
     debug,
   });
   // --debug must never be used in a deployment: the debug channel trusts loopback peers, and behind a reverse proxy
@@ -61,7 +62,7 @@ export async function runServerCli(
       "WARNING: DEBUG CHANNEL ENABLED (--debug): loopback clients can teleport/wreck cars and spawn bots. Never expose this server.",
     );
   realLog(
-    `config: host=${host} port=${server.port} allowedOrigins=${allowedOrigins ? allowedOrigins.join(",") : "any"} maxConnections=${maxConnections} maxConnectionsPerIp=${maxConnectionsPerIp || "off"} flyClientIp=${trustFlyClientIp ? "trusted" : "ignored"}`,
+    `config: host=${host} port=${server.port} allowedOrigins=${allowedOrigins ? allowedOrigins.join(",") : "any"} maxConnections=${maxConnections} maxConnectionsPerIp=${maxConnectionsPerIp || "off"} trustedAddressHeader=${trustedAddressHeader ?? "none"}`,
   );
   realLog(`racing-game server listening on ws://localhost:${server.port}`);
   let closing = false;

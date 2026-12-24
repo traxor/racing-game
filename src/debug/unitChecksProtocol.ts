@@ -25,7 +25,7 @@ import {
 } from "../server/validate";
 import { DEV_MAPS, MAPS, TUTORIAL_MAP_ID } from "../maps";
 import { lobbyMapAllowed } from "../server/GameServer";
-import { AddressCounter, clientKey, isLoopback, normaliseAddress } from "../server/clientAddress";
+import { AddressCounter, clientKey, isLoopback, normaliseAddress, trustedHeaderFromEnv } from "../server/clientAddress";
 import { MESSAGE_BURST, MESSAGES_PER_SECOND, MessageBucket } from "../server/messageBucket";
 import type { UnitSuite } from "./unitChecks";
 import type { UnitRecorder } from "./unitRecorder";
@@ -1025,36 +1025,39 @@ function clientAddressSuite(r: UnitRecorder): void {
   // the key a connection counts under
   r.eq(
     "direct server: the socket address counts, the header is ignored",
-    clientKey("198.51.100.4", "203.0.113.9", false),
+    clientKey("198.51.100.4", { "fly-client-ip": "203.0.113.9" }, null),
     "198.51.100.4",
   );
   r.eq(
     "direct server: a spoofed header cannot hide loopback either",
-    clientKey("127.0.0.1", "203.0.113.9", false),
+    clientKey("127.0.0.1", { "fly-client-ip": "203.0.113.9" }, null),
     null,
   );
-  r.eq("behind Fly: the header counts", clientKey("172.16.0.5", "203.0.113.9", true), "203.0.113.9");
+  r.eq(
+    "behind Fly: the header counts",
+    clientKey("172.16.0.5", { "fly-client-ip": "203.0.113.9" }, "fly-client-ip"),
+    "203.0.113.9",
+  );
   r.eq(
     "behind Fly: a mapped / IPv6 header is normalised",
-    [clientKey("172.16.0.5", "::ffff:203.0.113.9", true), clientKey("172.16.0.5", "2001:db8::1", true)],
+    [
+      clientKey("172.16.0.5", { "fly-client-ip": "::ffff:203.0.113.9" }, "fly-client-ip"),
+      clientKey("172.16.0.5", { "fly-client-ip": "2001:db8::1" }, "fly-client-ip"),
+    ],
     ["203.0.113.9", "2001:db8:0:0::/64"],
   );
   r.eq(
     "behind Fly: a missing or bad header falls back to the socket",
     [
-      clientKey("172.16.0.5", undefined, true),
-      clientKey("172.16.0.5", "junk", true),
-      clientKey("172.16.0.5", ["1.1.1.1", "2.2.2.2"], true),
+      clientKey("172.16.0.5", {}, "fly-client-ip"),
+      clientKey("172.16.0.5", { "fly-client-ip": "junk" }, "fly-client-ip"),
+      clientKey("172.16.0.5", { "fly-client-ip": ["1.1.1.1", "2.2.2.2"] }, "fly-client-ip"),
     ],
     ["172.16.0.5", "172.16.0.5", "172.16.0.5"],
   );
   r.eq(
     "loopback without a header is exempt, also when the header setting is on",
-    [
-      clientKey("127.0.0.1", undefined, true),
-      clientKey("::1", undefined, false),
-      clientKey(undefined, undefined, false),
-    ],
+    [clientKey("127.0.0.1", {}, "fly-client-ip"), clientKey("::1", {}, null), clientKey(undefined, {}, null)],
     [null, null, null],
   );
   const cap = new AddressCounter(2);
@@ -1075,6 +1078,53 @@ function clientAddressSuite(r: UnitRecorder): void {
   r.eq("... all removed leaves nothing counted", [cap.count("a"), cap.count("b")], [0, 0]);
   const off = new AddressCounter(0);
   r.eq("cap 0 is off", Array.from({ length: 50 }, () => off.tryAdd("a")).every(Boolean), true);
+  // behind a Cloudflare Tunnel
+  const cf = (v: string): Record<string, string> => ({ "cf-connecting-ip": v });
+  r.eq(
+    "behind Cloudflare: the header counts, normalised",
+    [
+      clientKey("172.18.0.3", cf("203.0.113.9"), "cf-connecting-ip"),
+      clientKey("172.18.0.3", cf("2001:db8::1"), "cf-connecting-ip"),
+    ],
+    ["203.0.113.9", "2001:db8:0:0::/64"],
+  );
+  r.eq(
+    "behind Cloudflare: a missing, bad or doubled header falls back to the socket",
+    [
+      clientKey("172.18.0.3", {}, "cf-connecting-ip"),
+      clientKey("172.18.0.3", cf("junk"), "cf-connecting-ip"),
+      clientKey("172.18.0.3", cf("1.1.1.1, 2.2.2.2"), "cf-connecting-ip"),
+    ],
+    ["172.18.0.3", "172.18.0.3", "172.18.0.3"],
+  );
+  r.eq(
+    "only the trusted proxy's header counts",
+    [
+      clientKey("172.18.0.3", cf("203.0.113.9"), null),
+      clientKey("172.18.0.3", cf("203.0.113.9"), "fly-client-ip"),
+      clientKey("172.18.0.3", { "fly-client-ip": "203.0.113.9" }, "cf-connecting-ip"),
+      clientKey("172.18.0.3", { "fly-client-ip": "198.51.100.1", ...cf("203.0.113.9") }, "cf-connecting-ip"),
+    ],
+    ["172.18.0.3", "172.18.0.3", "172.18.0.3", "203.0.113.9"],
+  );
+  r.eq(
+    "settings: no header is trusted without an explicit yes",
+    [
+      trustedHeaderFromEnv({}),
+      trustedHeaderFromEnv({ TRUST_CF_CONNECTING_IP: "" }),
+      trustedHeaderFromEnv({ TRUST_CF_CONNECTING_IP: "0", TRUST_FLY_CLIENT_IP: "false" }),
+      trustedHeaderFromEnv({ TRUST_CF_CONNECTING_IP: "1" }),
+      trustedHeaderFromEnv({ TRUST_FLY_CLIENT_IP: "1" }),
+    ],
+    [null, null, null, "cf-connecting-ip", "fly-client-ip"],
+  );
+  let refused = false;
+  try {
+    trustedHeaderFromEnv({ TRUST_CF_CONNECTING_IP: "1", TRUST_FLY_CLIENT_IP: "1" });
+  } catch {
+    refused = true;
+  }
+  r.ok("settings: trusting both headers is refused", refused);
 }
 
 export function validateSuites(): UnitSuite[] {

@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { MAX_CLIENT_MESSAGE_BYTES, PROTOCOL_VERSION } from "../net/protocol";
-import { AddressCounter, clientKey } from "./clientAddress";
+import { AddressCounter, clientKey, type ClientAddressHeader } from "./clientAddress";
 import { isOriginAllowed } from "./origin";
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -296,9 +296,9 @@ export function startWsServer(opts: {
   maxConnections?: number;
   /** Open WebSockets per client address (MAX_CONNECTIONS_PER_IP); further upgrades get 429. 0/absent = no cap. */
   maxConnectionsPerIp?: number;
-  /** The server runs behind Fly's proxy: the client address is the `fly-client-ip` header (TRUST_FLY_CLIENT_IP). Never
-   *  set it on a directly exposed server: a client could write any address into the header. */
-  trustFlyClientIp?: boolean;
+  /** The server runs behind a proxy that names the client address in this header (TRUST_FLY_CLIENT_IP,
+   *  TRUST_CF_CONNECTING_IP). Never set it on a directly exposed server: a client could write any address into it. */
+  trustedAddressHeader?: ClientAddressHeader | null;
 }): Promise<WsServer> {
   const allowed = opts.allowedOrigins ?? null;
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
@@ -339,8 +339,8 @@ export function startWsServer(opts: {
     }
     const key = clientKey(
       (socket as { remoteAddress?: string }).remoteAddress,
-      req.headers["fly-client-ip"],
-      opts.trustFlyClientIp ?? false,
+      req.headers,
+      opts.trustedAddressHeader ?? null,
     );
     if (!perIp.tryAdd(key)) return reject(socket, "429 Too Many Requests");
     const refuse = (status: string): void => {
