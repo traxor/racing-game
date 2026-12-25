@@ -2769,3 +2769,64 @@ html[data-form-factor="phone"] .scoreboard .standings.sb-arena-ls .col-best {
 html[data-form-factor="phone"] .panel--results > .results-body {
   padding-bottom: 1em;
 }
+
+/* accounts (ui/menu/accountView.ts) */
+.account-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  width: fit-content;
+  margin: 0.8em 0 0;
+}
+.account-btn-sub {
+  color: var(--ink-dim);
+  font-weight: 400;
+  font-size: 0.85em;
+}
+.account-face {
+  display: inline-flex;
+}
+.account-face img {
+  border-radius: 50%;
+}
+.panel--account {
+  width: min(34em, 92vw);
+  max-height: 100%;
+  overflow-y: auto;
+}
+.panel--account p {
+  margin: 0 0 1em;
+}
+.panel--account .notice {
+  margin: 1em 0 0;
+  max-width: none;
+}
+.account-providers .notice {
+  margin: 0;
+}
+.panel--account a {
+  color: inherit;
+}
+.account-title {
+  margin: 0 0 0.6em;
+}
+.account-head {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin-bottom: 1em;
+}
+.account-providers {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6em;
+  margin-bottom: 1em;
+}
+.panel--account .row-actions {
+  margin-top: 1.2em;
+}
+.main-left .tut-card {
+  margin: 1em 0 0;
+  max-width: 32em;
+}

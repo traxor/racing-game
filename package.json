@@ -15,6 +15,10 @@
     "build:server": "node scripts/build-server.mjs",
     "netsim": "node scripts/netsim.mjs",
     "netbot": "node scripts/netbot.mjs",
+    "accounts": "node scripts/accounts.mjs",
+    "build:accounts": "node scripts/build-accounts.mjs",
+    "update:check": "bash scripts/check-home-update.sh",
+    "accounts:check": "node scripts/run-ts.mjs src/accounts/checks.ts",
     "lint": "eslint .",
     "format": "prettier --write src scripts/*.mjs eslint.config.js"
   },
@@ -22,7 +26,8 @@
     "@babylonjs/core": "^9.38.1",
     "@babylonjs/gui": "^9.38.1",
     "@babylonjs/havok": "^1.3.14",
-    "@babylonjs/loaders": "^9.38.1"
+    "@babylonjs/loaders": "^9.38.1",
+    "better-auth": "1.7.32"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

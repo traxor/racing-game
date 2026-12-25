@@ -43,15 +43,31 @@ function read(store: KeyValueStore): RecordsFile {
   if (d.version !== VERSION || typeof d.records !== "object" || d.records === null) return empty;
   const records: Record<string, MapRecord> = {};
   for (const [k, v] of Object.entries(d.records as Record<string, unknown>)) {
-    const r = v as Partial<MapRecord> | null;
-    if (r && isTime(r.bestTotal) && isTime(r.bestLap))
-      records[k] = {
-        bestTotal: r.bestTotal,
-        bestLap: r.bestLap,
-        ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
-      };
+    const r = cleanMapRecord(v);
+    if (r) records[k] = r;
   }
   return { version: VERSION, records };
+}
+
+/** A record from outside, or null when a time makes no sense. */
+export function cleanMapRecord(v: unknown): MapRecord | null {
+  const r = v as Partial<MapRecord> | null;
+  if (!r || !isTime(r.bestTotal) || !isTime(r.bestLap)) return null;
+  return {
+    bestTotal: r.bestTotal,
+    bestLap: r.bestLap,
+    ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
+  };
+}
+
+export const readRecords = (store: KeyValueStore): Record<string, MapRecord> => read(store).records;
+
+export function writeRecords(store: KeyValueStore, records: Record<string, MapRecord>): void {
+  try {
+    store.setItem(RECORDS_STORAGE_KEY, JSON.stringify({ version: VERSION, records }));
+  } catch (e) {
+    console.warn("[Records] could not save", e);
+  }
 }
 
 export function getRecord(store: KeyValueStore, mapId: string, laps: number): MapRecord | null {
@@ -75,11 +91,7 @@ export function submitResult(store: KeyValueStore, result: RaceResult): RecordIn
           ? { bestClass: prev.bestClass }
           : {}),
     };
-    try {
-      store.setItem(RECORDS_STORAGE_KEY, JSON.stringify(file));
-    } catch (e) {
-      console.warn("[Records] could not save", e);
-    }
+    writeRecords(store, file.records);
   }
   return {
     previousBest: prev?.bestTotal ?? null,
@@ -118,7 +130,21 @@ export const cupRecordKey = (cupId: string, difficulty: string, upgrades = true)
 
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 
-function readCups(store: KeyValueStore): Record<string, CupRecord> {
+/** A cup record from outside, or null when a number makes no sense. */
+export function cleanCupRecord(v: unknown): CupRecord | null {
+  const r = v as Partial<CupRecord> | null;
+  if (!r || !nat(r.bestPoints) || !nat(r.bestPlace) || r.bestPlace === 0 || !nat(r.timesWon) || !nat(r.played))
+    return null;
+  return {
+    bestPoints: r.bestPoints,
+    bestPlace: r.bestPlace,
+    timesWon: r.timesWon,
+    played: r.played,
+    ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
+  };
+}
+
+export function readCups(store: KeyValueStore): Record<string, CupRecord> {
   try {
     const raw = store.getItem(CUP_RECORDS_STORAGE_KEY);
     if (!raw) return {};
@@ -126,15 +152,8 @@ function readCups(store: KeyValueStore): Record<string, CupRecord> {
     if (!d || d.version !== CUP_RECORDS_VERSION || typeof d.records !== "object" || d.records === null) return {};
     const out: Record<string, CupRecord> = {};
     for (const [k, v] of Object.entries(d.records as Record<string, unknown>)) {
-      const r = v as Partial<CupRecord> | null;
-      if (r && nat(r.bestPoints) && nat(r.bestPlace) && r.bestPlace > 0 && nat(r.timesWon) && nat(r.played))
-        out[k] = {
-          bestPoints: r.bestPoints,
-          bestPlace: r.bestPlace,
-          timesWon: r.timesWon,
-          played: r.played,
-          ...(isCarClassId(r.bestClass) ? { bestClass: r.bestClass } : {}),
-        };
+      const r = cleanCupRecord(v);
+      if (r) out[k] = r;
     }
     return out;
   } catch {
@@ -169,11 +188,14 @@ export function submitCup(
     played: (prev?.played ?? 0) + 1,
     ...((isBest ? run.carClass : prev?.bestClass) ? { bestClass: isBest ? run.carClass : prev!.bestClass } : {}),
   };
-  all[key] = record;
+  writeCups(store, { ...all, [key]: record });
+  return { isBest, previousBestPoints: prev?.bestPoints ?? null, record };
+}
+
+export function writeCups(store: KeyValueStore, records: Record<string, CupRecord>): void {
   try {
-    store.setItem(CUP_RECORDS_STORAGE_KEY, JSON.stringify({ version: CUP_RECORDS_VERSION, records: all }));
+    store.setItem(CUP_RECORDS_STORAGE_KEY, JSON.stringify({ version: CUP_RECORDS_VERSION, records }));
   } catch (e) {
     console.warn("[Records] could not save cup record", e);
   }
-  return { isBest, previousBestPoints: prev?.bestPoints ?? null, record };
 }

@@ -8,6 +8,8 @@ export const FEATURE_PREVIEW = {
   /** Grand Prix (docs/PLAN-v39-grand-prix.md): finished in WP5, shown to everyone (the offline cups; the online cup is WP6). */
   grandPrix: false,
   arena: false,
+  /** Accounts (docs/PLAN-v42-accounts.md): also needs a build with VITE_ACCOUNTS_URL. */
+  accounts: true,
 } as const;
 
 export type FeatureId = keyof typeof FEATURE_PREVIEW;

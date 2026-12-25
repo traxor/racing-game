@@ -16,7 +16,16 @@ import { selectionAfterStart } from "./mapSelection";
 import { DEFAULT_MAP_ID, MAPS, TUTORIAL_MAP_ID, getMap, menuMaps } from "../maps";
 import { RaceSession } from "../race/RaceSession";
 import { dealBots } from "../race/botField";
-import { applyRace, cupBotCount, cupSetupFor, isCupDone, newCupRun } from "../race/cup";
+import {
+  applyRace,
+  cupBotCount,
+  cupHasOpponents,
+  cupSetupFor,
+  cupUpgrades,
+  isCupDone,
+  newCupRun,
+  playerPlace,
+} from "../race/cup";
 import type { CupRun } from "../race/cup";
 import { getCup } from "../race/cups";
 import { clearCupRun, cupHintSeen, loadCupRun, finishCup, markCupHintSeen, saveCupRun } from "./cupStore";
@@ -52,6 +61,9 @@ import type { AppState, MenuScreen, RaceResult, RaceSetup, SandboxSetup, UserSet
 import { isOnlineSetup, setupOf, transition } from "./appStateMachine";
 import type { SandboxController } from "./SandboxController";
 import type { AppEvent } from "./appStateMachine";
+import { applyLiveSettings } from "./liveSettings";
+import { accountSync } from "./accountSync";
+import { guestStore, playerStore } from "./playerStore";
 import { getGpuProfile, loadSettings, resolveGraphics, saveSettings } from "./Settings";
 import { gpuDeviceLost, gpuErrorCount, gpuErrorMessages } from "./gpuHealth";
 import { gpuKey, withWorkaround } from "./gpuQuirks";
@@ -68,7 +80,7 @@ import { LoadProfiler } from "./LoadProfiler";
 import type { LoadProgress, LoadReport, LoadSink } from "./LoadProfiler";
 import { runLoadProbe } from "./loadProbe";
 import type { LoadProbeOptions, LoadProbeReport } from "./loadProbe";
-import { getCupRecord, getRecord, memoryStore, submitResult } from "./Records";
+import { cupRecordKey, getCupRecord, getRecord, recordKey, submitResult } from "./Records";
 import type { CupRecord } from "./Records";
 import { awardCash as awardCashTo, buyStage as buyStageIn, readProgress, tuneOf } from "./Progress";
 import type { BuyResult } from "./Progress";
@@ -79,7 +91,6 @@ import type { Progress } from "./Progress";
 import { arenaCashKey, earningsForResult, raceCashKey, nextRaceStamp } from "./raceCash";
 import type { RaceCashContext } from "./raceCash";
 import type { CashReceipt, EarningLine } from "../race/earnings";
-import type { KeyValueStore } from "./Records";
 import { enableTouchControls, sharedTouchControls } from "../input/TouchControls";
 import { sharedInputDevice } from "../input/InputDevice";
 import { TUTORIAL_VERSION } from "../tutorial/script";
@@ -243,18 +254,6 @@ export type GameWindowApi = Partial<DebugApi> & {
   /** The GPU profile this page runs on (app/gpuQuirks.ts; `?gpu=<vendor>/<architecture>` overrides vendor / architecture). */
   gpuInfo?: () => GpuProfile | null;
 };
-
-const fallbackStore = memoryStore();
-
-/** localStorage for personal records; an in-memory store when it is unavailable (privacy modes). */
-function recordStore(): KeyValueStore {
-  try {
-    if (typeof localStorage !== "undefined") return localStorage;
-  } catch {
-    /* access can throw */
-  }
-  return fallbackStore;
-}
 
 export class App {
   static async create(opts: AppOptions): Promise<App> {
@@ -522,7 +521,7 @@ export class App {
 
   /** Personal best total time on a map for a lap count (seconds), null when there is none. */
   bestTotal(mapId: string, laps: number): number | null {
-    return getRecord(recordStore(), mapId, laps)?.bestTotal ?? null;
+    return getRecord(playerStore(), mapId, laps)?.bestTotal ?? null;
   }
 
   /** Debug. */
@@ -1013,15 +1012,15 @@ export class App {
   }
   /** The saved run a reload left (for "Continue cup"), or null. */
   savedCupRun(): CupRun | null {
-    return loadCupRun(recordStore());
+    return loadCupRun(playerStore());
   }
   /** Whether the picker's first-time scoring hint was already shown (a cup was started once). */
   cupHintSeen(): boolean {
-    return cupHintSeen(recordStore());
+    return cupHintSeen(guestStore());
   }
   /** The stored best of a cup at the current bot difficulty (for the picker), or null. */
   cupRecord(cupId: string, upgrades = true): CupRecord | null {
-    return getCupRecord(recordStore(), cupId, this._settings.botDifficulty, upgrades);
+    return getCupRecord(playerStore(), cupId, this._settings.botDifficulty, upgrades);
   }
   /** Starts a cup (offline): the same field for every race, the car class locked to the session car's class. */
   async startCup(cupId: string, upgrades: boolean = this._settings.upgrades): Promise<void> {
@@ -1040,13 +1039,13 @@ export class App {
       upgrades,
     });
     this._cupRun = run;
-    saveCupRun(recordStore(), run);
-    markCupHintSeen(recordStore());
+    this.saveCup(run);
+    markCupHintSeen(guestStore());
     await this.startCupRace(run, { color: car.color, look: car.look });
   }
   /** Resumes the saved cup at its next race. */
   async continueCup(): Promise<void> {
-    const run = loadCupRun(recordStore());
+    const run = loadCupRun(playerStore());
     if (!run || isCupDone(run)) return;
     this._cupRun = run;
     // the look the cup started with (a run saved before it was stored falls back to the class's current look)
@@ -1062,7 +1061,7 @@ export class App {
   /** Drops the saved cup (and the one in memory); the screen stays as it is. */
   abandonCup(): void {
     this._cupRun = null;
-    clearCupRun(recordStore());
+    this.saveCup(null);
     this.cancelNextRace();
   }
   /** A cup race finished: scores it once (by race index, so a restart or a repeat cannot double count), then saves; a finished cup writes its record and clears the save. */
@@ -1076,9 +1075,29 @@ export class App {
     if (isCupDone(next)) {
       Object.assign(
         result.cup,
-        finishCup(recordStore(), next, (key, lines) => this.awardCash(key, lines)),
+        finishCup(playerStore(), next, (key, lines) => this.awardCash(key, lines)),
       );
-    } else saveCupRun(recordStore(), next);
+      this.reportCup(next);
+    } else this.saveCup(next);
+  }
+  private saveCup(run: CupRun | null): void {
+    if (run) saveCupRun(playerStore(), run);
+    else clearCupRun(playerStore());
+    accountSync()?.cupRun(run);
+  }
+  /** Tells the account about a finished cup (finishCup already wrote it here). */
+  private reportCup(run: CupRun): void {
+    accountSync()?.cupRun(null);
+    const me = run.rows.find((r) => r.isPlayer);
+    if (!me || !cupHasOpponents(run)) return;
+    accountSync()?.event({
+      kind: "cup",
+      id: `cupResult:${run.runId}`,
+      key: cupRecordKey(run.cupId, run.difficulty, cupUpgrades(run)),
+      points: me.points,
+      place: playerPlace(run),
+      carClass: run.carClass,
+    });
   }
 
   /** Starts the next race now (the results' "Next race" button and the countdown's end). */
@@ -1216,7 +1235,7 @@ export class App {
       if (!sandbox) {
         result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
         // an arena match has no lap times: no personal-best record
-        if (!result.arena) result.record = submitResult(recordStore(), result);
+        if (!result.arena) this.keepRecord(result);
         if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
         this.payRace(
           result,
@@ -1255,7 +1274,7 @@ export class App {
 
   /** The wallet and the parts bought (app/Progress.ts); read from the store each time, so it is never stale. */
   get progress(): Progress {
-    return readProgress(recordStore());
+    return readProgress(playerStore());
   }
 
   /**
@@ -1266,7 +1285,23 @@ export class App {
   awardCash(key: string, lines: readonly EarningLine[]): CashReceipt {
     const mode = this._state.kind === "race" || this._state.kind === "results" ? this._state.setup.mode : null;
     const refused = mode === "tutorial" || mode === "sandbox" ? mode : undefined;
-    return awardCashTo(recordStore(), key, lines, refused);
+    const had = this.progress.receipts.some((r) => r.key === key);
+    const receipt = awardCashTo(playerStore(), key, lines, refused);
+    if (!had && receipt.total > 0) accountSync()?.event({ kind: "award", id: key, lines: receipt.lines });
+    return receipt;
+  }
+
+  private keepRecord(result: RaceResult): void {
+    const record = (result.record = submitResult(playerStore(), result));
+    if (!record.isNewRecord && !record.isNewBestLap) return;
+    accountSync()?.event({
+      kind: "record",
+      id: `record:${raceCashKey(result.mapId, this.raceStartedAt)}`,
+      key: recordKey(result.mapId, result.laps),
+      total: result.totalTime,
+      lap: result.bestLap,
+      carClass: result.carClass,
+    });
   }
 
   /**
@@ -1280,7 +1315,16 @@ export class App {
 
   /** Buys the next stage of `part` on `cls` with the wallet (v37 WP6c): instant, saved, or refused with what is missing. */
   buyStage(cls: CarClassId, part: TunePart): BuyResult {
-    return buyStageIn(recordStore(), cls, part);
+    const bought = buyStageIn(playerStore(), cls, part);
+    if (bought.ok)
+      accountSync()?.event({
+        kind: "buy",
+        id: `buy:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
+        carClass: cls,
+        part,
+        toStage: bought.stage,
+      });
+    return bought;
   }
 
   /** Pays the own car's earnings for a finished race into `result.earnings`. */
@@ -2022,12 +2066,29 @@ export class App {
   }
 
   updateSettings(patch: Partial<UserSettings>): void {
-    this._settings = { ...this._settings, ...patch, version: DEFAULT_SETTINGS.version };
+    const before = this._settings;
+    this._settings = { ...before, ...patch, version: DEFAULT_SETTINGS.version };
     saveSettings(this._settings);
+    accountSync()?.settings(before, this._settings);
     if ("audio" in patch) this.audio?.setVolumes(this._settings.audio);
     if ("vibration" in patch) this.rumble?.setLevel(this._settings.vibration);
     for (const cb of [...this.settingsListeners]) cb(this._settings);
     if ("graphicsPreset" in patch || "graphicsOverrides" in patch) this.scheduleGraphicsApply();
+  }
+
+  /** Takes over the settings of the save now in use (signed in or out, or changed on another device). A running race keeps its car. */
+  adoptSettings(): void {
+    const before = this._settings;
+    this._settings = loadSettings();
+    if (JSON.stringify(before) === JSON.stringify(this._settings)) return;
+    const s = this._settings;
+    if (this._state.kind === "menu" && s.carClass !== before.carClass) this._sessionCar = null;
+    if (this._state.kind === "menu" && s.lastMapId !== before.lastMapId)
+      this._selectedMapId = menuMaps(this._debug).find((m) => m.id === s.lastMapId)?.id ?? this._selectedMapId;
+    this.audio?.setVolumes(s.audio);
+    this.rumble?.setLevel(s.vibration);
+    applyLiveSettings(s);
+    for (const cb of [...this.settingsListeners]) cb(s);
   }
 
   /** Live graphics: the running session (race, pause, sandbox) re-resolves the settings once the user stops

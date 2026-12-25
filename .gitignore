@@ -8,3 +8,5 @@ dist-server
 .env*
 ui-shots/
 public/assets/__*
+.accounts/
+dist-accounts

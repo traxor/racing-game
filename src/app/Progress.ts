@@ -55,14 +55,15 @@ function cleanReceipt(x: unknown): CashReceipt | null {
 }
 
 export function readProgress(store: KeyValueStore): Progress {
-  let data: unknown;
   try {
-    const raw = store.getItem(PROGRESS_STORAGE_KEY);
-    if (!raw) return emptyProgress();
-    data = JSON.parse(raw);
+    return parseProgress(JSON.parse(store.getItem(PROGRESS_STORAGE_KEY) || "null"));
   } catch {
     return emptyProgress();
   }
+}
+
+/** Progress from outside: every field is checked on its own. */
+export function parseProgress(data: unknown): Progress {
   if (typeof data !== "object" || data === null) return emptyProgress();
   const d = data as Partial<Record<keyof Progress, unknown>>;
   if (d.version !== VERSION) return emptyProgress();
@@ -80,7 +81,7 @@ export function readProgress(store: KeyValueStore): Progress {
   return { version: VERSION, cash: whole(d.cash), tunes, lifetime: whole(d.lifetime), races: whole(d.races), receipts };
 }
 
-function write(store: KeyValueStore, p: Progress): void {
+export function writeProgress(store: KeyValueStore, p: Progress): void {
   try {
     store.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(p));
   } catch (e) {
@@ -125,7 +126,7 @@ export function awardCash(
   if (total > 0) p.races += 1;
   const receipt: CashReceipt = { key, lines: paid, total, balance: p.cash };
   p.receipts = [...p.receipts, receipt].slice(-TUNING.cash.keepReceipts);
-  write(store, p);
+  writeProgress(store, p);
   return { ...receipt, lines: paid.map((l) => ({ ...l })) };
 }
 
@@ -148,6 +149,6 @@ export function buyStage(store: KeyValueStore, cls: CarClassId, part: TunePart):
   const tune = { ...tuneOf(p, cls), [part]: tuneOf(p, cls)[part] + 1 };
   p.tunes[cls] = sanitizeTune(tune);
   p.cash -= cost;
-  write(store, p);
+  writeProgress(store, p);
   return { ok: true, stage: tune[part]!, cost, balance: p.cash };
 }

@@ -1,0 +1,36 @@
+# The accounts service (docs/ACCOUNTS.md): sign-in and cloud saves, one bundled file and a SQLite database on /data.
+# node:sqlite is a release candidate from Node 24.15: keep the version at or above it.
+FROM node:24.15-slim AS build
+
+RUN mkdir /app && chown node:node /app
+WORKDIR /app
+USER node
+
+COPY --chown=node:node package.json package-lock.json .npmrc ./
+RUN npm ci --no-audit --no-fund
+
+COPY --chown=node:node tsconfig.json ./
+COPY --chown=node:node src ./src
+COPY --chown=node:node scripts ./scripts
+ARG GIT_SHA
+ENV GIT_SHA=$GIT_SHA
+RUN npm run build:accounts
+
+FROM node:24.15-slim
+
+RUN mkdir /app /data && chown node:node /app /data
+WORKDIR /app
+USER node
+
+COPY --from=build --chown=node:node /app/dist-accounts ./dist-accounts
+
+# Secrets are given at run time, never built in.
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8790 \
+    DB_PATH=/data/accounts.db \
+    BACKUP_DIR=/data/backups
+VOLUME /data
+EXPOSE 8790
+
+CMD ["node", "--enable-source-maps", "dist-accounts/accounts.mjs"]

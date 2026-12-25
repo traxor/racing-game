@@ -1,0 +1,21 @@
+# The accounts service at home (docs/ACCOUNTS.md): save as /opt/stacks/racing-game-accounts/compose.yaml.
+# Secrets and addresses are in accounts.env and tunnel.env next to it (chmod 600). No port is published: only the tunnel reaches it.
+name: racing-game-accounts
+services:
+  accounts:
+    image: racing-game-accounts:home
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file: accounts.env
+    volumes:
+      - data:/data
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    env_file: tunnel.env # TUNNEL_TOKEN=...
+volumes:
+  data:

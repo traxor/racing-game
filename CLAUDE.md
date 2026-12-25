@@ -418,6 +418,10 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   touch shows only the arrows, pause and the scoreboard). Pause > "Back to Lobby" stops watching without disconnecting; the
   end shows results without a "you" row (`RaceResult.spectator`). Checks: netsim `spectateLate`, `unit:` spectate / lobby /
   protocol suites, lifecycle `spectator replica`.
+- **Accounts (v42, `docs/ACCOUNTS.md`, debug mode and `VITE_ACCOUNTS_URL` only, not deployed):** sign-in with Google / Discord, one save on every device; no email address is asked for or kept. Local first:
+  `app/playerStore.ts` picks the guest's or the account's `localStorage` keys, `app/localSave.ts` holds the unsent changes, `app/accountSync.ts` sends them and replays them over the server's save with the
+  service's own rules (`accounts/saveModel.ts`, pure). A new `UserSettings` field must be classified in `app/settingScope.ts`. Save progress through `playerStore()`, never `localStorage`. Screens
+  `ui/menu/accountView.ts`, startup `app/accountBoot.ts`; `app/saveTransfer.ts` carries a save from the `pages.dev` address to a new one. Checks: `accounts:check`, `unit: account ...`, `unit: save transfer`.
 - **Debug sandbox:** Menu -> Sandbox / `?sandbox[=<name>]`: set up cars, bots and network conditions, record timed
   steps and checks, save them as `scenarios/{offline,online}/*.json`, which `npm run sim` / `netsim` then run headless.
 - **Loading (v4, `docs/PLAN-v4-loading.md`):** heavy map builds are generators (`core/slicing.ts`: `runSync` in the sim,
@@ -586,6 +590,7 @@ WP7 integration pass with its measured numbers); `docs/HANDLING.md`, `docs/AI.md
   `NETSIM_REPORT=<file>` writes every play's checks (value + limits) and host record;
   `npm run netbot [-- <url> [name] [speedKmh] [class] [--ai <difficulty>]]` — autopilot bot (`--ai`: the racing-line
   AI bot) that joins a running server's lobby (default ws://localhost:8787, name Bot) and drives every race the host starts
+- `npm run accounts` / `accounts:check` / `build:accounts` — the accounts service (`src/accounts/`, sign-in and cloud saves, `docs/ACCOUNTS.md`); `update:check` — the home updater (`deploy/home/update.sh`)
 - `npm run lint` / `npm run format` — ESLint (typescript-eslint) / Prettier
 - `node scripts/fetch-assets.mjs` — re-download the CC0 assets (sources listed there; HDRs get peak-clamped)
 - `node scripts/simplify-models.mjs` — rebuild the game-ready GLBs from `assets-src/models/`

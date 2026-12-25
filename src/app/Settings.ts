@@ -1,5 +1,7 @@
 // Settings: load/save UserSettings (localStorage, versioned) and resolve them, plus the debug
 // URL flags, into the GraphicsConfig for a race.
+import { accountStore, activeAccount, deviceStore } from "./playerStore";
+import { deviceSettings } from "./settingScope";
 import { DEFAULT_SETTINGS, DEFAULT_TOUCH_SETTINGS } from "./AppState";
 import { isAvatarId, sanitizeAvatar } from "../race/avatars";
 import { classDefaultLook, lookForClass, migrateCarColor, sameLook, sanitizeCarLook } from "../vehicle/carLook";
@@ -209,14 +211,6 @@ export function parseSettings(raw: string | null, rnd?: () => number): UserSetti
   };
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null; // access can throw (privacy modes)
-  }
-}
-
 /** True when the stored settings carry a valid avatar id (a player who never chose one has none). */
 export function storedAvatarValid(raw: string | null): boolean {
   if (!raw) return false;
@@ -233,7 +227,14 @@ export function storedAvatarValid(raw: string | null): boolean {
  */
 export function loadSettings(rnd: () => number = Math.random): UserSettings {
   try {
-    const raw = storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null;
+    const guest = deviceStore()?.getItem(SETTINGS_STORAGE_KEY) ?? null;
+    const id = activeAccount();
+    let raw = guest;
+    if (id !== null) {
+      // the account's settings with this device's own graphics and touch controls
+      const mine = parseSettings(accountStore(id).getItem(SETTINGS_STORAGE_KEY), rnd);
+      raw = JSON.stringify({ ...mine, ...deviceSettings(parseSettings(guest)) });
+    }
     const s = parseSettings(raw, rnd);
     if (!storedAvatarValid(raw)) saveSettings(s);
     return s;
@@ -245,7 +246,7 @@ export function loadSettings(rnd: () => number = Math.random): UserSettings {
 /** True when settings were stored before (the first run has none: main.ts then applies firstRunDefaults). */
 export function hasSavedSettings(): boolean {
   try {
-    return (storage()?.getItem(SETTINGS_STORAGE_KEY) ?? null) !== null;
+    return (deviceStore()?.getItem(SETTINGS_STORAGE_KEY) ?? null) !== null;
   } catch {
     return false;
   }
@@ -253,7 +254,15 @@ export function hasSavedSettings(): boolean {
 
 export function saveSettings(settings: UserSettings): void {
   try {
-    storage()?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    const device = deviceStore();
+    const id = activeAccount();
+    if (id === null) {
+      device?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+      return;
+    }
+    accountStore(id).setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    const guest = parseSettings(device?.getItem(SETTINGS_STORAGE_KEY) ?? null);
+    device?.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...guest, ...deviceSettings(settings) }));
   } catch (e) {
     console.warn("[Settings] could not save", e);
   }
