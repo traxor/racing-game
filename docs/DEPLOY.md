@@ -139,6 +139,8 @@ and waits for the next image. An update restarts the server, which ends the race
 | Pause updates | `systemctl disable --now racing-game-update.timer` |
 | Go back by hand | pause updates, `docker tag racing-game-server:previous racing-game-server:home`, `docker compose up -d --no-deps server` |
 
+The same updater keeps the accounts service current (`GAME_SERVICE=accounts`): `docs/ACCOUNTS.md`, "At home".
+
 ## Day to day
 
 | What | How |

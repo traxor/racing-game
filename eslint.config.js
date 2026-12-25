@@ -14,6 +14,7 @@ export default tseslint.config(
       ".claude/**",
       "dist/**",
       "dist-server/**",
+      "dist-accounts/**",
       "node_modules/**",
       "public/**",
       "scripts/probes/**",

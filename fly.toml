@@ -8,7 +8,7 @@ primary_region = "arn"       # Stockholm: the nearest region to you (fly platfor
   HOST = "0.0.0.0"
   PORT = "8080"
   # Pages sites allowed to connect (the production site plus its preview deploys). Add a custom domain here too.
-  ALLOWED_ORIGINS = "https://racing-game-eft.pages.dev,https://*.racing-game-eft.pages.dev"
+  ALLOWED_ORIGINS = "https://racing-game-eft.pages.dev,https://*.racing-game-eft.pages.dev,https://lane-war.hildr.dev"
   MAX_CONNECTIONS = "32"
   # Open sockets per client address: friends in one household share one, but one address cannot fill the 8 seats alone.
   MAX_CONNECTIONS_PER_IP = "6"

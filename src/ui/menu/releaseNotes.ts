@@ -25,7 +25,7 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-24",
-    version: "0.62.6",
+    version: "0.62.7",
     fixes: [
       "A phone or tab that still had the game open during an update gets the new version by itself instead of failing to load.",
       "A car that rolls over after a landing no longer sinks through the road and falls out of the world.",

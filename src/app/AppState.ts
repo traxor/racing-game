@@ -77,7 +77,8 @@ export type AppState =
   /** The tutorial was finished (crossed the line): the completion screen. `completed`: step ids done (not skipped). */
   | { kind: "tutorialDone"; setup: RaceSetup; completed: readonly string[] };
 
-export type MenuScreen = "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage" | "cups";
+export type MenuScreen =
+  "main" | "singlePlayer" | "multiplayer" | "settings" | "sandbox" | "garage" | "cups" | "account";
 
 /** One row of the finish scoreboard. */
 export interface Standing {

@@ -13,6 +13,7 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { App } from "./app/App";
+import { prepareAccounts, startAccounts } from "./app/accountBoot";
 import type { GuardWindow } from "./app/staleBuild";
 import { hasSavedSettings, loadSettings, resolveGraphics, saveSettings, setGpuProfile } from "./app/Settings";
 import { GPU_QUIRK_RULES, resolveQuirks } from "./app/gpuQuirks";
@@ -227,6 +228,7 @@ async function main(): Promise<void> {
     .catch((e: unknown) => console.warn("[boot] physics preload failed", e));
   void import("./assets/AssetLibrary").catch(() => undefined);
   const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
+  prepareAccounts(debug); // decides whose save every line below reads
   const firstRun = !hasSavedSettings(); // before loadSettings: it stores a random avatar for a player who has none
   let settings = loadSettings();
   // Touch mode: ?touch=1|0, then Settings > Touch controls, then detection. Resolved once; the App gets it as an option.
@@ -392,6 +394,7 @@ async function main(): Promise<void> {
     if (fx.isFixtureName(fixtureName)) fixture = fx.createFixture(fixtureName, menuMaps(true));
     else console.warn(`[uifixture] unknown "${fixtureName}"; known: ${fx.FIXTURE_NAMES.join(", ")}`);
   }
+  startAccounts(app);
   new MenuUi(app, document.body, { fixture });
   if (debug) {
     const { SandboxPanel } = await import("./ui/sandbox/SandboxPanel");

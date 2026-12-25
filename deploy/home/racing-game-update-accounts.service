@@ -1,0 +1,11 @@
+[Unit]
+Description=Update the racing game accounts service to the newest published image
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=GAME_SERVICE=accounts
+ExecStart=/usr/local/sbin/racing-game-update
+TimeoutStartSec=10min

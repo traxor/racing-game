@@ -6,7 +6,11 @@ import type { App } from "../../app/App";
 import type { AppState, MenuScreen, RaceResult, RaceSetup } from "../../app/AppState";
 import { MAX_BOTS } from "../../race/botField";
 import type { BotDifficulty } from "../../ai/types";
-import { browserDefaultServerUrl, pickServerUrl } from "../../net/defaultServerUrl";
+import { MAX_NICKNAME, loadOnlinePrefs, saveOnlinePrefs } from "../../app/onlinePrefs";
+import { accountSync } from "../../app/accountSync";
+import { arrival } from "../../app/accountBoot";
+import { AccountView } from "./accountView";
+import { browserDefaultServerUrl } from "../../net/defaultServerUrl";
 import { MIN_PLAYERS_TO_START } from "../../net/protocol";
 import { SLOW_CONNECT_HINT_MS } from "../../net/NetClient";
 import type { LobbyInfo } from "../../net/protocol";
@@ -68,44 +72,9 @@ import "./menu.css";
 export const GAME_TITLE = GAME_NAME.toUpperCase();
 
 const FOCUSABLE = "button:not([disabled]), input[type=range]:not([disabled]), input[type=text]:not([disabled])";
-const ONLINE_STORAGE_KEY = "racing-game.online";
-const MAX_NAME = 16;
 /** Lobby: how long a car pick shows before the lobby echoes it; after that the server's value wins (a refused pick). */
 const LOBBY_CAR_ECHO_MS = 3000;
 
-interface OnlinePrefs {
-  name: string;
-  url: string;
-}
-
-function loadOnlinePrefs(): OnlinePrefs {
-  const fallback = browserDefaultServerUrl();
-  let saved: string | undefined;
-  const prefs: OnlinePrefs = {
-    name: `Driver${100 + Math.floor(Math.random() * 900)}`,
-    url: fallback,
-  };
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(ONLINE_STORAGE_KEY) ?? "null");
-    if (raw && typeof raw === "object") {
-      const r = raw as Partial<OnlinePrefs>;
-      if (typeof r.name === "string" && r.name.trim()) prefs.name = r.name.slice(0, MAX_NAME);
-      if (typeof r.url === "string" && r.url.trim()) saved = r.url;
-    }
-  } catch {
-    /* storage unavailable or corrupt */
-  }
-  prefs.url = pickServerUrl(saved, fallback, typeof location !== "undefined" ? location.hostname : "");
-  return prefs;
-}
-
-function saveOnlinePrefs(p: OnlinePrefs): void {
-  try {
-    localStorage.setItem(ONLINE_STORAGE_KEY, JSON.stringify(p));
-  } catch {
-    /* ignore */
-  }
-}
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 
 /** A round avatar for a results row. */
@@ -144,7 +113,10 @@ export class MenuUi {
     scenarioLibrary: typeof import("../../sandbox/library").scenarioLibrary;
   } | null = null;
   private sbLoading = false;
-  private readonly online = loadOnlinePrefs();
+  private online = loadOnlinePrefs();
+  private readonly account: AccountView;
+  /** The "move your progress?" question was brought up by itself (once per page). */
+  private offerShown = false;
   private connecting = false;
   /** Counts Connect presses: an attempt that was cancelled or replaced settles without touching the screen. */
   private connectAttempt = 0;
@@ -190,6 +162,8 @@ export class MenuUi {
     opts: { fixture?: UiFixture } = {},
   ) {
     this.fixture = opts.fixture ?? null;
+    this.account = new AccountView(app, accountSync(), () => this.accountChanged());
+    accountSync()?.onChange(() => this.accountChanged());
     this.root = h("div", { class: "menu-root", id: "menu-root" });
     this.root.hidden = true;
     parent.append(this.root);
@@ -223,7 +197,8 @@ export class MenuUi {
       this.render(s, s.kind === "lobby" && this.screenKey === "lobby");
     });
     app.onLoadProgress((p) => this.showLoadProgress(p.label, p.fraction));
-    this.render(app.state);
+    if (arrival.signInError && app.state.kind === "menu") app.showMenu("account");
+    else this.render(app.state);
     this.rafId = requestAnimationFrame(this.padLoop);
   }
 
@@ -294,6 +269,20 @@ export class MenuUi {
 
   private rerender(): void {
     this.render(this.app.state, true);
+  }
+
+  /** News about the account or its save: redraws the screens that show it, unless the player is typing. */
+  private accountChanged(): void {
+    const s = this.app.state;
+    if (s.kind !== "menu" || this.fixture) return;
+    if (s.screen !== "multiplayer") this.online = loadOnlinePrefs();
+    if (s.screen === "main" && accountSync()?.phase === "choose" && !this.offerShown) {
+      this.offerShown = true;
+      this.app.showMenu("account");
+      return;
+    }
+    const typing = document.activeElement instanceof HTMLInputElement && document.activeElement.type === "text";
+    if (s.screen === "main" || (s.screen === "account" && !typing)) this.rerender();
   }
 
   /** The garage view in place of the setup screen (single player or the lobby), reached from "Customize". The app state stays as it is. */
@@ -382,6 +371,7 @@ export class MenuUi {
     this.lobbyShowroom = null;
     const base = this.fixture ? "fixture" : state.kind + ("screen" in state ? `:${state.screen}` : "");
     const key = screenKeyFor(base, this.customizing);
+    if (key === "menu:account" && key !== prevKey) this.account.opened();
     // the setup view's own state (rail scroll, open drawer) starts fresh on each entry; a visit to Customize keeps it
     if (key !== prevKey) {
       if (!sameSetupVisit(key, prevKey)) this.setupState = new SetupViewState();
@@ -594,6 +584,8 @@ export class MenuUi {
         return this.garageScreen();
       case "cups":
         return featureVisible("grandPrix", this.app.debug) ? this.cupsScreen() : this.mainScreen(notice);
+      case "account":
+        return accountSync() ? this.accountScreen() : this.mainScreen(notice);
       default:
         if (this.creditsOpen) return this.creditsScreen();
         return this.releaseNotesOpen ? this.releaseNotesScreen() : this.mainScreen(notice);
@@ -713,8 +705,10 @@ export class MenuUi {
         this.wordmark(),
         h("p", { class: "tagline" }, GAME_TAGLINE),
         this.releaseNotesButton(),
+        this.account.menuButton(),
         this.cashChip(),
         notice ? h("p", { class: "notice", role: "alert" }, notice) : null,
+        ...this.account.menuCards(),
         this.newItemsCard(),
       ),
       h(
@@ -1051,7 +1045,7 @@ export class MenuUi {
     const nameInput = h("input", {
       class: "text-input",
       type: "text",
-      maxlength: String(MAX_NAME),
+      maxlength: String(MAX_NICKNAME),
       value: this.online.name,
       "aria-label": "Name",
       "data-fid": "name",
@@ -1076,13 +1070,15 @@ export class MenuUi {
     connect.disabled = this.connecting;
     const doConnect = (): void => {
       if (this.connecting) return;
-      const name = nameInput.value.trim().slice(0, MAX_NAME);
+      const name = nameInput.value.trim().slice(0, MAX_NICKNAME);
       const url = urlInput.value.trim();
       this.online.name = name;
       this.online.url = url;
       if (!name) return this.failConnect("Enter a name.");
       if (!/^wss?:\/\/\S+$/i.test(url)) return this.failConnect("The server address must start with ws:// or wss://.");
+      const renamed = name !== loadOnlinePrefs().name;
       saveOnlinePrefs(this.online);
+      if (renamed) accountSync()?.nickname(name);
       const attempt = ++this.connectAttempt;
       this.connecting = true;
       this.connectSlow = false;
@@ -1699,6 +1695,15 @@ export class MenuUi {
       bots: { count: botCount, difficulty: botDifficulty, names: [...this.app.botNames(botCount)] },
     };
     this.app.startRace(setup).catch((e) => console.error("[menu] race failed to start", e));
+  }
+
+  private accountScreen(): HTMLElement {
+    return h(
+      "main",
+      { class: "screen screen--panel" },
+      this.header("Account", () => this.app.showMenu("main")),
+      h("div", { class: "panel panel--account" }, ...this.account.screen()),
+    );
   }
 
   private settingsScreen(onBack: () => void, inRace: boolean): HTMLElement {

@@ -11,3 +11,6 @@ Dockerfile
 fly.toml
 dist-server
 deploy
+.accounts
+.env*
+dist-accounts
