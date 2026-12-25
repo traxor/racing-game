@@ -10,12 +10,14 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     env_file: accounts.env
+    mem_limit: 256m
     volumes:
       - data:/data
   tunnel:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
     command: tunnel --no-autoupdate run
+    mem_limit: 128m
     env_file: tunnel.env # TUNNEL_TOKEN=...
 volumes:
   data:

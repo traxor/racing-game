@@ -101,6 +101,14 @@ Push to `main` (or run the workflow from the Actions tab: "Run workflow") and wa
   `racing-game-server.fly.dev`). If the domain is on Cloudflare, set that record to **DNS only** (grey cloud) so Fly
   can issue the certificate. Set `gh variable set VITE_GAME_SERVER --body "wss://race.example.com"` and push.
 
+### Build files across a deploy
+
+A deploy removes the hashed files of the build before it. `public/404.html` makes Pages answer a missing file with a real 404,
+which is never cached. Don't remove it: without a `404.html`, Pages answers every missing file with `index.html` and status 200,
+and the `/build/*` rule in `public/_headers` lets browsers keep that for a year. A page that was open across a deploy, or holds
+such a wrong copy, repairs itself: `src/app/staleBuild.ts` (inline in the built `index.html`) refetches wrong copies and reloads
+the page once, never during a race. Check: `curl -I https://<site>/build/nope.js` must say 404 and `no-store`.
+
 ## 5. Optional: your own server at home
 
 The CI job `publish-home` builds the same `Dockerfile`, starts the image once, and publishes it as

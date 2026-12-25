@@ -14,6 +14,9 @@ import { RaceSession } from "../race/RaceSession";
 import { rampExtent } from "../track/rampFlight";
 import { runKoMatch } from "./arenaKoMeasure";
 import { CAR_CLASSES } from "../vehicle/CarClass";
+import { skyhammerSolution } from "../weapons/Skyhammer";
+import { SkyMissile } from "../weapons/SkyMissile";
+import type { Car } from "../vehicle/Car";
 import type { Check, ScenarioResult } from "./scenarios";
 
 const DT = TUNING.sim.fixedDt;
@@ -51,6 +54,8 @@ export const ARENA_SCENARIO_NAMES = [
   "arena: Last car standing: Restart after the results starts a fresh match",
   "arena: bots: giving up at the crane on the last patrol spot goes round to the first (no crash)",
   "arena: bots: a bot jammed at a corner gets away instead of driving into it again",
+  "arena: Skyhammer: it goes for the score leader, and for the nearest car while nobody leads",
+  "arena: Skyhammer: bots aim it by the score, not at the first racer",
 ];
 
 class Rec {
@@ -1026,8 +1031,84 @@ export async function runArenaScenarios(ctx: Ctx, filter?: string): Promise<Scen
     }
   });
 
+  // Racer 0 (the player in a real match) stands farthest away: with no course every race position is level, and the first index won.
+  await withSession(ARENA_SCENARIO_NAMES[27]!, { racers: 4, gameMode: "koRace" }, (r, s) => {
+    const d = s.debug;
+    const spots: [number, number][] = [
+      [0, 60],
+      [0, 0],
+      [0, 20],
+      [0, -40],
+    ];
+    const line = (): void => spots.forEach(([x, z], i) => d.teleportCar(i, x, z, 0, 0));
+    const aim = (i: number): number => {
+      const sol = skyhammerSolution(s, s.cars[i]!);
+      return sol.ok ? s.cars.indexOf(sol.target) : -1;
+    };
+    line();
+    r.eq("before the first KO everyone is level", s.racers.map((c) => s.racePosition(c)).join(), "1,1,1,1"); // prettier-ignore
+    r.eq("each one aims at the nearest car", [0, 1, 2, 3].map(aim).join(), "2,2,1,1");
+    d.giveItemTo(1, "skyhammer");
+    d.pressUseItem(1, "primary");
+    d.advance(DT * 2);
+    r.eq("a press flies there", s.cars.indexOf(launched(s)[0]!), 2);
+    s.debug.advance(8);
+    s.debug.reset();
+    while (d.snapshot().phase !== "racing") d.advance(DT);
+    knockOut(s, 0, 3); // racer 3 leads now, racer 0 trails
+    r.ok("racer 0 is back", waitRespawn(s, 0));
+    waitUnprotected(s, 0);
+    line();
+    r.eq("the KO decides the places", s.racers.map((c) => s.racePosition(c)).join(), "4,2,2,1"); // prettier-ignore
+    r.eq(
+      "everyone aims at the leader, the leader at the nearest of the next two",
+      [0, 1, 2, 3].map(aim).join(),
+      "3,3,3,1",
+    );
+  });
+
+  await botSession(
+    ARENA_SCENARIO_NAMES[28]!,
+    Array.from({ length: 6 }, () => ({ control: "ai" as const })),
+    "koRace",
+    (r, s) => {
+      const d = s.debug;
+      const at = s.racers.map(() => 0);
+      let misled = 0;
+      let unfair = 0;
+      let n = 0;
+      const spawn = s.spawnWeapon.bind(s);
+      s.spawnWeapon = (w) => {
+        if (w instanceof SkyMissile && w.targetCar) {
+          const target = s.racers.indexOf(w.targetCar);
+          const open = s.racers.filter((c) => c !== w.ownerCar && !c.wrecked && !c.isProtected);
+          n++;
+          at[target]!++;
+          if (s.racePosition(w.targetCar) > Math.min(...open.map((c) => s.racePosition(c)))) unfair++;
+          if (s.botOf(s.racers.indexOf(w.ownerCar))!.combat.lastTarget !== target) misled++;
+        }
+        spawn(w);
+      };
+      for (let t = 0; t < 60; t += DT) {
+        // one Skyhammer in the match at a time, handed round
+        const who = Math.floor(t / 4) % s.racers.length;
+        if (t % 4 < DT && !s.racers[who]!.wrecked) d.giveItemTo(who, "skyhammer");
+        d.advance(DT);
+      }
+      r.range("launches", n, 8, 40);
+      r.eq("every one at a racer nobody is ahead of", unfair, 0);
+      r.range("launches at racer 0", at[0]!, 0, n / 2);
+      r.range("racers aimed at", at.filter((k) => k > 0).length, 3, 6);
+      r.range("launches where the bot had another car in mind", misled, 0, n / 4);
+    },
+    { durationS: 180 },
+  );
+
   return results;
 }
+
+const launched = (s: RaceSession): Car[] =>
+  s.liveWeapons.flatMap((w) => (w instanceof SkyMissile && w.targetCar ? [w.targetCar] : []));
 
 /** Poses (x, z, heading) the measured matches jammed at. */
 const JAMS: [number, number, number][] = [

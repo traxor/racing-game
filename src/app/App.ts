@@ -1113,6 +1113,7 @@ export class App {
   }
 
   showMenu(screen: MenuScreen = "main"): void {
+    this.bankBeforeLeaving();
     this.raceToken++;
     this.loadProfiler.abort();
     this.disposeSession();
@@ -1232,25 +1233,7 @@ export class App {
         this.dispatch({ type: "finish", result, completed: session.tutorial?.view.completed ?? [] });
         return;
       }
-      if (!sandbox) {
-        result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
-        // an arena match has no lap times: no personal-best record
-        if (!result.arena) this.keepRecord(result);
-        if (setup.cup) this.scoreCupRace(setup.cup.raceIndex, result);
-        this.payRace(
-          result,
-          setup.bots?.difficulty ?? null,
-          result.arena
-            ? {
-                mode: result.arena.mode,
-                seconds:
-                  result.arena.mode === "koRace"
-                    ? (setup.arena?.durationS ?? TUNING.arena.defaultDurationS)
-                    : TUNING.arena.capS,
-              }
-            : undefined,
-        );
-      }
+      if (!sandbox) this.bankRace(setup, result);
       this.dispatch({ type: "finish", result });
     });
     if (sandbox && offlineMod && this.sandboxMod) {
@@ -1325,6 +1308,39 @@ export class App {
         toStage: bought.stage,
       });
     return bought;
+  }
+
+  /** What a finished offline race leaves behind: the personal best, the cup's points and the cash (into `result`, for the results screen). */
+  private bankRace(setup: RaceSetup, result: RaceResult, scoreCup = true): void {
+    result.carClass = setup.carClass ?? DEFAULT_CAR_CLASS;
+    // an arena match has no lap times: no personal-best record
+    if (!result.arena) this.keepRecord(result);
+    if (setup.cup && scoreCup) this.scoreCupRace(setup.cup.raceIndex, result);
+    this.payRace(
+      result,
+      setup.bots?.difficulty ?? null,
+      result.arena
+        ? {
+            mode: result.arena.mode,
+            seconds:
+              result.arena.mode === "koRace"
+                ? (setup.arena?.durationS ?? TUNING.arena.defaultDurationS)
+                : TUNING.arena.capS,
+          }
+        : undefined,
+    );
+  }
+
+  /**
+   * Leaving a race the player has already finished, before its results came up (bots still racing, or the finish delay): banks it
+   * as the results would have. `again`: they restart it. A cup race is then driven again and scored by that run, so its points
+   * wait for it (scored now, the second run would count for nothing).
+   */
+  private bankBeforeLeaving(again = false): void {
+    const s = this._state;
+    if ((s.kind !== "race" && s.kind !== "paused") || s.setup.mode !== "singlePlayer") return;
+    const result = this._session?.settle();
+    if (result) this.bankRace(s.setup, result, !again);
   }
 
   /** Pays the own car's earnings for a finished race into `result.earnings`. */
@@ -1585,6 +1601,7 @@ export class App {
       if (s.kind === "paused") this.resume();
       return;
     }
+    this.bankBeforeLeaving(true);
     if (s.kind !== "loading" && s.setup.mode === "singlePlayer" && this.restartInPlace(s.setup)) return;
     await this.startRace(s.setup);
   }
@@ -1629,6 +1646,7 @@ export class App {
   }
 
   quitToMenu(): void {
+    this.bankBeforeLeaving();
     this.raceToken++;
     this.loadProfiler.abort();
     this.disposeSession();

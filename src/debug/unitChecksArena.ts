@@ -4,7 +4,8 @@ import { ArenaMatch } from "../arena/arenaMatch";
 import { ArenaRules } from "../arena/arenaRules";
 import { resolveGameMode, sanitizeArenaOptions, sanitizeGameMode } from "../arena/arenaSetup";
 import { pickSpawn } from "../arena/spawnPick";
-import { arenaOrder, arenaRanks } from "../arena/standings";
+import type { ArenaRacer } from "../arena/arenaRules";
+import { arenaOrder, arenaPlace, arenaRanks } from "../arena/standings";
 import { TUNING } from "../config/tuning";
 import { ARENA_TEST, ARENA_TEST_SPEC } from "../maps/arenaTest";
 import { Spectator, shouldSpectate, spectateCandidates, stillRacing } from "../race/spectate";
@@ -188,6 +189,25 @@ function standingsChecks(r: UnitRecorder): void {
     [1, 0],
   );
   r.eq("ranks are the inverse of the order", arenaRanks("lastStanding", lcs), [3, 5, 1, 4, 2]);
+  // the place the weapons aim by: level racers share it, whatever their index
+  const places = (
+    mode: "koRace" | "lastStanding",
+    rs: readonly ArenaRacer[],
+    health: (i: number) => number = () => 1,
+  ) => rs.map((_, i) => arenaPlace(mode, rs, health, i));
+  r.eq("place: a fresh KO race has no leader", places("koRace", mk([{}, {}, {}, {}])), [1, 1, 1, 1]);
+  r.eq("place: the KO leads, a death trails", places("koRace", mk([{ deaths: 1 }, {}, {}, { kos: 1, lastKoTick: 9 }])), [4, 2, 2, 1]); // prettier-ignore
+  r.eq("place: the earlier KO is ahead", places("koRace", mk([{ kos: 1, lastKoTick: 9 }, { kos: 1, lastKoTick: 5 }])), [2, 1]); // prettier-ignore
+  r.eq(
+    "place: level on lives and health",
+    places("lastStanding", mk([{ lives: 2 }, { lives: 3 }, { lives: 3 }])),
+    [3, 1, 1],
+  );
+  r.eq(
+    "place: then the healthier",
+    places("lastStanding", mk([{ lives: 3 }, { lives: 3 }]), (i) => [0.3, 0.8][i]!),
+    [2, 1],
+  );
 }
 
 function spawnChecks(r: UnitRecorder): void {

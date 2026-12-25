@@ -63,6 +63,8 @@ import type { CarLook } from "../../vehicle/carLook";
 import { segmented } from "./widgets";
 import { GAME_FULL_TITLE, GAME_NAME, GAME_TAGLINE } from "../theme";
 import { RELEASE_NOTES, formatNoteDate } from "./releaseNotes";
+import { ConfirmGuard, RESULTS_GUARD_MS, resultsPrimary } from "./resultsActions";
+import type { ResultsButton } from "./resultsActions";
 import "../theme.css";
 import "./menu.css";
 
@@ -124,6 +126,7 @@ export class MenuUi {
   private connectError = "";
   private visible = false;
   private shownAt = 0;
+  private readonly confirmGuard = new ConfirmGuard();
   private rafId = 0;
   /** The loading screen's live elements (updated directly from App.onLoadProgress, never through a re-render). */
   private loadRefs: { fill: HTMLElement; bar: HTMLElement; label: HTMLElement; hint: HTMLElement } | null = null;
@@ -173,6 +176,7 @@ export class MenuUi {
     this.spLapsMapId = app.selectedMapId;
     document.title = GAME_FULL_TITLE;
     window.addEventListener("keydown", this.onKeyDown, true);
+    window.addEventListener("keyup", this.onKeyUp, true);
     this.root.addEventListener("focusin", this.onFocusIn);
     window.addEventListener("resize", this.onResize);
     window.visualViewport?.addEventListener("resize", this.onResize);
@@ -253,6 +257,7 @@ export class MenuUi {
   dispose(): void {
     this.stopLoadingUi();
     window.removeEventListener("keydown", this.onKeyDown, true);
+    window.removeEventListener("keyup", this.onKeyUp, true);
     this.root.removeEventListener("focusin", this.onFocusIn);
     window.removeEventListener("resize", this.onResize);
     window.visualViewport?.removeEventListener("resize", this.onResize);
@@ -450,6 +455,7 @@ export class MenuUi {
     if (!wasVisible) {
       this.shownAt = performance.now();
       this.padNav.blockUntilRelease();
+      this.confirmGuard.opened(this.shownAt);
     }
     // focus: same screen -> restore the focused control; new screen -> its primary control
     const target =
@@ -616,8 +622,18 @@ export class MenuUi {
     return b;
   }
 
-  private button(label: string, onClick: () => void, cls = "", fid = label): HTMLButtonElement {
-    const b = h("button", { class: `btn ${cls}`.trim(), type: "button", "data-fid": fid }, label);
+  private button(
+    label: string,
+    onClick: () => void,
+    cls = "",
+    fid = label,
+    opts: { autofocus?: boolean } = {},
+  ): HTMLButtonElement {
+    const b = h(
+      "button",
+      { class: `btn ${cls}`.trim(), type: "button", "data-fid": fid, "data-autofocus": opts.autofocus },
+      label,
+    );
     b.addEventListener("click", onClick);
     return b;
   }
@@ -1770,7 +1786,7 @@ export class MenuUi {
                 sub: "Stop watching",
               })
             : this.app.state.kind === "paused" && this.app.state.setup.cup
-              ? // Grand Prix: the run is saved after every scored race; the race in progress is not kept
+              ? // Grand Prix: the run is saved after every scored race; a race the player has not finished is not kept
                 this.bigButton("Leave cup", () => this.app.quitToMenu(), {
                   fid: "leave-cup",
                   sub: "Continue it from the main menu",
@@ -1786,6 +1802,10 @@ export class MenuUi {
     // "Leave cup" instead of Back to Menu while races are left. The run is saved after every race.
     const cupActions = !online && result.cup ? cupResultsActions(result.cup.run) : null;
     const next = online ? null : cupActions ? (cupActions.next ? {} : null) : this.app.nextRaceSetup();
+    // the button that goes on: drawn as the primary one, and focused when the screen opens
+    const primary = resultsPrimary({ online, next: next !== null, cupOver: cupActions?.playAgain === true });
+    const action = (fid: ResultsButton, label: string, onClick: () => void): HTMLButtonElement =>
+      this.button(label, onClick, fid === primary ? "btn--primary" : "", fid, { autofocus: fid === primary });
     const best = bestLapIndex(result.lapTimes);
     const rec = result.record;
     const lapRows = result.lapTimes.map((t, i) =>
@@ -1950,9 +1970,9 @@ export class MenuUi {
           "div",
           { class: "row-actions" },
           online
-            ? this.button("Back to Lobby", () => this.app.backToLobby(), "btn--primary", "lobby")
+            ? action("lobby", "Back to Lobby", () => this.app.backToLobby())
             : next
-              ? this.button("Next race", () => this.startNextRace(), "btn--primary", "next")
+              ? action("next", "Next race", () => this.startNextRace())
               : null,
           online ? this.resultsCountdown() : this.nextRaceCountdown(),
           next && this.app.nextRaceAt
@@ -1961,25 +1981,23 @@ export class MenuUi {
                 () => {
                   this.app.cancelNextRace();
                   this.render(this.app.state, true);
+                  this.root.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true }); // Stay is gone
                 },
                 "btn--ghost",
                 "stay",
               )
             : null,
           cupActions?.playAgain && result.cup
-            ? this.button(
+            ? action(
+                "play-again",
                 "Play again",
                 () =>
                   void this.app
                     .startCup(...cupReplayArgs(result.cup!.run))
                     .catch((e) => console.error("[menu] cup failed to start", e)),
-                "btn--primary",
-                "play-again",
               )
             : null,
-          online || cupActions
-            ? null
-            : this.button("Restart", () => this.restart(), next ? "" : "btn--primary", "restart"),
+          online || cupActions ? null : action("restart", "Restart", () => this.restart()),
           this.button(
             online ? "Leave" : (cupActions?.leaveLabel ?? "Back to Menu"),
             () => this.app.quitToMenu(),
@@ -2212,6 +2230,15 @@ export class MenuUi {
       e.stopPropagation();
       return;
     }
+    if (
+      this.afterRace &&
+      (e.key === "Enter" || e.code === "Space") &&
+      !this.confirmGuard.down(e.repeat, performance.now())
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     const dir = ARROWS[e.key];
     // the track rail: up / down move the selection (host / offline) or the focus (guest) row by row
     if ((dir === "up" || dir === "down") && t?.closest?.(".rs-rail-list") && this.setup) {
@@ -2259,6 +2286,18 @@ export class MenuUi {
     if (e.code === "Space" || e.key === "Enter") e.stopPropagation();
   };
 
+  /** The screens that open by themselves when a race ends: the driver's hands are still on the controls. */
+  private get afterRace(): boolean {
+    const kind = this.app.state.kind;
+    return kind === "results" || kind === "tutorialDone";
+  }
+
+  /** A button acts on Space when the key comes up: not on the one held since the race. */
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (!this.visible || !this.afterRace || e.code !== "Space") return;
+    if (!this.confirmGuard.up()) e.preventDefault();
+  };
+
   // ------------------------------------------------------------------ gamepad
 
   private readonly padButtons: boolean[] = [];
@@ -2286,11 +2325,7 @@ export class MenuUi {
   private onPadAction(a: PadAction): void {
     this.root.classList.add("using-nav");
     // a race that just finished may still have the drift/throttle buttons held
-    if (
-      (this.app.state.kind === "results" || this.app.state.kind === "tutorialDone") &&
-      performance.now() - this.shownAt < 800
-    )
-      return;
+    if (this.afterRace && performance.now() - this.shownAt < RESULTS_GUARD_MS) return;
     const active = document.activeElement as HTMLElement | null;
     // the chat input owns the keyboard: only B (back) leaves it, no pad navigation while typing
     if (this.setup?.chatInputFocused()) {

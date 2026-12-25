@@ -40,7 +40,7 @@ export interface HomingVariant extends BoosterFlight {
   hit: { hp: number; partGain: number; kind: HitKind } | null;
   /** Explosion size relative to the Seeker's. */
   fxScale: number;
-  /** Cruise and ground checks relative to the terrain (new variants; the Seeker keeps its flat-oval absolute heights). */
+  /** It also bursts on the road and terrain meshes themselves (the Hornet); the others only below the ground's height. */
   followGround: boolean;
   /** Launch direction turned this many radians about the vertical (the Hornet's fan). */
   yawOffset: number;
@@ -242,8 +242,8 @@ export class HomingMissile extends Projectile {
       this.showBooster();
       this.trail?.boost();
     }
-    // Unlocked (dumb fire, v27) every variant holds its height over the terrain; locked, the Seeker keeps its absolute cruise.
-    const ground = T.followGround || !this.target ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0;
+    // the road under the missile, locked or not: maps go well below y = 0
+    const ground = this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y);
 
     // --- smoke: a target that stays hidden (in a cloud, or behind enough smoke) is no longer locked
     if (this.target) {
@@ -297,17 +297,17 @@ export class HomingMissile extends Projectile {
     this.pos.addInPlace(SCALED.copyFrom(this.dir).scaleInPlace(step));
     this.syncNode();
 
-    // --- collisions (armed after armTime)
+    // --- collisions: cars from the first tick (at speed a missile covers 13 m before it is armed, the usual gap to the car in
+    // front), scenery and the ground after armTime. The owner is never hit.
+    const hit = this.findCarHit(from, this.pos);
+    if (hit) {
+      this.explode(hit);
+      return;
+    }
     if (this.age >= T.armTime) {
-      const hit = this.findCarHit(from, this.pos);
-      if (hit) {
-        this.explode(hit);
-        return;
-      }
       if (
         this.hitsWall(from, this.pos) ||
-        this.pos.y <
-          (T.followGround || !this.target ? this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) : 0) + 0.05
+        this.pos.y < this.ctx.track.heightAt(this.pos.x, this.pos.z, this.pos.y) + 0.05
       ) {
         this.explode(null);
         return;

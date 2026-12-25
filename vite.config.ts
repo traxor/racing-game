@@ -6,6 +6,7 @@ import basicSsl from "@vitejs/plugin-basic-ssl";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
 import { buildDefines } from "./scripts/buildInfo.mjs";
+import { installStaleBuildGuard } from "./src/app/staleBuild";
 import { isScenarioName, validateScenario } from "./src/sandbox/scenario";
 
 const MAX_BODY = 256 * 1024;
@@ -167,10 +168,27 @@ function dropBakedHdrs(): Plugin {
   };
 }
 
+/** Build only: the guard against missing build files (src/app/staleBuild.ts), inline and first in the page's head. */
+function staleBuildGuard(): Plugin {
+  return {
+    name: "stale-build-guard",
+    apply: "build",
+    transformIndexHtml: () => [
+      { tag: "script", children: `(${installStaleBuildGuard.toString()})(window);`, injectTo: "head-prepend" },
+    ],
+  };
+}
+
 export default defineConfig(({ command, mode }) => ({
   define: buildDefines({ production: command === "build" || mode === "production" }),
   // VITE_LAN=1 (npm run dev:lan): self-signed HTTPS so phones on the LAN get a secure context (AudioWorklet, WebGPU).
-  plugins: [sandboxSave(), envSave(), dropBakedHdrs(), ...(process.env.VITE_LAN ? [basicSsl()] : [])],
+  plugins: [
+    sandboxSave(),
+    envSave(),
+    dropBakedHdrs(),
+    staleBuildGuard(),
+    ...(process.env.VITE_LAN ? [basicSsl()] : []),
+  ],
   build: {
     // Hashed build output goes to dist/build, apart from the unhashed public/assets files (different cache rules).
     assetsDir: "build",

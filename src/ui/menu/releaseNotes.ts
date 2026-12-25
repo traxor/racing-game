@@ -24,6 +24,20 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    date: "2026-12-24",
+    version: "0.62.7",
+    fixes: [
+      "A phone or tab that still had the game open during an update gets the new version by itself instead of failing to load.",
+      "A car that rolls over after a landing no longer sinks through the road and falls out of the world.",
+      "Iron Gorge: running wide along the edge of the map ends at the wall instead of in a bottomless drop.",
+      "The Seeker and the Tail-gunner no longer blow up right after the launch on the low parts of Pinewood Ridge and Sunset Canyon.",
+      "Homing missiles hit a car right in front of or behind you instead of flying through it.",
+      "Battle arena: the Skyhammer goes for the leader, or the nearest car while nobody leads, instead of nearly always for you.",
+      "On the results, Enter and the A button start the next race instead of opening the garage, and a key you still hold from the race does nothing.",
+      "Restarting or quitting after you cross the line keeps your record and your cash, and leaving a Grand Prix keeps the points of a race you finished.",
+    ],
+  },
+  {
     date: "2026-12-23",
     version: "0.62.4",
     fixes: ["Grand Prix menu: the text sits on dark panels, so it is readable on every background."],

@@ -62,6 +62,7 @@ import { handlingSuite } from "./unitChecksHandling";
 import { interpolatorSuite, scenarioFormatSuite, validateSuites } from "./unitChecksProtocol";
 import { budgetSuites } from "./budgetChecks";
 import { boundaryWallSuites } from "./unitChecksBoundaryWall";
+import { resultsSuites } from "./unitChecksResults";
 import { citySuites } from "./unitChecksCity";
 import { buildingSnapSuites } from "./unitChecksBuildingSnap";
 import { snowSuites } from "./unitChecksSnow";
@@ -92,6 +93,7 @@ import { tunnelLightSuites } from "./unitChecksTunnelLight";
 import { rainSuites } from "./unitChecksRain";
 import { weatherSuites } from "./unitChecksWeather";
 import { loadSuite } from "./unitChecksLoad";
+import { staleBuildSuite } from "./unitChecksStaleBuild";
 import { garageSuites } from "./unitChecksGarage";
 import { weaponModelSuites } from "./unitChecksWeaponModels";
 import { damagePartsSuites } from "./unitChecksDamageParts";
@@ -1248,6 +1250,7 @@ export function unitSuites(): UnitSuite[] {
     botFieldSuite(),
     lockSuite(),
     loadSuite(),
+    staleBuildSuite(),
     ...slicingSuites(),
     ...weaponsSuites(),
     ...concealmentSuites(),
@@ -1263,6 +1266,7 @@ export function unitSuites(): UnitSuite[] {
     ...citySuites(),
     ...buildingSnapSuites(),
     ...boundaryWallSuites(),
+    ...resultsSuites(),
     ...landSuites(),
     ...longMapSuites(),
     ...roadOutlineSuites,

@@ -134,7 +134,9 @@ The bot reads the same probe as the item and the HUD (`weapons/grappleMath.ts`),
 ## Skyhammer (`Combat.fireSkyhammer`, `ai/coverMap.ts`, v26, docs/PLAN-v26-skyhammer.md)
 
 The leader-stopper (roof item; it locks the best-placed racer still racing and falls on it 3.5-6 s after the press unless something solid is
-overhead). The bot picks the target from its view of the race positions (`WorldView.racerLive` = still racing, as `racerActive`).
+overhead). The bot picks the target from its view of the race positions (`WorldView.racerLive` = still racing, as `racerActive`). In an
+arena there is no race position: `TrafficFrame.racePos` and `RaceSession.racePosition` are the place by score there, shared by level racers
+(`arena/standings.ts` `arenaPlace`), and of the racers who share the best one the nearest is the target. Checks: `arena: Skyhammer`.
 
 - **Fire.** No target (a solo race, everyone else finished or wrecked) or the bot itself under a roof: no press, no waiting (the game would
   refuse it; `lockTicks` stays 0). Otherwise easy and medium press after the usual item patience plus reaction time.

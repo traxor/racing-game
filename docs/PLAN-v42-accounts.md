@@ -3,7 +3,8 @@
 Status: WP1 to WP5 are built and run on localhost (`docs/ACCOUNTS.md`), shown in debug mode only. Still open: the domain, the home
 deployment, a sign-in with real Google and Discord apps, a run of the image, and WP6. Written against `origin/main` `6e2c05c` (v0.62.4).
 
-`<domain>` is `hildr.dev` (DNS on Cloudflare). Going live, step by step: `docs/PLAN-v42-deploy.md`.
+`<domain>` is `hildr.dev` (DNS on Cloudflare): below, read `play.<domain>` as `lane-war.hildr.dev` and `accounts.<domain>` as
+`lane-war-account.hildr.dev`. Going live, step by step: `docs/PLAN-v42-deploy.md`.
 
 ## Goal
 
@@ -298,6 +299,6 @@ Ship WP3, WP4 and WP5 to players together, or say clearly in the menu what is sy
 
 ## Questions for the owner
 
-1. `<domain>` is `hildr.dev`. Are `play` and `accounts` free on it?
+1. Answered: `lane-war.hildr.dev` and `lane-war-account.hildr.dev`.
 2. Which other machine should hold the backups?
 3. Is six months enough for the old `pages.dev` address?

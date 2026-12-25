@@ -1035,7 +1035,7 @@ export const TUNING = {
     rangeM: 400, // m flown, then it is spent: reaches a car at top speed from the full lock range, not one that also burns a Boost
     turnRate: 3.2, // rad/s at launch speed; grows with the speed, so the turning circle stays the same
     lifetime: 4, // [spec] seconds before self-destruct (a backstop: rangeM ends the flight first)
-    armTime: 0.15, // cannot hit anything (incl. owner) before this
+    armTime: 0.15, // s before it can hit scenery / terrain (cars: from the first tick, never the owner)
     lockRange: 200, // v27 (was 150)
     lockConeDeg: 35, // [spec] half-angle in front of the owner
     hitRadius: 2.2, // proximity fuse
@@ -2664,6 +2664,7 @@ export const TUNING = {
     maxWaterM: 0.3, // m of water under the car above which it is not "on the road" (no anchor)
     deckTolM: 2.5, // m the car may sit above / below the road surface of its waypoint and still count as on that deck
     protectS: 2.0, // s of spawn protection after a wreck respawn
+    underM: 3, // m under the terrain at which a car has left the world and is put back on the road (a safety net, no wreck)
   },
 
   // Breakable ice on frozen lakes (docs/PLAN-v8-snow.md WP2b). Sim data: race/IceHoles.ts.

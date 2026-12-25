@@ -42,7 +42,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   starts by itself on the next map in `MAPS` order with its default laps: offline the results count `TUNING.race.nextRaceSeconds` (Next race / Stay / Restart /
   Back to Menu; `App.nextRaceAt`, `startNextRace`, `cancelNextRace`); online the server arms it at the race end (`server/nextRace.ts` pure plan, `GameServerOptions.nextRaceS`
   (0 = off, netsim rigs default off), `resultsToLobbySeconds`, `waitForBots`), lobby votes move the map until the host picks one, `LobbyInfo.nextRace {inMs}` shows
-  "Next race starts in N s" with a host Cancel (`cancelNextRace`); additive protocol, no version bump. Checks: `unit:` race end / next race countdown, `race end:`
+  "Next race starts in N s" with a host Cancel (`cancelNextRace`); additive protocol, no version bump. Leaving instead of ending it (pause menu: Restart, Quit, Leave cup) once the own car is done
+  banks the race first (`App.bankBeforeLeaving`, `RaceSession.settle`): record, cash and cup points; a Restart leaves the cup points to the new run. The results focus
+  their primary button (`ui/menu/resultsActions.ts`) and take no key held from the race. Checks: `unit:` race end / next race countdown / results / leaving, `race end:`
   scenarios, netsim `botWaitNet`, `endRaceNet`, `nextRaceNet` (`allIdle` runs with `waitForBots: false`). Online, until the server's loop runs (players still
   loading, `ReplicaSource.waitingForStart` = `NetClient.awaitingStart`) the HUD shows WAITING FOR PLAYERS… instead of a frozen "3" (`HudState.waitingForPlayers`).
 - **Car looks and avatars (v37 WP5, v0.47):** `vehicle/carLook.ts` (pure, shared by menu, settings, server and shader): `CarLook` = paint, finish
@@ -356,6 +358,13 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   over road and terrain with impulses along the ground's normal, and `Car.setGuarded` takes `GROUND_QUERY` out of the chassis' collide mask for that tick.
   Havok keeps the ground when a front corner is on a ramp or moving deck, a corner meets a step or a steep face, or the car is slow or tilted far over.
   New seamed ground needs nothing; a new solid ground shape needs `CollisionGroup.SOLID` + `markSolidGround`. Checks: `landing:` (every menu map with a ramp), wide sweep `scripts/probes/landingWall.ts`.
+  **Giving a group back to a body's collide mask is not enough:** Havok filters a pair when it first comes near, so the car stays without contacts on that mesh and
+  sinks through it. `Car.restoreGround` swaps in a second, identical box (`spareShape`) when the body is about to touch the ground without the guard
+  (`RaycastVehicle.bodyAtGround`, v0.62.5). Not on every release: the swap drops the body's other contacts too, and that alone broke four bot checks. Removing and
+  re-adding the body works too but fires every trigger again.
+- **Nothing lies under the terrain (v0.62.5):** `RaceSession.rescueFallen` puts a car more than `TUNING.respawn.underM` under it back on the road, as a respawn without a
+  wreck (`worldFalls` counts them: 0 in a healthy race). New ground a car can stand on must not be lower than the terrain grid. The boundary wall always closes on the
+  terrain square (`computeBoundaryGen` blocks its outermost nodes), so a road may run along the edge of the map. Checks: `ground:`, `unit: boundary wall at the edge`.
 - **Open run-off:** no track walls; grass is drivable but slower, trees/rocks are solid, an invisible boundary wall
   surrounds the drivable area, and ordered checkpoint gates stop shortcuts (missed gate / wrong way warnings).
 - **Damage:** HP pool (crashes, missiles, deep water) plus per-part damage (4 wheels, front, rear, engine:
@@ -478,6 +487,9 @@ solid physics. Think Burnout / Split/Second energy rather than a cartoon kart ra
   and `MAX_CONNECTIONS`, answers `GET /healthz`, and builds each race time-sliced (`RaceSessionOptions.yieldMs`, headless
   opt-in, `ServerRace` sets 25 ms) so a slow or cold host keeps answering pings. Hashed build output lives in `dist/build/`
   (`public/_headers`: immutable), unhashed `public/assets/` under `/assets/`. Raspberry Pi notes: `docs/PLAN-v11-deploy.md`.
+  **Files gone after a deploy (v0.62.6):** `public/404.html` makes Pages answer a missing file with an uncached 404 (without it: `index.html`, kept for a year);
+  `app/staleBuild.ts` (self-contained, inlined into the built `index.html` by `vite.config.ts`) refetches wrong cached copies and reloads a stale page
+  once a minute at most, never during a race (`window.__raceRunning`). Checks: `unit: stale build guard`.
 - **Link preview (share card):** Open Graph tags in `index.html` (static, full https URLs: update them with a custom domain) and `public/share/card-v1.jpg`
   (1200 x 630, under 300 KB). The picture is a Blender render of the game's own models, not a screenshot: `node scripts/share-card/build.mjs [out.jpg]` (needs Blender
   and Chrome; `--draft` is quick) runs `scripts/share-card/` `export.ts` (car / weapon / damage geometry), `fire.py`, `scene.py`, `grade.py`, `compose.mjs` (logo). Apps cache

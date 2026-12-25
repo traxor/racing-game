@@ -565,8 +565,11 @@ their lock range. Now they launch at that speed, the booster lights, and they ac
 - **Dumb fire:** a homing missile with no target (a press with no lock, or a lock cleared by Flares / smoke) flies straight along its
   launch heading (x/z never change) and holds `flyHeight` over the TERRAIN (`weapons/dumbFire.ts`, `TUNING.missile.dumbFire`: descent
   capped at 0.25 so a bridge edge is not a dive into the valley, climb at 0.6). It leaves along the owner's nose pitch (clamped), so a
-  shot up a hill clears the road ahead. While locked the Seeker keeps its absolute cruise (flat-map numbers unchanged). Checks: `unit:
-  weapons dumb fire height hold`, `weapons:dumbFireSlopePinewood / Skyline / Rear / AfterFlares` (250 m, 0.4-2 m over the road, < 1 degree).
+  shot up a hill clears the road ahead. Locked, a missile measures the ground under it the same way (until v0.62.5
+  a locked Seeker / Tail-gunner took y = 0 for the ground and blew up at the launch where the road runs lower). Checks: `unit:
+  weapons dumb fire height hold`, `weapons:dumbFireSlopePinewood / Skyline / Rear / AfterFlares` (250 m, 0.4-2 m over the road, < 1 degree), `weapons:lockedBelowZero`.
+- **Arming** (`armTime`) is for scenery and the ground only: a homing missile hits a car from its first tick, never its owner
+  (`weapons:homingPointBlank`, `weapons:homingPastNeighbour`).
 - **Chain shot:** `spanM` 5.0, `heightWindowM` 1.3, lying `radiusM` 2.4. The balance model has no Chain shot source, so `hp` (10) and the
   wrap time (1.5 s) are unchanged. Presentation: a `chainLaunch` cue (low thump, link rattle, whoosh), a louder `chainWhirl`, a heavier
   `chainClank`, bigger lighter weights and a faint spin disc the width of the span, a dust puff at the launch.
