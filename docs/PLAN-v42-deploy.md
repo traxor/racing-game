@@ -23,7 +23,7 @@ commands in general: `docs/ACCOUNTS.md`.
   Cloudflare, so it does not show the home address.
 - **`lane-war-account`, not `account.lane-war`:** Cloudflare's free certificate covers one level under `hildr.dev`. With two levels the
   browser refuses the connection, unless a paid certificate add-on is bought. `.dev` works over https only, which this is.
-- The names are easy to change now and hard after launch: a browser save belongs to its address, and the sign-in callbacks contain it.
+- The names are hard to change after launch: a browser save belongs to its address, and the sign-in callbacks contain it.
 
 ## Step 1: merge, with everything switched off
 
@@ -162,7 +162,10 @@ Do it after accounts work: one new thing at a time. An update at home ends the r
 |---|---|
 | Cloudflare, Google and Discord dashboards; all secrets; commands on the server; the first real sign-ins | The PRs of steps 1 and 7, setup on the game VM (each change asked first), the script that fetches backups, help with any check that fails |
 
+## Decided
+
+- 2026-12-25: the names are `lane-war.hildr.dev` (game) and `lane-war-account.hildr.dev` (accounts).
+
 ## Needed from you
 
-1. Is `lane-war-account.hildr.dev` right? It must be fixed before step 3; `lane-war.hildr.dev` before step 2.
-2. May the Raspberry Pi keep the backups?
+- May the Raspberry Pi keep the backups?
