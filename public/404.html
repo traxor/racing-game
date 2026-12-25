@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<!-- Having this file makes Cloudflare Pages answer a missing file with a real 404 (never cached). Without it, every missing
+     file is answered with index.html and status 200, and /build/* would keep that for a year (docs/DEPLOY.md). -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Not found | Lane War: Hostile Overtake</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1em; text-align: center; background: #070b12; color: #eef3fb; font: 600 18px/1.4 system-ui, sans-serif; }
+      a { color: #ffb224; }
+    </style>
+  </head>
+  <body>
+    <div>This page does not exist.</div>
+    <a href="/">Play Lane War</a>
+  </body>
+</html>

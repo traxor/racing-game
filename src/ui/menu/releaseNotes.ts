@@ -25,8 +25,9 @@ export interface ReleaseNote {
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
     date: "2026-12-24",
-    version: "0.62.5",
+    version: "0.62.6",
     fixes: [
+      "A phone or tab that still had the game open during an update gets the new version by itself instead of failing to load.",
       "A car that rolls over after a landing no longer sinks through the road and falls out of the world.",
       "Iron Gorge: running wide along the edge of the map ends at the wall instead of in a bottomless drop.",
       "The Seeker and the Tail-gunner no longer blow up right after the launch on the low parts of Pinewood Ridge and Sunset Canyon.",

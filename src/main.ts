@@ -13,6 +13,7 @@ import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { App } from "./app/App";
+import type { GuardWindow } from "./app/staleBuild";
 import { hasSavedSettings, loadSettings, resolveGraphics, saveSettings, setGpuProfile } from "./app/Settings";
 import { GPU_QUIRK_RULES, resolveQuirks } from "./app/gpuQuirks";
 import type { GpuProfile } from "./app/gpuQuirks";
@@ -372,6 +373,8 @@ async function main(): Promise<void> {
     predict: params.get("predict") !== "0", // debug-only flag (publicParams drops it without ?debug): A/B the own-car prediction
     autostart: params.has("autostart"),
   });
+  // a page left behind by a deploy reloads itself (app/staleBuild.ts), but never out of a race
+  (window as unknown as GuardWindow).__raceRunning = () => app.state.kind === "race" || app.state.kind === "paused";
   if (params.has("netstats")) showNetStats(app);
   const backdrop = new Backdrop3D(
     engine,
